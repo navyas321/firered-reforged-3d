@@ -138,18 +138,21 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     material = max(sorted(look), key=look.get)
     rate, src = rates[material]
-    png = None
+    png = holder = None
     j, b, start = harbour_rules._read(src)
     m = next((m for m in j['materials'] if m.get('name') == material), None)
     tex = m and m['pbrMetallicRoughness'].get('baseColorTexture')
     if tex is not None:
         image = j['images'][j['textures'][tex['index']]['source']]
         view = j['bufferViews'][image['bufferView']]
-        png = os.path.join(tempfile.mkdtemp(), 'hill.png')
+        holder = tempfile.TemporaryDirectory()      # the loose picture goes with the step
+        png = os.path.join(holder.name, 'hill.png')
         open(png, 'wb').write(b[start + view.get('byteOffset', 0):start + view.get('byteOffset', 0) + view['byteLength']])
     import terrain
     dst = os.path.join(out, FILE % mid)
     info = write(dst, quads(drawn, tops, lambda x, z: terrain.sample(res, grid, x, z)), material, rate, png)
+    if holder:
+        holder.cleanup()
     entry['scenes'].append(dict(path='letsgo/%s' % (FILE % mid), source='the hill mound: a grass mound over FireRed\'s blocked hill cells, in the ground picture beside it',
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:

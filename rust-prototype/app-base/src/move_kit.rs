@@ -139,6 +139,10 @@ impl Materials {
         let clear = assets.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
         Materials { cache: HashMap::new(), clear, made: 0 }
     }
+    /// Lets go of every material that wears a picture from outside the kit (Let's Go's effects): a battle's end.
+    pub fn forget_external(&mut self) {
+        self.cache.retain(|key, _| key.0 == u16::MAX || usize::from(key.0) < PICTURES.len());
+    }
     /// The shared material for a picture (None: plain), its sheet `frame`, additive light or alpha (`add`), a colour and an opacity
     /// (None when the opacity steps to nothing: it is not drawn).
     pub fn get(&mut self, assets: &mut Assets<StandardMaterial>, kit: &Kit, picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Handle<StandardMaterial>> {
@@ -180,6 +184,11 @@ static EXTERNAL: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 /// Sets the list (once; a second call is ignored).
 pub fn set_external(names: Vec<String>) {
     let _ = EXTERNAL.set(names);
+}
+
+/// Whether `key` wears a picture from outside the kit that `kit` does not hold now.
+pub fn wears_unheld(key: &Key, kit: &Kit) -> bool {
+    key.0 != u16::MAX && usize::from(key.0).checked_sub(PICTURES.len()).is_some_and(|i| external_names().get(i).is_some_and(|n| !kit.external.contains_key(n)))
 }
 
 fn external_names() -> &'static [String] {

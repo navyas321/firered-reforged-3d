@@ -10,15 +10,12 @@ import known_faults as kf
 
 root = kf.ROOT
 read = lambda p: (root / p).read_text(encoding='utf-8').replace('\r\n', '\n')
-notes = read('.github/release/NOTES-1.0.0.md')
-assert notes.startswith('## FireRed Reforged 3D 1.0.0 for Windows'), 'the notes are the 1.0.0 notes'
-for heading in ('### What you need', '### Known problems', '### Report a problem', '### What comes in 1.x'):
+notes = read('.github/release/NOTES.md')
+assert notes.startswith('## FireRed Reforged 3D '), 'the notes name the game in their title'
+for heading in ('### What you need', '### Known problems', '### Report a problem', "### What's coming"):
     assert heading in notes, 'the notes lack %r' % heading
-# The list of known faults is the live one (docs/known-faults.json): it is held by the notes of the version being made (.github/release/NOTES.md), not by the
-# released 1.0.0 notes, which keep the list as it was published (FREE PLAY's entry left the list with FREE PLAY, 1.2.0).
-live = read('.github/release/NOTES.md')
-assert kf.notes_section().rstrip('\n') in live, 'Known problems differs from docs/known-faults.json (python -I tools/known_faults.py notes)'
-assert not re.search(r"^#+ (What's new|Changes|Changelog)", notes, re.M), 'the 1.0.0 notes are not a change list (LV-7)'
+# The list of known faults is the live one (docs/known-faults.json), held by the notes of the version being made.
+assert kf.notes_section().rstrip('\n') in notes, 'Known problems differs from docs/known-faults.json (python -I tools/known_faults.py notes)'
 assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #', notes), 'the notes name an internal id'
 assert 'CHANGELOG' not in notes
 for text in ('F8', 'SUPPORT.md', 'Report a problem'):
@@ -95,7 +92,7 @@ assert style_problem("x\n### What's new in 1\n\n**Setup**\n\n- One line.\n\n### 
 assert 'bold lead' in style_problem("x\n### What's new in 1\n\n- **Lead.** Text.\n\n### Known problems\n\n### What's coming\n")
 assert 'over' in style_problem("x\n### What's new in 1\n\n- " + 'word ' * 60 + "\n\n### Known problems\n\n### What's coming\n")
 assert 'not one bullet' in style_problem("x\n### What's new in 1\n\n- A line\n  that wraps.\n\n### Known problems\n\n### What's coming\n")
-for name in ('NOTES.md', 'NOTES-1.3.1.md'):
+for name in ('NOTES.md',):
     assert style_problem(read('.github/release/' + name)) is None, name + ': ' + str(style_problem(read('.github/release/' + name)))
 
 
@@ -121,7 +118,7 @@ assert len(readme_coming()) == 2, 'the README has two coming lines'
 assert coming_problem("x\n### What's coming\n\n" + '\n'.join(readme_coming()) + '\n') is None
 assert 'no line about fix releases' in coming_problem("x\n### What's coming\n\n- **Fix releases** keep going until every known problem is fixed.\n" + '\n'.join(readme_coming()) + '\n')
 assert 'word for word' in coming_problem("x\n### What's coming\n\n- one\n- two\n")
-for name in ('NOTES.md', 'NOTES-1.3.1.md'):
+for name in ('NOTES.md',):
     assert coming_problem(read('.github/release/' + name)) is None, name + ': ' + str(coming_problem(read('.github/release/' + name)))
 
 if (root / '.github/release/NOTES-NEXT.md').exists():

@@ -712,8 +712,9 @@ def test_nothing_of_lets_gos_stands_in_reds_way():
 def test_what_lay_on_a_thing_that_is_not_drawn_goes_with_it():
     def sheet(x0, x1, z0, z1, y):
         return [("top", ((x0, y, z0), (x1, y, z0), (x1, y, z1))), ("top", ((x0, y, z0), (x1, y, z1), (x0, y, z1)))]
-    body = [((3.0, 4.0), (3.0, 4.0))]
-    assert R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8), body), "a counter's top over a counter that is gone"
-    assert not R.own_room.lay_on(sheet(5.0, 6.0, 3.0, 4.0, 0.8), body), "beside it"
-    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.0), body), "a mat on the floor stays"
-    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8) + [("top", ((3.1, 0.0, 3.1), (3.9, 0.0, 3.1), (3.9, 0.8, 3.1)))], body), "a standing thing is no sheet"
+    gone = [((3.0, 4.0, 3.0, 4.0), 0.0, None)]
+    assert R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8), gone), "a counter's top over a counter that is gone"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8), gone + [((3.0, 4.0, 3.0, 4.0), 0.0, (0, 0))]), "it lies on one that is drawn"
+    assert not R.own_room.lay_on(sheet(5.0, 6.0, 3.0, 4.0, 0.8), gone), "beside it"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.0), gone), "a mat on the floor stays"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8) + [("top", ((3.1, 0.0, 3.1), (3.9, 0.0, 3.1), (3.9, 0.8, 3.1)))], gone), "a standing thing is no sheet"

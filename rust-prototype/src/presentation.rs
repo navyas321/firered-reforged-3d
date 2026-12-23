@@ -1676,7 +1676,7 @@ pub(crate) const FACE_SLOPE: f32 = 0.8;
 pub(crate) fn edge_face(on_edge: bool, rise: f32, step: f32) -> bool {
     on_edge && rise > FACE_SLOPE * step
 }
-/// ledge-ends-torn: the quads of a ledge cell's last column at a run's end (`world_fill::ledge_end_side`) are the run's end wall, a face wherever they rise at all above this (tiles):
+/// ledge-ends-torn: the quads of a ledge cell's last column at a run's end (`world_fill::ledge_end_dir`) are the run's end wall, a face wherever they rise at all above this (tiles):
 /// 0.8 of a quad's width cut the wall in steps along its sloping top, and left squares of grass in it.
 pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
 pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
@@ -1748,7 +1748,7 @@ pub(crate) fn ground_corners(m: &firered_native_prototype::Map, g: &models::Heig
     let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
     // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
     // side (one quad inward), not of the ramp that eases down in the gap beside it.
-    let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+    let end_dir = super::world_fill::ledge_end_dir_drawn(m, &g.cover, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
     let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
     let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
         Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
@@ -1955,7 +1955,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
             let edge_quad = edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
-                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise);
+                || ledge_end_wall(super::world_fill::ledge_end_dir_drawn(m, &g.cover, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()).is_some(), rise);
             let face = if edge_quad {
                 true
             } else if let Some(ledge_face) = ledge_quad {

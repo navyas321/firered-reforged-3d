@@ -1,0 +1,13 @@
+{
+  "id": "the-mansions-columns-posts-and-shutters",
+  "areas": [
+    "PokemonMansion_1F",
+    "PokemonMansion_2F",
+    "PokemonMansion_3F",
+    "PokemonMansion_B1F",
+    "TrainerTower_Lobby"
+  ],
+  "changes": "The Pokemon Mansion's columns are whole pillars, the posts across a way are a rail, and its shutters keep their lower row; the post at the Trainer Tower lobby's counter is a post, not part of the elevator's door",
+  "gains": "columns, rails and shutters as FireRed draws them",
+  "at": "1.4.1"
+}

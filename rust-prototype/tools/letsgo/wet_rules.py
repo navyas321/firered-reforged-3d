@@ -1281,53 +1281,80 @@ NEAR_RING = 1.5     # BANK-RING K3: a pond's own bank material is the commonest 
 ISLAND_FLOORS = ('sevii_floor_sand', 'sevii_floor_rock', 'sevii_floor_path')     # island-flat-bank: the order a cliffless made island's bank and bed take their picture (never grass: an island of grass alone keeps none, test_sevii_bank)
 
 
-def bank_material(files, top_level, bed=False, island=False, near=None, no_props=False):
+def bank_triangles(files):
+    """What `bank_material` asks of the files' triangles (no water, wave or sea rock, no standing piece), in the files' order: the materials' own names, and
+    for each triangle its material, its file, its middle's x and z, its lowest and highest corner and |normal y| (not a number where it has no area)."""
+    import numpy as np
+    names_of, number, parts = [], {}, []
+    for n, f in enumerate(files):
+        rows = []
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            own = (mat or '').split('|')[0]
+            if own not in number:
+                number[own] = len(names_of) if scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None else -1
+                if number[own] >= 0:
+                    names_of.append(own)
+            if number[own] >= 0:
+                rows.append((number[own], t))
+        if rows:
+            v = np.array([t for _, t in rows], np.float64)
+            normal = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+            length = np.sqrt((normal * normal).sum(1))
+            with np.errstate(divide='ignore', invalid='ignore'):
+                r = np.where(length > 1e-9, np.abs(normal[:, 1]) / length, np.nan)
+            parts.append((np.array([c for c, _ in rows]), np.full(len(rows), n), v[:, :, 0].sum(1) / 3, v[:, :, 2].sum(1) / 3, v[:, :, 1].min(1), v[:, :, 1].max(1), r))
+    if not parts:
+        return (names_of,) + tuple(np.zeros(0, int) for _ in range(2)) + tuple(np.zeros(0) for _ in range(5))
+    return (names_of,) + tuple(np.concatenate(a) for a in zip(*parts))
+
+
+def bank_material(files, top_level, bed=False, island=False, near=None, no_props=False, tris=None):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
     water, wave or sea rock and reaches down to the water's level; None when the map has none. `island` (BUG-0493bfb0, a made Sevii island): its cliffs are
     made to stand from the ground, half a tile over the sea, so none reaches the water: when none does, the commonest steep material of the files is the pick.
     `near` (BANK-RING K3): the water cells of one pond: only the pieces within NEAR_RING cells of them count; `no_props`: never a prop's picture (a fence, bridge, sign,
     cave ceiling), as for a bed. Both are for a pond's face.
+    `tris`: `bank_triangles(files)`, for a caller that asks more than once while the files do not change.
     `bed` (BUG-b2b70abb): a bed whose picture would be a cliff's wears the commonest flat ground Let's Go draws under the water when the files have some (Route 24: grass-and-soil), else the bank's; never plain grass (Pallet's pond: the owner saw a grass floor under the water)."""
     import collections
-    seen = collections.Counter()
-    src = {}
-    island_seen = collections.Counter()
-    island_src = {}
-    floor = collections.Counter()
-    floor_src = {}
-    own_floor = {}                                  # a made island's own flat ground pictures (sand first, then rock), wherever they lie
-    own_flat = {}                                   # island-flat-bank: every one of a made island's flat floors (sand, rock, path, grass), for an island with no steep piece
-    for f in files:
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
-            own = (mat or '').split('|')[0]
-            if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
-                continue
-            if bed and not bed_wears(own):
-                continue
-            if (no_props or near is not None) and not bed_wears(own):
-                continue
-            if near is not None:
-                # BANK-RING K3: Let's Go's own bank at THIS pond: within NEAR_RING cells of its water, and never a prop's picture (a fence, a bridge, a sign)
-                if not any(abs(sum(v[0] for v in t) / 3 - cx) <= NEAR_RING + 0.5 and abs(sum(v[2] for v in t) / 3 - cz) <= NEAR_RING + 0.5 for cx, cz in near):
-                    continue
-            reaches = min(v[1] for v in t) <= top_level + 0.1
-            n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
-            nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
-            ln = math.sqrt(nx * nx + ny * ny + nz * nz)
-            if bed and island and own in ('sevii_floor_sand', 'sevii_floor_rock'):
-                own_floor.setdefault(own, f)
-            if island and own in ISLAND_FLOORS:
-                own_flat.setdefault(own, f)
-            if bed and ln > 1e-9 and abs(ny) / ln > 0.9 and max(v[1] for v in t) <= top_level + 0.05 and not (own.startswith('grass') and not any(k in own for k in ('soil', 'sand', 'cliff', 'rock'))):
-                floor[own] += 1                     # BUG-b2b70abb: Let's Go's own flat ground under the water
-                floor_src.setdefault(own, f)
-            if ln > 1e-9 and abs(ny) / ln < 0.3:
-                if reaches:
-                    seen[own] += 1
-                    src.setdefault(own, f)
-                elif island:
-                    island_seen[own] += 1
-                    island_src.setdefault(own, f)
+    import numpy as np
+    names_of, code, at, cx, cz, lo, hi, r = tris or bank_triangles(files)
+
+    def of(test):
+        """The triangles whose material's own name passes `test`."""
+        return np.fromiter((bool(test(n)) for n in names_of), bool, len(names_of))[code]
+
+    def tally(mask):
+        """(how many triangles of `mask` each material has, the first file that has one), in the order the materials are first met."""
+        idx = np.flatnonzero(mask)
+        _, first, count = np.unique(code[idx], return_index=True, return_counts=True)
+        seen, src = collections.Counter(), {}
+        for k in np.argsort(first):
+            own = names_of[code[idx[first[k]]]]
+            seen[own], src[own] = int(count[k]), files[at[idx[first[k]]]]
+        return seen, src
+
+    keep = np.ones(len(code), bool)
+    if bed or no_props or near is not None:
+        keep &= of(bed_wears)
+    if near is not None:
+        # BANK-RING K3: Let's Go's own bank at THIS pond: within NEAR_RING cells of its water, and never a prop's picture (a fence, a bridge, a sign)
+        close = np.zeros(len(code), bool)
+        for x, z in near:
+            close |= (np.abs(cx - x) <= NEAR_RING + 0.5) & (np.abs(cz - z) <= NEAR_RING + 0.5)
+        keep &= close
+    reaches = lo <= top_level + 0.1
+    steep = keep & (r < 0.3)                        # (r is not a number for a triangle with no area: neither steep nor flat)
+    seen, src = tally(steep & reaches)
+    island_seen, island_src = tally(steep & ~reaches) if island else (collections.Counter(), {})
+    floor, floor_src = collections.Counter(), {}
+    own_floor, own_flat = {}, {}                    # a made island's own flat ground pictures: under a bed (sand, rock), and anywhere (island-flat-bank)
+    if bed:                                         # BUG-b2b70abb: Let's Go's own flat ground under the water
+        floor, floor_src = tally(keep & (r > 0.9) & (hi <= top_level + 0.05) & of(lambda own: not (own.startswith('grass') and not any(k in own for k in ('soil', 'sand', 'cliff', 'rock')))))
+    if island:
+        own_flat = tally(keep & of(lambda own: own in ISLAND_FLOORS))[1]
+        if bed:
+            own_floor = tally(keep & of(lambda own: own in ('sevii_floor_sand', 'sevii_floor_rock')))[1]
     if not seen and island:
         seen, src = island_seen, island_src
     if not seen and island and own_flat:

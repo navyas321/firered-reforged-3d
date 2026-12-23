@@ -6121,6 +6121,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 log(f'{mid}: entry {list(at_o)} (cave): a black doorway behind the arch, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
+        # V10 (BUG-ba8e76dc): a way in no gate fits is FireRed's black doorway, never nothing (sevii_fronts.bare_mouths)
+        notches, mouth_records, mouth_lines = sevii_fronts.bare_mouths(out, mid, fm, all_entries, report.get('no_building', []), lambda x, z: terrain.sample(res, grid, x, z))
+        gate_openings += notches
+        entries_out.extend(mouth_records)
+        for line in mouth_lines:
+            log(line)
     forced_holes, wet_raised = set(), None
     if md_list:
         reshaped, forced_holes, wet_raised = finish_ground(dict(fm, id=mid), md_list, w, h, res, grid, walked['bridge_o'] if firered else map_offset,

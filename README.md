@@ -32,8 +32,6 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 <tr><td width="50%"><img src="docs/screenshots/trainer-card.jpg" width="100%" alt="The Trainer Card with its badges"><br><sub>Your Trainer Card, with its badges</sub></td><td width="50%"><img src="docs/screenshots/reforged-setup-welcome.jpg" width="100%" alt="Setup's welcome page"><br><sub>Setup: point it at your own games</sub></td></tr>
 </table>
 
-**[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
-
 ## Install
 
 1. Download **FireRed-Reforged-3D-Setup.exe** from the [latest release](https://github.com/navyas321/firered-reforged-3d/releases/latest) and open it.
@@ -59,7 +57,7 @@ With none of them you can still play, with simpler 3D characters and textures an
 
 ## Update, change files, uninstall
 
-- **Update:** download the newer setup and open it. Your save, settings and added files stay. With Let's Go added, Setup remakes the maps the new version changed, which takes a while.
+- **Update:** download the newer setup and open it. Your save, settings and added files stay. With Let's Go added, Setup remakes the maps and rooms the new version changed, which takes a while.
 - **Add or change game files:** open **FireRed Reforged 3D Setup** from the Start menu.
 - **Uninstall:** Windows Settings → Apps → Installed apps → FireRed Reforged 3D → Uninstall. Setup asks whether to keep your save.
 - **After an update, most Pokémon show as a tuft of grass:** your Let's Go files were added by an older version. In Setup click **Add or change game files** (it says *Added by an older version*), choose your Let's Go files and keys again, and click **Add files**.
@@ -129,7 +127,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break. Past a route's edge the land goes on, with FireRed's border of trees.
 - **A world that holds together.** One sea level along every coast, rivers at their banks, foam at the shore, grass in its own tufts, real cliff pieces, and swimmers lying along the surface.
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
-- **Real rooms.** Built from Let's Go's furniture on FireRed's floor plans, with Let's Go's thin walls; where Let's Go has no such piece, one is made to size. The table below says how many of each area's are done.
+- **Real rooms.** Built from Let's Go's furniture on FireRed's floor plans, with Let's Go's thin walls. OAK's lab, the Pokémon Centers and the Marts are Let's Go's own rooms; where Let's Go has no such piece, one is made to size. The table below says how many of each area's are done.
 - **Doors, lights and tickets.** Let's Go's doors open as RED walks in, at every FireRed door of a drawn building: two leaves at a Center or a Gym, a sliding panel at a Mart. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's).
 - **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you, fades a tree so you still see yourself, and keeps behind RED when he comes out of a door.
 
@@ -184,9 +182,9 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 | Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes | All 8 | Yes |
 | The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes | All 42 | Yes |
 
-- **Scenery:** fitted to every outdoor place and cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which are FireRed's map in simple 3D blocks. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
+- **Scenery:** fitted to every outdoor place and cave in Kanto. Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
 - **Sevii Islands:** Let's Go has none, so they are made from its pieces by rule.
-- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture, with pieces made to size where Let's Go has none (the deck is Let's Go's own). Pokémon Centers heal your team and their PCs hold your boxes.
+- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's pieces, with pieces made to size where Let's Go has none (the deck is Let's Go's own; the Sevii Islands' harbors are quays made by rule). Pokémon Centers heal your team and their PCs hold your boxes.
 - **On foot:** every place from Pallet Town to Vermilion City is reached from your bedroom through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, done or not.
 - **By SURF:** the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave.
 - **Past Route 23's badge guards:** Victory Road and the Indigo Plateau. **By ferry from Vermilion City:** the Sevii Islands.
@@ -222,4 +220,4 @@ This is an unofficial fan project and is not for sale. Pokémon is © Nintendo /
 
 FireRed Reforged 3D's own work is under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE)). [LICENSING.md](LICENSING.md) says, part by part, who wrote what and which terms apply: the first version by the project's original author, `FireRedLeafGreenRecomp/` (with `gbarecomp/` and `recomp-ui/`) and `deps/` keep their own terms. Downloads contain no ROM, BIOS or Let's Go files; they include map and tile data generated from the public pret/pokefirered decompilation.
 
-For developers: building from source, the import tools and how releases are made are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), and the technical background of the projects in this repository is in [docs/PROJECTS.md](docs/PROJECTS.md).
+For developers: building from source, the import tools and how releases are made are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
