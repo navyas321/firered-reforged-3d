@@ -667,3 +667,26 @@ def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, mo
     tree = next(p for p, w in zip(pieces, worn_by) if len(w) == 2)
     box, _ = box_of(tmp_path / tree['model'])
     assert box[1] - box[0] < 1 and abs(box[0] + box[1]) < 0.5      # one tree, about its own trunk
+
+
+@pytest.mark.parametrize('name, kind, source, floor, rest', [
+    ('house', 'room', 't001r0101', 'floor01_t001r01', ('wall01_t001r01',)),
+    ('isle_town', 'town', 'road001', 'grass01_com_soil01_com', ('area02_tree2_tree_miki', 'tree001_newsha1')),
+    ('safari_zone_center', 'route', 'gogo_park01', 'greenblend01_com', ('area02_tree2_tree_miki', 'tree001_sha')),
+])
+def test_an_added_room_town_and_safari_each_wear_their_own_let_s_go_zone(tmp_path, monkeypatch, name, kind, source, floor, rest):
+    names = (floor,) + rest
+    maps = [('Texture01', 0)]
+    materials = [dict(name=n, shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={}) for n in names]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f', 500 + dx, 0, 500 + dz, dx / 100, dz / 100) for dx, dz in ((0, 0), (40, 0), (0, 40)) * len(names))
+    model = dict(textures=['leaf'], materials=materials, groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=m, faces=[3 * m, 3 * m + 1, 3 * m + 2]) for m in range(len(names))], attrs=attrs, data=data)])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / (source + '.json')).write_text(json.dumps(dict(zone=source, origin=[0, 0], width=10, height=10, source=dict(pack='made/up'))))
+    (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, kind=kind, origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'])))
+    assert name in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    pieces = json.loads((tmp_path / 'models' / (name + '.json')).read_text())['pieces']
+    assert {tuple(box_of(tmp_path / p['model'])[1]) for p in pieces} == {(floor,), tuple(sorted(rest))}
