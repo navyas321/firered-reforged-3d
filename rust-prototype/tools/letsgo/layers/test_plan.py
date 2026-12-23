@@ -328,3 +328,15 @@ def test_a_gym_s_shut_cells_are_walked_only_where_something_is_not_reached_witho
 
     assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay([])).faults == [] and asked == [False]
     assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay(["x cannot be reached"])).faults == [] and asked[1:] == [False, True]
+
+
+def test_a_gym_s_lay_that_reaches_everything_is_taken_though_a_place_is_a_tuple():
+    """A laid Place is a NamedTuple: read as a refusal, every gym kept its shut cells and the player walked through its walls."""
+    import plan
+    data = {"g": {"zone": "g", "shut": [[1, 1]]}}
+    laid = plan.Place(**{field: [] for field in plan.Place._fields if field not in plan.Place._field_defaults})
+
+    def lay(key, place, table, zone_id, data, firered, field):
+        return laid._replace(opened=data["g"].get("shut", []))
+
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay).opened == []

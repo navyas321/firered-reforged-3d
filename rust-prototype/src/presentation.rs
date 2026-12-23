@@ -6111,6 +6111,16 @@ pub(super) struct CameraClose(pub bool);
 /// boom that puts them at five sixths of the frame's half height is 1.05 / 0.577 * 1.2 = 2.2. Under it his feet leave the
 /// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
 pub(super) const MIN_BOOM: f32 = 2.2;
+
+/// Where a made room's camera looks, `goal` held so the picture stops at the side walls: the floor runs from `west` to `east` (cells) and the
+/// picture is `half` cells to each side of where it looks.
+pub(super) fn held_in_room(goal: Vec3, west: i32, east: i32, half: f32) -> Vec3 {
+    // (the wall itself, and a little past it, may show)
+    const PAST: f32 = 1.25;
+    let (low, high) = (west as f32 - PAST + half, east as f32 + PAST - half);
+    let x = if low <= high { goal.x.clamp(low, high) } else { (west + east) as f32 / 2. };
+    Vec3 { x, ..goal }
+}
 /// How high a made room's walls are drawn, as far as the boom cares.
 const ROOM_WALL: f32 = 2.8;
 /// The eye never drops under this above RED's head (a slope behind him, a short boom).
@@ -6466,6 +6476,74 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
         .unwrap_or(pitch.max(PITCH_MOST))
 }
 
+/// How steep the one angle of a room may be.
+const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
+
+/// The one angle of a made room, the same wherever he stands in it: its place's own (`view`, Let's Go's camera there), raised only as
+/// far as the line from the camera to RED's middle needs to be clear from every cell he can stand on (`cells`, with each floor's
+/// height; `west` and `east` the floor's ends, as the camera is held between them), at most ROOM_PITCH_MOST. A cell no angle up to
+/// that sees raises nothing, and a measured camera is not raised at all. The distance stays the place's, so he keeps his size. `triangles`: what stands in the room, in the drawn
+/// frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
+pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
+    use firered_native_prototype::riding::CAMERA_TARGET;
+    let boom = view.boom;
+    let half = boom * (view.fov / 2.).tan() * 16. / 9.;
+    // What stands over each square of the floor.
+    let mut over: std::collections::HashMap<Cell, Vec<usize>> = Default::default();
+    for (i, t) in triangles.iter().enumerate() {
+        let span = |k: usize| (t.iter().map(|v| v[k]).fold(f32::MAX, f32::min).round() as i32, t.iter().map(|v| v[k]).fold(f32::MIN, f32::max).round() as i32);
+        let ((x0, x1), (z0, z1)) = (span(0), span(2));
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                over.entry(Cell(x, z)).or_default().push(i);
+            }
+        }
+    }
+    let seen = |(cell, floor): (Cell, f32), pitch: f32| {
+        let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
+        let body = feet + Vec3::Y * 0.6;
+        let eye = held_in_room(feet + Vec3::Y * CAMERA_TARGET, west, east, half) + boom_direction(0., pitch) * boom;
+        let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
+        let deep = eye.z.ceil() as i32;
+        (near..=far).all(|x| (cell.1..=deep).all(|z| over.get(&Cell(x, z)).is_none_or(|list| list.iter().all(|&i| !crosses(body, eye, triangles[i].map(Vec3::from_array))))))
+    };
+    // (a measured camera stands as measured)
+    let most = if view.measured { view.pitch } else { ROOM_PITCH_MOST.max(view.pitch) };
+    let steps = ((most - view.pitch).to_degrees().ceil()) as usize;
+    let at = |step: usize| (view.pitch + (step as f32).to_radians()).min(most);
+    let mut step = 0;
+    // (raising the angle for one cell may hide another, under something hanging: until none asks for more)
+    loop {
+        let before = step;
+        for &cell in cells {
+            if !seen(cell, at(step)) {
+                step = (step + 1..=steps).find(|&s| seen(cell, at(s))).unwrap_or(step);
+            }
+        }
+        if step == before || step == steps {
+            break;
+        }
+    }
+    (at(step), cells.iter().filter(|&&cell| !seen(cell, at(step))).map(|c| c.0).collect())
+}
+
+/// Whether the line from `body` to `eye` goes through the triangle `t` (not where it only starts on it: what he stands against).
+fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
+    let way = eye - body;
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let p = way.cross(b);
+    let det = a.dot(p);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let from = body - t[0];
+    let u = from.dot(p) / det;
+    let q = from.cross(a);
+    let v = way.dot(q) / det;
+    let along = b.dot(q) / det;
+    u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -6738,7 +6816,7 @@ pub(super) fn rebuild(
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
-    mut last_settings: Local<Option<(bool, bool)>>,
+    mut last_settings: Local<(Option<(bool, bool)>, Option<(String, Cell)>)>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
@@ -6751,6 +6829,12 @@ pub(super) fn rebuild(
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
+    // A door between the two grids of a place that stand apart draws the other one (world_layer.rs `about`).
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&s.game.map, s.game.position));
+    if part != last_settings.1 {
+        last_settings.1 = part;
+        s.dirty = true;
+    }
     if !s.dirty {
         return;
     }
@@ -6779,8 +6863,8 @@ pub(super) fn rebuild(
     // still in view and moves it by the step the origin takes; only maps newly in view are made. Any other
     // rebuild (a door, a setting, a new game) makes everything again, as before.
     let settings = (preferences.letsgo_scenery, preferences.source_art);
-    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && *last_settings == Some(settings);
-    *last_settings = Some(settings);
+    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && last_settings.0 == Some(settings);
+    last_settings.0 = Some(settings);
     if let Some((_, back)) = maps.iter().find(|(id, _)| *id == shift.1) {
         shift.0 = *back;   // where the previous map now sits; camera and models carry over
     } else {
@@ -7047,7 +7131,7 @@ pub(super) fn rebuild(
         standing.entry(thing.0.clone()).or_default().push(e);
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
     }
     for e in standing.into_values().flatten() {
         c.entity(e).despawn();
@@ -7103,7 +7187,7 @@ pub(super) fn rebuild(
     let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
     let people = firered_native_prototype::people_models::table();
     // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
-    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id))).unwrap_or_default();
+    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id), s.game.position)).unwrap_or_default();
     for n in &m.npcs {
         if n.invisible || stood.contains(&n.local_id) && !people.is_person(&n.graphics) {
             continue;
@@ -7220,7 +7304,9 @@ pub(super) fn animate(
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
     let row = firered_native_prototype::riding::view_of(&s.game.map, made);
-    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch;
+    // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
+    let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);
     let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -7342,6 +7428,16 @@ pub(super) fn animate(
         // FireRed's flat one); a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
+        let goal = match made {
+            Some(true) => {
+                let m = s.world.map(&s.game.map);
+                let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
+                let (west, east) = floor.fold((i32::MAX, i32::MIN), |(w, e), c| (w.min(c.0), e.max(c.0)));
+                let half = frame_boom * (firered_native_prototype::riding::camera_fov(row) / 2.).tan() * 16. / 9.;
+                if west <= east { held_in_room(goal, west, east, half) } else { goal }
+            }
+            _ => goal,
+        };
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
@@ -7361,8 +7457,9 @@ pub(super) fn animate(
         // D-1561: in a made zone's open air the camera keeps its distance whatever stands behind RED; on any made zone it rises out of what
         // it would stand inside.
         let open_air = made == Some(false);
-        let (lifted, distance) = if open_air { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
-        let lifted = solid.as_deref().filter(|_| made.is_some()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        // (a room with its one angle is looked at from that angle from every cell, at the same distance: nothing lifts or nears it)
+        let (lifted, distance) = if open_air || room.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
+        let lifted = solid.as_deref().filter(|_| made.is_some() && room.is_none()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -7535,6 +7632,16 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_room_s_camera_stops_at_the_side_walls() {
+        // Route 11's east gate, entered by its west door: RED stands on the floor's edge and half the picture was the dark past the wall.
+        let at = |x: f32, west, east| super::held_in_room(Vec3::new(x, 1.15, 7.), west, east, 3.31);
+        assert!((at(2., 2, 11).x - 4.06).abs() < 1e-3, "the west wall stays at the edge of the picture");
+        assert!((at(11., 2, 11).x - 8.94).abs() < 1e-3, "and the east wall");
+        assert_eq!(at(7., 2, 11), Vec3::new(7., 1.15, 7.), "clear of the walls he stays in the middle");
+        assert_eq!(at(3., 3, 6).x, 4.5, "a room narrower than the picture stands in the middle of it");
+    }
+
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
@@ -11520,6 +11627,71 @@ mod solid_camera_tests {
         assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
         assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
         assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
+
+    /// An upright wall across x `from`..`to` at depth `z`, `height` high, as the two triangles of its face.
+    fn wall(from: f32, to: f32, z: f32, height: f32) -> [[[f32; 3]; 3]; 2] {
+        [[[from, 0., z], [to, 0., z], [to, height, z]], [[from, 0., z], [to, height, z], [from, height, z]]]
+    }
+    const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
+    fn seen_as(place: &str) -> firered_native_prototype::riding::View {
+        firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
+    }
+
+    /// The four cells where the player was not seen at all, the walls behind him where the room's model has them: (cells south of
+    /// him, height) of each face. A measured camera stands as measured; the unmeasured condo is raised until it sees him.
+    #[test]
+    fn a_room_s_one_angle_sees_the_player_from_each_of_the_four_cells() {
+        let rooms: [(&str, &[(f32, f32)]); 4] = [
+            ("rocket_hideout_b1f", &[(1., 1.65), (2., 1.8)]),
+            ("silph_co_11f", &[(1., 1.8), (4., 0.2)]),
+            ("celadon_condo_1f", &[(1.1, 1.8), (5., 0.2)]),
+            ("rocket_hideout_b4f", &[(2., 1.8), (2.2, 1.9), (2.4, 2.05)]),
+        ];
+        for (room, walls) in rooms {
+            let faces: Vec<_> = walls.iter().flat_map(|&(south, top)| wall(0., 20., 10. + south, top)).collect();
+            let view = seen_as(room);
+            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view);
+            assert!(hidden.is_empty(), "{room}: still hidden at {}", pitch.to_degrees());
+            if view.measured {
+                assert_eq!(pitch, view.pitch, "{room}");
+            } else {
+                assert!(pitch > view.pitch && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
+            }
+        }
+    }
+
+    /// Let's Go's measured camera is not raised for a cell it hides: the cell is listed, to be judged beside Let's Go's picture.
+    #[test]
+    fn a_measured_camera_is_not_raised_and_lists_what_it_hides() {
+        let view = seen_as("silph_co_11f");
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 1.8), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, view);
+        assert_eq!((pitch, hidden), (view.pitch, vec![Cell(10, 10)]));
+    }
+
+    /// A house with low furniture keeps Let's Go's angle.
+    #[test]
+    fn a_house_keeps_let_s_go_s_angle() {
+        let cells: Vec<_> = (2..8).map(|x| (Cell(x, 3), 0.)).collect();
+        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, 0, 10, seen_as("a_house")), (LET_S_GO_S, Vec::new()));
+    }
+
+    /// One angle for the whole room: the cell that needs the most sets it, so it does not change as he walks.
+    #[test]
+    fn a_room_s_angle_is_the_whole_room_s() {
+        let faces = wall(9.4, 10.6, 11., 1.8);
+        let view = seen_as("celadon_condo_1f");
+        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view).0;
+        let all: Vec<_> = (4..16).map(|x| (Cell(x, 10), 0.)).collect();
+        assert!(one > LET_S_GO_S);
+        assert_eq!(room_pitch(&faces, &all, 0, 20, view).0, one, "the open cells beside it change nothing");
+    }
+
+    /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's), and it raises nothing.
+    #[test]
+    fn a_cell_no_angle_under_the_cap_sees_is_listed() {
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, seen_as("celadon_condo_1f"));
+        assert_eq!((pitch, hidden), (LET_S_GO_S, vec![Cell(10, 10)]));
     }
 
     /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
