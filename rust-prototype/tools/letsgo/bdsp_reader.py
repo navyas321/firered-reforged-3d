@@ -263,6 +263,8 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0, tracks_of=None):
         lg = bs.char_lg(m['shader'], tex_index, m['colours'])
         if m['blend']:
             lg['blend'] = m['blend']             # the blend glTF cannot say: src/letsgo_material.rs builds the material with it
+        if m.get('eye_closed'):
+            lg['eye_closed'] = list(m['eye_closed'])      # BD-26: the UV step to the shut eye
         mat['extras'] = dict(lg=lg)
         g.j['materials'].append(mat)
         mat_ids.append(len(g.j['materials']) - 1)

@@ -89,6 +89,18 @@ def emitter(name, block):
     return e
 
 
+def path_of(held):
+    """[[frame, x, y, z]] of an emitter's own movement (its `EAET` part: three words, the second the number of keys, then a
+    position and its frame each, the frames from the emitter's start); empty where the bytes are not that."""
+    if len(held) < 12:
+        return []
+    n = struct.unpack_from('<I', held, 4)[0]
+    if len(held) != 12 + 16 * n:
+        return []
+    keys = [struct.unpack_from('<4f', held, 12 + 16 * k) for k in range(n)]
+    return [[round(t, 4), round(x, 4) + 0.0, round(y, 4) + 0.0, round(z, 4) + 0.0] for x, y, z, t in keys]
+
+
 def read(data):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name."""
     if data[:4] != b'VFXB':
@@ -101,5 +113,10 @@ def read(data):
             block = data[e['data']:min(cuts + [e['at'] + e['size']])]
             if len(block) != BLOCK:
                 raise lg_particle.ParticleError('an emitter block of %d bytes, not %d' % (len(block), BLOCK))
-            out.append(emitter(lg_particle.cstr(data, e['data'] + 0x10), block))
+            made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block)
+            for part in e['attrs']:
+                path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
+                if path:
+                    made['path'] = path
+            out.append(made)
     return out
