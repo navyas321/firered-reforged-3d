@@ -3134,6 +3134,25 @@ def fountain_fit(cluster, aparts, fm):
     return fit, basin + water, (x0, x1, z0, z1)
 
 
+GATE_STEP = 0.02        # a cave gate is narrowed in steps of this share
+GATE_LEAST = 0.8        # and never under this: its posts would close in on the way
+
+
+def narrowed_gate(parts, fm, ground, free, out, about):
+    """D-1460: a cave's gate wider than its block stands with a side face on the walked cell either side, which no slide clears. The widest
+    share of its width, about its way in `about` (x, z), across the way its door faces (`out`), with no cell named by `over_walked`; None when
+    it stands on none as it is, or when no share down to GATE_LEAST clears them."""
+    if not over_walked(parts, fm, ground, free, least=world_fit.SUB):
+        return None
+    across_x = out[1] != 0
+    for i in range(1, int(round((1.0 - GATE_LEAST) / GATE_STEP)) + 1):
+        k = round(1.0 - i * GATE_STEP, 4)
+        fit = dict(cx=about[0], cz=about[1], kx=k if across_x else 1.0, kz=1.0 if across_x else k, dx=0.0, dz=0.0)
+        if not over_walked([moved_part(p, fit) for p in parts], fm, ground, free, least=world_fit.SUB):
+            return k
+    return None
+
+
 def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):
     """Rule B (OVER-WALKED-CELLS-1221), a building placed on its block: `parts` are its kept parts where they stand now (tiles), `out` the way its door faces
     (x, z), `beyond(part)` whether a part lies wholly outside the door's wall (a porch, steps). Never cut or hidden: nothing of it is dropped but a porch.

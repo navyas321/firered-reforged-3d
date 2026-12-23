@@ -4150,6 +4150,14 @@ def over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log):
     elif res['slide'] is not None or res['left']:
         left = res['left'] or 'a slide that the join does not allow'
         log(f'{mid}: REPORT: {mid} building at entry {tuple(e["at"])} keeps {len(res["left"])} walked cell(s) {left} (OVER-WALKED rule B)')
+    if e['kind'] == 'cave':      # D-1460: a gate too wide for its block stands on the cells both sides of it
+        stood = [dict(p, tris=[(n, tuple(area_rules._world(v, pl['src'], pl['dst'], pl['scale'], pl['dy'], kx, kz) for v in tri)) for n, tri in p['tris']])
+                 for key, p in orig.items() if key in pl['keep']]
+        k = area_rules.narrowed_gate(stood, fm, ground_final, free, OUTWARD[d['opening']], pl['dst'])
+        if k is not None:
+            across_x = OUTWARD[d['opening']][1] != 0
+            pl = dict(pl, axis=(kx * k if across_x else kx, kz if across_x else kz * k))
+            log(f'{mid}: entry {e["at"]} (cave): {rec["name"]} {d["node"]} narrowed to {k:.2f} of its width about its way in: no side face on a walked cell')
     return pl
 
 
