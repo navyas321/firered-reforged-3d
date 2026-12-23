@@ -1,5 +1,5 @@
 """The layers' step over the aliased places: read each zone and its FireRed place, anchor, check, count. Run:
-python plan.py <the made world's folder (data/lg-world)> <world.json>"""
+python plan.py <the made world's folder (assets/letsgo/world)> <world.json>"""
 import json
 import os
 import sys
@@ -61,6 +61,16 @@ def run(folder, firered, rows=alias.ROWS):
     return Plan(places, _door_faults(data), alias.hand_rows(table))
 
 
+def write(got, folder):
+    """What the game lays on each zone: layers/<zone>.json, FireRed's events by id on the zone's cells. An unplaced event is named, not guessed."""
+    os.makedirs(os.path.join(folder, "layers"), exist_ok=True)
+    for name, p in got.places.items():
+        made = {"format": 1, "zone": p.zone, "firered": name, "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
+                "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced}
+        with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
+            json.dump(made, f)
+
+
 def report(got):
     lines = []
     for name, p in got.places.items():
@@ -76,4 +86,6 @@ def report(got):
 if __name__ == "__main__":
     with open(sys.argv[2], encoding="utf-8") as f:
         maps = json.load(f)["maps"]
-    print(report(run(sys.argv[1], {m["id"]: m for m in maps})))
+    got = run(sys.argv[1], {m["id"]: m for m in maps})
+    write(got, sys.argv[1])
+    print(report(got))

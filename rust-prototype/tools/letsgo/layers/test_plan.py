@@ -40,3 +40,10 @@ def test_the_places_are_laid_and_counted(tmp_path):
 
 def test_a_door_that_arrives_on_a_blocked_cell_is_told(tmp_path):
     assert world(tmp_path, arrive=(0, 0)).doors == ["made001:door:0 arrives on a cell of made002 that is not walked"]
+
+
+def test_the_anchored_cells_are_written_a_file_a_zone(tmp_path):
+    got = world(tmp_path)
+    plan.write(got, str(tmp_path / "lg"))
+    made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": []}
