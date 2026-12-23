@@ -182,6 +182,11 @@ def lacks(move, files, models, states=None):
         # of it is drawn, so it need not be made. Its place is in the steps.
         if do == 'model' and step['file'] not in models and 'locator' not in step['file']:
             out.add('a model not made')
+        if do == 'particle_follow_model':
+            if 'model' not in step:
+                out.add("a follower's model is not read")
+            elif step.get('point_of') and 'point' not in step:
+                out.add("a follower's point on its model is not followed")
         if do != 'particle':
             continue
         if step['file'] not in files:

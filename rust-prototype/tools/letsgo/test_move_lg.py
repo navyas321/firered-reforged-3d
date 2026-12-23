@@ -68,6 +68,7 @@ def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
     assert [s['do'] for s in move['steps']] == ['particle_to_model', 'particle_follow_model', 'model_light']
     to, bound, light = move['steps']
     assert (to['model'], bound['model']) == (19, 50)                                    # each names its model
+    assert bound['point_of'] == 'made_node'
     assert (bound['on_pos'], bound['on_turn'], bound['on_scale'], bound['offset']) == (1, 0, 1, [1.0, 2.0, 3.0])
     assert light['dir'] == [-0.25, -0.5, -0.2] and move['counts']['likely'] == 3
 
