@@ -80,11 +80,20 @@ def colours(e, t):
     colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour)."""
     custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
 
+    def numbers(x):
+        """`x` with 0 where it holds no number (the file's own "not a number"), and the move held: none is made up."""
+        if isinstance(x, (list, tuple)):
+            return type(x)(numbers(v) for v in x)
+        if isinstance(x, float) and x != x:
+            e['unread'].add('colour state')
+            return 0.0
+        return x
+
     def read(rec):
         got = colour_record(rec)
         if got is None:
             e['unread'].add('colour state')
-        return got
+        return numbers(got)
 
     def put(key, got):
         colour, alpha, low, pick = got
@@ -132,7 +141,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression')
+         'primitive alpha', 'alpha expression', 'picture scale')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
