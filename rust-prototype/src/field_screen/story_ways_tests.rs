@@ -2181,9 +2181,14 @@ fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
     let mut said = vec![];
     let none = |_: &str| false;
     assert!(!holds(&app, "ITEM_HM07"), "the bag starts without it");
-    // FireRed's way: the thin ice at 1F (8, 3) broken under him lands on the B1F's part that holds the ladder to the ball's pocket, (15, 16).
+    // FireRed's way (walked in the game 12-22): the thin ice at 1F (8, 3) drops him to B1F, the ladder (12, 3) takes him up again, and the thin ice at (16, 9) drops him on the
+    // B1F's part that holds the ladder to the ball's pocket, (15, 16).
     go(&mut app, "icefall_cave_1f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("into the 1F: {e}"));
     drop_through(&mut app, Cell(8, 3), &mut said);
+    walk_through(&mut app, Cell(12, 3), &mut said).unwrap_or_else(|e| panic!("up the ladder (12, 3): {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "icefall_cave_1f", "up to the second thin ice: {said:?}");
+    drop_through(&mut app, Cell(16, 9), &mut said);
     up_to_the_balls_pocket(&mut app, &mut said);
     go_beside(&mut app, "icefall_cave_1f", Cell(12, 16), &none, false, &mut said).unwrap_or_else(|e| panic!("to the HM07 ball: {e}"));
     talk(&mut app, Cell(12, 16), false, &mut said);
@@ -2196,8 +2201,8 @@ fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
 #[test]
 fn icefalls_sliding_floor_from_below_the_thin_ice_leads_to_the_hm07_ball() {
     let _walked = Walked("icefalls_sliding_floor_from_below_the_thin_ice_leads_to_the_hm07_ball");
-    // (8, 3) is where the drop through 1F's thin ice (8, 3) lands: the B1F part that holds the ladder to the ball.
-    let (mut app, dir) = story("icefall_cave_b1f", Cell(8, 3), &BADGES[..7]);
+    // (16, 9) is where the drop through 1F's thin ice (16, 9) lands: the B1F part that holds the ladder to the ball.
+    let (mut app, dir) = story("icefall_cave_b1f", Cell(16, 9), &BADGES[..7]);
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
