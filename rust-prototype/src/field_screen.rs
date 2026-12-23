@@ -110,6 +110,28 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
     (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
+/// The speaker a line names itself ("OAK: Be patient, BLUE."), which goes before D-569's "the last person the script moved or turned": one
+/// person, one name, so the box reads what the line says, on every map, and the other lines of his scene read the same (the map's PROF OAK
+/// is the line's OAK). A box with no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
+fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
+    let as_lines = |name: &str| if name.eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
+    let Some((said, _)) = page.split_once(": ") else { return as_lines(rule) };
+    let rival = said.eq_ignore_ascii_case(&names[1]);
+    let capitals = said.len() <= 16 && said.chars().any(char::is_alphabetic) && said.chars().all(|c| c.is_uppercase() || " .'\u{2019}".contains(c));
+    if !rival && !capitals {
+        return as_lines(rule);
+    }
+    let words = |name: &str| name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    let line = words(said);
+    let there = || map.npcs.iter().filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics))
+        .any(|n| { let person = words(&n.name); !line.is_empty() && line.iter().all(|w| person.contains(w)) });
+    if rule.is_empty() && !there() {
+        return String::new();
+    }
+    // The rival's own name stays as the player wrote it.
+    if rival { names[1].clone() } else { said.to_string() }
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
@@ -699,6 +721,14 @@ impl Field {
     /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
     pub fn entering(&self) -> bool {
         self.entering
+    }
+    /// The label the running script's next command lies after, for a log; empty with no script.
+    pub(super) fn standing_at(&self) -> String {
+        let Some(pc) = self.vm.as_ref().and_then(|v| v.pc) else { return String::new() };
+        match self.data.labels.iter().filter(|(_, at)| **at <= pc).max_by_key(|(label, at)| (**at, (*label).clone())) {
+            Some((label, at)) => format!("{label}+{:#x}", pc - at),
+            None => format!("{pc:#x}"),
+        }
     }
     /// The number of the trainer a person's script battles (None where it battles nobody): what a high flyer's landing question reads
     /// to know who has not yet been fought and watches the way (flight_field.rs, FL-10).
@@ -5581,7 +5611,7 @@ pub(super) fn update(
                         let pages = field.text(address)?;
                         field.text_song = field.song_of_text(address);
                         // A system text ("It was placed in BOX ...") is the game's, not the person's whose script shows it: no name tag.
-                        field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
+                        field.speaker = if field.data.is_system_text(address) { String::new() } else { line_speaker(pages.first().map_or("", String::as_str), simulation.world.map(&simulation.game.map), &field.names, &field.name) };
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                         field.messages += 1;
@@ -8810,10 +8840,19 @@ pub(crate) mod trainer_battle_tests {
 
     #[test]
     fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
+        sees_and_walks_up(firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap());
+    }
+
+    #[test]
+    fn a_trainer_of_a_made_zone_sees_the_player_and_walks_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        sees_and_walks_up(firered_native_prototype::made_grids::laid(&world, &["viridian_forest"], firered_native_prototype::Cell(1, 1)));
+    }
+
+    fn sees_and_walks_up(world: firered_native_prototype::World) {
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = Session::open(Default::default(), false, &mut game, &world);
-        let mut field = Field::new(0);
+        let mut field = Field::new(0).on(&world);
         field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
         let (i, sight) = field
             .actors
@@ -12479,6 +12518,51 @@ mod script_music_tests {
         app.update();
     }
 
+    /// BUG-cfdbb8ca: in the lab's starter scene the box stood under BLUE's name while Oak said "OAK: Be patient, BLUE.": he was only the
+    /// last one the script moved. A line that names its speaker is that one's; the scene's other lines keep D-569's rule.
+    #[test]
+    fn a_line_that_names_its_speaker_stands_under_that_name() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut app = script_app(&world, "lab");
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some(("PalletTown_ProfessorOaksLab_ChooseStarterScene".into(), firered_native_prototype::SPEAKER_FROM_SCRIPT.into()));
+        let mut said: Vec<(String, String)> = Vec::new();
+        for n in 0..6000 {
+            let line = app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(who, pages, _)| Some((who.clone(), pages.first()?.clone())));
+            let waiting = line.is_some();
+            if let Some(line) = line.filter(|l| !said.contains(l)) {
+                said.push(line);
+            }
+            frame(&mut app, waiting && n % 4 == 0);
+            if n > 10 && !app.world().resource::<Field>().active() {
+                break;
+            }
+        }
+        let patient = said.iter().find(|(_, page)| page.contains("Be patient")).unwrap_or_else(|| panic!("Oak's answer was not said: {said:?} {}", app.world().resource::<Session>().error));
+        // one person, one name (the checker: the box read OAK outside and PROF OAK in the lab): the line's own
+        assert_eq!(patient.0, "OAK", "{said:?}");
+        for (who, page) in &said {
+            if page.starts_with("OAK: ") {
+                assert_eq!(who, "OAK", "{page}");
+            }
+        }
+    }
+
+    /// The rule by itself, on the lab's people: a name in capitals, the rival's own name, a sign's heading, no name.
+    #[test]
+    fn the_lines_own_speaker_goes_before_the_scripts() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let lab = world.map("lab");
+        let names = ["Red".to_string(), "Gary".to_string()];
+        for map in [lab, world.map("pallet")] {
+            assert_eq!(line_speaker("OAK: Be patient, Gary.", map, &names, "Blue"), "OAK", "outside and in the lab");
+            assert_eq!(line_speaker("Well, well.", map, &names, "PROF OAK"), "OAK", "his other lines the same");
+        }
+        assert_eq!(line_speaker("Gary: Gramps!\nI'm fed up.", lab, &names, "Prof Oak"), "Gary");
+        assert_eq!(line_speaker("BILL: Hi!", lab, &names, "Blue"), "BILL", "a name nobody there has, in another's place");
+        assert_eq!(line_speaker("TRAINER TIPS: Press START.", lab, &names, ""), "", "a sign has no speaker");
+        assert_eq!(line_speaker("Choose one.", lab, &names, "Blue"), "Blue", "a line naming nobody keeps the script's");
+    }
+
     /// The scripts' music and fades through the real update (BL-3335 STUBS "the scripts' music and fades"): Pewter's singing
     /// JIGGLYPUFF (`fadeoutbgm 0`, `playbgm MUS_JIGGLYPUFF`, `delay 455`, `playbgm MUS_POKE_CENTER, 1`) asks its songs at its
     /// commands, waits the 64 frames of the pause fade, and leaves the Center's song saved; Cerulean's Rocket grunt fades the
@@ -12577,6 +12661,8 @@ mod songs_reach_the_music_tests {
         assert_eq!(left_after_a_step(&laid, "safari_zone_center"), start, "the layer says no step here");
         assert_eq!(left_after_a_step(&laid, "safari_zone_east"), start - 1, "counted on a map the layer says nothing of");
         assert_eq!(left_after_a_step(&world, "safari_zone_center"), start - 1, "and counted with no layer");
+        let made = firered_native_prototype::made_grids::laid(&world, &["safari_zone_center"], Cell(0, 0));
+        assert_eq!(left_after_a_step(&made, "safari_zone_center"), start - 1, "and counted on a made zone");
     }
 
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).

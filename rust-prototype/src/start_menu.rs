@@ -222,6 +222,8 @@ pub(super) enum SaveAsk {
     Unreadable(usize),
     /// V3-14: a save made by a newer version.
     Newer(usize),
+    /// A save of the new world, on the old maps.
+    NeedsNewMaps(usize),
 }
 
 impl SaveAsk {
@@ -232,11 +234,12 @@ impl SaveAsk {
             SaveAsk::Other(n, facts) => format!("SAVE {n} holds another game {facts}. Save over it? It cannot be brought back."),
             SaveAsk::Unreadable(n) => format!("SAVE {n} can't be read. Save over it? It cannot be brought back."),
             SaveAsk::Newer(n) => format!("SAVE {n} was made by a newer version of the game. Save over it? It cannot be brought back."),
+            SaveAsk::NeedsNewMaps(n) => format!("SAVE {n} needs the new maps and Setup. Save over it? It cannot be brought back."),
         }
     }
     pub fn save(&self) -> usize {
         match self {
-            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) | SaveAsk::Newer(n) => *n,
+            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) | SaveAsk::Newer(n) | SaveAsk::NeedsNewMaps(n) => *n,
         }
     }
     /// The answer highlighted when it opens: YES for FireRed's own questions, NO where a game is lost (V3-3).
@@ -266,6 +269,7 @@ pub(super) fn pick(n: usize, card: &super::files::Card, own: bool) -> Pick {
     match card {
         Card::Empty => Pick::SaveNow,
         Card::Newer => Pick::Ask(SaveAsk::Newer(n)),
+        Card::NeedsNewMaps => Pick::Ask(SaveAsk::NeedsNewMaps(n)),
         _ if own => Pick::Ask(SaveAsk::Firered(n)),
         Card::Game(s) | Card::Damaged(s) => Pick::Ask(SaveAsk::Other(n, super::files::facts(s))),
         Card::Unreadable => Pick::Ask(SaveAsk::Unreadable(n)),
