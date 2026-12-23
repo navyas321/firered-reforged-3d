@@ -5142,6 +5142,15 @@ mod soil_mask_tests {
 mod ground_mix_tests {
     use super::*;
 
+    /// cave-walls-colour: a cliff's top is darkened by its vertex colours (Mt. Moon: half), and the second ground laid over it without
+    /// them was as light as the walls. The same for a battle floor's far ring.
+    #[test]
+    fn a_second_ground_keeps_the_vertex_shade_of_a_cliff_top_and_a_battle_floor() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("second = textureSample(t1_tex, t1_smp, in.uv).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
+        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
+    }
+
     /// Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex.
     #[test]
     fn a_made_world_s_ground_lays_its_second_picture_by_its_blend_picture() {
