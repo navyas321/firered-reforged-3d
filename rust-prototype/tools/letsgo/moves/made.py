@@ -292,17 +292,25 @@ NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable'
 SETUP_MOVES = 'gated'
 
 
+LAST_MOVE = 354                 # FireRed's moves end here (include/constants/moves.h); a later number never plays
+
+
+def of_the_game(numbers):
+    return [n for n in numbers if 0 < n <= LAST_MOVE]
+
+
 def bd_numbers(names, lets_go):
     """Brilliant Diamond's moves for Setup, of the sequence files `names` of its listing: the test move, or once widened every move it
     has a sequence for that Let's Go (`lets_go`: its moves' numbers) does not."""
     if SETUP_MOVES == 'three':
         return BD_MOVES
     has = {int(m.group(1)) for m in (re.fullmatch(r'ew(\d{3})', n) for n in names) if m}
-    return tuple(sorted(has - set(lets_go)))
+    return tuple(of_the_game(sorted(has - set(lets_go))))
 
 
 def prune(out_dir, game, kept):
-    """Takes away the made files of `game`'s moves that are not in `kept`: an older run's list leaves no move playing."""
+    """Takes away the made files of `game`'s moves that are not in `kept` (an older run's list leaves no move playing), then the
+    game's sounds that no made file left names: a held move's waves are written while it is read."""
     folder = os.path.join(out_dir, 'made')
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
         stem, kind = os.path.splitext(name)
@@ -311,6 +319,19 @@ def prune(out_dir, game, kept):
                 mine = json.load(f).get('move', {}).get('game') == game
             if mine:
                 os.remove(os.path.join(folder, name))
+    sounds = os.path.join(folder, 'sounds')
+    if not os.path.isdir(sounds):
+        return
+    played = set()
+    for name in os.listdir(folder):
+        if name.endswith('.json'):
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                for step in json.load(f).get('move', {}).get('steps', ()):
+                    played.update(wave.rsplit('/', 1)[-1] for wave in step.get('waves', ()))
+    prefix = {'letsgo': 'lg-', 'bdsp': 'bd-'}[game]
+    for name in os.listdir(sounds):
+        if name.startswith(prefix) and name not in played:
+            os.remove(os.path.join(sounds, name))
 
 
 def own_clip(step, steps):
@@ -603,7 +624,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
     returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
     setups, gated = moves is None, moves is None and SETUP_MOVES == 'gated'
     if setups:
-        moves = sorted(int(k) for k in manifest['moves']) if gated else MOVES
+        moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else MOVES
     done = []
     for number in moves:
         try:
