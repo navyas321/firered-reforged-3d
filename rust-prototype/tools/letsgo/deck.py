@@ -198,29 +198,65 @@ def stays(foot, cells_off):
     return tile_clip.area_cell(*foot) not in cells_off
 
 
-KERB_UP, KERB_WIDE = 0.05, 0.2      # rule e: the plain kerb, where Let's Go has no part for it
+KERB_UP, KERB_WIDE = 0.1, 0.2      # rule e: the plain kerb of a stone edge
+SKIRT, POST = 0.25, 0.2      # design 3c: a wood edge's board and its posts
 
 
-def made(run, height, wet, bottom):
-    """Rule d: a made deck over the cells `run` at the walked height `height(x, z)`: {top: one quad a cell; side: a face from the top down to `bottom` on
-    every open edge (water beyond, `wet`); kerb: top, inner and outer face of a KERB_WIDE box along every open edge; kerb_edges}. A join with land has none."""
-    top, side, kerb, edges = [], [], [], []
+def made(run, height, wet, bottom, stone=None):
+    """Rule d: a made deck over the cells `run` at the height `height(x, z)`, one top quad a cell, and on every open edge (water beyond, `wet`): for a
+    cell of `stone` (None: all of them) a closed face down to `bottom` and a KERB_WIDE kerb; for a wood cell a skirt board SKIRT deep and no kerb, on
+    posts to `bottom` at every corner of the outline and every second cell line, nothing between them. A join with land has none of it.
+    {top, side, kerb, posts: quads; kerb_edges: the stone edges}."""
+    top, side, kerb, edges, points = [], [], [], [], {}
     for x, z in sorted(run):
         x0, x1, z0, z1 = x - 0.5, x + 0.5, z - 0.5, z + 0.5
         own = lambda px, pz: height(min(max(px, x - 0.49), x + 0.49), min(max(pz, z - 0.49), z + 0.49))      # a corner reads its own cell, not the water beyond
         at = lambda px, pz: (px, own(px, pz), pz)
         top.append([at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)])
+        walled = stone is None or (x, z) in stone
         for dx, dz, a, b in ((0, -1, (x0, z0), (x1, z0)), (1, 0, (x1, z0), (x1, z1)), (0, 1, (x1, z1), (x0, z1)), (-1, 0, (x0, z1), (x0, z0))):
             if (x + dx, z + dz) in run or not wet(x + dx, z + dz):
                 continue
             ya, yb = own(*a), own(*b)
+            foot_a, foot_b = (bottom, bottom) if walled else (ya - SKIRT, yb - SKIRT)
+            side.append([(a[0], foot_a, a[1]), (b[0], foot_b, b[1]), (b[0], yb, b[1]), (a[0], ya, a[1])])
+            if not walled:
+                for p, y in ((a, ya), (b, yb)):
+                    points.setdefault(p, (y, set()))[1].add((dx, dz))
+                continue
             edges.append(((x, z), (dx, dz)))
-            side.append([(a[0], bottom, a[1]), (b[0], bottom, b[1]), (b[0], yb, b[1]), (a[0], ya, a[1])])
             ia, ib = (a[0] - dx * KERB_WIDE, a[1] - dz * KERB_WIDE), (b[0] - dx * KERB_WIDE, b[1] - dz * KERB_WIDE)
             kerb.append([(a[0], ya + KERB_UP, a[1]), (b[0], yb + KERB_UP, b[1]), (ib[0], yb + KERB_UP, ib[1]), (ia[0], ya + KERB_UP, ia[1])])
             for p, q, yp, yq in ((a, b, ya, yb), (ib, ia, yb, ya)):
                 kerb.append([(p[0], yp, p[1]), (q[0], yq, q[1]), (q[0], yq + KERB_UP, q[1]), (p[0], yp + KERB_UP, p[1])])
-    return dict(top=top, side=side, kerb=kerb, kerb_edges=edges)
+    return dict(top=top, side=side, kerb=kerb, kerb_edges=edges, posts=_posts(points, bottom))
+
+
+def _posts(points, bottom):
+    """The posts of the wood edges: `points` {(x, z): (height, the ways the water lies)} on cell corners. A corner of the outline (water two ways, or the
+    edge ends there) takes one, and so does every second cell line along a straight edge; each stands wholly inside the deck."""
+    out = []
+    for (px, pz), (y, ways) in sorted(points.items()):
+        across = 0 in (w[0] for w in ways)      # an edge along x passes through
+        line = px + 0.5 if across else pz + 0.5
+        straight = len(ways) == 1
+        (dx, dz), = list(ways)[:1]
+        ends = not ((px - 1, pz) in points and (px + 1, pz) in points) if dx == 0 else not ((px, pz - 1) in points and (px, pz + 1) in points)
+        if straight and not ends and int(round(line)) % 2:
+            continue
+        cx, cz = px - POST / 2 * sum(w[0] for w in ways), pz - POST / 2 * sum(w[1] for w in ways)
+        x0, x1, z0, z1, top = cx - POST / 2, cx + POST / 2, cz - POST / 2, cz + POST / 2, y - SKIRT
+        for a, b in (((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)), ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))):
+            out.append([(a[0], bottom, a[1]), (b[0], bottom, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+    return out
+
+
+def stone_cells(fm):
+    """The deck cells whose tile is stone (STONE_BUT): a closed wall and a kerb; every other deck cell is wood, on posts."""
+    stone = set().union(*(DECK_TILES.get(t, frozenset()) - but for t, but in STONE_BUT.items() if t in (fm.get('tilesets') or [])))
+    got = fm.get('cells') or []
+    w = len(fm['tiles'][0])
+    return {(x, z) for x, z in cells(fm) if got[z * w + x] & 0x3FF in stone}
 
 
 DECK_PIECES = ('roadbrige', 'asphalt', 'block01_area09', 'tile03_01_area09', 'plank')      # rule c: Let's Go's planks, pier floor, kerb trim, block side
@@ -252,9 +288,9 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
         for f in files:
             wet.cut_ground(f, {c: float('-inf') for c in off}, which=deck_piece)
         for run in made_runs:
-            got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3)
+            got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3, stone=stone_cells(fm))
             faces['floor_deck'] += got['top']
-            faces['deck_side'] += got['side']
+            faces['deck_side'] += got['side'] + got['posts']
             faces['deck_kerb'] += got['kerb']
         if keep is None:
             stand_in.write_faces(dst, faces, pictures, rates)

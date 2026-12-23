@@ -147,7 +147,7 @@ def test_the_deck_step_run_to_its_end_on_a_made_up_map(tmp_path):
     for x, z in neck:
         assert any(abs(v[1] - 0.5) < 0.01 for t in tris(model, 'grass') for v in t if abs(v[0] - x) <= 0.5 and abs(v[2] - z) <= 0.5), 'no hole on the neck'
     top = tris(dst, 'floor_deck')
-    assert abs(area(top) - 10.0) < 1e-3 and tris(dst, 'deck_side') and tris(dst, 'deck_kerb')
+    assert abs(area(top) - 10.0) < 1e-3 and tris(dst, 'deck_side') and not tris(dst, 'deck_kerb'), 'planks: posts, no kerb'
 
 
 def test_the_map_step_writes_the_decks_mesh_names_it_and_cuts_the_models_planks(tmp_path):
