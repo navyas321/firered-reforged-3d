@@ -199,7 +199,7 @@ const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM,
 const IN_A_HOUSE: View = View { measured: true, ..IN_A_ROOM };
 const IN_A_CENTER: View = View { pitch: 15. * std::f32::consts::PI / 180., boom: 5.5, fov: CAMERA_FOV_MADE, measured: true };
 const IN_OAK_S_LAB: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 6.3, fov: CAMERA_FOV_MADE, measured: true };
-const IN_A_GYM: View = View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true };
+const IN_A_GYM: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 8.5, fov: CAMERA_FOV_MADE, measured: true };
 /// Rocket Hideout's and Silph Co.'s floors, measured from five of Let's Go's own pictures of them (floor grid and wall uprights: 48
 /// degrees, within 2; 9 cells, within 1; the usual lens).
 const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE, measured: true };
