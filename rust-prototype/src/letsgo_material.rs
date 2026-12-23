@@ -1724,6 +1724,7 @@ fn ground_mix(lg: &serde_json::Value) -> f32 {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
+        Some(4) => 4.,
         _ => 0.,
     }
 }
