@@ -467,6 +467,13 @@ impl Field {
             })
             .collect()
     }
+    /// The field of a world with FireRed's layer on the made zones: the actor data's own cells are moved with it (world_layer.rs).
+    pub fn on(mut self, world: &firered_native_prototype::World) -> Self {
+        if let Some(laid) = &world.laid {
+            laid.lay_actors(&mut self.actor_data);
+        }
+        self
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),

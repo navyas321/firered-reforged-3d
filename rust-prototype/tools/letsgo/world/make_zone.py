@@ -25,6 +25,7 @@ import gfbmdl  # noqa: E402
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
 import make_materials  # noqa: E402
+import material_anim  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
 import stand  # noqa: E402
@@ -32,7 +33,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 1
+MADE = 2
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -105,6 +106,37 @@ class Pictures:
                     os.replace(tmp, into)
                 self.made[key] = uri
         return self.made[key]
+
+
+def said(s, key):
+    """A material's `switches` or `values` as it means them: what it sets itself over what its common block sets (as gfbmdl.load reads them).
+    Let's Go's files keep most of them in the common block."""
+    return dict((s.get('common') or {}).get(key, {}), **s[key])
+
+
+def blends(name):
+    """A cut-out that is blended by its own alpha and not cut: glass, a light card, a shadow picture (the scenery's and the rooms' rules)."""
+    return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
+
+
+# The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
+RENDER_NAMES = {2: 'Priority', 3: 'DepthWrite', 4: 'DepthTest', 5: 'LightSetNo', 6: 'BlendMode', 7: 'CullMode', 8: 'shader numbers',
+                9: 'shader numbers', 10: 'shader numbers', 15: 'ReceiveShadow', 16: 'CastShadow', 18: 'TextureAlphaTestEnable'}
+# THE ONE LIST: settings read, not written for the game, because. Every one is carried raw in the made file (extras.lg_world); a name that is
+# neither here nor turned into something the game reads fails test_read_not_written.py. What the game could draw of them: drawn.py.
+_PICTURE = 'switches a picture the game does not sample yet'
+_OWN_UV = 'which coordinates a picture the game does not sample yet is read by'
+_BLEND = 'how a second picture the game does not sample yet is laid'
+NOT_WRITTEN = dict(
+    {name: _PICTURE for name in 'EmissionMap Highlight HighlightMap LightDir_Hilight ParallaxMap ParallaxMapEnable ReflectionMap TextureBlend TextureLight'.split()},
+    **{name: _OWN_UV for name in 'Emission_UV ReflectionMap_UV Tex00_UV Tex02_UV Tex03_UV UV UVSet0 UVSet01 UV_tex0 UV_tex01 UV_tex02 UV_tex03 UVset'.split()},
+    **{name: _BLEND for name in 'GroundBlend ParallaxTexBlendType PreMultiplieMode TexAlpha TexBlendType TextureBlendType'.split()},
+    DepthWrite='on in every material, as the game draws', DepthTest='on in every material, as the game draws',
+    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights', MipMapBias='the made pictures are read at the game\'s level',
+    AutoShadow='what it switches is not found out', ShadowMapPrevEnable='what it switches is not found out', ShaderType='what it chooses is not found out',
+    CloudEnable='the cloud picture is drawn whenever named', VertexColor='vertex colours are always taken', FogEnable='the game has its own air',
+    Overlay='what it switches is not found out', MayaPreviewEnable='the tool Let\'s Go was built in', Wireframe='the tool Let\'s Go was built in',
+    **{'shader numbers': 'the game has its own shaders'})
 
 
 class Textures:
@@ -182,7 +214,8 @@ def zone_glb(model, materials, pictures, zone, boxes):
             if lg['tex'][slot] >= 0:
                 lg['tex'][slot] = texture(j['images'][j['textures'][lg['tex'][slot]]['source']]['name'], (mips.CLAMP_TO_EDGE,) * 2)
         base = texture(first, worn.get(first, (10497, 10497))) if first else -1
-        mask = bool(s['switches'].get('DiscardEnable') or s['switches'].get('TextureAlphaTestEnable') or s['values'].get('BlendMode', 0) == 5)
+        switches, values = said(s, 'switches'), said(s, 'values')
+        mask = bool(switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
         if base >= 0:
             pbr['baseColorTexture'] = dict(index=base)
@@ -191,18 +224,22 @@ def zone_glb(model, materials, pictures, zone, boxes):
         out = dict(name=s['name'], pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
-        if normal and s['switches'].get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
+        if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
             if at >= 0:
                 out['normalTexture'] = dict(index=at)
         if lg['kind'] == gf2glb.KIND_WATER and {'Base_Color1', 'Base_Color2'} <= set(s['colors']):
             lg['water_own'] = 1      # the shader draws the deep and the shallow water in these two (letsgo_material::own_water)
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
-        if s['switches'].get('CastShadow') is False:
+        if switches.get('CastShadow') is False:
             lg['no_cast'] = 1
-        if s['switches'].get('ReceiveShadow') is False:
+        if switches.get('ReceiveShadow') is False:
             lg['no_receive'] = 1
-        if mask:
+        if values.get('Priority'):
+            lg['priority'] = int(values['Priority'])      # which of two surfaces in one place is drawn over (letsgo_material::priority_bias)
+        if mask and blends(s['name']):
+            out['alphaMode'] = 'BLEND'
+        elif mask:
             out['alphaMode'] = 'MASK'
             out['alphaCutoff'] = min(lg['discard'] if lg['discard'] > 0 else 0.5, 0.6)
         made[index, sampler] = len(j['materials'])
@@ -305,6 +342,28 @@ def read_source(romfs, source, work):
         bntx.export(sheet, out)
 
     return gfbmdl.load(data), make_materials.settings(data), out
+
+
+def moving(romfs, source, glb, log):
+    """A room's own material animation (the .gfbanm beside its model) as `<zone>.anim.json` beside the zone's model, the file the game already
+    plays for a scene (scene_anim.rs): the materials the zone's meshes wear. Returns its path in the world folder, in a list, or an empty list.
+    What is not written is named in a line: a clip that moves bones or hides parts, one that does not decode or does not repeat."""
+    side = glb[:-len('.glb')] + '.anim.json'
+    if os.path.isfile(side):
+        os.remove(side)      # an earlier making's
+    if 'room' not in source:
+        return []      # the area packs hold no animation of their own
+    folder, name = source['room'].split('/')
+    anm = os.path.join(romfs, 'bin', 'field', 'model', folder, name + '.gfbanm')
+    if not os.path.isfile(anm):
+        return []
+    try:
+        if material_anim.write_sidecar(anm, glb, log) and material_anim.keep_drawn(side, glb, log):
+            return ['models/' + os.path.basename(side)]
+    except material_anim.MaterialAnimError as e:
+        bones = isinstance(e.__cause__, material_anim.NoMaterialTable)
+        log('world: %s: its animation is not written: %s' % (source['room'], 'it moves bones only, which no made model carries yet' if bones else e))
+    return []
 
 
 def read_placed(romfs, work):
@@ -448,7 +507,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
 
 def place(zone, pieces, log):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
-    out, files = [], set()
+    out, files, stood = [], set(), set()
     for spot in zone.get('spots', []):
         if not spot.get('model'):
             continue
@@ -460,7 +519,21 @@ def place(zone, pieces, log):
         if missing:
             log('world: %s names picture(s) its files do not hold: %s' % (spot['model'], ', '.join(missing)))
         files.update([uri], pictures)
-        out.append(dict(model=uri, at=spot['at'], turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])))
+        at = [spot['at']]
+        if spot.get('cells'):      # a patch of tall grass: the clump on every cell of it, once, on that cell's floor
+            cells = [tuple(c) for c in spot['cells'] if (spot['model'], *c) not in stood]
+            stood.update((spot['model'], *c) for c in cells)
+            at = [[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5] for x, z in cells]
+        out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])) for a in at]
+    for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
+        leaf = door.get('leaf')
+        made = leaf and pieces.piece(leaf['model'])
+        if leaf and made is None:
+            log('world: %s: no model %s, its door has no leaf' % (door['id'], leaf['model']))
+        if made:
+            uri, pictures, _ = made
+            files.update([uri], pictures)
+            out.append(dict(model=uri, at=leaf['at'], turn=leaf['turn'], scale=[1, 1, 1], door=door['id']))
     return out, files
 
 
@@ -513,6 +586,7 @@ def make_world(romfs, world, work, log=print):
                     data, missing = zone_glb(model, materials, pictures, name, boxes)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
+                    files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log))
                     if missing:
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
                 placed_, used = place(zones[name], pieces, log)
