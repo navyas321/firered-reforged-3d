@@ -426,3 +426,29 @@ def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path
     assert cloud['file'] == 'made/pictures/noise-by-round.png' and 'mask' not in cloud
     out = Image.open(tmp_path / cloud['file'])
     assert [out.getpixel((x, 0)) for x in (0, 1)] == [(200, 100, 50, 0), (200, 100, 50, 255)]
+
+
+def test_a_trail_on_a_picture_solid_to_its_edge_holds_its_move(tmp_path):
+    """The player lays a trail's picture along the whole strip and cuts nothing: a picture that still shows at its border ends the streak
+    in a square cut (seen: Karate Chop, a yellow bar). A picture that fades out before its border does not."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    faded = Image.new('RGBA', (4, 4), (0, 0, 0, 0))
+    faded.putpixel((1, 1), (255, 255, 255, 255))
+    solid = faded.copy()
+    for y in range(4):
+        solid.putpixel((3, y), (255, 255, 255, 255))
+    faded.save(tmp_path / 'made' / 'pictures' / 'faded.png')
+    solid.save(tmp_path / 'made' / 'pictures' / 'solid.png')
+
+    def of(name, blend):
+        return {'a.ptcl': [{'trail': {'life': 0.5}, 'blend': blend, 'picture': {'file': 'made/pictures/%s.png' % name}}]}
+
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl'}]}
+    for blend in ('add', 'over'):
+        files = of('solid', blend)
+        made.square_ends(files, str(tmp_path))
+        assert made.lacks(move, files, {}) == ['a trail on a picture solid to its edge'], blend
+        files = of('faded', blend)
+        made.square_ends(files, str(tmp_path))
+        assert made.lacks(move, files, {}) == [], blend
