@@ -4433,6 +4433,15 @@ mod picture_turn_tests {
     /// material-parts (a): `lg.rim` is the file's (RimLight_Min, RimLight_Max, RimLight_Strength; strength 0 with the RimLight switch off).
     /// The strength is the third. A person's or a Pokemon's triple is ours (char2glb.py) and keeps its first.
     #[test]
+    fn a_shaded_face_takes_no_more_of_its_rim_than_of_its_light() {
+        // A reading from three measured houses: Let's Go's shaded walls and roof read the shade colour with nothing added on them.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        assert!(block.contains("if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {") && block.contains("edge = rim * object_lit(char_light(pbr_input));"), "the rim times the lit share: {block}");
+        assert!(shader.contains("let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));"), "the same share the surface is shaded by");
+    }
+
+    #[test]
     fn the_rims_strength_is_the_files_strength_setting_not_its_lowest_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);"), "the strength setting, but for people and Pokemon");
