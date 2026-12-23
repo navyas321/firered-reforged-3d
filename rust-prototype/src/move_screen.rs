@@ -54,6 +54,23 @@ pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)]) -> f32 {
     battlers.iter().map(|(depth, height)| depth + height * BEHIND_BY + BEHIND_GAP).fold(TINT_DISTANCE, f32::max)
 }
 
+/// The veil of the backdrop that lies on the ground (with `TintQuad`, in the same material).
+#[derive(Component)]
+pub(super) struct TintFloor;
+
+/// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
+/// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
+/// line: its centre and its length along the ground. None when the camera looks straight up or down, or the line is behind it.
+pub(super) fn tint_floor(pos: Vec3, forward: Vec3, at: f32, ground_y: f32) -> Option<(Vec3, f32)> {
+    let along = Vec3::new(forward.x, 0., forward.z);
+    let flat = along.length();
+    if flat < 0.05 {
+        return None;
+    }
+    let length = (at - forward.y * (ground_y - pos.y)) / flat;
+    (length > 0.).then(|| (Vec3::new(pos.x, ground_y, pos.z) + along / flat * length * 0.5, length))
+}
+
 #[derive(Default)]
 pub(super) struct Last {
     serial: Option<u32>,
@@ -150,7 +167,7 @@ pub(super) fn update(
     roots: Query<&models::Character>,
     camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     stage: Res<battle_stage::StageState>,
-    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
+    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility, Has<TintFloor>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
     backdrop: Query<(Entity, &Backdrop, &MeshMaterial3d<StandardMaterial>), Without<battle_stage::StagePart>>,
     mut backdrop_t: Query<&mut Transform, (With<Backdrop>, Without<battle_stage::StagePart>, Without<TintQuad>)>,
@@ -186,16 +203,30 @@ pub(super) fn update(
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, Mesh3d(quad.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, TintFloor, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
-    for (_, mut t, m, mut vis) in &mut tint {
-        match (want, cam_pose) {
+    // Just over the stage's ground; only a veil of the backdrop has a lower edge to close.
+    let ground_y = (0..layout.count()).map(|s| layout.battler(s).y).fold(f32::MAX, f32::min) + 0.02;
+    let floor = cam_pose.filter(|_| out.tint_on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, ground_y));
+    // Written only when the colour or the pose changed, both veils in that frame.
+    let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at));
+    let changed = key.is_some() && last.tint_key != key;
+    last.tint_key = key;
+    for (_, mut t, m, mut vis, on_ground) in &mut tint {
+        match (want.filter(|_| !on_ground || floor.is_some()), cam_pose) {
             (Some(w), Some((pos, rot))) => {
-                if last.tint_key != Some((w, pos, rot, tint_at)) {
-                    last.tint_key = Some((w, pos, rot, tint_at));
+                if changed {
                     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
                     let size = 6. / TINT_DISTANCE * tint_at;
-                    *t = Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.));
+                    *t = match floor.filter(|_| on_ground) {
+                        Some((centre, length)) => {
+                            let forward = rot * Vec3::NEG_Z;
+                            let yaw = Quat::from_rotation_y((-forward.x).atan2(-forward.z));
+                            Transform::from_translation(centre).with_rotation(yaw * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(size, length, 1.))
+                        }
+                        None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
+                    };
                     if let Some(mat) = materials.get_mut(&m.0) {
                         mat.base_color = Color::srgba(w[0], w[1], w[2], w[3]);
                     }
@@ -205,7 +236,6 @@ pub(super) fn update(
                 }
             }
             _ => {
-                last.tint_key = None;
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
@@ -443,6 +473,16 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
+        let (pos, forward, at) = (Vec3::new(1., 4., 2.), Vec3::new(0., -0.28, 0.96).normalize(), 12.);
+        let (centre, length) = tint_floor(pos, forward, at, 0.02).unwrap();
+        let far = centre + Vec3::new(forward.x, 0., forward.z).normalize() * length * 0.5;
+        let near = centre - Vec3::new(forward.x, 0., forward.z).normalize() * length * 0.5;
+        assert!(((far - pos).dot(forward) - at).abs() < 1e-3, "its far edge is on the standing veil: {far}");
+        assert!((far.y - 0.02).abs() < 1e-5 && (near - Vec3::new(pos.x, 0.02, pos.z)).length() < 1e-4, "from under the camera: {near}");
+        assert!(tint_floor(pos, Vec3::NEG_Y, at, 0.02).is_none());
+    }
     use battle_director::{Beat, Player};
     use firered_native_prototype::show::{AttackClass, ShowEvent};
 
