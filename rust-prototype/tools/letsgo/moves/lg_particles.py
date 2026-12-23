@@ -70,8 +70,12 @@ def emitter(name, block):
     e.update(_motion(block))
     if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
         e['turn_random'] = abs(_f(block, 0x718))
-    if block[0x7f2]:                                    # it fires by the distance it goes; the spacing is not read
+    if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
         e['travels'] = True
+        unit = _f(block, 0x824)                         # one particle each this far (read by its place after gravity: a reading)
+        if unit > 0:
+            e['per_unit'] = round(1 / unit, 6)
+            del e['count'], e['every']
     for key, where, wide in (('colour', COLOUR, 3), ('alpha', ALPHA, 1), ('colour_2', COLOUR_2, 3), ('alpha_2', ALPHA_2, 1), ('grow', GROW, 3)):
         keys = _keys(block, where, wide)
         if keys:
