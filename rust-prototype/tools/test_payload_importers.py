@@ -142,10 +142,37 @@ def test_every_script_setup_runs_is_staged():
     assert not lost, f'Setup runs {lost}, which the payload does not stage (installer/make_payload.py): its import fails for every player'
 
 
+def test_the_world_stage_travels_whole_with_its_layers_and_its_data():
+    """2.0.0: the world stage imports from tools/letsgo/world and layers, and lays FireRed's data on the zones. Setup staged neither folder and no
+    field.json: every player's Setup would have stopped at the world."""
+    staged = {make_payload.staged_name(f) for f in make_payload.letsgo_files()}
+    letsgo = PROTO / 'tools' / 'letsgo'
+    own = [p for folder in ('world', 'layers') for p in (letsgo / folder).rglob('*')
+           if p.is_file() and p.suffix in ('.py', '.json') and not p.name.startswith(('test_', 'conftest')) and 'example' not in p.parts
+           and '__pycache__' not in p.parts]
+    assert any(p.name == 'make_zone.py' for p in own) and any(p.parent.name == 'rows' for p in own)
+    lost = sorted(p.relative_to(letsgo).as_posix() for p in own if p.relative_to(letsgo).as_posix() not in staged)
+    assert not lost, lost[:10]
+    # a name the released importer holds too is the one in letsgo: that is the folder on the stage's path
+    modules = {p.stem: p for p in sorted((PROTO / 'tools').rglob('*.py'), key=lambda p: 'letsgo' in p.parts) if '__pycache__' not in p.parts}
+    top = set(make_payload.TOP_IMPORTERS)
+    for p in own:
+        if p.suffix != '.py':
+            continue
+        for node in ast.walk(ast.parse(p.read_text(encoding='utf-8'))):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
+            for name in (n.split('.')[0] for n in names):
+                if name in modules and name not in sys.stdlib_module_names:
+                    there = modules[name].relative_to(PROTO / 'tools')
+                    assert there.as_posix() in top or (there.parts[0] == 'letsgo' and '/'.join(there.parts[1:]) in staged), f'{p.name} imports {name}, which Setup does not stage'
+    assert {'world.json', 'field.json', 'core.json'} <= set(make_payload.IMPORTER_DATA)
+
+
 if __name__ == '__main__':
     test_an_empty_worktree_toolchain_falls_back_to_the_shared_one()
     test_every_staged_importer_finds_what_it_imports_and_runs()
     test_every_script_setup_runs_is_staged()
     test_no_staged_module_opens_the_decomp()
+    test_the_world_stage_travels_whole_with_its_layers_and_its_data()
     print('ok')
     test_every_table_an_importer_opens_beside_the_tools_is_staged()

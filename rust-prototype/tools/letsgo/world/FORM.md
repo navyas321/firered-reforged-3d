@@ -181,9 +181,24 @@ A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house
 ### The dress of one added place (`make_zone.dressed`; until a kind names Let's Go's pieces, a flat floor tile and wall block made by rule, `plain_dress`)
 1. In: `zones/<zone>.json` (no `source`) and the dress of its kind: `{"floor": {floor kind: piece uri}, "wall": piece uri}`, each piece one cell wide, cut once from a Let's Go zone.
 2. Out: `models/<zone>.json` `pieces`, the same rows a spot's model makes (`model`, `at`, `turn`, `scale`). The place has no model of its own: no `.glb`.
-3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height.
+3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height. A town's or a route's walked cells where FireRed draws a path are the floor kind `path` (`layers/wall_kinds.py` PATHS), Let's Go's soil.
 4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
 5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
 6. A zone with `forms` has, for each, `models/<zone>@<form>.json`: the same pieces laid on that form's cells; the game draws it while the floor script has set that layout.
 7. Which of Let's Go's pieces a kind wears is `dress.json`: a cave (Rock Tunnel's floor and rock wall), a room (Pallet's house floor and wall), a route and a town (Route 1's grass and one of its trees), the Safari (the park's grass and one of its trees). A kind with `tree` puts in each wall cell of step 3, in place of the block, one tree: the first trunk of that material in the zone's merged forest with the crown about it, shrunk to 1.5 cells and set on the ground (`one_tree`). In a town or a route, each door that leads into a room (entered from the south) has a building of its kind, cut whole from a Let's Go town (`buildings` of dress.json: Pallet's house; Pewter's Center, Mart and gym, the gym's for any hall), its door leaf with it, no tree stands in the cells it covers (`made_buildings`). Where Let's Go's building would stand on a walked cell or a way (`fit`), its door moves to the far edge of FireRed's door cell, and then it shrinks (down to 0.6), until it stands on none.
 To check in the game's code (seat of the game): that a zone with no `models/<zone>.glb` is drawn from its pieces.
+
+## Recipe rows (installer/recipes/letsgo_world): what a player's next Setup makes again
+
+A player's second Setup keeps every place it made: each has a record (`.made/<zone>.json`), and the maker takes it as it is unless its zone
+file, what the layers ask of it, or `make_zone.MADE` changed. A release that changes what some places look like adds one row:
+
+| `areas` | What the player's update makes |
+|---|---|
+| `["road001", "town001"]` | those places, and whatever differs by zone file or layers |
+| `"all"` | whatever differs by zone file or layers |
+| `"none"` | nothing: only a new install is different |
+
+A change of one rule (a wall, an edge, a thing) that the zone files do not carry: name the places it shows in. Do not raise `MADE`, which makes
+every place again. A row is added only with a change of the files; `id`, `changes`, `gains` and `at` are as in every group's rows. An update
+that makes every Let's Go group again (new game files, a first install) makes the world from nothing.
