@@ -5075,6 +5075,44 @@ mod tests {
         assert_eq!(drawn(&mut app), ["red"], "a boy's save loaded after hers");
     }
 
+    /// The game behind the title is a new one (a boy's): the title's figure is the newest save's player. No save, or the title gone, and it
+    /// is the game's own.
+    #[test]
+    fn the_title_s_figure_is_the_newest_save_s_player() {
+        use super::{Catalog, Character, Role};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let held = ["red", "green"].into_iter().map(|k| (k.to_string(), super::model_from_entry(&serde_json::json!({"key": k, "file": format!("models/{k}/{k}.glb")})))).collect();
+        let catalog = Catalog(held, app.world().resource::<AssetServer>().clone());
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("fr3d-title-figure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut game = firered_native_prototype::Game::new_game(&world, &intro);
+        let behind = crate::persistence::Session::new_game_made(&mut game, &world, 7).unwrap();
+        let mut launcher = crate::launcher::Launcher::default();
+        launcher.open_on(base.clone(), &world);
+        app.insert_resource(catalog).insert_resource(behind).insert_resource(launcher).add_systems(Update, super::dress_player);
+        app.world_mut().spawn(Character::new("red", Role::Player));
+        let drawn = |app: &mut App| {
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            w.query::<&Character>().iter(w).map(|c| c.key.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&mut app), ["red"], "a new install: as the game is");
+        let mut hers = crate::persistence::Session::new_game_made(&mut game, &world, 8).unwrap();
+        hers.state.girl = true;
+        hers.write_made(&crate::files::path(&base, crate::files::Slot::ALL[0]), &game).unwrap();
+        app.world_mut().resource_mut::<crate::launcher::Launcher>().open_on(base.clone(), &world);
+        assert_eq!(drawn(&mut app), ["green"], "the newest save is a girl's");
+        app.world_mut().resource_mut::<crate::launcher::Launcher>().open = false;
+        assert_eq!(drawn(&mut app), ["red"], "off the title: the game's own player");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// ssanne-stair-block: the step before a flight wears the pixels its first tread shows, not the flight's whole picture (planks and a white
     /// rail in one).
     #[test]
