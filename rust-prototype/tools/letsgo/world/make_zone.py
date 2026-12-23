@@ -100,6 +100,11 @@ def placed(bones, bone, p, direction=False):
     return tuple(p)
 
 
+# (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
+# encoding one (its chain, deflated) took most of the minutes the models are made in
+WRITTEN = {}
+
+
 class Pictures:
     """The world's one folder of pictures: each written once under the name of its bytes and sampler."""
 
@@ -117,8 +122,11 @@ class Pictures:
         key = (name, json.dumps(sampler, sort_keys=True))
         if key not in self.made:
             data = self.source(name)
+            seen = data and (self.world, hashlib.sha256(data).digest(), key[1])
             if data is None:
                 self.made[key] = None
+            elif seen in WRITTEN and os.path.isfile(os.path.join(self.world, WRITTEN[seen])):
+                self.made[key] = WRITTEN[seen]
             else:
                 data = mips.picture(data, name)
                 uri = '%s/%s.ktx2' % (PICTURES, hashlib.sha256(data + key[1].encode()).hexdigest()[:24])
@@ -129,7 +137,7 @@ class Pictures:
                     with open(tmp, 'wb') as f:
                         f.write(data)
                     os.replace(tmp, into)
-                self.made[key] = uri
+                self.made[key] = WRITTEN[seen] = uri
         return self.made[key]
 
 
@@ -747,6 +755,30 @@ class Pieces:
             self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def worn_rule(self, kind, zone, material):
+        """A thing of our own shape (made_gates.parts) in the material `material` of the Let's Go zone `zone`, as part() gives one; None where
+        the world or the model holds none."""
+        key = ('worn by rule', kind, zone, material)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, settings, texdir = read_source(self.romfs, source, self.work)
+                index = {m['name']: i for i, m in enumerate(model['materials'])}.get(material)
+                if index is not None:
+                    k = repeat_of(triangles(model, (0, 0)), index)
+                    blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, 1)]
+                    data, _ = zone_glb(made_gates.built(kind, blocks, model['textures'], model['materials']), settings,
+                                       Pictures(self.world, texdir), 'piece', {'piece': (0, 0, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), 0, True
+        return self.made[key]
+
     def part(self, zone, word):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
@@ -924,7 +956,7 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
-    doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
+    doors = [('door', d['cell']) for d in layer.get('doors_made', []) if d.get('mark', True)]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
@@ -1220,11 +1252,11 @@ def furnished(zone, pieces, log):
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
-            made = pieces.by_rule(kind, length)
+            made = pieces.worn_rule(kind, *row['of']) if 'of' in row else pieces.by_rule(kind, length)
         else:
             made = pieces.part(row['from'], row['part'])
         if not made:
-            log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row['part'], row['from']))
+            log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row.get('part') or row.get('rule'), row.get('from') or row['of'][0]))
             continue
         uri, used, _, _ = made
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
@@ -1809,12 +1841,12 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
         uri, used, wide, hung = made
-        (dx, dz), turn = ((0, 0), 0) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.open_side(zone.get('cells', []), x, z)
+        (dx, dz), turn, row = ((0, 0), 0, z) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.face(behavior, (x, z), zone)
         edge = 0.5 if hung and behavior not in made_furniture.acts.SMALL else 0.0      # what hangs stands at its wall's face, not inside the wall
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
-        out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, z + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
     out += blocked
@@ -1987,7 +2019,7 @@ def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
             for p in values(prim['attributes']['POSITION']):
                 x, y, z = ((p[i] + off[i]) * scale[i] for i in range(3))
                 points.append((at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos))
-            order = [v[0] for v in values(prim['indices'])]
+            order = [v[0] for v in values(prim['indices'])] if 'indices' in prim else range(len(points))
             for t in range(0, len(order) - 2, 3):
                 yield shader, [points[i] for i in order[t:t + 3]]
 
@@ -2009,6 +2041,24 @@ def solid_of(world, zone, model, rows):
         for row in rows:
             yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
     return stand.solids(zone['cells'], zone.get('heights'), every()) if zone.get('cells') else []
+
+
+def undrawn(zone, drawn, layers):
+    """The zone's cell rows with each walked cell shut (void) that has nothing of the zone's own model under it (`drawn`): Let's Go's collision is
+    free over black ground. A cell a door, a spot or a layer names stays."""
+    named = {tuple(c) for d in zone.get('doors', []) for c in d['cells']} | {tuple(s['cell']) for s in zone.get('spots', [])}
+    for layer in layers:
+        named |= {tuple(c) for c in layer.get('cells', {}).values()} | {tuple(c) for c in layer.get('open', [])}
+        named |= {tuple(c) for row in layer.get('triggers', []) + layer.get('gates', []) for c in row['cells']}
+    return [''.join(' ' if c == '.' and (x, z) not in drawn and (x, z) not in named else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
+
+
+BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room does not show
+
+
+def ground_drawn(model, origin):
+    """The cells a room's own model draws something under, its black backdrop not counted."""
+    return skirt.covered(t for t in triangles(model, origin) if not model['materials'][t[0]]['name'].startswith(BACKDROP))
 
 
 def zones_of(world):
@@ -2141,6 +2191,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     room, room_files, filled = furnished(zone, pieces, log)
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
+                    rocks = [r for r in rocks if (int(r['at'][0]), int(r['at'][2])) not in filled]      # where a row's thing stands, no mound
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
                     taken = taken | stairwells(zone)
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
@@ -2178,6 +2229,15 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))
+                if key and zone.get('cells') and zone.get('kind') not in skirt.OUTDOOR:      # nobody walks on black
+                    path = os.path.join(world, 'layers', name + '.json')
+                    layer = {}
+                    if os.path.isfile(path):
+                        with open(path, encoding='utf-8') as f:
+                            layer = json.load(f)
+                    rows = undrawn(zone, ground_drawn(own, zone['origin']), [layer] + layer.get('also', []))
+                    if rows != zone['cells']:
+                        write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zone, cells=rows)).encode())
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():

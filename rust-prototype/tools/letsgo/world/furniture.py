@@ -102,7 +102,8 @@ def stand_points(parts, origin, heights=None):
         kept = [b for b in of_it if sum(all(abs(p - q) <= SAME for p, q in zip(wide(b), wide(o))) for o in of_it) > 1]
         for b in kept:
             x, z = middle(b)
-            tops = [h for o in every for h in [height_under(t, x, z) for t in o['faces']] if h is not None and h <= b['reach'] + 1e-6]
+            near = [o for o in every if o['box'][0] - SAME <= x <= o['box'][2] + SAME and o['box'][1] - SAME <= z <= o['box'][3] + SAME]
+            tops = [h for o in near for h in [height_under(t, x, z) for t in o['faces']] if h is not None and h <= b['reach'] + 1e-6]
             out.setdefault(holder['name'], []).append([round(x, 2), round(max(tops), 2), round(z, 2)])
     for name, points in out.items():      # along the holder's longer side
         along = 0 if max(p[0] for p in points) - min(p[0] for p in points) >= max(p[2] for p in points) - min(p[2] for p in points) else 2

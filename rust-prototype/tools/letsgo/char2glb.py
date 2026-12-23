@@ -82,6 +82,8 @@ def write_flame_mask(g, mat, m, texdir, ex, poly, pos, nrm, uv, joints, weights,
     spos, suv, sfaces = flame_shell(m, core, flip_v)
     wraps = core.get('wraps', {}).get('Blend0Tex') or (0, 0)
     uv1 = flame_mask.carry_core_uv(pos, poly['faces'], spos, suv, sfaces, wraps[0] == 0, wraps[1] == 0)
+    # No index list on purpose, not a fault: the core's UV is carried per CORNER (whole numbers are added per triangle at its seam, so a shared vertex would need two values), so each corner is
+    # written as its own vertex, a plain triangle list. The source mesh has its index list; every reader of a made model must take both forms.
     idx = list(poly['faces'])
     attrs = dict(POSITION=g.acc([pos[i] for i in idx], 'VEC3', minmax=True), NORMAL=g.acc([nrm[i] for i in idx], 'VEC3'),
                  TEXCOORD_0=g.acc([uv[i] for i in idx], 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'))
