@@ -543,3 +543,19 @@ def test_a_streak_stretched_along_its_way_is_not_an_open_card(tmp_path):
     emitters = [{'picture': picture, 'draw': 'stretched'}, {'picture': picture}]
     made.open_cards({'a': emitters}, str(tmp_path))
     assert [bool(e.get('open_card')) for e in emitters] == [False, True]
+
+
+def test_a_black_part_with_no_picture_holds_its_move():
+    # Sharpen (159): its highlight's part names a black colour and no picture and no edge light; drawn, it is a solid black block.
+    def part(colour, **switches):
+        return {'name': 'm', 'shader': 'FxMulti01', 'colors': {'ConstantColor01': colour}, 'switches': switches, 'values': {}}
+    held = {'glint': {'source': 'glint/glint.gfbmdl'}}
+    models = {'glint.gfbmdl': 'models/glint.glb'}
+    black = lambda materials: made.black_part(models, held, lambda source: materials)
+    assert black([part((0.0, 0.0, 0.0))])
+    assert not black([part((1.0, 1.0, 1.0))])
+    assert not black([part((0.0, 0.0, 0.0), Tex01Enable=True)])
+    assert not black([part((0.0, 0.0, 0.0), FresnelEnable=True)])
+    move = {'unread': [], 'steps': []}
+    assert made.lacks(move, {}, {}, black=True) == ['a black part with no picture']
+    assert made.lacks(move, {}, {}) == []
