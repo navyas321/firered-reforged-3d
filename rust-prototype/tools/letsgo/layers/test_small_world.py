@@ -1,4 +1,7 @@
+import json
 import os
+
+import pytest
 
 import small_world
 
@@ -15,6 +18,9 @@ def _files(folder):
 
 
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
+    with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
+        if json.load(f) != small_world.made_from():
+            pytest.skip("this tree's data/world.json is not the one the kept small world was made from: nothing to compare")
     small_world.make(str(tmp_path))
     assert _files(str(tmp_path)) == _files(KEPT)
 

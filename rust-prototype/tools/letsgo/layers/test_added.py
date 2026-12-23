@@ -174,6 +174,20 @@ def test_a_way_a_script_opens_later_has_its_door_shut_by_a_gate():
     assert [g["cells"] for g in make.layer(fr, z, field)["gates"]] == [[[3, 2]]]
 
 
+def test_a_door_a_script_sets_on_a_way_is_there_and_shut_until_the_flag():
+    """Five Isle's Rocket Warehouse: a wall until the passwords, then a door; the made place had neither."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("checkflag", (2, 77)), ("call_if", (1, 1), (4, "open")), ("end",)],
+                   "open": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("return",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_store", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert [d["to"] for d in z["doors"]] == ["made_town", "made_store"]
+    [gate] = make.layer(fr, z, field)["gates"]
+    assert gate["cells"] == [[3, 2]] and gate["shut"] and gate["opens"] == [{"flag": 77, "set": True}]
+
+
 def test_a_made_place_s_furniture_answers_on_its_own_cells():
     behaviors = list(BEHAVIORS)
     behaviors[3] = 0x81

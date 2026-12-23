@@ -1,3 +1,4 @@
+import close
 import held
 
 
@@ -186,3 +187,30 @@ def test_a_gate_whose_starting_state_is_not_firered_s_is_counted():
     assert held.starts(maps, [layer]) == ([("a", (1, 0))], [("a", (2, 0))]), "open where FireRed's is shut; shut where it is open"
     layer["gates"] = [{"cells": [[1, 0]], "shut": True}, {"cells": [[2, 0]], "shut": False}]
     assert held.starts(maps, [layer]) == ([], [])
+
+
+def test_a_story_line_one_can_walk_round_is_a_leak_by_its_own_name():
+    """S.S. Anne, Silph Co., Route 22: a rival's scene a walker never starts."""
+    scene = {"at": [2, 0], "script": "X_EventScript_Rival"}
+    maps = {"a": place("a", ["....."], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=[scene])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
+    [leak] = held.story_leaks(maps, zones, [layer])
+    assert (leak["place"], leak["line"]) == ("a", "trigger:2,0") and close.seal(leak) == [(2, 1)]
+    assert layer["triggers"][0]["cells"] == [[2, 0], [2, 1]] and held.story_leaks(maps, zones, [layer]) == []
+
+
+def test_a_story_line_walked_round_to_a_door_that_is_no_walked_cell_is_sealed_too():
+    """Viridian: the way beyond the old man ends at a door's cell, shut on the zone."""
+    layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}]}
+    leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": {(x, y) for x in range(5) for y in range(2)} - {(4, 0)}, "shut": {(2, 0)}}
+    assert close.seal(leak) == [(2, 1)]
+
+
+def test_a_story_line_walked_round_over_a_ledge_is_sealed_at_the_way_round():
+    """Viridian: the old man's line was passed by hopping the ledge below it."""
+    layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}]}
+    floor = {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (1, 2), (2, 2), (3, 2)}
+    leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": floor, "shut": {(2, 0)},
+            "jumps": [((1, 0), (1, 2)), ((3, 2), (3, 0))]}
+    assert close.seal(leak) == [(1, 0)], "the cell one hops from, beside the line"

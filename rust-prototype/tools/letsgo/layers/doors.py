@@ -36,6 +36,29 @@ def lay(place, zone, plan, arrivals, ats, side=None):
     return made
 
 
+def unled(place, zone, cells, made, zones_of, arrivals):
+    """A way to another place that neither a door of the zone nor a made one serves (its warp lies on a shut cell, a leaf stands there):
+    a made door on the walked cell by it, the one before it first. Not where one only lands (`arrivals`: those events). Moves `cells`,
+    adds to `made`; -> the doors added."""
+    served = {d["to"] for d in made}
+    out = []
+    for w in place.get("warps", []):
+        ident, to = "warp:%d,%d" % tuple(w["at"]), w["map"]
+        here, theirs = cells.get(ident), zones_of.get(to, ())
+        if to in served or not theirs or here is None or ident in arrivals or any(s["kind"] == "warp" and s.get("to") in theirs for s in zone["spots"]):
+            continue
+        taken = {tuple(c) for k, c in cells.items() if k != ident}
+        near = [c for c in zone["walked"] - taken if max(abs(c[0] - here[0]), abs(c[1] - here[1])) <= 2]
+        if not near:
+            continue
+        cell = min(near, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1] <= here[1], c[0]))
+        cells[ident] = cell
+        served.add(to)
+        out.append({"cell": cell, "to": to, "event": ident})
+    made.extend(out)
+    return out
+
+
 def agree(places, firered):
     """A way's two ends take Let's Go's door together, by FireRed's own warp table: a door that is Let's Go's on one side arrives where Let's
     Go's door arrives, so both ends must give it to the same pair of warps. Where a place's made door leads to a warp on Let's Go's door there,
