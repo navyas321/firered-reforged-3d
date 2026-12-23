@@ -1043,6 +1043,34 @@ mod tests {
         assert_eq!((girl.unwrap(), boy.unwrap()), (1, 0));
     }
 
+    /// A talk scene starts beside its person, facing them, and they are there: the recipe's own cell may stand diagonal to him, and
+    /// FireRed hides him until a script of its own shows him.
+    #[test]
+    fn a_talk_scene_starts_beside_its_person_who_is_shown() {
+        let (world, intro) = (world(), intro());
+        let data = actors::Data::source();
+        let person = |map: &str, name: &str| data.maps[map].objects.iter().find(|o| o.script.ends_with(name)).unwrap().clone();
+        let (aide, selphy) = (person("pewter", "RunningShoesAide"), person("resort_gorgeous_house", "Selphy"));
+        // (a cell diagonal to him)
+        let diagonal = [Cell(1, 1), Cell(-1, 1), Cell(1, -1), Cell(-1, -1)].map(|d| aide.at.offset(d)).into_iter().find(|c| world.map("pewter").terrain_walkable(*c)).unwrap();
+        let house = world.map("resort_gorgeous_house").spawn;
+        let list = std::env::temp_dir().join(format!("fr3d-scene-beside-{}.json", std::process::id()));
+        let recipe = |map: &str, name: &str, at: Cell| format!(r#"{{"about": "{map}: {name} (press A), at a test", "place": {{"map": "{map}", "cell": [{}, {}], "facing": [0, -1]}}}}"#, at.0, at.1);
+        std::fs::write(&list, format!(r#"{{"scenes": {{"a": {}, "s": {}}}}}"#, recipe("pewter", "RunningShoesAide", diagonal), recipe("resort_gorgeous_house", "Selphy", Cell(house.0, house.1)))).unwrap();
+        let start = |id: &str| {
+            let mut game = Game::new_game(&world, &intro);
+            let session = scene(&format!("{}#{id}", list.display()), &mut game, &world, &intro).unwrap();
+            (game, session)
+        };
+        let (a, s) = (start("a"), start("s"));
+        std::fs::remove_file(&list).unwrap();
+        for ((game, session), person) in [(&a, &aide), (&s, &selphy)] {
+            assert!(person.here(&session.state), "{} is shown", person.script);
+            assert_eq!(game.position.offset(game.facing), person.at, "beside {} and facing", person.script);
+            assert!(world.map(&game.map).terrain_walkable(game.position));
+        }
+    }
+
     /// What a scene's script can read that flags, vars and items do not hold: the rival's name, the coins, the Safari game.
     #[test]
     fn a_scene_s_start_holds_the_rival_s_name_the_coins_and_the_safari_game() {
