@@ -261,3 +261,12 @@ def test_a_thing_drawn_on_the_furniture_s_point_shuts_its_floor_cell(tmp_path):
     made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert made["shown"] == {"npc:1": [2.6, 0.5, 1.5], "npc:2": [3.2, 0.5, 1.5]}
     assert {tuple(b["cell"]) for b in house.blocked} == {(2, 1), (3, 1)}
+
+
+def test_a_thing_drawn_off_its_cell_leaves_that_cell_s_floor_open(tmp_path):
+    """The lab's third ball lies on the pedestal of the cell before: the table ends a hair into its own cell, which is bare floor."""
+    ball = "OBJ_EVENT_GFX_ITEM_BALL"
+    got = world(tmp_path, rows=[{"event": "npc:%d" % i, "cell": [i, 1]} for i in (1, 2, 3)],
+                house=[{"local_id": i, "at": [i, 1], "graphics": ball} for i in (1, 2, 3)],
+                furniture=[{"name": "made/ball_DUP%d" % i, "cells": [[i, 1]], "at": [x, 0.5, 1.5]} for i, x in enumerate((1.6, 2.2, 2.8), 1)])
+    assert {tuple(b["cell"]) for b in got.places["made_house"].blocked} == {(1, 1), (2, 1)}
