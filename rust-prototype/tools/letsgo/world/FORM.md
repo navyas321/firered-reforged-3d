@@ -13,7 +13,7 @@ All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `as
 | `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
 | `models/<zone>.glb` | world maker | the zone's model |
 | `models/<zone>.anim.json` | world maker | if the zone's source moves its materials: the game's scene animation file (`scene_anim.rs`: `frames`, `fps`, `materials`), naming only materials `models/<zone>.glb` wears |
-| `models/<zone>.json` | world maker | if the maker places shared pieces: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}]}` |
+| `models/<zone>.json` | world maker | if the maker places shared pieces or has tops to say: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}], "tops": [[x, z, h]]}`. `tops` (absent when none): each shut cell the model has a flat face over, 0.1 to 1.5 cells above its floor, with the highest one's height in hundredths of a cell: where a FireRed thing on furniture stands |
 | `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 
 JSON, UTF-8. A reader of these files passes over keys it does not know.
@@ -53,6 +53,7 @@ walk of the world alone begins (the bedroom).
 | `spots` | see below |
 | `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
 | `light` | a name in `lights.json` |
+| `toward` | that set's directions as numbers: `{"directed": [[x, y, z], x4], "shadow": [x, y, z]}`, the way each light travels |
 | `model` | `"models/<zone>.glb"`, from the folder above |
 | `source` | what the maker reads for the look: `{"pack": "<area>/<model>"}` or `{"room": "<folder>/<model>"}`; absent for an added zone |
 
@@ -67,8 +68,10 @@ walk of the world alone begins (the bedroom).
 **A door**: `{"id": "<zone>:door:<n>", "cells": [[x, z], ...], "dir": <direction or null>, "to": "<zone>", "arrive": [x, z],
 "face": <direction>}`.
 A door with a leaf (Let's Go's own swinging or sliding panel) also carries `leaf`: `{"model": name, "at": [x, y, z], "turn": t}`; the maker
-stands it as a piece of `models/<zone>.json` that carries `"door": "<the door's id>"`. Its own opening clip moves bones, which no made model
-carries yet.
+stands it as a piece of `models/<zone>.json` that carries `"door": "<the door's id>"`. Where Let's Go's files hold the leaf's motion,
+the piece's model has one node per moving leaf, named as the file's bone and standing at its joint, and one animation, `open` (rotation and, for
+a sliding door, translation), which the game plays. A placed object with motion files a step (the Center's `pc_machine`: `l`, `r`, `s`) has its
+moving nodes the same way and one animation a file, named by the file's suffix.
 The door's cells are walked cells inside the grid. With a `dir` it takes one who walks that way ON a door cell (a mat at a
 room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked cell of the zone `to`, and `face` the
 way one faces on arriving. A mat and a step-on spot are all the kinds there are; a warp pad is a door too.
