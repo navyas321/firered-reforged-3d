@@ -829,7 +829,9 @@ mod tests {
         assert_eq!(world(&dir), State::NotAdded, "no Let's Go: nothing to add to");
         std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
         std::fs::write(dir.join("assets/letsgo/scenery.json"), "{}").unwrap();
-        assert!(matches!(world(&dir), State::CanBeImproved(rows) if rows.len() == 2));
+        // (every row of the group, however many the maker has added: each file of the folder is one row but the group's own)
+        let all = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes/letsgo_world")).unwrap().filter(|f| f.as_ref().unwrap().file_name() != "_group.json").count();
+        assert!(all > 1 && matches!(world(&dir), State::CanBeImproved(rows) if rows.len() == all));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
