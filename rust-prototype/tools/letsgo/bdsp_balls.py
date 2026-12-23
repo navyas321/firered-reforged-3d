@@ -222,8 +222,7 @@ def write_balls(romfs, models):
     import bdsp_reader as br
     import bdsp_stages as st
     entries, failed, reports = [], {}, {}
-    code = st.code_stamp()
-    of = {'ball_' + key: st.stamp_of(code, [n, key]) for n, key in BALLS}
+    of = {'ball_' + key: st.stamp_of([n, key]) for n, key in BALLS}
     stood = {name: st.kept(models, name, of[name]) for name in of}
     spans = None
     if not all(stood.values()):

@@ -25,7 +25,7 @@ def folder(tmp_path, monkeypatch):
     touched = []
     seen_manifests = []
 
-    def apply(out_, mid, fm, log=print, maps=None, ponds=None):
+    def apply(out_, mid, fm, log=print, maps=None, ponds=None, lap=None):
         path = os.path.join(out_, wet_rules.MANIFEST)
         seen_manifests.append(wet_rules.MANIFEST)
         m = json.load(open(path))
