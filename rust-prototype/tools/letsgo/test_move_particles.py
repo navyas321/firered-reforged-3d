@@ -338,7 +338,8 @@ def test_a_stretched_particles_sheet_is_counted_along_its_length():
     assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
     square = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(128, 1024))
     assert square['sheet'] == [1, 8] and 'quarter' not in square
-    assert 'sheet grid' in bd_particles.emitter('made', t, picture=(512, 512))['unread']
+    # square neither way: a stretched particle's grid is not settled; any other's is as said (the next test)
+    assert 'sheet grid' in bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(512, 512))['unread']
 
 
 def test_the_material_says_how_the_two_colours_and_the_picture_combine():
@@ -368,3 +369,9 @@ def test_a_blend_is_read_from_its_pair_and_its_op():
     assert (of(1, 10)['blend'], of(1, 10)['premultiplied']) == ('over', True)
     assert (of(1, 1)['blend'], of(1, 1)['solid']) == ('add', True)
     assert 'blend pair' in of(3, 10)['unread'] and 'blend pair' in of(5, 10, 2)['unread']
+
+
+def test_a_grid_that_is_not_stretched_is_as_said_whatever_its_cells_shape():
+    t = system(UVModule={'enabled': True, 'tilesX': 8, 'tilesY': 1})
+    e = bd_particles.emitter('made', t, picture=(512, 256))
+    assert e['sheet'] == [8, 1] and 'unread' not in e and 'quarter' not in e
