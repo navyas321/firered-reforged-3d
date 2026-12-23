@@ -203,3 +203,13 @@ def test_a_pad_inside_the_zone_is_a_way_the_gate_has_to_shut_too():
     assert close.widen([one]) == []
     shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
     assert not close._flood(floor_ - shut, {(0, 0)}, [((3, 0), (6, 0))]) & {(9, 0)}
+
+
+def test_where_only_a_thing_s_own_cell_parts_the_ways_the_gate_takes_it_and_the_thing_moves_aside():
+    """Route 16's gate: the one cell between the lanes has a person on it."""
+    room = floor(".....")
+    one = case("cardkey", room, {"gates": [{"cells": [[0, 9]], "model": None, "make": "barrier"}], "cells": {"npc:1": [2, 0]}},
+               {"warp:0,0": (0, 0), "warp:4,0": (4, 0)}, {"npc:1": ["warp:4,0"]}, gate="cardkey")
+    one["ways"] = {"warp:0,0": {(0, 0), (1, 0)}, "warp:4,0": {(3, 0), (4, 0)}}
+    assert close.widen([one]) == []
+    assert [c for g in one["layer"]["gates"][1:] for c in g["cells"]] == [[2, 0]] and one["layer"]["cells"]["npc:1"] == [3, 0]

@@ -161,6 +161,9 @@ def widen_one(case):
         if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
             far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay}
             got = cut(floor - more, mine, others, far, pads)
+        if got is None:  # only a cell a thing stands on parts them: the gate takes it, and the thing is moved to its side below
+            under = {tuple(c) for i, c in layer["cells"].items() if i.startswith(("npc", "sign", "hidden")) and i not in case["people"]} - at_ways
+            got = cut(floor - more, mine, others, weight | {c: 5000 for c in under & floor}, pads)
         if got is None:
             left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
@@ -214,7 +217,7 @@ def widen_one(case):
         own = [i for i, g in enumerate(members) if set(g) & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
         elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
-        if _touches(at, region) and not _touches(at, elsewhere):
+        if _touches(at, region) and not _touches(at, elsewhere) and at not in more:
             continue
         standing = at in case["floor"]
         fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)]
