@@ -291,6 +291,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 4 the sky shows through the floor by a gate's doorway, torn ground and dark holes lie beside the gate, and a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
+- Maps: In the harbor rooms of Four Island and Six Island the floor and walls are black.
+- Maps: In many caves the rocks are stacks of square blocks, tan even in the ice cave.
+- Maps: In Icefall Cave's back room the open water with its ice rocks is not drawn.
+- Maps: On the Trainer Card the badges you have won are plain discs.
+- Maps: Pallet Town's flower bed has large pink lilies; Let's Go's has small white flowers.
 - Maps: The sea is a dull grey-blue with hardly any foam; in Let's Go it is bright blue, with white flecks and a white line round rocks and shores.
 - Maps: Some beaches are flat yellow blocks with straight sides, as on Routes 19 and 20.
 - Maps: Nugget Bridge's golden arches and posts have jagged grey patches.
