@@ -82,6 +82,10 @@ impl Map {
         }
         Ok(None)
     }
+    /// The first step into a trigger line (`--scene`'s own): where to stand and which way to walk.
+    pub fn line_step(&self, _from: Cell, _facing: Cell, _elevation: u8, _state: &State, _walked: &dyn Fn(Cell) -> bool) -> Result<Option<(Cell, Cell)>, String> {
+        Ok(None)
+    }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
     pub fn object_of(&self, n: &Npc) -> Option<&Object> {
         self.objects.iter().find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script })
@@ -1537,6 +1541,25 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// A made-up scene with a trigger line one step ahead: the step is straight on; off the line, to the nearest cell of it from a walked
+    /// neighbour; a line whose variable is not at its value is none.
+    #[test]
+    fn a_scene_s_first_step_goes_into_its_trigger_line() {
+        use crate::{Cell, NORTH, SOUTH, EAST};
+        let map: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "objects": [],
+            "coords": [{"at": [3, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}, {"at": [4, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}]})).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let all = |_: Cell| true;
+        let step = |from, facing, walked: &dyn Fn(Cell) -> bool| map.line_step(from, facing, 3, &state, walked).unwrap();
+        assert_eq!(step(Cell(3, 3), NORTH, &all), Some((Cell(3, 3), NORTH)), "one step ahead");
+        assert_eq!(step(Cell(6, 3), NORTH, &all), Some((Cell(4, 3), NORTH)), "the nearest cell of the line");
+        assert_eq!(step(Cell(3, 3), NORTH, &|c| c.1 != 3), Some((Cell(3, 1), SOUTH)), "from the side that is walked");
+        assert_eq!(step(Cell(2, 2), EAST, &all), Some((Cell(2, 2), EAST)));
+        let off: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "objects": [],
+            "coords": [{"at": [3, 2], "elevation": 0, "variable": 16464, "value": 7, "script": "Line"}]})).unwrap();
+        assert_eq!(off.line_step(Cell(3, 3), NORTH, 3, &state, &all).unwrap(), None);
+    }
+
     /// BUG-f3d4a4ba: the lab's three balls stand on three pedestals a little over half a cell apart. A thing is no body a cell wide:
     /// drawn from its own cell (the layer's point is laid on top of that), it is never eased apart and it eases nobody.
     #[test]

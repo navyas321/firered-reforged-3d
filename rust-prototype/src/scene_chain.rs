@@ -32,6 +32,8 @@ pub(super) struct Frame<'a> {
     pub next: bool,
     /// The script and command the game stands at.
     pub at: &'a str,
+    /// Where the player stands: the map, the cell and the way he faces.
+    pub stands: &'a str,
     /// A battle is under way.
     pub battle: bool,
     /// A mark of what moves in the scene (the command, the line up, where the player and its people stand): the same while nothing does.
@@ -235,6 +237,14 @@ mod tests {
     }
     fn build(id: &str) -> Asked {
         Asked { ended: None, build: Some(id.into()) }
+    }
+
+    /// A scene that never starts is told with the cell it stands at and what it waited for.
+    #[test]
+    fn a_scene_that_never_starts_is_stuck_with_its_cell() {
+        let mut chain = Chain::new(vec!["lab-3".into()], 100);
+        let idle = Frame { ready: true, stands: "lab (6, 9) facing north", ..Default::default() };
+        assert_eq!(run(&mut chain, 200, idle), [ended("lab-3", "lab-3: stuck, never started: waited for a script at lab (6, 9) facing north")]);
     }
 
     /// Three made-up scenes in one game start: one plays and waits for PAGE DOWN, one never ends and is named and left by itself, one
