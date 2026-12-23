@@ -306,7 +306,7 @@ const BLANK: u16 = ((crate::surf::LAND as u16) << 12) | BLOCKED;
 fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
     let width = map.width();
     let index = |m: &Map, c: Cell| m.in_bounds(c).then(|| c.1 as usize * width + c.0 as usize).ok_or_else(|| format!("Layer {}: a thing past the zone at {c:?}", layer.zone));
-    for &at in &layer.stands {
+    for at in layer.stands.iter().copied().chain(layer.blocked.iter().map(|b| b.cell)) {
         let i = index(map, at)?;
         map.cells[i] |= BLOCKED;
     }
@@ -406,6 +406,8 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
+    other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
+    layer.blocked.extend(other.blocked);
     layer.doors_made.extend(other.doors_made);
     layer.pc = layer.pc.take().or(other.pc);
 }
