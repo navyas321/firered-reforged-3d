@@ -54,3 +54,39 @@ def test_the_lawns_number_is_found_when_its_name_carries_a_part_after_a_bar(tmp_
         f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(text) + len(data) - 20 - n) + struct.pack('<I4s', len(text), b'JSON') + text + data[20 + n:])
     reach, lawn = far_reach.measure([glb], 1, 1)
     assert lawn == dict(file='c.glb', material='sevii_floor_grass01', index=0, rate=1.0) and reach['west'][0][0] == 2.5
+
+
+def test_the_maps_are_measured_by_the_pool_and_the_files_do_not_depend_on_the_order_they_end_in(tmp_path, monkeypatch):
+    """water pass: the far reach ran one map after another in one process (104 s of a whole run's maps). The pool measures; the run writes in the folder's order."""
+    import par
+    pic = str(tmp_path / 'lawn.png')
+    Image.new('RGB', (8, 8), (60, 170, 60)).save(pic)
+    maps, manifest = {}, {}
+
+    def folder(name):
+        out = tmp_path / name
+        out.mkdir()
+        for k, mid in enumerate(('a', 'b', 'c')):
+            stand_in.write_faces(str(out / (mid + '.glb')), dict(floor_grass01=[[(-2.0 - k, 1.0, -0.5), (-2.0 - k, 1.0, 0.5), (0.5, 1.0, 0.5), (0.5, 1.0, -0.5)]]),
+                                 dict(floor_grass01=pic), dict(floor_grass01=1.0))
+            maps[mid] = dict(id=mid, map_type='MAP_TYPE_ROUTE', tiles=['.'])
+            manifest[mid] = dict(scenes=[dict(path='letsgo/%s.glb' % mid)])
+            json.dump(dict(res=1, width=1, height=1, grid=[[1.0]]), open(out / (mid + '_height.json'), 'w'))
+        json.dump(manifest, open(out / 'scenery.json', 'w'))
+        return out
+
+    def run(out):
+        said = []
+        far_reach.run(str(out), None, maps, log=said.append)
+        return said, [(out / (m + '_height.json')).read_bytes() for m in 'abc']
+    pooled = run(folder('pooled'))
+    asked = []
+
+    def backwards(func, units, **how):
+        asked.append(how.get('memory'))
+        got = [func(u) for u in reversed(units)]
+        return got[::-1]
+    monkeypatch.setattr(par, 'run_ordered', backwards)
+    assert run(folder('backwards')) == pooled
+    assert asked == [True], 'the maps go to the pool, each held to its memory figure'
+    assert [line.split(':')[0] for line in pooled[0]] == ['a', 'b', 'c']

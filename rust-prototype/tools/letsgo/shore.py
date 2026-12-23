@@ -190,33 +190,69 @@ def _side_pieces(e, tri, top):
 def _walls(files):
     """The steep triangles of the files that are no water and no standing piece."""
     for f in files:
-        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False):
             own = (m or '').split('|')[0]
             if scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None:
                 yield t
 
 
+def _wall_cells(walls):
+    """{cell: [steep triangle]} by the whole part of each triangle's middle."""
+    out = {}
+    for t in walls:
+        out.setdefault((math.floor((t[0][0] + t[1][0] + t[2][0]) / 3), math.floor((t[0][2] + t[1][2] + t[2][2]) / 3)), []).append(t)
+    return out
+
+
+def _walls_beside(index, e):
+    """Every wall of `index` (`_wall_cells`) that `_side_pieces` could call 'rises' for `e`: all its corners stand between 0.1 on the water side and SIDE_REACH on
+    the land side of the edge's line, and its middle lies along the edge, so its middle is in that rectangle."""
+    (ax, az), (bx, bz), (dx, dz) = e['a'], e['b'], e['d']
+    if dx and dz:
+        return []
+    xs = (ax - 0.1 * dx, ax + wet_rules.SIDE_REACH * dx) if dx else (ax, bx)
+    zs = (az - 0.1 * dz, az + wet_rules.SIDE_REACH * dz) if dz else (az, bz)
+    return [t for x in range(math.floor(min(xs) - 0.01), math.floor(max(xs) + 0.01) + 1)
+            for z in range(math.floor(min(zs) - 0.01), math.floor(max(zs) + 0.01) + 1) for t in index.get((x, z), ())]
+
+
 def _grounds(files):
     """(material, triangle) of the files' flat ground."""
     for f in files:
-        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False):
             if wet_rules.GROUND((m or '').split('|')[0]) and max(p[1] for p in t) - min(p[1] for p in t) < 0.3:
                 yield m, t
 
 
-def _ground_at(grounds, x, z):
-    """The material of the highest of `grounds` over (x, z), else None."""
+def _ground_cells(grounds):
+    """{cell (the whole parts of x and z): [(material, triangle)]} of every cell a triangle's box touches, in the list's own order."""
+    out = {}
+    for m, t in grounds:
+        for x in range(math.floor(min(v[0] for v in t) - 0.01), math.floor(max(v[0] for v in t) + 0.01) + 1):
+            for z in range(math.floor(min(v[2] for v in t) - 0.01), math.floor(max(v[2] for v in t) + 0.01) + 1):
+                out.setdefault((x, z), []).append((m, t))
+    return out
+
+
+def _height_on(t, x, z):
+    """The height of the triangle over (x, z), else None."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        return None
+    u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
+        return None
+    return u * ay + v * by + (1 - u - v) * cy
+
+
+def _ground_at(index, x, z):
+    """The material of the highest ground of `index` (`_ground_cells`) over (x, z), else None."""
     best = None
-    for m, ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) in grounds:
-        d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-        if abs(d) < 1e-9:
-            continue
-        u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
-        v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
-        if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
-            continue
-        y = u * ay + v * by + (1 - u - v) * cy
-        if best is None or y > best[0]:
+    for m, t in index.get((math.floor(x), math.floor(z)), ()):
+        y = _height_on(t, x, z)
+        if y is not None and (best is None or y > best[0]):
             best = (y, m)
     return best and best[1]
 
@@ -230,9 +266,9 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         y = round(min(levels[c] for c in body) - wet_rules.SHORE_DOWN, 3)
         beds.update((c, y) for c in body)
     drawn = wet_rules.GroundAt(files).at
-    own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True)])
+    own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False)])
     edges = _edges(fm, levels, eased)
-    grounds = list(_grounds(files))
+    grounds = _ground_cells(_grounds(files))
     for e in edges:
         dx, dz = e['d']
         e['bottom'] = beds[e['water']]
@@ -257,10 +293,10 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
                     e['tops'] = [round(s[1], 3)] * 2
     _one_quay(edges)
     made = [e for e in edges if e['source'] == 'made']
-    walls = list(_walls(files))
+    walls = _wall_cells(_walls(files)) if made else {}
     for e in made:
         top = max(e['tops'])
-        feet = [min(p[1] for p in t) for t in walls if _side_pieces(e, t, top) == 'rises']
+        feet = [min(p[1] for p in t) for t in _walls_beside(walls, e) if _side_pieces(e, t, top) == 'rises']
         if feet and min(feet) > levels[e['water']] + 0.02:      # the face ends at the foot of the cliff or wall that stands over it
             e['tops'] = [min(v, round(min(feet), 3)) for v in e['tops']]
     meet = {}

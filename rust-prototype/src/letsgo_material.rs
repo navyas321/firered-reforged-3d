@@ -452,15 +452,16 @@ pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
 /// tools/letsgo/gf2glb.py `blend5=`) on a ground card (FieldGrassShader02, KIND_BLEND2) or an object card (FieldObjectShader, KIND_PLAIN) that is
 /// drawn blended (glTF alphaMode BLEND, or KIND_BLEND2's own blend): a soft-edged rock, soil or mark laid on the surface under it, written with no
-/// depth. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
+/// depth; or cut out (alphaMode MASK: `rockmask01`, `roadstone01`, BUG-2f1a9c40), the same laid-on layer with a hard edge, at the ground's own height
+/// with triangles of its own. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
 /// test against that surface then flickered. Water (BlendMode 5 too) is no decal: it is a surface of its own.
-fn is_overlay_decal(kind: u32, blend5: bool, blended: bool) -> bool {
-    blend5 && blended && matches!(kind, 0 | KIND_BLEND2)
+fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
+    blend5 && matches!(mode, AlphaMode::Blend | AlphaMode::Mask(_)) && matches!(kind, 0 | KIND_BLEND2)
 }
 
 /// The depth bias an overlay decal's pipeline carries (a polygon offset, as the GPU's own coplanar-decal feature: `constant` in the depth
 /// format's smallest steps, `slope_scale` times the surface's depth slope): it is pulled toward the camera so it passes the depth test over
-/// the coplanar surface everywhere, and it still writes no depth.
+/// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
 impl MaterialExtension for LgExt {
@@ -1180,7 +1181,7 @@ pub(super) fn swap(
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
             std.alpha_mode = AlphaMode::Mask(discard);
         }
-        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
+        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), std.alpha_mode) {
             flags |= F_DECAL;
         }
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
@@ -3225,14 +3226,16 @@ mod decal_tests {
     /// A BlendMode 5 ground or object card drawn blended is the decal; water, cut-out cards and cards without BlendMode 5 are not (the census
     /// of the 562 imported files: 23 FieldGrassShader02 and 52 blended FieldObjectShader materials carry BlendMode 5).
     #[test]
-    fn a_blend_mode_5_blended_card_is_the_decal_and_nothing_else() {
-        assert!(is_overlay_decal(KIND_BLEND2, true, true));
-        assert!(is_overlay_decal(0, true, true));
-        assert!(!is_overlay_decal(0, true, false), "a cut-out card is no overlay");
-        assert!(!is_overlay_decal(KIND_BLEND2, false, true), "no BlendMode 5");
-        for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
-            assert!(!is_overlay_decal(kind, true, true), "kind {kind} is not an overlay decal");
+    fn a_blend_mode_5_card_laid_on_is_the_decal_blended_or_cut_out_and_nothing_else() {
+        for mode in [AlphaMode::Blend, AlphaMode::Mask(0.35)] {
+            assert!(is_overlay_decal(KIND_BLEND2, true, mode), "rockmask01: {mode:?}");
+            assert!(is_overlay_decal(0, true, mode), "roadstone01: {mode:?}");
+            assert!(!is_overlay_decal(KIND_BLEND2, false, mode), "no BlendMode 5");
+            for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
+                assert!(!is_overlay_decal(kind, true, mode), "kind {kind} is not an overlay decal");
+            }
         }
+        assert!(!is_overlay_decal(0, true, AlphaMode::Opaque), "a solid surface is no laid-on layer");
     }
 
     /// The pipeline key reads the decal bit the material was given.
