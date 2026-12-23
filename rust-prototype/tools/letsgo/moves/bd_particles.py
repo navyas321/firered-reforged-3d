@@ -536,12 +536,10 @@ def children(systems):
     borne = {s for s in named}
     silent = set()                                      # children of a system that gives no particle: they give none either
     for i, _t, made in systems:
-        if not subs[i]:
-            continue
         if i not in place:
             silent.update(s['emitter']['m_PathID'] for s in subs[i])
             continue
-        whole = True
+        whole = True                                    # (no slot names a system: nothing is left unread)
         for s in subs[i]:
             child = s['emitter']['m_PathID']
             if s.get('type', 0) not in EVENTS or named.count(child) > 1 or i in borne or subs.get(child):
