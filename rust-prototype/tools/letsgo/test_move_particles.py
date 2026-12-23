@@ -609,6 +609,17 @@ def test_the_cut_alpha_expression_is_said_for_the_player():
     assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
 
 
+def test_the_eroding_alpha_expressions_are_said_for_the_player():
+    """`_AlphaExpression` 3, ComboAMinusA0MulA1, and 4, ClampComboAMinusA0MulFourMulA1: the first colour's alpha A0 is taken off the
+    pictures' (in the game's emitters it grows from 0 to 1 over a particle's life: they wear away), then A1, the second colour's alpha,
+    multiplies; 4 multiplies what is left by four first. The second colour's alpha stays, which the other expressions drop."""
+    for said, times in ((3.0, 1), (4.0, 4)):
+        colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+        e = bd_particles.emitter('made', system(CustomDataModule=colours), {'_AlphaExpression': said})
+        assert e['alpha_erode'] == times and 'unread' not in e and 'alpha_cut' not in e
+        assert 'alpha_2' in e, e
+
+
 def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
     """The world's effects (a torch, a mist) stand for good: one burst every `every` frames with no end."""
     on = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)])

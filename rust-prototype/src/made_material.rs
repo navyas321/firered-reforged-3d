@@ -62,6 +62,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 0.5) {
         alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);
     }
+    // w 2 and 3: the picture wears away: its alpha less the particle's (four times over at 3), times the alpha in second.w.
+    if (p.added.w > 1.5) {
+        alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
+    }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
     if (p.added.x > 2.5) {
         return vec4<f32>(colour * p.first.a, alpha);
@@ -83,7 +87,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha.
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times).
     pub added: Vec4,
     /// How the first and the second picture lie: times across and down, slid across and down (one, one, none, none: as they are).
     pub lie: Vec4,
@@ -294,5 +298,6 @@ mod cut_tests {
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
+        assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
     }
 }

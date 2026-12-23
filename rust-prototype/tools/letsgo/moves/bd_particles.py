@@ -372,9 +372,11 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['alpha_gain'] = True
     elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
         e['alpha_cut'] = True
+    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
+        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
     elif said:
         e['unread'].add('alpha expression')
-    if expression in (0, 1) and said != 1:
+    if expression in (0, 1) and said not in (1, 3, 4):
         for k in ('alpha_2', 'alpha_2_low'):
             e.pop(k, None)
     # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
@@ -384,7 +386,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         if combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
-            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut'):    # the first alpha alone
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
                 e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
