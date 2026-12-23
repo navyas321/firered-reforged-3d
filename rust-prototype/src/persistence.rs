@@ -116,6 +116,8 @@ pub(super) struct Session {
     rehomed: bool,
     /// The game plays the made world with FireRed's layer: its saves are of `NEW_WORLD_FORMAT`.
     new_world: bool,
+    /// The autosave beside the save is of the new world and this game is on the old maps: nothing is autosaved over it.
+    autosave_kept: bool,
     /// The save file could not be read at start: its previous file is not replaced by it at the next save.
     unreadable: bool,
     /// Which file the unreadable one is (SAVE's menu moves between saves, V3-7).
@@ -408,6 +410,17 @@ fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String
 pub(super) const NEW_WORLD_FORMAT: u32 = 4;
 pub(super) const REHOMED_LINE: &str = "The world is new. You are at the place where you last healed.";
 
+/// What a game on the old maps says of a save of the new world (the made world is gone or switched off).
+pub(super) const NEEDS_NEW_MAPS: &str = "This save needs the new maps. Run Setup again. The save is not changed.";
+
+const AUTOSAVE_KEPT: &str = "The AUTOSAVE needs the new maps: it is kept, and nothing is autosaved.";
+
+/// The save in `bytes` is of the new world and `world` is the old maps: it is never loaded there, nor written over by itself.
+pub(super) fn needs_new_maps(bytes: &[u8], world: &World) -> bool {
+    let format = serde_json::from_slice::<serde_json::Value>(bytes).ok().and_then(|v| v.get("save_format")?.as_u64());
+    world.laid.is_none() && format == Some(u64::from(NEW_WORLD_FORMAT))
+}
+
 /// The format a game played on `world` writes and reads up to.
 fn format_of(new_world: bool) -> u32 {
     if new_world { NEW_WORLD_FORMAT } else { SAVE_FORMAT }
@@ -441,6 +454,9 @@ fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     finish_writing(path)?;
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if needs_new_maps(&bytes, world) {
+        return Err(NEEDS_NEW_MAPS.into());
+    }
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let new_world = world.laid.is_some();
     if saved.save_format > format_of(new_world) {
@@ -650,7 +666,10 @@ impl Session {
             converted: false,
             rehomed: false,
             new_world: world.laid.is_some(),
+            autosave_kept: false,
         };
+        // An autosave of the new world is left as it is by a game on the old maps.
+        session.autosave_kept = std::fs::read(session.recovery_path()).is_ok_and(|bytes| needs_new_maps(&bytes, world));
         // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
         session.autosave = session.state.rules().autosave();
         if !enabled {
@@ -659,6 +678,11 @@ impl Session {
         let save = if session.path.exists() {
             match read_save(&session.path, &session.data, world) {
                 Ok(saved) => Some(saved),
+                // Not a damaged save: the one previous file is older and is not loaded in its place, and a SAVE over it keeps it as that file.
+                Err(e) if e == NEEDS_NEW_MAPS => {
+                    session.error = e;
+                    None
+                }
                 Err(e) => {
                     session.unreadable = true;
                     session.unreadable_at = Some(session.path.clone());
@@ -680,7 +704,12 @@ impl Session {
         };
         if let Some(saved) = save {
             match session.apply(saved, game, world) {
-                Ok(()) => session.loaded_from = Some(session.path.clone()),
+                Ok(()) => {
+                    session.loaded_from = Some(session.path.clone());
+                    if session.autosave_kept && session.autosave && session.notice.is_none() {
+                        session.notice = Some((AUTOSAVE_KEPT.into(), 480.));
+                    }
+                }
                 Err(e) => session.error = format!("Your save could not be turned into a story game ({e}). It was not changed."),
             }
         }
@@ -1032,7 +1061,7 @@ impl Session {
     /// The same, its file work on a thread of its own (BUG-24511ded: a map change makes one due, and the write held that frame). The record is taken here, from the
     /// game as it is now; it is turned into bytes and written on that thread.
     pub fn save_recovery_behind(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || !self.autosave {
+        if !self.active || !self.autosave || self.autosave_kept {
             return Ok(());
         }
         let (path, record) = (self.recovery_path(), self.save_record(game)?);
@@ -1050,7 +1079,7 @@ impl Session {
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || !self.autosave {
+        if !self.active || !self.autosave || self.autosave_kept {
             return Ok(());
         }
         self.store(&self.recovery_path(), game)
@@ -2157,7 +2186,48 @@ pub(crate) mod tests {
         let mut third = Game::new(&new, "pallet");
         let loaded = Session::open(save.clone(), true, &mut third, &new);
         assert_eq!((third.map.clone(), third.position, loaded.converted_card()), (map, again.position, None));
-        assert!(read_save(&save, &Data::source(), &old).err().unwrap().contains("newer version"));
+        // A game on the old maps says what the save needs, not that a newer version made it (it did not).
+        assert_eq!(read_save(&save, &Data::source(), &old).err().unwrap(), NEEDS_NEW_MAPS);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// A save of the new world met by a game on the old maps (the made world is gone or switched off): the save says what it needs, is
+    /// never loaded, nothing older is loaded in its place, and no autosave is written over it. A game on the new world loads it.
+    #[test]
+    fn a_new_world_save_on_the_old_maps_says_it_needs_the_new_maps_and_is_kept() {
+        use super::super::files::{Card, Slot, card};
+        const NEEDS: &str = "This save needs the new maps. Run Setup again. The save is not changed.";
+        let (old, new) = (world(), new_world());
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-needs-maps-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (base, save) = (dir.to_path_buf(), dir.join("native-state.json"));
+        // From before the new world, then played on it: the file kept beside it is the older one.
+        let mut game = Game::new(&old, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &old);
+        session.actor_initialized = true;
+        session.save_now(&game).unwrap();
+        let mut game = Game::new(&new, "pallet");
+        let mut session = Session::open(save.clone(), true, &mut game, &new);
+        session.save_now(&game).unwrap();
+        session.active = true;
+        session.autosave = true;
+        session.save_recovery(&game).unwrap();
+        assert!(matches!(card(&base, Slot::Manual(1), &new), Card::Game(_)), "{:?}", card(&base, Slot::Manual(1), &new));
+        assert!(matches!(card(&base, Slot::Autosave, &new), Card::Game(_)));
+        let auto = recovery_path(&save);
+        let kept = (std::fs::read(&save).unwrap(), std::fs::read(&auto).unwrap());
+        let line = super::super::launcher::card_line(&card(&base, Slot::Manual(1), &old)).unwrap_or_default();
+        assert!(line.contains("new maps"), "{line}");
+        let mut back = Game::new(&old, "pallet");
+        let mut opened = Session::open(save.clone(), true, &mut back, &old);
+        assert_eq!(opened.error, NEEDS);
+        assert!(opened.loaded_from.is_none() && opened.notice.is_none());
+        opened.active = true;
+        opened.autosave = true;
+        opened.save_recovery(&back).unwrap();
+        opened.save_recovery_behind(&back).unwrap();
+        finish_writing(&auto).unwrap();
+        assert!((std::fs::read(&save).unwrap(), std::fs::read(&auto).unwrap()) == kept, "both saves as they were");
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 

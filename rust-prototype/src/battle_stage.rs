@@ -8,6 +8,8 @@ use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
+#[cfg(test)]
+pub(super) use super::battle_strip::set_world_battle as set_world_battle_for_test;
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
@@ -3497,6 +3499,7 @@ mod tests {
         let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
         let (mut rooms, mut fit, mut recentred, mut far) = (0usize, 0usize, 0usize, 0usize);
         let (mut rooms_far, mut cabin_fit, mut cabin_recentred, mut cabin_far) = (Vec::new(), 0usize, 0usize, 0usize);
+        let mut beside = std::collections::BTreeMap::<String, usize>::new();
         for map in world.maps.iter().filter(|m| m.indoor) {
             rooms += 1;
             let size = (map.width() as i32, map.height() as i32);
@@ -3522,6 +3525,14 @@ mod tests {
                                     }
                                     battle_strip::RoomPlace::Far => {}
                                 }
+                                // A room that held its row in its largest rectangle keeps that very row; the rest of the room is for those that held none.
+                                if !matches!(place, battle_strip::RoomPlace::Fits(_)) {
+                                    match battle_strip::recentred_in_largest(way, double, g, size) {
+                                        Some(kept) => assert_eq!(place, battle_strip::RoomPlace::Recentred(kept), "{}: the row moved", map.id),
+                                        None if place != battle_strip::RoomPlace::Far => *beside.entry(map.id.clone()).or_default() += 1,
+                                        None => {}
+                                    }
+                                }
                                 let k = match place { battle_strip::RoomPlace::Fits(_) => 0, battle_strip::RoomPlace::Recentred(_) => 1, battle_strip::RoomPlace::Far => 2 };
                                 classes[k] += 1;
                             }
@@ -3541,6 +3552,7 @@ mod tests {
         }
         eprintln!("rooms {rooms}: {fit} (cell, way, size) fit where RED stands, {recentred} recentred, {far} take the far set; S.S. ANNE {cabin_fit}/{cabin_recentred}/{cabin_far}; rooms always far: {}", rooms_far.len());
         eprintln!("rooms that always take the far set: {rooms_far:?}");
+        eprintln!("rooms whose row now stands outside the largest rectangle, where they took the far set (cell, way, size): {beside:?}");
         assert!(rooms > 100, "the census reads the rooms: {rooms}");
         assert!(fit > 0 && recentred > 0, "a big room fits where RED stands and a cramped one is recentred: {fit}/{recentred}");
         assert!(far > 0, "a room too small for the footprint takes the far set");
