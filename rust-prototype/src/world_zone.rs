@@ -750,6 +750,77 @@ mod removable_tests {
         std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/tree.glb","at":[3.5,0,4.5],"removable":[3,4]},{"model":"pieces/post.glb","at":[8.5,0,4.5]}]}"#).unwrap();
         assert_eq!(removable(&dir, "t", Cell(10, 0)).unwrap(), [(placed([13.5, 0., 4.5]), Cell(13, 4))]);
         assert_eq!(removable(&dir, "none", Cell::default()).unwrap(), []);
+    }
+}
+
+/// The S.S. ANNE where a zone stands her as a piece of its own: the file, where it is placed, and the box of its model.
+#[derive(Debug, PartialEq)]
+pub struct Ship {
+    pub file: String,
+    pub at: [f32; 3],
+    pub lo: [f32; 3],
+    pub hi: [f32; 3],
+}
+
+/// The ship among the zone's pieces (her parts are named `..._ship_body...`), None where the zone stands none.
+pub fn ship(folder: &Path, zone: &str, offset: Cell) -> Option<Ship> {
+    drawing(folder, zone, offset).ok()?.into_iter().filter(|p| p.file.starts_with("pieces/")).find_map(|p| {
+        let (lo, hi) = hull(&folder.join(&p.file))?;
+        Some(Ship { file: p.file, at: p.at, lo, hi })
+    })
+}
+
+/// The box of a model that holds a ship's hull, None for any other model.
+fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
+    let glb = std::fs::read(file).ok()?;
+    let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + long)?).ok()?;
+    let nodes = json["nodes"].as_array()?;
+    if !nodes.iter().any(|n| n["name"].as_str().is_some_and(|n| n.contains("_ship_body"))) {
+        return None;
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for node in nodes {
+        let Some(mesh) = node["mesh"].as_u64() else { continue };
+        for part in json["meshes"][mesh as usize]["primitives"].as_array()? {
+            let accessor = &json["accessors"][part["attributes"]["POSITION"].as_u64()? as usize];
+            for k in 0..3 {
+                let shift = node["translation"][k].as_f64().unwrap_or(0.) as f32;
+                lo[k] = lo[k].min(accessor["min"][k].as_f64()? as f32 + shift);
+                hi[k] = hi[k].max(accessor["max"][k].as_f64()? as f32 + shift);
+            }
+        }
+    }
+    (lo[0] <= hi[0]).then_some((lo, hi))
+}
+
+#[cfg(test)]
+mod ship_tests {
+    use super::*;
+
+    fn glb(path: &Path, nodes: &str) {
+        let json = format!(r#"{{"nodes":[{nodes}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"accessors":[{{"min":[-13,0,-4],"max":[13,10,4]}}]}}"#);
+        let mut out = b"glTF\x02\0\0\0\0\0\0\0".to_vec();
+        out.extend((json.len() as u32).to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(json.as_bytes());
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// The ground of the harbour is named `field_ship_...`: it is no ship.
+    #[test]
+    fn the_ship_is_the_piece_that_holds_her_hull() {
+        let dir = crate::TestPath::new(format!("zone-ship-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        glb(&dir.join("models").join("h.glb"), r#"{"name":"field_ship_005","mesh":0}"#);
+        glb(&dir.join("pieces").join("crate.glb"), r#"{"name":"box","mesh":0}"#);
+        glb(&dir.join("pieces").join("anne.glb"), r#"{"name":"h_00_ship_body_001","mesh":0}"#);
+        std::fs::write(dir.join("models").join("h.json"), r#"{"pieces":[{"model":"pieces/crate.glb","at":[1,0,1]},{"model":"pieces/anne.glb","at":[40,-0.5,25]}]}"#).unwrap();
+        let found = ship(&dir, "h", Cell(2, 3)).expect("the ship");
+        assert_eq!((found.file.as_str(), found.at), ("pieces/anne.glb", placed([42., -0.5, 28.])));
+        assert_eq!((found.lo, found.hi), ([-13., 0., -4.], [13., 10., 4.]));
+        assert_eq!(ship(&dir, "none", Cell(0, 0)), None);
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 }
