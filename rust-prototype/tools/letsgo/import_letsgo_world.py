@@ -56,6 +56,7 @@ NO_PLACE = ('saffron_connection',)
 def added(world, data, say):
     """The places FireRed has and Let's Go lacks (layers/added/make.py `write`), a room Let's Go has a twin of as a copy of that room."""
     import alias
+    import wall_kinds
     from added import copy, make as maker_of_added
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
@@ -76,6 +77,16 @@ def added(world, data, say):
             rooms[name] = zones[source]
     heals = {r['map']: (r['x'], r['y']) for r in game.get('respawns', [])}
     faults = maker_of_added.write(world, [maps[name] for name in lacking], {'floor': 'ground', 'light': 'room'}, field, rooms, heals)
+    for name in lacking:      # what FireRed draws on each blocked cell of an open-air place: the maker's edges
+        path = os.path.join(world, 'zones', name + '.json')
+        if name in rooms or not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as f:
+            zone = json.load(f)
+        if zone['kind'] in ('town', 'route'):
+            zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(zone, f)
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
     for name, found in faults.items():
         say('world: %s: %s' % (name, found[0]))
