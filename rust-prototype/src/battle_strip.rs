@@ -644,6 +644,20 @@ mod tests {
         }
     }
 
+    /// A big room that holds no row anywhere is answered at once: the search beyond the largest rectangle runs when a battle starts.
+    #[test]
+    fn a_big_room_with_no_place_for_the_row_is_answered_without_trying_every_turn() {
+        let asked = std::cell::Cell::new(0usize);
+        let free = |x: i32, z: i32| {
+            asked.set(asked.get() + 1);
+            (1..=8).contains(&x) && (1..=3).contains(&z)
+        };
+        let ground_free = open(&free, &|_, _| false, &|_, _| 0.);
+        let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (60, 60));
+        assert_eq!(place, RoomPlace::Far);
+        assert!(asked.get() < 30_000, "the ground was asked {} times", asked.get());
+    }
+
     fn open<'a>(walkable: &'a dyn Fn(i32, i32) -> bool, solid: &'a dyn Fn(f32, f32) -> bool, height: &'a dyn Fn(f32, f32) -> f32) -> Ground<'a> {
         Ground { walkable, solid, height }
     }
