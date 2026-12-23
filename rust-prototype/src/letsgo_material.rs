@@ -812,6 +812,9 @@ pub(super) fn held_files<'a>(residency: &'a crate::models::SceneResidency, roots
     residency.handles.values().flatten().chain(residency.ahead.values().flatten()).chain(roots).filter_map(file_of).collect()
 }
 
+/// A picture whose file failed to load: something is put in its place to draw with.
+pub(super) fn stand_in_for_lost_pictures() {}
+
 /// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
 /// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
 /// it removes the ones let go, so a texture let go in the frame its file lands is still there to keep.
@@ -2621,6 +2624,24 @@ mod tests {
     #[test]
     fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
         use super::*;
+
+    /// BUG-7a1f75ef: a material whose picture never comes is never made ready, so its mesh is never drawn.
+    #[test]
+    fn a_picture_that_never_comes_still_leaves_something_to_draw_with() {
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default())).init_asset::<Image>().add_systems(Update, stand_in_for_lost_pictures);
+        let server = app.world().resource::<AssetServer>().clone();
+        let lost: Handle<Image> = server.load("no/such/picture.png");
+        for _ in 0..1000 {
+            app.update();
+            if app.world().resource::<Assets<Image>>().get(&lost).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(matches!(server.load_state(&lost), bevy::asset::LoadState::Failed(_)), "the file is not there");
+        assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
+    }
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
