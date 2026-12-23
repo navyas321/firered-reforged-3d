@@ -625,7 +625,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
-            crate::goes_on::bd_end(&plan.dir);
+            // (A run for the moves alone leaves a stopped models run's records where they are.)
+            if !moves_only(kinds.as_deref()) {
+                crate::goes_on::bd_end(&plan.dir);
+            }
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
