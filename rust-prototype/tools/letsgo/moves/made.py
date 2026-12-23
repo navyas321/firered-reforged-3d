@@ -83,15 +83,35 @@ def lay(files, infos, out_dir):
                 picture['linear'] = True
 
 
-def make_bd(sequence, system, out_dir, moves=BD_MOVES):
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
-    move that does not read keeps our look and is said."""
+    move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
+    None for one that draws nothing."""
     done = []
     for number in moves:
         try:
             move = bd.convert(sequence(number), number)
             files, images = {}, {}
+            models, animated = {}, []
+            for step in move['steps']:
+                if step['do'] != 'model' or not model or step['file'] in models:
+                    continue
+                stem = step['file'].rsplit('.', 1)[0]
+                try:
+                    made = model(stem)
+                except Exception as e:                  # the move is made without this model
+                    print('  model not made:', stem, type(e).__name__, e)
+                    continue
+                if not made:
+                    continue
+                rel = 'made/models/bd-%s.glb' % stem
+                os.makedirs(os.path.join(out_dir, 'made', 'models'), exist_ok=True)
+                with open(os.path.join(out_dir, rel), 'wb') as f:
+                    f.write(made[0])
+                models[step['file']] = rel
+                if made[1]:
+                    animated.append(rel)
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in files:
                     files[step['file']] = system(step['file'].rsplit('.', 1)[0], images)
@@ -111,7 +131,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES):
             print('  move not made:', number, type(e).__name__, e)
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
-            json.dump({'format': FORMAT, 'move': move, 'files': files}, f, separators=(',', ':'))
+            json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated}, f, separators=(',', ':'))
         done.append(number)
     return done
 
@@ -133,7 +153,14 @@ def make_bd_from(romfs, out_dir):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
         return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images)
 
-    return make_bd(sequence, system, out_dir)
+    def model(stem):
+        from . import bd_model
+        if not os.path.exists(os.path.join(assets, 'Effects', 'effmodel', stem)):
+            return None
+        shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
+        return bd_model.read(held('Effects', 'effmodel', stem), shared)
+
+    return make_bd(sequence, system, out_dir, model=model)
 
 
 def needed_bd(game):
@@ -144,6 +171,7 @@ def needed_bd(game):
         stem = 'ew%03d' % number
         want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+        want += [p for p in game.list(assets + 'Effects/effmodel/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
     return want
 
 

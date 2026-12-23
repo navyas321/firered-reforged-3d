@@ -50,6 +50,20 @@ def test_a_picture_is_made_as_the_game_samples_it_and_a_colour_one_stays_the_sha
     assert b['picture'] == colour and 'picture' not in c
 
 
+def test_a_brilliant_diamond_moves_effect_models_are_written_beside_it_and_one_that_draws_nothing_is_not(tmp_path):
+    def command(name, group):
+        return {'Macro': {'Name': 'ModelCreate', 'Values': [{'Name': 'file', 'Values': [name]}]},
+                'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': group}
+
+    models = {'made': (b'model', True), 'locator': None}                # 'broken' does not read: the move is made without it
+    done = made.make_bd(lambda n: [command('made/made.gfbmdl', 1), command('locator/locator.gfbmdl', 2), command('broken/broken.gfbmdl', 3)],
+                        None, str(tmp_path), moves=(1,), model=lambda stem: models[stem])
+    assert done == [1]
+    held = json.load(open(tmp_path / 'made' / '1.json'))
+    assert held['models'] == {'made.gfbmdl': 'made/models/bd-made.glb'} and held['animated'] == ['made/models/bd-made.glb']
+    assert (tmp_path / 'made' / 'models' / 'bd-made.glb').read_bytes() == b'model'
+
+
 def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_that_does_not_read_is_left_out(tmp_path):
     from PIL import Image
     command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/made.ptcl']}]},

@@ -1,0 +1,134 @@
+"""A Brilliant Diamond effect model (a Unity prefab: transforms, meshes with one picture, at most one clip) made into a .glb the
+game loads as it loads Let's Go's effect models: in metres (a Unity unit is a metre), unlit, see-through by its picture."""
+import io
+import struct
+
+import bdsp_clips as bc
+import bdsp_reader as br
+
+CLIP = 'Play'
+
+
+def glb(nodes, meshes, tracks=None):
+    """The .glb of a model, as bytes, from Unity's own values.
+    nodes: [{name, parent (an index or None), t, q, s}], a parent before its children, the root first.
+    meshes: [{name, node, pos, uv (Unity's, up from the bottom), tris, png (bytes or None), bones (node indices) or None, joints,
+    weights, ibm (4x4 row-major, one a bone)}]: a mesh with bones hangs on them, one without stands on its node.
+    tracks: None, or (times, {node: {'translation' | 'rotation' | 'scale': [value a time]}}) already in glTF's space."""
+    g = br.Glb()
+    for i, n in enumerate(nodes):
+        node = {'name': n['name'], 'translation': list(bc.conv_pos(n['t'])), 'rotation': list(bc.conv_quat(n['q'])), 'scale': list(n['s'])}
+        kids = [k for k, m in enumerate(nodes) if m['parent'] == i]
+        if kids:
+            node['children'] = kids
+        g.j['nodes'].append(node)
+    for mesh in meshes:
+        material = dict(name=mesh['name'], doubleSided=True, alphaMode='BLEND', extensions={'KHR_materials_unlit': {}},
+                        pbrMetallicRoughness=dict(metallicFactor=0.0, roughnessFactor=1.0))
+        if mesh['png']:
+            tex = g.texture(mesh['name'], mesh['png'], mesh['name'], (br.GL_REPEAT, br.GL_REPEAT))
+            material['pbrMetallicRoughness']['baseColorTexture'] = dict(index=tex)
+        g.j['materials'].append(material)
+        attrs = dict(POSITION=g.acc([br.convert_vertex(p) for p in mesh['pos']], 'VEC3', minmax=True))
+        attrs['TEXCOORD_0'] = g.acc([(u, 1.0 - v) for u, v in mesh['uv']], 'VEC2')
+        own = dict(name='mesh_' + mesh['name'])
+        if mesh['bones']:
+            count = len(mesh['pos'])
+            flat = struct.pack('<%dH' % (4 * count), *[x for j in mesh['joints'] for x in j])
+            g.j['accessors'].append(dict(bufferView=g.view(flat, 34962), componentType=5123, count=count, type='VEC4'))
+            attrs['JOINTS_0'] = len(g.j['accessors']) - 1
+            attrs['WEIGHTS_0'] = g.acc(mesh['weights'], 'VEC4')
+            binds = [v for m in mesh['ibm'] for v in br.column_major(br.conv_mat(m))]
+            g.j['accessors'].append(dict(bufferView=g.view(struct.pack('<%df' % len(binds), *binds)), componentType=5126,
+                                         count=len(mesh['ibm']), type='MAT4'))
+            g.j['skins'].append(dict(joints=list(mesh['bones']), inverseBindMatrices=len(g.j['accessors']) - 1, skeleton=0))
+            own['skin'] = len(g.j['skins']) - 1
+        indices = g.acc([x for t in br.convert_triangles(mesh['tris']) for x in t], 'SCALAR', comp=5125, target=34963)
+        g.j['meshes'].append(dict(name=mesh['name'], primitives=[dict(attributes=attrs, indices=indices, material=len(g.j['materials']) - 1)]))
+        own['mesh'] = len(g.j['meshes']) - 1
+        g.j['nodes'].append(own)
+        if not mesh['bones']:
+            g.j['nodes'][mesh['node']].setdefault('children', []).append(len(g.j['nodes']) - 1)
+    if tracks and tracks[1]:
+        times, moving = tracks
+        at = g.acc(times, 'SCALAR', target=None, minmax=True)
+        channels, samplers = [], []
+        for node in sorted(moving):
+            for path, values in moving[node].items():
+                out = g.acc(values, 'VEC4' if path == 'rotation' else 'VEC3', target=None)
+                samplers.append(dict(input=at, output=out, interpolation='LINEAR'))
+                channels.append(dict(sampler=len(samplers) - 1, target=dict(node=node, path=path)))
+        g.j['animations'].append(dict(name=CLIP, channels=channels, samplers=samplers))
+    if meshes:
+        g.j['extensionsUsed'] = ['KHR_materials_unlit']
+    top = [0] + [i for i, n in enumerate(g.j['nodes']) if i >= len(nodes) and 'skin' in n]
+    g.j['scenes'][0]['nodes'] = top
+    return g.to_bytes()
+
+
+def read(data, shared=()):
+    """(the .glb, whether it has a clip) of an effect model bundle's bytes, or None when it draws nothing (a locator). `shared`
+    are the bundles its materials lie in."""
+    import bdsp_unity
+    from . import bd_particles
+    _, MeshHandler = bdsp_unity._unitypy()
+    bundles = bdsp_unity.Bundles([data, *shared])
+    own = bdsp_unity.cab_of(next(iter(bundles.of_type('Animator'))).assets_file.name)
+    trs = bdsp_unity.transforms(bundles, own)
+    order = []
+
+    def walk(p):
+        order.append(p)
+        for c in trs[p]['children']:
+            walk(c)
+    walk(next(p for p, t in trs.items() if t['parent'] is None))
+    node_of = {p: i for i, p in enumerate(order)}
+    nodes = [dict(name=trs[p]['name'], parent=node_of.get(trs[p]['parent']), t=trs[p]['t'], q=trs[p]['q'], s=trs[p]['s']) for p in order]
+    node_of_go = {trs[p]['go']: node_of[p] for p in order}
+    filters = {bundles.typetree(o)['m_GameObject']['m_PathID']: (o, bundles.typetree(o)['m_Mesh']) for o in bundles.of_type('MeshFilter')}
+    meshes = []
+    for kind in ('SkinnedMeshRenderer', 'MeshRenderer'):
+        for renderer in bundles.of_type(kind):
+            t = bundles.typetree(renderer)
+            go = t['m_GameObject']['m_PathID']
+            holder, pointer = (renderer, t['m_Mesh']) if kind == 'SkinnedMeshRenderer' else filters[go]
+            source = bundles.ref(holder, pointer)
+            if source is None:
+                raise ValueError('a mesh in a bundle that is not loaded')
+            h = MeshHandler(source.read())
+            h.process()
+            png = None
+            material = next((m for m in (bundles.ref(renderer, p) for p in t['m_Materials']) if m), None)
+            if material:
+                main = bd_particles.main_texture(bundles.typetree(material))
+                texture = bundles.ref(material, main) if main else None
+                if texture:
+                    buffer = io.BytesIO()
+                    texture.read().image.save(buffer, 'PNG')
+                    png = buffer.getvalue()
+            step = 2 if h.m_Use16BitIndices else 4
+            tris = []
+            for sm in source.read().m_SubMeshes:
+                first = sm.firstByte // step
+                idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
+                tris += [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
+            mesh = dict(name='%s_%d' % (nodes[node_of_go[go]]['name'], len(meshes)), node=node_of_go[go], pos=list(h.m_Vertices),
+                        uv=[(u[0], u[1]) for u in h.m_UV0], tris=tris, png=png, bones=None)
+            if kind == 'SkinnedMeshRenderer' and t['m_Bones'] and h.m_BoneIndices:
+                bones = [node_of[b['m_PathID']] for b in t['m_Bones']]
+                indices, weights = h.m_BoneIndices, h.m_BoneWeights
+                if not weights:
+                    indices, weights = bdsp_unity.one_bone_skin(mesh['name'], indices, len(bones))
+                joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(indices, weights)])
+                binds = [[[b['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for b in bundles.typetree(source)['m_BindPose']]
+                mesh.update(bones=bones, joints=list(joints), weights=list(weights), ibm=binds)
+            meshes.append(mesh)
+    if not meshes:
+        return None
+    tracks = None
+    clips = [o for o in bundles.of_type('AnimationClip') if bdsp_unity.cab_of(o.assets_file.name) == own]
+    if clips:
+        hashes = {bc.crc_path(br.tpath(trs, p)): node_of[p] for p in order if trs[p]['parent'] is not None}
+        moving, times = bc.gltf_tracks(bc.Clip(bundles.typetree(clips[0])), hashes)
+        tracks = (times, moving)
+    return glb(nodes, meshes, tracks), bool(tracks and tracks[1])
