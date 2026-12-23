@@ -14,7 +14,9 @@ def read(*path):
 
 def test_the_six_zones_are_the_ones_the_layers_stand_on():
     row = read(ROWS, 'letsgo_world', 'w0-pallet-six-zones.json')
-    assert row['areas'] == sorted(row['areas']) and set(row['areas']) <= {f[:-len('.json')] for f in os.listdir(LAYERS) if f.endswith('.json')}
+    # Wave 0's six, each with its own rows file; the layers hold rows for every place of the later waves too.
+    assert row['areas'] == ['road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301', 'town001']
+    assert all(os.path.isfile(os.path.join(LAYERS, a + '.json')) for a in row['areas'])
     assert row['id'] == 'w0-pallet-six-zones' and row['at'] == '2.0.0'
 
 

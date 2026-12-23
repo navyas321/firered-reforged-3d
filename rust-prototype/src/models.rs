@@ -740,6 +740,8 @@ pub(super) struct Scenery {
     /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
     /// handles are held by `SceneResidency`, only for the maps near the player.
     pub scenes: HashMap<String, Vec<String>>,
+    /// The made world's zones by id, for the floor's height (world_zone.rs); empty with the zones off.
+    pub zones: HashMap<String, firered_native_prototype::Map>,
     /// What each map's scene files weigh: their sizes on disk times `LOADED_FACTOR`, read once when the manifest is (crossing-ahead). The cap on
     /// what is held ahead is worked out from it, as the largest sum over any drawn set; the factor cancels, so it is a count of file sizes on disk,
     /// not of loaded bytes. Nothing is read from disk again while the game runs.
@@ -1243,6 +1245,10 @@ impl Scenery {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
+        // A made zone's floor is its own, whatever the scenery setting says.
+        if let Some(h) = self.zones.get(map).and_then(|m| firered_native_prototype::world_zone::height_at(m, x, z)) {
+            return h;
+        }
         if !enabled { return 0. }
         self.stood_at(map, x, z) + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
     }
