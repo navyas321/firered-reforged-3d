@@ -74,8 +74,8 @@ the piece's model has one node per moving leaf, named as the file's bone and sta
 a sliding door, translation), which the game plays. A placed object with motion files a step (the Center's `pc_machine`: `l`, `r`, `s`) has its
 moving nodes the same way and one animation a file, named by the file's suffix (`start` and `end` for a gym's gate). A room's own motion file
 that turns or shifts a joint is carried the same way by `models/<zone>.glb`, as the animation `loop`.
-The door's cells are walked cells inside the grid. With a `dir` it takes one who walks that way ON a door cell (a mat at a
-room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked cell of the zone `to`, and `face` the
+The door's cells are walked or water cells inside the grid; one on water is a way taken while surfing (D-1543: Seafoam's lowest floor). With a `dir` it takes one who walks that way ON a door cell (a mat at a
+room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked or water cell of the zone `to`, and `face` the
 way one faces on arriving. A mat and a step-on spot are all the kinds there are; a warp pad is a door too.
 
 **A join** (a neighbour met by an edge, same area only): `{"to": "<zone>", "side": <direction>, "offset": [dx, dz]}`.
@@ -163,6 +163,7 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
 | `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
+| `spots` of kind `heal` | on a place FireRed wakes one in that is no copy of a Let's Go room (One Island's Center): the cell of the game's `respawns`, facing north |
 | `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the model for it is the maker's (`models/<zone>@<name>.glb`) |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.

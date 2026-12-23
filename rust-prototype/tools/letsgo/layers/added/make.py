@@ -178,10 +178,11 @@ def faults(place, made, field=None, above=None):
     return found + [f for f in _scripted(place, made, field)[0].faults if "cannot be reached" not in f]
 
 
-def write(folder, places, dress, field=None, rooms=()):
+def write(folder, places, dress, field=None, rooms=(), heals=()):
     """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only.
-    `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to."""
-    rooms = dict(rooms)
+    `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to. `heals`: place -> the
+    cell FireRed wakes one on there (the game's `respawns`): a made place's heal spot, facing north as at every Center's counter."""
+    rooms, heals = dict(rooms), dict(heals)
     by_id = {p["id"]: p for p in places}
     sizes = {p["id"]: size(p) for p in places}
     with open(os.path.join(folder, "index.json"), encoding="utf-8") as f:
@@ -195,6 +196,9 @@ def write(folder, places, dress, field=None, rooms=()):
             made, laid, wrong = copy.lay(rooms[place["id"]], place, written, field or {})
         else:
             made = zone(place, dress, sizes, inside)
+            if place["id"] in heals:
+                x, y = heals[place["id"]]
+                made["spots"].append({"id": "%s:heal:0" % place["id"], "kind": "heal", "cell": [x, y], "at": [x + 0.5, 0.0, y + 0.5], "facing": "north"})
             laid, wrong = layer(place, made, field), faults(place, made, field, by_id.get(HOLES.get(place["id"])))
         written[place["id"]] = made
         for sub, data in (("zones", made), ("layers", laid)):
