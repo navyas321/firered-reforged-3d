@@ -2902,6 +2902,31 @@ mod tests {
         eprintln!("setmetatile on room maps checked: {changed_maps:?}");
     }
 
+    /// A column of one piece over two or three cells: the game draws the made column once, in the middle of them (a piece is squeezed, never stretched), so
+    /// nothing of it reaches a cell FireRed leaves open and no second thing stands on its cells: no other piece and no wall block. Walking is the map's own.
+    #[test]
+    fn a_column_over_several_cells_is_drawn_once_and_stays_on_them() {
+        let w = world();
+        let made = [0.91, 0.91]; // the importer's square column on a cell (pillar_piece: 0.7 shaft, 0.91 foot and cap)
+        let mut tall = 0;
+        for map in w.maps.iter().filter(|m| m.source.starts_with("PokemonMansion_") || m.source == "TrainerTower_Lobby") {
+            let p = plan(map);
+            for (i, q) in p.pieces.iter().enumerate().filter(|(_, q)| q.kind == "pillar" && q.cells.len() > 1) {
+                tall += 1;
+                for &c in &q.cells {
+                    assert!(!map.shipped_walkable(c), "{}: {c:?} is FireRed's blocked cell", map.source);
+                    assert!(p.pieces.iter().enumerate().all(|(j, o)| j == i || !o.cells.contains(&c)), "{}: {c:?} holds a second piece", map.source);
+                    assert!(p.walls.iter().all(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32) != c), "{}: {c:?} holds a wall block", map.source);
+                }
+                let (cw, cd) = (q.rect.hi[0] - q.rect.lo[0], q.rect.hi[1] - q.rect.lo[1]);
+                let drawn = drawn_outline(q.rect.centre(), Side::South, made, squeeze(cw, cd, made[0], made[1]));
+                assert!((drawn.hi[1] - drawn.lo[1] - made[1]).abs() < 1e-5, "one column deep, not stretched over its cells");
+                assert!(open_cover(map, drawn).is_empty(), "{}: {drawn:?} reaches an open cell", map.source);
+            }
+        }
+        assert!(tall >= 11, "the Mansion's ten columns and the lobby's post: {tall}");
+    }
+
     /// The Pokemon Mansion's columns are two or three of FireRed's cells high and whole pillars, not a pillar with wall blocks round it; the posts across a
     /// way are a rail, not wall blocks; the grey barred shutter keeps its lower row (it was named a shelf).
     #[test]
