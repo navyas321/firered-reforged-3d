@@ -2924,7 +2924,7 @@ impl State {
     }
     /// What `checkplayergender` puts in VAR_RESULT: MALE 0, FEMALE 1.
     pub fn gender_answer(&self) -> u16 {
-        0
+        u16::from(self.girl)
     }
     /// The rival's name ({RIVAL}); BLUE when none was chosen.
     pub fn rival_name(&self) -> &str {

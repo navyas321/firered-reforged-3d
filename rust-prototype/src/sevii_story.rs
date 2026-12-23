@@ -99,10 +99,9 @@ pub fn give_egg(data: &Data, state: &mut State, species: u16) -> Result<u16, Str
 /// The specials of this file: what each puts in VAR_RESULT (None for a `special` that answers nothing) and in the script's string buffers.
 pub fn special(name: &str, data: &Data, state: &mut State, strings: &mut [String; 3]) -> Result<Option<u16>, String> {
     match name {
-        // BufferBigGuyOrBigGirlString (field_specials.c 137-143): "Big guy" for a boy. The game's player is RED (State::player_name, the
-        // `checkplayergender` answer is 0 everywhere), so the buffer holds gText_BigGuy (strings.c 553).
+        // BufferBigGuyOrBigGirlString (field_specials.c 137-143): gText_BigGuy (strings.c 553) for a boy, gText_BigGirl for a girl.
         "BufferBigGuyOrBigGirlString" => {
-            strings[0] = "Big guy".into();
+            strings[0] = if state.girl { "Big girl" } else { "Big guy" }.into();
             Ok(None)
         }
         // DoesPlayerPartyContainSpecies (field_specials.c 1767-1777): VAR_0x8004's kind is in the team (an egg is not its kind).

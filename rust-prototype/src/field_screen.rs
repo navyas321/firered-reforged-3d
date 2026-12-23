@@ -5386,8 +5386,9 @@ pub(super) fn update(
                         }
                     }
                     Host::PlayerGender => {
-                        session.state.events.var_set(0x800d, 0)?;
-                    } // Existing RED fixture.
+                        let answer = session.state.gender_answer();
+                        session.state.events.var_set(0x800d, answer)?;
+                    }
                     Host::Object {
                         command,
                         id,

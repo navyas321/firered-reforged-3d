@@ -211,14 +211,14 @@ pub(super) fn controls(
 
 /// 2.0.0: BOY or GIRL is asked where both players' models are installed.
 pub(super) fn two_models(installed: impl Fn(&str) -> bool) -> bool {
-    let _ = installed;
-    false
+    installed("red") && installed("green")
 }
 
 /// What the welcome learned, into the game it began.
 fn keep(state: &mut firered_native_prototype::core::State, welcome: &Welcome) {
     state.player_name = Some(welcome.player.clone());
     state.rival_name = Some(welcome.rival.clone());
+    state.girl = welcome.gender == firered_native_prototype::intro::Who::Girl;
 }
 
 /// What the welcome asked for this frame: the shrink's sound and the cry of OAK's POKéMON.
