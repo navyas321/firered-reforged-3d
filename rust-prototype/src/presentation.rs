@@ -6476,9 +6476,70 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
         .unwrap_or(pitch.max(PITCH_MOST))
 }
 
-/// The one angle of a made room. -> (pitch, the cells still hidden at it).
-pub(super) fn room_pitch(_triangles: &[[[f32; 3]; 3]], _cells: &[(Cell, f32)], _west: i32, _east: i32) -> (f32, Vec<Cell>) {
-    (firered_native_prototype::riding::CAMERA_PITCH_ROOM, Vec::new())
+/// How steep the one angle of a room may be.
+const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
+
+/// The one angle of a made room, the same wherever he stands in it: the least, from Let's Go's own upward, at which the line from the
+/// camera to RED's middle is clear from every cell he can stand on (`cells`, with each floor's height; `west` and `east` the floor's
+/// ends, as the camera is held between them), at most ROOM_PITCH_MOST. The distance stays Let's Go's, so he keeps his size.
+/// `triangles`: what stands in the room, in the drawn frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
+pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32) -> (f32, Vec<Cell>) {
+    use firered_native_prototype::riding::{camera_boom, camera_fov, view_of, CAMERA_BOOM, CAMERA_PITCH_ROOM, CAMERA_TARGET};
+    let view = view_of("", Some(true));
+    let boom = camera_boom(CAMERA_BOOM, view);
+    let half = boom * (camera_fov(view) / 2.).tan() * 16. / 9.;
+    // What stands over each square of the floor.
+    let mut over: std::collections::HashMap<Cell, Vec<usize>> = Default::default();
+    for (i, t) in triangles.iter().enumerate() {
+        let span = |k: usize| (t.iter().map(|v| v[k]).fold(f32::MAX, f32::min).round() as i32, t.iter().map(|v| v[k]).fold(f32::MIN, f32::max).round() as i32);
+        let ((x0, x1), (z0, z1)) = (span(0), span(2));
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                over.entry(Cell(x, z)).or_default().push(i);
+            }
+        }
+    }
+    let seen = |(cell, floor): (Cell, f32), pitch: f32| {
+        let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
+        let body = feet + Vec3::Y * 0.6;
+        let eye = held_in_room(feet + Vec3::Y * CAMERA_TARGET, west, east, half) + boom_direction(0., pitch) * boom;
+        let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
+        let deep = eye.z.ceil() as i32;
+        (near..=far).all(|x| (cell.1..=deep).all(|z| over.get(&Cell(x, z)).is_none_or(|list| list.iter().all(|&i| !crosses(body, eye, triangles[i].map(Vec3::from_array))))))
+    };
+    let steps = ((ROOM_PITCH_MOST - CAMERA_PITCH_ROOM).to_degrees().ceil()) as usize;
+    let at = |step: usize| (CAMERA_PITCH_ROOM + (step as f32).to_radians()).min(ROOM_PITCH_MOST);
+    let mut step = 0;
+    // (raising the angle for one cell may hide another, under something hanging: until none asks for more)
+    loop {
+        let before = step;
+        for &cell in cells {
+            if !seen(cell, at(step)) {
+                step = (step + 1..=steps).find(|&s| seen(cell, at(s))).unwrap_or(steps);
+            }
+        }
+        if step == before || step == steps {
+            break;
+        }
+    }
+    (at(step), cells.iter().filter(|&&cell| !seen(cell, at(step))).map(|c| c.0).collect())
+}
+
+/// Whether the line from `body` to `eye` goes through the triangle `t` (not where it only starts on it: what he stands against).
+fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
+    let way = eye - body;
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let p = way.cross(b);
+    let det = a.dot(p);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let from = body - t[0];
+    let u = from.dot(p) / det;
+    let q = from.cross(a);
+    let v = way.dot(q) / det;
+    let along = b.dot(q) / det;
+    u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -7235,7 +7296,9 @@ pub(super) fn animate(
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
     let row = firered_native_prototype::riding::view_of(&s.game.map, made);
-    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch;
+    // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
+    let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.map_or(0., |room| room - firered_native_prototype::riding::CAMERA_PITCH_ROOM);
     let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -7384,8 +7447,9 @@ pub(super) fn animate(
         // D-1561: in a made zone's open air the camera keeps its distance whatever stands behind RED; on any made zone it rises out of what
         // it would stand inside.
         let open_air = made == Some(false);
-        let (lifted, distance) = if open_air { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
-        let lifted = solid.as_deref().filter(|_| made.is_some()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        // (a room with its one angle is looked at from that angle from every cell, at the same distance: nothing lifts or nears it)
+        let (lifted, distance) = if open_air || room.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
+        let lifted = solid.as_deref().filter(|_| made.is_some() && room.is_none()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);

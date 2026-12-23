@@ -895,31 +895,43 @@ pub fn solid(folder: &Path, drawn: &[(String, Cell)], form: Option<&str>) -> std
     tops
 }
 
+/// The solid triangles of what the drawn zones stand, in the drawn place's frame (tiles).
+pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]; 3]> {
+    drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
+}
+
+/// What `placed` stands that is solid: water, its foam, the sky, fire and gas are not.
+fn stood(folder: &Path, placed: &[Placed]) -> Vec<[[f32; 3]; 3]> {
+    let mut read: std::collections::HashMap<&str, Vec<(u64, [[f32; 3]; 3])>> = Default::default();
+    let mut out = Vec::new();
+    for p in placed {
+        let triangles = read.entry(&p.file).or_insert_with(|| std::fs::read(folder.join(&p.file)).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default());
+        let (sin, cos) = p.turn.sin_cos();
+        out.extend(triangles.iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)).map(|(_, t)| {
+            t.map(|v| {
+                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| v[k] * p.scale[k]);
+                [x * cos + z * sin + p.at[0], y + p.at[1], z * cos - x * sin + p.at[2]]
+            })
+        }));
+    }
+    out
+}
+
 /// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
 pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
-    // Water, its foam, the sky, fire and gas are not solid.
-    let mut read: std::collections::HashMap<&str, Vec<(u64, [[f32; 3]; 3])>> = Default::default();
     let mut tops = std::collections::HashMap::new();
     let mut mark = |cell: Cell, height: f32| {
         let top = tops.entry(cell).or_insert(height);
         *top = f32::max(*top, height);
     };
-    for p in placed {
-        let triangles = read.entry(&p.file).or_insert_with(|| std::fs::read(folder.join(&p.file)).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default());
-        let (sin, cos) = p.turn.sin_cos();
-        for (_, t) in triangles.iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)) {
-            let t = t.map(|v| {
-                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| v[k] * p.scale[k]);
-                [x * cos + z * sin + p.at[0], y + p.at[1], z * cos - x * sin + p.at[2]]
-            });
-            under(&t, 0., &mut mark);
-            // What stands upright covers no cell's middle: its edges say where it is.
-            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let steps = (((b[0] - a[0]).hypot(b[2] - a[2]) * 2.).ceil() as usize).max(1);
-                for i in 0..=steps {
-                    let at: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 / steps as f32);
-                    mark(Cell(at[0].round() as i32, at[2].round() as i32), at[1]);
-                }
+    for t in stood(folder, placed) {
+        under(&t, 0., &mut mark);
+        // What stands upright covers no cell's middle: its edges say where it is.
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let steps = (((b[0] - a[0]).hypot(b[2] - a[2]) * 2.).ceil() as usize).max(1);
+            for i in 0..=steps {
+                let at: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 / steps as f32);
+                mark(Cell(at[0].round() as i32, at[2].round() as i32), at[1]);
             }
         }
     }

@@ -376,6 +376,8 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
+    /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
+    pub room: Option<f32>,
     read: Option<(String, Option<String>)>,
 }
 
@@ -389,6 +391,16 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
     solid.tops = folder.map_or_else(Default::default, |folder| {
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
+    });
+    solid.room = folder.filter(|_| map.indoor).map(|folder| {
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+        let cells: Vec<(Cell, f32)> = (0..map.height() as i32)
+            .flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)))
+            .filter(|c| map.terrain_walkable(*c))
+            .map(|c| (c, map.heights[c.1 as usize * map.width() + c.0 as usize]))
+            .collect();
+        let (west, east) = cells.iter().fold((i32::MAX, i32::MIN), |(w, e), (c, _)| (w.min(c.0), e.max(c.0)));
+        super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, west, east).0
     });
     solid.read = place;
 }
