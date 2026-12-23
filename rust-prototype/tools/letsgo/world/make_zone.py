@@ -259,6 +259,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
+        if 'Shadow_Color' in s['colors']:      # the file's own shade tint, not the colour lg_extras fills in
+            lg['tint'] = 1
         if shader in OBJECT_SHADERS:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named
             for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
                 if slot in ramps:

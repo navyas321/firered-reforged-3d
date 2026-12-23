@@ -1225,7 +1225,7 @@ pub(super) fn swap(
                     flags,
                     discard,
                     light_ref: LIGHT_REF,
-                    shadow: v4(&lg["shadow"], 1.),
+                    shadow: v4(&lg["shadow"], shade_says(lg)),
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], 1.),
@@ -1623,6 +1623,11 @@ fn soil_mask(lg: &serde_json::Value) -> f32 {
 /// 2.0.0: what `rim.w` carries for a made world's material: 1 its soil layer's mask (soil_mask), 2 Let's Go's object shading (`toon`).
 fn own_shading(lg: &serde_json::Value) -> f32 {
     if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
+}
+
+/// 2.0.0: what `shadow.w` says, which no kind reads otherwise: 2 the file carries the shade tint (make_zone: `tint`), 1 it does not.
+fn shade_says(lg: &serde_json::Value) -> f32 {
+    if lg["tint"].as_u64() == Some(1) { 2. } else { 1. }
 }
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's

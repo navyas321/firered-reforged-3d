@@ -432,6 +432,15 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
+// Let's Go's shade tint (Shadow_Color) on what the standard lighting draws: its hue on the side turned from the light or in a cast shadow,
+// at the brightness the standard lighting gave. The soft step at the terminator is ours (the file's ramp is object shading, not used here).
+fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
+    let l = char_light(pbr_input);
+    let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
+    let hue = lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4);
+    return seen * mix(hue, vec3<f32>(1.0), lit);
+}
+
 // Let's Go character shading (BL-2946): see the top of this file.
 fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
@@ -877,6 +886,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else {
         out.color = apply_pbr_lighting(pbr_input);
+        if (lg.shadow.w > 1.5) {
+            out.color = vec4<f32>(shade_tinted(out.color.rgb, pbr_input), out.color.a);
+        }
         if (lg.kind == KIND_WATER) {
             // The sun's highlight on the sea is soft: the brightest channel is rolled off toward WATER_PEAK (never pure white over an area), the hue kept,
             // so a grazing streak reads as a pale blue glint instead of a white slab.

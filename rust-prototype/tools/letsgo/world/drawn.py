@@ -65,7 +65,7 @@ VALUES = {
 }
 
 COLORS = {
-    **_each('Shadow_Color RimColor Base_Color1 Base_Color2 Color', PART, 'in extras.lg; the shade colour is used by people and foliage, not by walls and floors'),
+    **_each('Shadow_Color RimColor Base_Color1 Base_Color2 Color', PART, 'in extras.lg; the shade colour is the shaded side of people, foliage and what says `tint`'),
     **_each('ShadowColor LightColor lightColor DirlightColor', NOT, 'the shade\'s and light\'s tint'),
     **_each('EmissionColor', NOT, 'with the emissive picture'),
     **_each('Color01 Color02 GreenColor rimColor02 Alpha_light', NOT, 'tree, grass and ground tints'),
