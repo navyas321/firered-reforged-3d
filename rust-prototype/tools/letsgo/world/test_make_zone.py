@@ -1540,3 +1540,47 @@ def test_a_place_the_design_names_a_set_for_wears_it_on_floor_and_shut_cells():
 
     out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='boulder_bank')], dict(zone='mt_ember_exterior', kind='route'), Pieces(), print)
     assert [r['model'] for r in out] == ['pieces/%s.glb' % table['places']['mt_ember_exterior']]
+
+
+def test_a_room_let_s_go_has_no_copy_of_gets_its_things_on_fire_red_s_cells(tmp_path, monkeypatch):
+    """Two Island's game corner: no Let's Go room matches its plan, and it wore walls alone. The world stage run to its end on it."""
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (tmp_path / 'work').mkdir()
+    cells = ['#' * 12, '#' * 12] + ['..#######...'] + ['..#######...'] + ['.' * 12] + ['........##..'] * 2 + ['.' * 12] * 3
+    zone = dict(zone='two_island_game_corner', origin=[0, 0], width=12, height=10, kind='room', cells=cells)
+    (world / 'zones' / 'two_island_game_corner.json').write_text(json.dumps(zone))
+    said_ = b'{"asset":{"version":"2.0"},"meshes":[],"nodes":[]}  '
+    said_ += b' ' * (-len(said_) % 4)
+    empty = b'glTF' + struct.pack('<II', 2, 20 + len(said_)) + struct.pack('<I', len(said_)) + b'JSON' + said_
+    asked = []
+
+    def part(self, frm, word):
+        asked.append((frm, word))
+        uri = 'pieces/%s.glb' % len(asked)
+        self.size[uri] = (7.0, 2.2) if word == 'bm_counter02_1' else (2.0, 0.2) if 'poster' in word else (0.0, 2.8) if 'window' in word else (1.5, 1.5)
+        make_zone.write(str(world / uri), empty)
+        return uri, set(), 1.0, False
+    monkeypatch.setattr(make_zone.Pieces, 'part', part)
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *how: None)
+    monkeypatch.setattr(make_zone, 'plain_dress', lambda world: (dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'), set()))
+    make_zone.write(str(world / 'pieces' / 'floor.glb'), empty)
+    make_zone.write(str(world / 'pieces' / 'wall.glb'), empty)
+    said = []
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path / 'work'), log=said.append) == ['two_island_game_corner'], said
+    rows = json.loads((world / 'models' / 'two_island_game_corner.json').read_text())['pieces']
+    counter = next(r for r in rows if r['model'] == 'pieces/1.glb')
+    assert counter['at'] == [5.5, 0.0, 2.5] and counter['scale'] == [1, 1, 1]
+    on = lambda model: [(r['at'][0], r['at'][2]) for r in rows if r['model'] == model]
+    assert (5.5, 2.5) in on('pieces/floor.glb') and (5.5, 2.5) not in on('pieces/wall.glb') and (5.5, 1.5) in on('pieces/wall.glb')
+    poster = next(r for r in rows if r['at'] == [0.5, 0.0, 2.06])
+    assert poster['scale'] == [0.5, 1, 1]
+    window = next(r for r in rows if r['at'] == [3.5, 0.0, 2.06])
+    assert window['turn'] == 270 and window['scale'] == [1, 1, 0.3571]
+    assert any(word == 'table1' for _, word in asked)
+
+
+def test_a_nameless_part_is_cut_by_its_bone_s_name():
+    from world import made_furniture
+    model = dict(bones=[dict(name='fb2558fe0', parent=-1), dict(name='c2f6bf9d0', parent=-1)], groups=[dict(bone=0), dict(bone=1)])
+    assert made_furniture.part_of(model, ('fb2558fe',))['groups'] == [dict(bone=0)]

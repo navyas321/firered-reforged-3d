@@ -650,6 +650,7 @@ class Pieces:
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
         self.low = {}       # a part's piece: how high its foot is in the room it is cut from
+        self.size = {}      # a part's piece: its (x, z) extents in cells
 
     def by_rule(self, kind, length=1):
         """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
@@ -666,6 +667,7 @@ class Pieces:
     def part(self, zone, word):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
+        word = word if isinstance(word, str) else tuple(word)
         key = ('part', zone, word)
         if key not in self.made:
             self.made[key] = None
@@ -687,6 +689,7 @@ class Pieces:
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), footprint(cut), low[1] > 0.5
                     self.low[uri] = low[1]
+                    self.size[uri] = high[0] - low[0], high[2] - low[2]
         return self.made[key]
 
     def building(self, zone, to, cut=made_buildings.cut):
@@ -1112,6 +1115,42 @@ def dressed(zone, dress, taken=()):
 # A market stall's goods (`walls`): the letter -> Let's Go's own thing that looks like FireRed's tile (a room zone, its part), one object on the
 # floor about a cell wide; Let's Go has no thin post, so the awning's pole is made by rule (made_gates).
 GOODS = {'m': ('t005r0101', 'box01_1'), 'o': ('t004r0101', 'pot_01'), 'n': ('r005r0101', 'plant01_bowl01'), 'i': ('by rule', 'stall_pole')}
+
+
+def furnished(zone, pieces, log):
+    """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
+    of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
+    than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
+    wall face along the north edge of `cells`."""
+    with open(DRESS, encoding='utf-8') as f:
+        rows = json.load(f).get('furnished', {}).get(zone.get('zone'), [])
+    out, files, taken = [], set(), set()
+    cells = zone.get('cells', [])
+    height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    for row in rows:
+        made = pieces.part(row['from'], row['part'])
+        if not made:
+            log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row['part'], row['from']))
+            continue
+        uri, used, _, _ = made
+        x, z, w, d = row['cells']
+        turn = row.get('turn', 0)
+        room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
+        sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
+        at = [x + w / 2, height(x, z), z + (0.06 if row.get('wall') else d / 2)]
+        out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
+        files |= {uri, *used}
+        if row.get('wall'):
+            continue
+        x, z, w, d = row.get('takes', row['cells'])
+        for cz in range(z, z + d):
+            taken |= {(cx, cz) for cx in range(x, x + w) if cells[cz][cx] == '#'}
+    return out, files, taken
+
+
+def floored(cells, taken):
+    """`cells` with the shut cells `taken` by furniture open: dressed() floors them and walls what lies behind them."""
+    return [''.join('.' if (x, z) in taken else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
 def goods(zone, pieces, log):
@@ -1909,13 +1948,14 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     dress, worn_dress = dresses[kind]
                     houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
                     stall, stall_files, stocked = goods(zone, pieces, log)
-                    placed_, worn_dress, taken = placed_ + houses + stall, worn_dress | their_files | stall_files, set(taken) | stocked
+                    room, room_files, filled = furnished(zone, pieces, log)
+                    placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
-                        of_form = dressed(dict(zone, cells=other['cells']), dress, taken) + placed_
+                        of_form = dressed(dict(zone, cells=floored(other['cells'], filled)), dress, taken) + placed_
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
-                    placed_, used = dressed(zone, dress, taken) + placed_, used | worn_dress
+                    placed_, used = dressed(dict(zone, cells=floored(zone['cells'], filled)), dress, taken) + placed_, used | worn_dress
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
                 wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:

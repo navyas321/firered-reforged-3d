@@ -16,6 +16,30 @@
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
   "places": {"mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "rocket_warehouse": "room_hideout"},
+  "furnished": {
+    "two_island_game_corner": [
+      {"cells": [2, 1, 7, 3], "from": "t007r0601", "part": "bm_counter02_1", "takes": [2, 2, 7, 2]},
+      {"cells": [8, 5, 2, 2], "from": "t007r0601", "part": "table1"},
+      {"cells": [11, 5, 1, 2], "from": "r025r0101", "part": "sofa_set"},
+      {"cells": [11, 2, 1, 1], "from": "r025r0101", "part": "plant01"},
+      {"cells": [0, 8, 1, 1], "from": "r025r0101", "part": "plant01"},
+      {"cells": [11, 8, 1, 1], "from": "r025r0101", "part": "plant01"},
+      {"cells": [0, 2, 1, 0], "from": "t007r0601", "part": "poster_02", "wall": true},
+      {"cells": [1, 2, 1, 0], "from": "t007r0601", "part": "poster_04", "wall": true},
+      {"cells": [3, 2, 1, 0], "from": "t007r0601", "part": "window_00_", "turn": 270, "wall": true},
+      {"cells": [7, 2, 1, 0], "from": "t007r0601", "part": "window_00_", "turn": 270, "wall": true}],
+    "one_island_center": [
+      {"cells": [2, 1, 7, 3], "from": "t002pc01", "part": ["fb2558fe", "cfd69e32"], "takes": [2, 2, 7, 2]},
+      {"cells": [5, 2, 2, 0], "from": "s001r0101", "part": "wall_moniter4", "wall": true},
+      {"cells": [12, 2, 6, 4], "from": "r025r0101", "part": ["ddb6ba3b", "cff97091", "df9bb4c8", "e1c50c46", "e3ae468b", "d3204e1c"]},
+      {"cells": [2, 8, 2, 2], "from": "t007r0601", "part": "table1"},
+      {"cells": [2, 7, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [3, 7, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [5, 8, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [5, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [15, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [16, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [17, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"}]},
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
