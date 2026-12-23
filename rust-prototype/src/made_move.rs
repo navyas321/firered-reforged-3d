@@ -31,6 +31,10 @@ pub struct Step {
     pub file: String,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
+    /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
+    pub user: Option<u32>,
+    pub luminance: f32,
+    pub threshold: f32,
     pub srate: f32,
     pub erate: f32,
     pub on: u32,
@@ -197,6 +201,9 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
+    /// across and down.
+    pub bend: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
 }
@@ -266,6 +273,8 @@ pub struct Made {
     animated: Vec<String>,
     states: HashMap<String, Vec<String>>,
     looks: HashMap<String, HashMap<String, Look>>,
+    /// The move as a foe plays it, where a step of it is for one side.
+    foe: Option<Box<Made>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -309,6 +318,8 @@ pub struct Shot {
     pub eye: [f32; 3],
     pub look: [f32; 3],
     pub fov: f32,
+    /// `eye` and `look` are offsets from the battle's own camera, along the user's axes; `who` and `node` say nothing.
+    pub own: bool,
 }
 
 /// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
@@ -549,6 +560,20 @@ fn births(e: &Emitter, start: f32, frame: f32, last: f32) -> Vec<(u32, f32)> {
 
 impl Made {
     pub fn parse(text: &str) -> Result<Made, String> {
+        let mut made = Made::parse_for(text, 0)?;
+        let foe = Made::parse_for(text, 1)?;
+        if foe.steps.iter().chain(&made.steps).any(|s| s.user.is_some()) {
+            made.foe = Some(Box::new(foe));
+        }
+        Ok(made)
+    }
+
+    /// The move as the battler who uses it plays it (FireRed's numbers: odd ones are the foe's).
+    pub fn seen_by(&self, user: usize) -> &Made {
+        self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
+    }
+
+    fn parse_for(text: &str, user: u32) -> Result<Made, String> {
         let file: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if file.format != 1 {
             return Err(format!("format {}", file.format));
@@ -557,14 +582,17 @@ impl Made {
         if rate <= 0. || end <= 0. {
             return Err("no length".into());
         }
-        // Of records of one frame with two numbers the lower one plays (moves/FORM.md, `variant`).
+        // Of records of one frame with two numbers the lower one plays; of two cameras numbered 112 and 113 the nearer one, a
+        // stand-in for a choice the files do not show (moves/FORM.md, `variant`).
+        let far = |s: &Step| if s.what == "camera_to" && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
         let lowest: Vec<bool> = steps
             .iter()
-            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant < s.variant))
+            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks })
+        steps.retain(|s| s.user.is_none_or(|u| u == user));
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -623,14 +651,16 @@ impl Made {
         let mut now = Camera { from: None, to: None, k: 1., smooth: false };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov }),
+                "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
-                // Beside (or instead of) the camera before it; over the battle's own it says nothing we can place.
+                // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
+                // reading: the axes taken are the user's); a place instead of it says nothing we can place.
                 "camera_pos" => match now.to {
                     Some(was) => {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
                     }
+                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true }),
                     None => continue,
                 },
                 _ => continue,
@@ -670,6 +700,24 @@ impl Made {
             }
         }
         on.then_some(now)
+    }
+
+    /// The screen's glow at `frame` as a move sets it: (how much of the move's setting stands over the game's own, its luminance,
+    /// its threshold). A setting holds until the next one and glides over its frames; a reset glides back (a reading).
+    pub fn glare(&self, frame: f32) -> Option<(f32, f32, f32)> {
+        let (mut share, mut set) = (0., (0., 0.));
+        for s in self.steps.iter().filter(|s| s.what == "glare" && s.at <= frame) {
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            if s.reset != 0 {
+                share *= 1. - k;
+            } else if share == 0. {
+                (share, set) = (k, (s.luminance, s.threshold));
+            } else {
+                let mix = |a: f32, b: f32| a + (b - a) * k;
+                (share, set) = (mix(share, 1.), (mix(set.0, s.luminance), mix(set.1, s.threshold)));
+            }
+        }
+        (share > 0.).then_some((share, set.0, set.1))
     }
 
     /// The radial blur at `frame`: (the point it spreads from, across and down the picture; how strongly; over how many takes).
@@ -960,7 +1008,7 @@ impl Made {
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
                 clip,
                 light: self.light(s.handle, frame, anchor(0, 0).yaw),
-                secs: self.animated.contains(file).then(|| (frame - began) / self.rate),
+                secs: self.animated.contains(file).then(|| (frame - began) / self.rate * self.along("model_speed", s.handle, frame, |p| [p.speed; 3], [1.; 3])[0]),
             });
         }
         out
@@ -1068,11 +1116,19 @@ impl Made {
 
     fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
-        let mut scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
-        if let Some(p) = self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
-            let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
-            scale = std::array::from_fn(|a| scale[a] * model[a]);
-        }
+        // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
+        // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
+        let scale_at = |when: f32| {
+            let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+            match self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
+                Some(p) => {
+                    let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+                    std::array::from_fn(|a| own[a] * model[a])
+                }
+                None => own,
+            }
+        };
+        let now = scale_at(frame);
         let mut alive = 0;
         let mut fired = births(e, s.at + e.delay, frame, last);
         fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0));
@@ -1085,6 +1141,7 @@ impl Made {
             }
             alive += 1;
             let t = age / life;
+            let scale: [f32; 3] = if follows { now } else { scale_at(born) };
             // Where it is born and the way out of the emitter, the same all its life.
             let own = [r(1), r(2), r(3), r(10)];
             let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
@@ -1175,6 +1232,47 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_the_two_cameras_numbered_112_and_113_the_nearer_one_plays() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
+                {"at":21,"to":27,"do":"camera_to","who":1,"node":5,"pos":[280,80,400],"look":[0,30,0],"variant":112},
+                {"at":21,"to":27,"do":"camera_to","who":1,"node":5,"pos":[180,80,260],"look":[0,30,0],"variant":113}]},"files":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(made.steps.iter().map(|s| s.variant).collect::<Vec<_>>(), [113]);
+    }
+
+    #[test]
+    fn the_screens_glow_holds_until_the_next_setting_and_a_reset_gives_it_back() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+                {"at":10,"to":20,"do":"glare","luminance":20,"threshold":0.8},
+                {"at":50,"to":60,"do":"glare","reset":1}]},"files":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(made.glare(9.), None);
+        assert_eq!(made.glare(15.), Some((0.5, 20., 0.8)));
+        assert_eq!(made.glare(40.), Some((1., 20., 0.8)));
+        assert_eq!(made.glare(55.), Some((0.5, 20., 0.8)));
+        assert_eq!(made.glare(60.), None);
+    }
+
+    #[test]
+    fn a_step_said_for_one_side_plays_only_when_that_side_uses_the_move() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
+                {"at":0,"to":90,"do":"particle","handle":1,"file":"plain.ptcl","user":0},
+                {"at":0,"to":90,"do":"particle","handle":1,"file":"mirrored.ptcl","user":1},
+                {"at":0,"to":90,"do":"particle","handle":2,"file":"both.ptcl"}]},"files":{}}"#,
+        )
+        .unwrap();
+        let files = |m: &Made| m.steps.iter().map(|s| s.file.clone()).collect::<Vec<_>>();
+        assert_eq!(files(made.seen_by(0)), ["plain.ptcl", "both.ptcl"]);
+        assert_eq!(files(made.seen_by(3)), ["mirrored.ptcl", "both.ptcl"]);
+        assert_eq!(files(made.seen_by(2)), files(&made));
+    }
 
     fn made() -> Made {
         Made::parse(
@@ -1547,6 +1645,22 @@ mod tests {
         .expect("the made-up move reads");
         let shot = m.camera(10.).to.expect("a camera");
         assert_eq!((shot.who, shot.eye, shot.look, shot.fov), (1, [100., 50., 0.], [0., 10., 0.], 40.));
+    }
+
+    /// With no shot of its own yet, a place beside the camera is beside the battle's own: the step's offsets, and the battle's
+    /// own again at the reset.
+    #[test]
+    fn a_camera_step_beside_the_battles_own_moves_that_one() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":10,"do":"camera_pos","pos":[0,50,80],"look":[0,-10,0],"fov":30,"relative":1},
+                {"at":20,"to":30,"do":"camera_reset"}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let shot = m.camera(10.).to.expect("a camera");
+        assert_eq!((shot.own, shot.eye, shot.look, shot.fov), (true, [0., 50., 80.], [0., -10., 0.], 30.));
+        assert!((m.camera(5.).k - 0.5).abs() < 1e-4 && m.holds_camera(5.));
+        assert_eq!(m.camera(40.).to, None);
     }
 
     #[test]
@@ -1935,6 +2049,30 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_that_bends_what_is_behind_it_says_how_strongly() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{"f":[{"count":1,"life":1,"bend":[0.2,0.1]},{"count":1,"life":1}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!((m.files["f"][0].bend, m.files["f"][1].bend), (Some([0.2, 0.1]), None));
+    }
+
+    #[test]
+    fn a_particle_left_where_it_was_born_keeps_the_size_its_emitter_had_then() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[1,1,1]},
+                {"at":0,"to":20,"do":"particle_scale","handle":1,"scale":[3,3,3]}]},
+              "files":{"f":[{"count":1,"life":60,"duration":1,"size":[100,100,100]},
+                            {"count":1,"life":60,"duration":1,"size":[100,100,100],"follows":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let size: Vec<f32> = m.sprites(20., anchor).iter().map(|p| p.size[0]).collect();
+        assert_eq!(size, vec![1., 3.]);
+    }
+
+    #[test]
     fn a_mesh_particles_mesh_is_read_with_its_emitter() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{"f":[
@@ -1952,6 +2090,18 @@ mod tests {
         let high = |f: f32| m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MIN, f32::max) - m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MAX, f32::min);
         // Born at 0, 10 and 20: four metres above the last one, then two.
         assert!((high(10.) - 2.).abs() < 1e-3 && (high(25.) - 4.).abs() < 1e-3, "{} {}", high(10.), high(25.));
+    }
+
+    #[test]
+    fn a_models_own_motion_plays_as_fast_as_its_step_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_speed","handle":19,"speed":2}]},
+              "files":{},"models":{"m":"models/m.glb"},"animated":["models/m.glb"]}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.models(30., anchor)[0].secs, Some(2.));
     }
 
     /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.

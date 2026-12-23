@@ -1472,6 +1472,7 @@ fn main() {
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
         .add_plugins(made_material::glow_plugin())
+        .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
         .add_systems(Startup, made_light::setup)
         .add_systems(Update, made_light::apply.after(made_play::draw))
@@ -1686,6 +1687,7 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
         .add_systems(Startup, feedback::setup)
         .add_systems(Update, feedback::update.after(made_play::draw))
+        .add_systems(Update, made_play::glare)
         .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
