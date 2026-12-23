@@ -5,8 +5,10 @@ import struct
 
 from PIL import Image
 
+import make_materials
 import make_zone
 from test_material_anim import build, clip, track
+from test_make_materials import Table, flatbuffer
 
 
 def png(colour):
@@ -240,3 +242,26 @@ def test_a_room_s_moving_materials_lie_beside_its_model_as_the_game_reads_them(t
     assert any('bones only' in line for line in said) and not any('refused' in line for line in said)
     record = json.loads((world / '.made' / 'A.json').read_text())
     assert 'models/A.anim.json' in record['sizes']
+
+
+def test_the_switches_and_values_of_the_common_block_count_as_the_material_s_own(tmp_path):
+    """Let's Go's files keep most switches and values in the material's common block, which the reader hands over beside the material's own."""
+    def said(name, switches, values):
+        common = Table({0: [Table({0: k, 1: ('B', int(v))}) for k, v in switches.items()], 1: [Table({0: k, 1: ('i', v)}) for k, v in values.items()]})
+        return Table({0: name, 1: 'FieldObjectShader', 11: [Table({0: 'Texture01', 1: ('i', 0)})], 20: common})
+
+    def made(name, switches, values):
+        settings = make_materials.settings(flatbuffer(Table({2: ['a'], 6: [said(name, switches, values)]})))
+        merged = dict(switches=dict(switches), values=dict(values))      # as gfbmdl.load gives the same material
+        source = dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], colors={}, **merged)
+        model = dict(textures=['a'], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', a=(9, 9, 9, 255)))
+        return read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])[0]['materials'][0]
+
+    cut = made('leaves', dict(DiscardEnable=True, CastShadow=False, ReceiveShadow=False), {})
+    assert cut['alphaMode'] == 'MASK' and cut['extras']['lg']['no_cast'] == 1 and cut['extras']['lg']['no_receive'] == 1
+    assert made('rock_edge', {}, dict(BlendMode=5))['alphaMode'] == 'MASK'
+    for blended in ('glass02_com_pc_alp', 'bm_comlight01_01', 'shadow01_forest'):      # as the scenery's converter writes them
+        assert made(blended, {}, dict(BlendMode=5))['alphaMode'] == 'BLEND', blended
+    plain = made('wall', dict(CastShadow=True), dict(BlendMode=0))
+    assert 'alphaMode' not in plain and 'no_cast' not in plain['extras']['lg']
