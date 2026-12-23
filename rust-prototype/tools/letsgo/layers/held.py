@@ -382,6 +382,11 @@ def lost_doors(zones, layers):
     return sorted(out)
 
 
+def holders(place, kind, cells):
+    """Who of the layer holds a way that `kind` opens. A puzzle's boulders hold none."""
+    return sorted({"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in cells} - puzzle_stones(place))
+
+
 def puzzle_stones(place):
     """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them."""
     goals = boulders.HOLE in place.get("behaviors", ()) or any("Switch" in (c.get("script") or "") for c in place.get("coords", []))
@@ -523,6 +528,6 @@ def leaks(maps, zones, layers, gates, cases=None):
                     "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground],
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
                     "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
-                    "people": sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"]),
+                    "people": holders(place, kind, layer["cells"]),
                     "gate": gate_needs(name)})
     return out

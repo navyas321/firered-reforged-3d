@@ -261,6 +261,17 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  acts.currents_stopped(place, data[zone_id]["cells"], part))
 
 
+def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=None):
+    """A zone's `shut` cells (a gym's free collision nobody comes to: Cerulean's is its pool) are walked only where without them the place has
+    a fault: Cinnabar's quiz walls, and no other gym's today."""
+    lay = lay or _lay
+    if data[zone_id].get("shut"):
+        got = lay(key, place, table, zone_id, dict(data, **{zone_id: {k: v for k, v in data[zone_id].items() if k != "shut"}}), firered, field)
+        if not isinstance(got, tuple) and not got.faults:
+            return got
+    return lay(key, place, table, zone_id, data, firered, field)
+
+
 def run(folder, firered, rows=alias.ROWS, field=None):
     """`firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
     table = alias.read(rows)
@@ -282,7 +293,7 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             continue
         for zone_id in zone_ids:
             key = name if len(zone_ids) == 1 else name + "@" + zone_id
-            got = _lay(key, cut[zone_id], table, zone_id, data, firered, field)
+            got = opened_where_needed(key, cut[zone_id], table, zone_id, data, firered, field)
             if isinstance(got, Place):
                 places[key] = got
             else:
