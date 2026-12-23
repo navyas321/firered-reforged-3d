@@ -14,7 +14,7 @@ world. Each stands its usual lowest point in its standing clip on its origin, wh
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb, gfpak, anim_names, stride_speed, ride_rule, bike_rule, par
+import char2glb, gfpak, anim_names, stride_speed, ride_rule, bike_rule, par, model_records
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TABLE = os.path.join(ROOT, 'people-models.json')
@@ -191,7 +191,9 @@ def make_person(job):
     if folder == 'ob':
         entry['moves'] = 'static'
     lines.append('%s %s' % (key, info))
-    return dict(key=key, entry=entry, lines=lines, error=None)
+    got = dict(key=key, entry=entry, lines=lines, error=None)
+    model_records.keep(models, 'person-' + key, got, [os.path.relpath(dst, models)])
+    return got
 
 
 def main(romfs):
@@ -212,7 +214,8 @@ def main(romfs):
         for line in result['lines']:
             print(line, flush=True)
 
-    results = dict(zip((k for k, _ in rows), par.run_ordered(make_person, jobs, finished=said, memory=True)))
+    made_now = model_records.run(make_person, jobs, ['person-' + k for k, _ in rows], models, said, memory=True)
+    results = dict(zip((k for k, _ in rows), made_now))
     for key, row in wanted(table).items():
         if row.get('object'):
             continue  # made after the people by import_letsgo_things.py
@@ -240,7 +243,9 @@ def main(romfs):
     old = {'blue', 'brock', 'youngster', 'camper', 'woman', 'fat_man', 'scientist', 'clerk', 'girl', 'old_man'}
     manifest = [e for e in entries.values() if e['key'] not in old or e['key'] in wanted(table)]
     ride_rule.mark_rideable(manifest, table['player']['key'])
-    json.dump(manifest, open(manifest_path, 'w', encoding='utf8'), indent=2)
+    with open(manifest_path + '.tmp', 'w', encoding='utf8') as f:
+        json.dump(manifest, f, indent=2)
+    os.replace(manifest_path + '.tmp', manifest_path)
     for key, why in failed:
         print(key, 'not imported (drawn as the stand-in):', why)
     print('people: %d of %d models made' % (made, len(wanted(table))))
