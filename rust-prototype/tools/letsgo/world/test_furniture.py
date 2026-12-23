@@ -89,4 +89,6 @@ def test_a_stand_s_height_is_looked_for_only_in_bodies_that_lie_over_its_middle(
         return real(triangle, x, z)
     monkeypatch.setattr(furniture, "height_under", counted)
     got = furniture.of([("lab/balltable7", table), ("lab/0123456789abcdef0123", stands), ("lab/far", far)], (0, 0), 20, 14)
-    assert [len(r["points"]) for r in got if "points" in r] == [3] and not read_far
+    assert not read_far
+    # the same points as when every face of the room was read: the heights come from the cups' and discs' own bodies, over each middle
+    assert [r["points"] for r in got if "points" in r] == [[[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]]
