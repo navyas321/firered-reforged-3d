@@ -382,16 +382,12 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // people and Pokemon).
     let level = l.full / lg.light_ref * FOLIAGE_GAIN;
     var seen = (col * lit + sdw * (1.0 - lit)) * level;
-    if (lg.kind == KIND_TREE && (lg.flags & (F_T3 | F_T4)) != 0u) {
-        // Let's Go's crown light: the material's own table (lightToonTable, else ShadowToonTable) read by the half-lambert, which a cast
-        // shadow holds in the shade band; where the table says shade the leaf is multiplied by the material's Shadow_Color.
+    if (lg.kind == KIND_TREE && (lg.flags & F_T3) != 0u) {
+        // Let's Go's crown shade: the material's ShadowToonTable read by the half-lambert, which a cast shadow holds in the shade band;
+        // where the table says shade the leaf is multiplied by the material's Shadow_Color. Its lightToonTable is a highlight, black but
+        // at the lit end: never the shade (a fir drawn by it was near black all over).
         let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
-        var high: f32;
-        if ((lg.flags & F_T4) != 0u) {
-            high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, at, 0.0).rgb).r;
-        } else {
-            high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
-        }
+        let high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
         seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
     }
     if ((lg.flags & F_HEDGE) != 0u) {
