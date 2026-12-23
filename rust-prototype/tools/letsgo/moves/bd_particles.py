@@ -69,6 +69,8 @@ def emitter(name, t, material=None):
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
+    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
+    expression = (material or {}).get('_ColorTextureExpression')
     turn = _ends(start['startRotation'])
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
@@ -85,6 +87,14 @@ def emitter(name, t, material=None):
                               ('_2', custom.get('enabled'), custom.get('color1'))):
         if on and gradient and 'colour' + key not in e:
             e['colour' + key], e['alpha' + key] = _gradient(gradient)
+    if expression == 2 and 'colour_2' in e:
+        e['mix'] = True
+    elif expression is not None and expression != 2:    # the second colour is not used
+        e.pop('colour_2', None)
+        e.pop('alpha_2', None)
+    sheet = t.get('UVModule') or {}
+    if sheet.get('enabled'):
+        e['sheet'] = [sheet['tilesX'], sheet['tilesY']]
     shape = t.get('ShapeModule') or {}
     if shape.get('enabled'):
         e['shape'] = SHAPES.get(shape.get('type', 0), 'point')
@@ -94,7 +104,40 @@ def emitter(name, t, material=None):
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        if e['shape'] == 'cone':
+            e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
+            e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))
+            if shape.get('type') == 8:                  # born all along it, not only at its mouth
+                e['length'] = _n(shape.get('length', 5.0) * UNIT)
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
     return e
+
+
+def main_texture(material):
+    """The pointer of a material's main picture (the game's particle shader's first), or None."""
+    envs = dict(material['m_SavedProperties']['m_TexEnvs'])
+    for name in ('_Texture0', '_MainTex'):
+        if name in envs and envs[name]['m_Texture']['m_PathID']:
+            return envs[name]['m_Texture']
+    return None
+
+
+def picture_of(image, floats):
+    """(what the name is followed by, the picture as the material samples it): its alpha from the red channel where the material
+    says so (`_AlphaTexture0Channel` 1), white where the colour does not come from it (`_ColorTextureExpression` 0)."""
+    from PIL import Image
+    red, white = floats.get('_AlphaTexture0Channel') == 1, floats.get('_ColorTextureExpression') == 0
+    if not red and not white:
+        return '', image
+    r, g, b, a = image.convert('RGBA').split()
+    if red:
+        a = r
+    if white:
+        r = g = b = Image.new('L', image.size, 255)
+    return ('-r' if red else '') + ('-w' if white else ''), Image.merge('RGBA', (r, g, b, a))
 
 
 def fires(e):
@@ -102,27 +145,40 @@ def fires(e):
     return any(k in e for k in ('count', 'rate', 'per_unit'))
 
 
-def read(data):
-    """The emitters of a particle bundle's bytes (the root object that only holds the others is left out)."""
+def read(data, shared=(), images=None):
+    """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
+    each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
+    materials and pictures may lie in (effect_common, fxparticle)."""
     import bdsp_unity
-    UnityPy, _ = bdsp_unity._unitypy()
-    objects = UnityPy.load(data).objects
-    names = {o.path_id: o for o in objects if o.type.name == 'GameObject'}
-    materials = {o.path_id: o for o in objects if o.type.name == 'Material'}
-    worn = {}                                           # a game object's first material's numbers
-    for o in objects:
-        if o.type.name == 'ParticleSystemRenderer':
-            t = o.read_typetree()
-            first = next((materials.get(m['m_PathID']) for m in t['m_Materials']), None)
-            if first:
-                worn[t['m_GameObject']['m_PathID']] = dict(first.read_typetree()['m_SavedProperties']['m_Floats'])
+    bundles = bdsp_unity.Bundles([data, *shared])
+    names = {o.path_id: o for o in bundles.of_type('GameObject')}
+    worn = {}                                           # a game object's first material: its numbers and its picture's name
+    for o in bundles.of_type('ParticleSystemRenderer'):
+        t = bundles.typetree(o)
+        material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
+        if not material:
+            continue
+        tree, picture, linear = bundles.typetree(material), None, False
+        floats = dict(tree['m_SavedProperties']['m_Floats'])
+        pointer = main_texture(tree)
+        texture = bundles.ref(material, pointer) if pointer and images is not None else None
+        if texture:
+            held = texture.read()
+            suffix, image = picture_of(held.image, floats)
+            picture = held.m_Name + suffix
+            linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
+            images.setdefault(picture, image)
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear
     out = []
-    for o in objects:
-        if o.type.name == 'ParticleSystem':
-            t = o.read_typetree()
-            go = names.get(t['m_GameObject']['m_PathID'])
-            made = emitter(go.read_typetree()['m_Name'] if go else str(o.path_id), t,
-                           worn.get(t['m_GameObject']['m_PathID']))
-            if fires(made):
-                out.append(made)
+    for o in bundles.of_type('ParticleSystem'):
+        t = bundles.typetree(o)
+        go = names.get(t['m_GameObject']['m_PathID'])
+        floats, picture, linear = worn.get(t['m_GameObject']['m_PathID'], (None, None, False))
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats)
+        if fires(made):
+            if picture:
+                made['texture'] = picture
+                if linear:
+                    made['linear'] = True
+            out.append(made)
     return out

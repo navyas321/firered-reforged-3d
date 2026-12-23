@@ -1444,6 +1444,12 @@ pub(super) struct Player {
     /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
     /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
+    /// The health boxes a made move has put out of sight, set by move_screen.rs like `mon_pose`.
+    pub boxes_hidden: [bool; 4],
+    /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
+    /// move itself shows, so the battle's own hurt clip and blink stand down.
+    pub made_clip: [(u32, bool); 4],
+    pub made_hurt: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
@@ -1456,6 +1462,8 @@ pub(super) struct Player {
     pub tasks_not_ours: u32,
     /// The view the battle had when the look began: one rule gives it back whatever ends the look (its end, a cut, the battle's end).
     look_view: Option<Option<View>>,
+    /// The attack clip of a move played as its game made it, waiting for its frame: the look's serial, its seconds, the act.
+    attack_later: Option<(u32, f32, Act)>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -1928,9 +1936,17 @@ impl Player {
                 let own = firered_native_prototype::move_looks::is_stat_look(&move_id)
                     || firered_native_prototype::move_looks::is_status_look(&move_id)
                     || (move_id == "MOVE_ABSORB" && matches!(class, AttackClass::Status));
-                if !own {
-                    self.apply(Beat::Act(Act::Attack { side, class, at_self, move_id: move_id.clone() }));
-                }
+                // A made move says when its user's clip starts (made_move.rs); every other look starts it at once.
+                let attack = (!own).then(|| Act::Attack { side, class, at_self, move_id: move_id.clone() });
+                let attack_secs = firered_native_prototype::made_move::plays(&move_id, charging).map_or(0., |m| m.attack_secs(turn));
+                let late = match attack {
+                    Some(act) if attack_secs > 0. => Some(act),
+                    Some(act) => {
+                        self.apply(Beat::Act(act));
+                        None
+                    }
+                    None => None,
+                };
                 let row = firered_native_prototype::move_looks::looks().row_for(&move_id, charging);
                 // The camera is the row's (ML-5): a look on the user alone keeps the view the attack had on its side; one that
                 // travels to or lands on the target uses the view that holds both.
@@ -1960,7 +1976,7 @@ impl Player {
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
                 // A move played as its game made it is as long as its game's and lands where it does.
-                let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(), m.secs(), m.hit_secs().min(m.secs())));
+                let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
                 if self.battle_scenes == Scenes::Full && !own && made.is_none() {
@@ -1973,6 +1989,7 @@ impl Player {
                     }
                 }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
+                self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
             }
             // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
             Beat::Moment(kind) => {
@@ -2158,6 +2175,14 @@ impl Player {
             }
             if l.t >= l.length {
                 self.look = None;
+            }
+        }
+        // A made move's attack clip, at the frame its file gives; a look that was cut takes it with it.
+        if let Some((serial, secs, act)) = self.attack_later.take() {
+            match self.look.as_ref().filter(|l| l.serial == serial).map(|l| l.delay <= 0. && l.t >= secs) {
+                Some(true) => self.apply(Beat::Act(act)),
+                Some(false) => self.attack_later = Some((serial, secs, act)),
+                None => {}
             }
         }
         // MO-21, MO-22: the look's hit is reached: the hold begins and the hit's marks go on the ground, once.

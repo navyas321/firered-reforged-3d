@@ -1,4 +1,5 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import json
 import os
 
 from moves import made
@@ -15,6 +16,16 @@ def test_a_made_move_holds_its_steps_and_each_emitter_with_its_picture():
     a, b = out['files']['made.ptcl']
     assert a['picture'] == {'file': 'pictures/p.png', 'across': 4, 'down': 2, 'frames': 8}
     assert 'picture' not in b and b['size'] == [1, 1, 1]
+
+
+def test_a_move_holds_the_whole_effect_models_its_steps_name():
+    move = {'steps': [{'do': 'model', 'file': 'made.gfbmdl'}, {'do': 'model', 'file': 'lacking.gfbmdl'},
+                      {'do': 'model', 'file': 'none.gfbmdl'}, {'do': 'model_place', 'handle': 1}]}
+    held = {'made': {'file': 'models/made.glb', 'complete': True}, 'lacking': {'file': 'models/lacking.glb', 'complete': False}}
+    assert made.models_of(move, held) == {'made.gfbmdl': 'models/made.glb'}
+    assert made.animated_of({'made.gfbmdl': 'models/made.glb'}, held) == []
+    held['made']['animation'] = 'made/made.gfbanmcfg'
+    assert made.animated_of({'made.gfbmdl': 'models/made.glb'}, held) == ['models/made.glb']
 
 
 def test_an_emitter_the_manifest_names_otherwise_gets_no_picture():
@@ -37,3 +48,80 @@ def test_a_picture_is_made_as_the_game_samples_it_and_a_colour_one_stays_the_sha
     assert a['picture'] == dict(two, file='made/pictures/two-mm.png', linear=True)
     assert Image.open(tmp_path / 'made' / 'pictures' / 'two-mm.png').getpixel((1, 0)) == (200, 200, 200, 90)
     assert b['picture'] == colour and 'picture' not in c
+
+
+def test_a_brilliant_diamond_moves_effect_models_are_written_beside_it_and_one_that_draws_nothing_is_not(tmp_path):
+    def command(name, group):
+        return {'Macro': {'Name': 'ModelCreate', 'Values': [{'Name': 'file', 'Values': [name]}]},
+                'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': group}
+
+    models = {'made': (b'model', True), 'locator': None}                # 'broken' does not read: the move is made without it
+    done = made.make_bd(lambda n: [command('made/made.gfbmdl', 1), command('locator/locator.gfbmdl', 2), command('broken/broken.gfbmdl', 3)],
+                        None, str(tmp_path), moves=(1,), model=lambda stem: models[stem])
+    assert done == [1]
+    held = json.load(open(tmp_path / 'made' / '1.json'))
+    assert held['models'] == {'made.gfbmdl': 'made/models/bd-made.glb'} and held['animated'] == ['made/models/bd-made.glb']
+    assert (tmp_path / 'made' / 'models' / 'bd-made.glb').read_bytes() == b'model'
+
+
+def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_that_does_not_read_is_left_out(tmp_path):
+    from PIL import Image
+    command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/made.ptcl']}]},
+               'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+
+    def system(stem, images):
+        assert stem == 'made'
+        images['flame'] = Image.new('RGBA', (4, 2), (1, 2, 3, 4))
+        return [{'name': 'a', 'texture': 'flame', 'sheet': [2, 1]}, {'name': 'b'}]
+
+    assert made.make_bd(lambda number: [command], system, str(tmp_path), moves=(5,)) == [5]
+    out = json.load(open(tmp_path / 'made' / '5.json'))
+    assert out['move']['game'] == 'bdsp'
+    a, b = out['files']['made.ptcl']
+    assert a == {'name': 'a', 'picture': {'file': 'made/pictures/bd-flame.png', 'across': 2, 'down': 1, 'frames': 2}}
+    assert b == {'name': 'b'} and Image.open(tmp_path / 'made' / 'pictures' / 'bd-flame.png').getpixel((0, 0)) == (1, 2, 3, 4)
+
+    def broken(number):
+        raise OSError('no such file')
+
+    assert made.make_bd(broken, system, str(tmp_path), moves=(6,)) == []
+
+
+def test_every_move_is_given_to_one_game_or_keeps_ours_and_lets_gos_comes_first():
+    numbers = range(1, 11)
+    lets_go, diamond = {1, 2, 3, 4}, {3, 4, 5, 6, 7}
+    lg_list, bd_list, ours = made.split(numbers, lets_go.__contains__, diamond.__contains__)
+    assert (lg_list, bd_list, ours) == ([1, 2, 3, 4], [5, 6, 7], [8, 9, 10])
+    assert sorted(lg_list + bd_list + ours) == list(numbers)
+    # The test moves stand where the rule puts them.
+    assert not set(made.MOVES) & set(made.BD_MOVES)
+
+
+def test_a_listed_move_with_an_unread_record_is_made_of_what_reads_and_names_the_rest(tmp_path):
+    # The rule today: the moves on Setup's list are made with their gaps, to be judged as they are; any other move keeps our look whole.
+    command = {'Macro': {'Name': 'SomethingNobodyReads', 'Values': []}, 'IsActive': True, 'StartFrame': 4, 'EndFrame': 9, 'group': 1}
+    assert made.make_bd(lambda number: [command], None, str(tmp_path), moves=(5,)) == [5]
+    out = json.load(open(tmp_path / 'made' / '5.json'))
+    assert out['move']['unread'] == [{'code': 'SomethingNobodyReads', 'count': 1, 'frames': [4]}] and out['move']['steps'] == []
+    assert not (tmp_path / 'made' / '6.json').exists()
+
+
+def test_only_a_whole_move_goes_on_the_widened_list():
+    def move(*steps, unread=()):
+        return {'steps': [dict(do=do, **more) for do, more in steps], 'unread': [{'code': c, 'count': 1, 'frames': [0]} for c in unread]}
+
+    hit = [('camera_to', {}), ('particle', {'file': 'a'}), ('knock_back', {}), ('motion', {'motion': 16}), ('damage', {}), ('sound', {})]
+    files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
+    assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
+    assert made.lacks(move(('turn_to', {}), ('float', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step float', 'step motion', 'unread 0x37x']
+    assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
+        'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+
+    # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
+    def read(number, game):
+        if number == 4:
+            raise OSError('no such file')
+        return move(*hit, unread=['0x99'] if number == 2 else []), files, {}
+
+    assert made.whole_list(range(1, 6), {1, 2}.__contains__, {2, 3, 4}.__contains__, read) == ([1], [3])
