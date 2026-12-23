@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 47
+MADE = 48
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -1017,6 +1017,26 @@ class Pieces:
                     self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def boulder(self, zone, which):
+        """One of the boulders of a Let's Go cave zone (`boulders`), as part() gives one; None where the world or the model holds none."""
+        key = ('boulders', zone)
+        if key not in self.made:
+            self.made[key] = []
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                for cut, (mx, mz), low in boulders(model):
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key].append((uri, worn(data), footprint(cut), False))
+                    self.low[uri] = low
+        return self.made[key][which % len(self.made[key])] if self.made[key] else None
+
     def part(self, zone, word):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
@@ -1596,8 +1616,8 @@ def mounds(zone, kind, pieces, log):
         for x, c in enumerate(row):
             if c != '#' or not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 continue
-            word = lone['parts'][(x + z) % len(lone['parts'])]
-            made = pieces.part(lone['from'], word)
+            word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
+            made = pieces.boulder(lone['from'], x + z) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
@@ -1790,18 +1810,17 @@ def one_tree(model, trunk, crown):
     return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
 
 
-def one_piece(model, material):
-    """(the faces of the smallest run of `material`'s triangles that share corners, as a model of their own, its middle (x, z) in cells, its
-    lowest height), from a model with many such in one mesh; None where it has none."""
-    index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
-    faces = []      # (mesh, poly, face corners, points in cells)
-    for group in model['groups']:
+def runs_of(model, groups, material=None):
+    """(the faces of `groups` of `model` (of the material numbered `material` alone, where given) as (mesh, poly, face corners, points in
+    cells), [the runs of them that share corners, each a set of their numbers])."""
+    faces = []
+    for group in groups:
         mesh = model['meshes'][group['mesh']]
-        if not any(p['material'] == index for p in mesh['polys']):
+        if material is not None and not any(p['material'] == material for p in mesh['polys']):
             continue
         _, cols = gf2glb.decoded(mesh)
         for k, poly in enumerate(mesh['polys']):
-            if poly['material'] == index:
+            if material is None or poly['material'] == material:
                 for t in range(0, len(poly['faces']) - 2, 3):
                     face = poly['faces'][t:t + 3]
                     faces.append((group['mesh'], k, list(face), [[c / UNITS for c in placed(model['bones'], group['bone'], cols[0][v][:3])] for v in face]))
@@ -1823,9 +1842,12 @@ def one_piece(model, material):
                         todo.append(n)
         seen |= run
         runs.append(run)
-    if not runs:
-        return None
-    one = [faces[n] for n in sorted(min(runs, key=len))]
+    return faces, runs
+
+
+def alone(model, faces, run):
+    """(the faces `run` of `faces` as a model of their own, its middle (x, z) in cells, its lowest height)."""
+    one = [faces[n] for n in sorted(run)]
     points = [p for f in one for p in f[3]]
     mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
     kept = {}
@@ -1833,6 +1855,36 @@ def one_piece(model, material):
         kept.setdefault((mesh_, poly), []).extend(face)
     meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
     return dict(model, meshes=meshes), (round(mx, 4), round(mz, 4)), round(min(p[1] for p in points), 4)
+
+
+def one_piece(model, material):
+    """(the faces of the smallest run of `material`'s triangles that share corners, as a model of their own, its middle (x, z) in cells, its
+    lowest height), from a model with many such in one mesh; None where it has none."""
+    index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
+    if index is None:
+        return None
+    faces, runs = runs_of(model, model['groups'], index)
+    return alone(model, faces, min(runs, key=len)) if runs else None
+
+
+BOULDER_WIDE, BOULDER_HIGH = (0.6, 1.6), (0.45, 2.0)      # cells: what stands as one rock
+
+
+def boulders(model):
+    """Up to two of Let's Go's own boulders out of a cave model's merged rock meshes (parts named iwa or stone), as `alone` gives one, the
+    tallest first, no two of one size: a run of faces sharing corners, about a cell wide, that stands up."""
+    found = {}
+    for group in model['groups']:
+        name = made_furniture.furniture.name_of(model['bones'], group['bone'])
+        if 'iwa' not in name and 'stone' not in name:
+            continue
+        faces, runs = runs_of(model, [group])
+        for run in runs:
+            points = [p for n in run for p in faces[n][3]]
+            wide, high, deep = (max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
+            if BOULDER_WIDE[0] <= wide <= BOULDER_WIDE[1] and BOULDER_WIDE[0] <= deep <= BOULDER_WIDE[1] and BOULDER_HIGH[0] <= high <= BOULDER_HIGH[1]:
+                found.setdefault((round(high, 1), round(wide, 1), len(run)), (faces, run))
+    return [alone(model, *found[key]) for key in sorted(found, reverse=True)[:2]]
 
 
 def own_dress(zone):

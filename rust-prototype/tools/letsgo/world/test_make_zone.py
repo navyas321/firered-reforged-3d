@@ -1958,7 +1958,8 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
     assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
     assert make_zone.floored(cells, taken)[2] == '#...#'
-    assert make_zone.mounds(zone, 'cave', Pieces(), lambda line: None) == ([], set(), set())
+    # (a kind whose dress names no rocks: every cave kind names some now, so a room is asked)
+    assert make_zone.mounds(zone, 'room', Pieces(), lambda line: None) == ([], set(), set())
 
 
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
@@ -2573,3 +2574,42 @@ def test_the_cave_dress_names_let_s_go_s_litter():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
     assert kinds['cave']['litter'] == {'from': 'r004d0101', 'spot': 'rockmask02_r004d01', 'patch': 'grd007_r004d01'}
+
+
+def test_a_cave_s_boulders_are_the_single_rocks_in_let_s_go_s_merged_rock_meshes():
+    """Let's Go names no single boulder in most caves: each is a run of faces sharing corners inside a rock mesh of many. A rock is one about a
+    cell wide that stands up; a slab of floor rock and a flat card are none."""
+    data, faces = b'', []
+
+    def rock(x, z, wide, high):      # a pyramid: four corners, four faces
+        nonlocal data
+        at = len(data) // 12
+        for c in ((x, 0, z), (x + wide, 0, z), (x, 0, z + wide), (x + wide / 2, high, z + wide / 2)):
+            data += struct.pack('<3f', *c)
+        faces.extend(at + i for i in (0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1))
+    rock(100, 100, 100, 80)       # a boulder
+    rock(500, 500, 140, 150)      # a taller one
+    rock(1000, 1000, 2000, 300)   # a slab of rock many cells wide
+    rock(3000, 100, 100, 5)       # a flat card
+    model = dict(materials=[dict(name='cliff002')], textures=[], groups=[dict(bone=0, mesh=0)], bones=[dict(part(), name='cave_iwa_group')],
+                 meshes=[dict(polys=[dict(material=0, faces=faces)], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    found = make_zone.boulders(model)
+    assert [(middle, low) for _, middle, low in found] == [((5.7, 5.7), 0.0), ((1.5, 1.5), 0.0)]      # the tallest first
+    assert [len(cut['meshes'][0]['polys'][0]['faces']) for cut, _, _ in found] == [12, 12]
+    assert make_zone.boulders(dict(model, bones=[dict(part(), name='floor')])) == []
+
+
+def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    for kind, donor in (('cave', 'r010d0101'), ('cave_moon', 'r004d0101'), ('cave_diglett', 'r011d0101'), ('mountain', 'r023d0101'), ('cave_cerulean', 't004d0103')):
+        assert kinds[kind]['lone'] == {'from': donor, 'boulder': True}, kind
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which):
+            self.low['pieces/%s%d.glb' % (zone, which)] = 0.0
+            return 'pieces/%s%d.glb' % (zone, which), set(), 1.0, False
+    rows, _, taken = make_zone.mounds(dict(zone='isle_cave', cells=['#####', '#...#', '#.#.#', '#...#', '#####']), 'cave', Pieces(), print)
+    assert taken == {(2, 2)} and [r['model'] for r in rows] == ['pieces/r010d01014.glb']
