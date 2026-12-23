@@ -377,3 +377,11 @@ def test_no_wall_is_laid_that_shuts_something_behind_it_for_good():
     left = close.widen([one])
     assert not one["layer"].get("blocked")
     assert any("for good" in why for _, _, why in left)
+
+
+def test_a_gate_widened_to_the_gap_stands_at_a_new_game_as_the_gate_does():
+    """The widened cells stood open where FireRed's door is shut."""
+    one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier", "shut": True}], "cells": {"npc:1": [1, 1]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
+    close._holders(one)[1]([(3, 1)])
+    assert [g["shut"] for g in one["layer"]["gates"]] == [True, True]
