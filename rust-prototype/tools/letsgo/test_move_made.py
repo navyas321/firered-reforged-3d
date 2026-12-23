@@ -542,3 +542,39 @@ def test_a_streak_stretched_along_its_way_is_not_an_open_card(tmp_path):
     emitters = [{'picture': picture, 'draw': 'stretched'}, {'picture': picture}]
     made.open_cards({'a': emitters}, str(tmp_path))
     assert [bool(e.get('open_card')) for e in emitters] == [False, True]
+
+
+def _slots():
+    one = {'across': 1, 'down': 1, 'wrap': ['mirror', 'mirror']}
+    return {'f': {'emitters': [{'name': 'a', 'slots': [dict(one, slot=0, file='grain'), dict(one, slot=1, file='round', wrap=['clamp', 'clamp'])]}]}}
+
+
+def test_lets_gos_joins_are_written_and_switched_off(monkeypatch):
+    """Off, the record holds nothing of the join and the card is made as before. On for a kind (the four blend numbers), the further
+    pictures are named for the maker to lay over the first."""
+    record = {'f': [{'name': 'a', 'join': [1, 0, 0, 0]}]}
+    assert made.JOINS_CONFIRMED == ()
+    assert 'join' not in made.merge({}, record, _slots())['files']['f'][0]['picture']
+    monkeypatch.setattr(made, 'JOINS_CONFIRMED', ((1, 0, 0, 0),))
+    assert made.merge({}, record, _slots())['files']['f'][0]['picture']['join'] == [['round', 1, 0, 1, 1]]
+    monkeypatch.setattr(made, 'JOINS_CONFIRMED', ((0, 0, 0, 0),))
+    assert 'join' not in made.merge({}, record, _slots())['files']['f'][0]['picture']
+
+
+def test_a_joined_card_is_clear_where_the_further_picture_is(tmp_path):
+    """A grain that is never clear, joined with a round picture by multiplied alpha: the card is round, its edges clear, and it is
+    held no longer."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (16, 8), (255, 255, 255, 200)).save(tmp_path / 'pictures' / 'grain.png')      # two cells
+    round_ = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+    round_.paste((255, 255, 255, 255), (2, 2, 6, 6))
+    round_.save(tmp_path / 'pictures' / 'round.png')
+    files = {'f': [{'picture': {'file': 'pictures/grain.png', 'across': 2, 'down': 1, 'join': [['round', 1, 0, 1, 1]]}}]}
+    made.lay(files, {}, str(tmp_path))
+    picture = files['f'][0]['picture']
+    assert 'join' not in picture and picture['file'].startswith('made/pictures/grain-join-')
+    with Image.open(tmp_path / picture['file']) as img:
+        assert [img.getpixel((x, 4))[3] for x in (0, 4, 8, 12)] == [0, 200, 0, 200]
+    made.open_cards(files, str(tmp_path))
+    assert not files['f'][0].get('open_card')

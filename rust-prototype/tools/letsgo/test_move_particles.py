@@ -673,3 +673,24 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert bd_particles.holds('fresnel')
     assert bd_particles.holds(*bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0})['unread'])
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
+
+
+def test_the_fades_reading_is_written_and_switched_off(monkeypatch):
+    """Off: the move keeps our look (`fresnel` unread) and the record says nothing of a fade. On (by a picture's judging): the two
+    numbers are given to the player and the move is no longer held for them."""
+    words = {'_FresnelAlphaType': 1.0, '_fresnel_ref': (0.25, 0.75, 0.0, 0.0)}
+    off = bd_particles.emitter('made', system(), dict(words))
+    assert 'fade_face' not in off and 'fresnel' in off['unread']
+    assert bd_particles.CONFIRMED == ()
+    monkeypatch.setattr(bd_particles, 'CONFIRMED', ('fresnel',))
+    on = bd_particles.emitter('made', system(), dict(words))
+    assert on['fade_face'] == [0.25, 0.75] and 'fresnel' not in on.get('unread', ())
+    assert 'fade_face' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0})
+
+
+def test_lets_gos_emitter_says_how_its_further_pictures_join():
+    """Bytes matched against Brilliant Diamond's named numbers over the emitters both games hold: colour and alpha blend of the
+    second picture (0x8fa, 0x8fd) and of the third (0x8fb, 0x8fe): 0 multiplied, 1 added, 2 taken away."""
+    e = lg_particles.emitter('made', block(bytes_=[(0x8fa, 1), (0x8fd, 0), (0x8fb, 2), (0x8fe, 1)]))
+    assert e['join'] == [1, 0, 2, 1]
+    assert 'join' not in lg_particles.emitter('made', block(bytes_=[(0x8fa, 9)]))            # a number no blend has
