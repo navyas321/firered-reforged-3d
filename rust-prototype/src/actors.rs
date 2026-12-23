@@ -1140,7 +1140,10 @@ impl Actors {
     /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
     pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
         let (at, facing) = self.displayed(id)?;
-        let standing = |a: &Actor| a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none();
+        // Only people are bodies a cell wide: a thing (a ball, a tree) stands where it is put and pushes nobody (BUG-f3d4a4ba).
+        let table = crate::people_models::table();
+        let standing = |a: &Actor| table.is_person(&a.object.graphics) && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0)
+            && a.walk.step.is_none();
         if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
             return Some((at, facing));
         }
