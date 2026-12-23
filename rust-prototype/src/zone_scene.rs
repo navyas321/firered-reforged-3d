@@ -144,31 +144,33 @@ const AT_DOOR: f32 = 1.2;
 /// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
 /// out of the way.
 pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
-    mut players: Query<(&mut AnimationPlayer, &LeafNode)>) {
+    mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
     let at = Vec2::new(s.displayed.x, s.displayed.z);
     for (e, leaf, mut visibility) in &mut leaves {
         let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
-        if leaf.motion.is_none() {
+        let Some(motion) = &leaf.motion else {
             visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
             continue;
-        }
+        };
+        let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
         for part in children.iter_descendants(e) {
             if let Ok((mut player, node)) = players.get_mut(part) {
-                swing(&mut player, node.0, near);
+                swing(&mut player, node.0, near, end);
             }
         }
     }
 }
 
 /// Plays the motion forward to open and backward from where it stands to shut.
-fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool) {
+fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end: f32) {
     let speed = if open { 1. } else { -1. };
     match player.animation_mut(node) {
         None if open => {
             player.play(node);
         }
         Some(a) if a.speed() != speed => {
-            let at = a.seek_time().max(0.);
+            // A motion that has run out stands past its end; turned round from there it would start over.
+            let at = a.seek_time().clamp(0., (end - 0.001).max(0.));
             a.replay();
             a.seek_to(at);
             a.set_speed(speed);
@@ -316,6 +318,12 @@ mod tests {
         assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 5.)), (Some(1.), false), "before it: it opens, and is seen to");
         assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (Some(-1.), false), "gone again: it shuts");
         assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 4.)), (Some(1.), false), "back: it opens again");
+        // Run out past its end, then turned round: it goes back from the end.
+        let mut run_out = AnimationPlayer::default();
+        run_out.play(node).set_seek_time(1.02);
+        swing(&mut run_out, node, false, 1.0);
+        let turned = run_out.animation(node).unwrap();
+        assert!(turned.speed() == -1. && turned.seek_time() < 1.0 && turned.seek_time() > 0.99, "{}", turned.seek_time());
     }
 
     /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.
