@@ -57,7 +57,9 @@ def _motion(block):
         e['spin'], e['spin_random'] = spin, more
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
-    if block[0x8aa] in STANDS:
+    size = _three(block, 0x9c0)
+    if block[0x8aa] in STANDS and (STANDS[block[0x8aa]] != 'stretched' or size[1] > size[0]):
+        # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
         e['draw'] = STANDS[block[0x8aa]]
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
