@@ -197,6 +197,15 @@ pub fn camera_fov(made: Option<bool>) -> f32 {
     if made.is_some() { CAMERA_FOV_MADE } else { CAMERA_FOV }
 }
 pub const CAMERA_BOOM: f32 = 4.6;
+/// How far the player may turn the camera to either side of Let's Go's own direction on a made zone (D-1557): past it the world's end
+/// comes into view. A stand-in until pictures at 30, 45 and 60 degrees set it.
+pub const MADE_TURN_ARC: f32 = 45. * std::f32::consts::PI / 180.;
+/// How long after the player's last turn the camera starts back (a mouse rests between two moves).
+pub const MADE_TURN_REST: f32 = 0.6;
+/// The camera's turn on a made zone, `quiet` seconds after the player last turned it, `dt` after the frame before.
+pub fn made_turn(angle: f32, _quiet: f32, _dt: f32) -> f32 {
+    angle
+}
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
 /// RED's head clears the mount's top by this much (metres), and a point must be inside this share of the half view (the margin).
@@ -320,5 +329,28 @@ mod tests {
         }
         assert_eq!(framing(0.), (CAMERA_TARGET, CAMERA_BOOM), "on foot the game's own");
         assert!(framing(5.08).1 > framing(2.02).1, "a taller mount stands the eye further off");
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+
+    /// On a made zone the camera turns no further than the arc either side of Let's Go's direction, and comes back when let go.
+    #[test]
+    fn a_made_zone_s_camera_turns_within_the_arc_and_eases_back() {
+        let turned = |a: f32| made_turn(a, 0., 1. / 60.);
+        assert_eq!(turned(0.3), 0.3, "within the arc it is the player's");
+        assert_eq!(turned(2.), MADE_TURN_ARC);
+        assert_eq!(turned(-2.), -MADE_TURN_ARC);
+        // Turned whole rounds on an old map, it is taken the near way about.
+        assert!((turned(std::f32::consts::TAU + 0.3) - 0.3).abs() < 1e-5);
+        let mut a = 0.7;
+        for i in 0..600 {
+            let next = made_turn(a, MADE_TURN_REST + i as f32 / 60., 1. / 60.);
+            assert!(next.abs() <= a.abs() && next >= 0., "it goes back and never past");
+            a = next;
+        }
+        assert_eq!(a, 0.);
     }
 }
