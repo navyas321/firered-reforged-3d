@@ -5211,7 +5211,7 @@ mod own_water_tests {
         // (Changed with the water drawn by its own function: the third slot is its crests, two slides of it, read by this water alone.)
         assert!(shader.contains("if (lg.kind == KIND_WATER && !own_water)"), "the made world's water alone");
         assert!(shader.contains("if ((lg.flags & F_T2) != 0u)"), "and only with a picture");
-        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t)"));
+        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t)"));
     }
 }
 
