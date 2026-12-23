@@ -12,11 +12,10 @@ import os
 import shutil
 
 import map_keys
-import stopped
 
 RECORDS = '.made'
 WHOLE = '.whole'
-NOT_MAPS = (WHOLE, 'rooms', stopped.KEEP)      # top-level entries of the made folder the steps after the maps do not change
+LISTS = ('scenery.json', map_keys.FILE, map_keys.UNPASSED)
 
 
 def on():
@@ -65,14 +64,16 @@ def read_model(folder, name):
         return None
 
 
-def _files(top):
-    """Every file under `top` that the steps after the maps may change, as paths with '/'."""
-    for folder, dirs, names in os.walk(top):
-        rel = os.path.relpath(folder, top)
-        if rel == '.':
-            dirs[:] = [d for d in dirs if d not in NOT_MAPS]
-        for n in names:
-            yield os.path.normpath(os.path.join(rel, n)).replace('\\', '/')
+def _files(top, maps):
+    """The files under `top` that the steps after the maps change: the maps' own and the three lists. The other stages write into the same folder
+    while those steps run (the rooms, the arenas, the spawns, the kit), and their files are never touched."""
+    heads = tuple(m + '_' for m in maps)
+    return [f for f in os.listdir(top) if (f in LISTS or (heads and f.startswith(heads))) and os.path.isfile(os.path.join(top, f))]
+
+
+def _maps(folder):
+    with open(os.path.join(folder, 'scenery.json'), encoding='utf-8') as f:
+        return list(json.load(f))
 
 
 def snapshot(dest):
@@ -81,16 +82,16 @@ def snapshot(dest):
     drop_snapshot(dest)
     try:
         sizes = {}
-        for f in _files(dest):
+        os.makedirs(os.path.join(root, 'files'))
+        for f in _files(dest, _maps(dest)):
             into = os.path.join(root, 'files', f)
-            os.makedirs(os.path.dirname(into), exist_ok=True)
             shutil.copyfile(os.path.join(dest, f), into)      # a copy, not a link: some steps write a file in place
             sizes[f] = os.path.getsize(into)
         listed = os.path.join(root, 'sizes.json')
         with open(listed + '.part', 'w', encoding='utf-8') as fh:
             json.dump(sizes, fh)
         os.replace(listed + '.part', listed)
-    except OSError as e:      # no room for it: the steps run as ever, and a stop inside them makes the maps again
+    except (OSError, ValueError) as e:      # no room for it: the steps run as ever, and a stop inside them makes the maps again
         print(f'field: no copy of the maps kept: {e}', flush=True)
         drop_snapshot(dest)
 
@@ -103,14 +104,14 @@ def restore(dest):
             sizes = json.load(fh)
         if any(os.path.getsize(os.path.join(root, f)) != size for f, size in sizes.items()):
             return False
+        maps = _maps(root)
     except (OSError, ValueError, AttributeError):
         return False
-    for f in [f for f in _files(dest) if f not in sizes]:
+    for f in [f for f in _files(dest, maps) if f not in sizes]:
         os.remove(os.path.join(dest, f))
     # the list of maps not passed yet says 'passing' until it is put back, so it goes last: a stop in here puts everything back again
     for f in sorted(sizes, key=lambda f: (f == map_keys.UNPASSED, f)):
         into = os.path.join(dest, f)
-        os.makedirs(os.path.dirname(into), exist_ok=True)
         shutil.copyfile(os.path.join(root, f), into + '.part')
         os.replace(into + '.part', into)
     return True

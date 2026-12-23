@@ -101,6 +101,23 @@ def files_of(out):
             if goes_on.WHOLE not in os.path.relpath(d, out).split(os.sep)}
 
 
+def test_what_the_other_stages_write_beside_the_steps_is_left_alone(tmp_path, monkeypatch):
+    """The rooms, the arenas and the spawns write into the same folder while the steps run (import_all.run_together)."""
+    import import_letsgo_field as field
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    out = made_folder(tmp_path)
+    write(out, 'spawns.json', b'half')
+    field.passes_over(out, None)
+    write(out, 'spawns.json', b'whole spawns')
+    os.makedirs(os.path.join(out, 'battle'))
+    write(out, os.path.join('battle', 'cave.glb'), b'arena')
+    write(out, 'one_walls.json', b'[')
+    field.keyed_plan(out, 'no-romfs', [], {})
+    assert open(os.path.join(out, 'spawns.json'), 'rb').read() == b'whole spawns'
+    assert open(os.path.join(out, 'battle', 'cave.glb'), 'rb').read() == b'arena'
+    assert not os.path.exists(os.path.join(out, 'one_walls.json'))
+
+
 def half_pass(out):
     """What a water step leaves when it stops: one file edited, one half written, a new one, a list rewritten."""
     for name, data in (('one_0.glb', b'one with a bank cut in'), ('two_0.glb', b'two ha'), ('one_bed.glb', b'bed'), ('scenery.json', b'{"one": {"sea"')):
