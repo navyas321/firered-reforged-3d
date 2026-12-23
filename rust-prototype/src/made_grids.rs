@@ -51,7 +51,9 @@ fn zone(m: &Map, by: Cell) -> Zone {
         (-1, 0) => Side::West,
         _ => Side::South,
     };
-    zone.doors = m.warps.iter().zip(&m.door_faces).map(|(w, face)| {
+    // (A place read from world.json alone holds no door faces: the way is then southward.)
+    zone.doors = m.warps.iter().enumerate().map(|(n, w)| {
+        let face = m.door_faces.get(n).copied().unwrap_or(Cell(0, 1));
         let dir = match m.behavior(w.at) {
             0x62 => Some(Side::East),
             0x63 => Some(Side::West),
@@ -59,7 +61,7 @@ fn zone(m: &Map, by: Cell) -> Zone {
             0x65 => Some(Side::South),
             _ => None,
         };
-        Door { cells: vec![w.at.offset(by)], dir, to: w.map.clone(), arrive: w.to.offset(by), face: side(*face) }
+        Door { cells: vec![w.at.offset(by)], dir, to: w.map.clone(), arrive: w.to.offset(by), face: side(face) }
     }).collect();
     zone
 }
@@ -322,7 +324,8 @@ mod tests {
         assert_eq!((game.map.as_str(), game.position), ("silph_co_elevator", Cell(4, 3)), "into the car, on its mat");
         assert_eq!(world.map("silph_co_elevator").dynamic_warps, vec![Cell(4, 3)], "the car's door is kept, on the zone's cell");
         game.dynamic_warp = Some(("yard".into(), Cell(8, 5)));
-        for d in [NORTH, SOUTH] {
+        // Off the mat and back onto it (a press to a new side may only turn him).
+        for d in [NORTH, NORTH, SOUTH, SOUTH] {
             game.tick(&world, Input { direction: Some(d), run: false, interact: false });
             for _ in 0..200 {
                 game.tick(&world, Input::default());

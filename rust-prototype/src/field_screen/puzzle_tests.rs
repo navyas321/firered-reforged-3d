@@ -251,7 +251,7 @@ fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);
         if made {
-            let laid = firered_native_prototype::made_grids::laid(&app.world().resource::<Simulation>().world, &[&id], Cell(0, 0));
+            let laid = firered_native_prototype::made_grids::laid(world(), &[&id], Cell(0, 0));
             made_world(&mut app, laid);
             enter_again(&mut app);
         }
@@ -261,7 +261,15 @@ fn floor_switches(made: bool) {
         assert_eq!(var(&app, s.var), 100, "{}: pressed", s.script);
         assert_eq!(cells_off(&app, &id, s.open), Vec::<String>::new(), "{}: the barrier opens", s.script);
         enter_again(&mut app);
-        assert_eq!(cells_off(&app, &id, s.open), Vec::<String>::new(), "{}: open on entering", s.script);
+        if made {
+            // The open way is the layout as it loads (no script writes it), and a made zone's cells have no metatiles: whether they block tells.
+            let m = app.world().resource::<Simulation>().world.map(&id);
+            for &(x, y, _, impassable) in s.open {
+                assert_eq!(m.terrain_walkable(Cell(x, y)), !impassable, "{}: open on entering, at ({x}, {y})", s.script);
+            }
+        } else {
+            assert_eq!(cells_off(&app, &id, s.open), Vec::<String>::new(), "{}: open on entering", s.script);
+        }
     }
 }
 
