@@ -434,6 +434,24 @@ mod tests {
     }
 
     #[test]
+    fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1],"drag":0.5},
+                  {"count":1,"life":100,"size":[50,50,50],"fall":[0,-2,0]},
+                  {"count":1,"life":100,"size":[50,50,50],"fall":[0,-2,0],"drag":0.5}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |got: f32, want: f32| assert!((got - want).abs() < 1e-4, "{got} {want}");
+        // The user faces towards -z: 10 + 5 units forward after two frames.
+        near(m.sprites(2., anchor)[0].pos[2], 1. - 0.15);
+        // Nothing, then 2, then 4 units a frame down.
+        near(m.sprites(3., anchor)[1].pos[1], 1. - 0.06);
+        near(m.sprites(2., anchor)[2].pos[1], 1. - 0.02);
+    }
+
+    #[test]
     fn a_shake_goes_up_and_down_and_dies_away() {
         let m = made();
         assert_eq!(m.shake(59.), 0.);
