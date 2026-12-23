@@ -613,17 +613,38 @@ def box_of(path):
     return [f(p[i] for p in points) for i in range(3) for f in (min, max)], [m['name'] for m in j['materials']]
 
 
-def test_a_placed_object_s_picture_is_read_from_its_bottom_as_its_pack_counts_it(tmp_path, monkeypatch):
-    """BUG-ba92c067's rule in the maker: every model of the placed pack counts V from the bottom of its pictures, glTF from the top. Read as it
-    was, a made boulder was half the plain top of its picture, while the boulder the game draws from the kit was right."""
-    model = dict(textures=['rock'], materials=[dict(name='r', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+def placed_v(tmp_path, monkeypatch, shader):
+    """The V written for one material of `shader` of a model of the placed pack (the file's V is 0.75), and the material written."""
+    model = dict(textures=['leaf'], materials=[dict(name='r', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                  groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
-    settings = [dict(name='r', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])]
-    texdir = folder(tmp_path / 'tex', rock=(90, 90, 90, 255))
+    settings = [dict(name='r', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+    texdir = folder(tmp_path / 'tex', leaf=(90, 90, 90, 255))
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), texdir))
     uri = make_zone.Pieces('no romfs', str(tmp_path / 'world'), str(tmp_path)).piece('kairiki_rock.gfbmdl')[0]
     j, rows = read((tmp_path / 'world' / uri).read_bytes())
-    assert [tuple(r) for r in rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])] == [(0.25, 0.25)] * 3      # the file's (0.25, 0.75)
+    return rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])[0][1], j['materials'][0]
+
+
+def test_no_placed_material_is_turned_both_by_the_maker_and_by_the_game(tmp_path, monkeypatch):
+    """Pewter's bushes and flower beds were thin leaves with no flowers: every model of the placed pack counts V from the bottom of its
+    pictures, the maker wrote 1 - V, and the game turns most of those materials itself (letsgo_material::turned_family): turned twice, a leaf
+    card read the empty part of its picture. One turn each: the game's where it turns, the maker's where it does not. The game's list is read
+    from its own source, so the two never part."""
+    with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', 'letsgo_material.rs'), encoding='utf-8') as f:
+        rule = f.read().split('fn turned_family')[1].split('}')[0]
+    family = tuple(re.findall(r'"(\w+)"', rule))
+    assert len(family) == 6 and 'matches!(kind, 0 | KIND_TREE | KIND_BLEND2)' in rule
+    # every shader a material of the placed pack's made pieces wears, and the family's own
+    shaders = ['FieldObjectShader', 'FieldObjectShader_Emission', 'FieldObjectShader_room', 'FieldDefaultShader', 'FieldWindowShader',
+               'FieldTreeShader01', 'FieldTreeShader02', 'FieldTreeShader04', 'FieldTreeShader05', 'FieldEncGrassShader01', 'FieldGrassShader02',
+               'FieldCliffShader01', 'FieldGroundShader01', 'FieldRockShader', 'PokeDefaultShader']
+    for i, shader in enumerate(shaders):
+        (tmp_path / str(i)).mkdir()
+        v, material = placed_v(tmp_path / str(i), monkeypatch, shader)
+        kind = material['extras']['lg']['kind']
+        game = shader.startswith(family) and kind in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2)
+        maker = v == 0.25
+        assert maker != game and v in (0.25, 0.75), (shader, kind, v)
 
 
 def test_a_beam_a_barrier_and_a_counter_let_s_go_lacks_are_made_by_rule_along_their_cells(tmp_path):
@@ -1958,7 +1979,8 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
     assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
     assert make_zone.floored(cells, taken)[2] == '#...#'
-    assert make_zone.mounds(zone, 'cave', Pieces(), lambda line: None) == ([], set(), set())
+    # (a kind whose dress names no rocks: every cave kind names some now, so a room is asked)
+    assert make_zone.mounds(zone, 'room', Pieces(), lambda line: None) == ([], set(), set())
 
 
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
@@ -2573,3 +2595,42 @@ def test_the_cave_dress_names_let_s_go_s_litter():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
     assert kinds['cave']['litter'] == {'from': 'r004d0101', 'spot': 'rockmask02_r004d01', 'patch': 'grd007_r004d01'}
+
+
+def test_a_cave_s_boulders_are_the_single_rocks_in_let_s_go_s_merged_rock_meshes():
+    """Let's Go names no single boulder in most caves: each is a run of faces sharing corners inside a rock mesh of many. A rock is one about a
+    cell wide that stands up; a slab of floor rock and a flat card are none."""
+    data, faces = b'', []
+
+    def rock(x, z, wide, high):      # a pyramid: four corners, four faces
+        nonlocal data
+        at = len(data) // 12
+        for c in ((x, 0, z), (x + wide, 0, z), (x, 0, z + wide), (x + wide / 2, high, z + wide / 2)):
+            data += struct.pack('<3f', *c)
+        faces.extend(at + i for i in (0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1))
+    rock(100, 100, 100, 80)       # a boulder
+    rock(500, 500, 140, 150)      # a taller one
+    rock(1000, 1000, 2000, 300)   # a slab of rock many cells wide
+    rock(3000, 100, 100, 5)       # a flat card
+    model = dict(materials=[dict(name='cliff002')], textures=[], groups=[dict(bone=0, mesh=0)], bones=[dict(part(), name='cave_iwa_group')],
+                 meshes=[dict(polys=[dict(material=0, faces=faces)], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    found = make_zone.boulders(model)
+    assert [(middle, low) for _, middle, low in found] == [((5.7, 5.7), 0.0), ((1.5, 1.5), 0.0)]      # the tallest first
+    assert [len(cut['meshes'][0]['polys'][0]['faces']) for cut, _, _ in found] == [12, 12]
+    assert make_zone.boulders(dict(model, bones=[dict(part(), name='floor')])) == []
+
+
+def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    for kind, donor in (('cave', 'r010d0101'), ('cave_moon', 'r004d0101'), ('cave_diglett', 'r011d0101'), ('mountain', 'r023d0101'), ('cave_cerulean', 't004d0103')):
+        assert kinds[kind]['lone'] == {'from': donor, 'boulder': True}, kind
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which):
+            self.low['pieces/%s%d.glb' % (zone, which)] = 0.0
+            return 'pieces/%s%d.glb' % (zone, which), set(), 1.0, False
+    rows, _, taken = make_zone.mounds(dict(zone='isle_cave', cells=['#####', '#...#', '#.#.#', '#...#', '#####']), 'cave', Pieces(), print)
+    assert taken == {(2, 2)} and [r['model'] for r in rows] == ['pieces/r010d01014.glb']
