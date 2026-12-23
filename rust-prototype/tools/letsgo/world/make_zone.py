@@ -90,12 +90,14 @@ def placed(bones, bone, p, direction=False):
     while 0 <= bone < len(bones) and bone not in seen:
         seen.add(bone)
         b = bones[bone]
-        if not direction:
-            p = tuple(c * s for c, s in zip(p, b['scale']))
+        if not direction:      # (written out: this is run for every vertex of every model)
+            s = b['scale']
+            p = (p[0] * s[0], p[1] * s[1], p[2] * s[2])
         if any(b['rot']):
             p = _turn(*b['rot'], p)
         if not direction:
-            p = tuple(c + t for c, t in zip(p, b['trans']))
+            t = b['trans']
+            p = (p[0] + t[0], p[1] + t[1], p[2] + t[2])
         bone = b['parent']
     return tuple(p)
 
@@ -941,12 +943,18 @@ def triangles(model, origin):
         _, cols = gf2glb.decoded(mesh)
         if 0 not in cols or 3 not in cols:
             continue
+        stood = {}      # each vertex once: many triangles share it
         for poly in mesh['polys']:
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
-                corners = [placed(model['bones'], group['bone'], cols[0][v][:3]) for v in f[t:t + 3]]
-                yield (poly['material'], [(p[0] / UNITS - ox, p[1] / UNITS, p[2] / UNITS - oz) for p in corners],
-                       [cols[3][v][:2] for v in f[t:t + 3]])
+                corners = []
+                for v in f[t:t + 3]:
+                    at = stood.get(v)
+                    if at is None:
+                        p = placed(model['bones'], group['bone'], cols[0][v][:3])
+                        at = stood[v] = (p[0] / UNITS - ox, p[1] / UNITS, p[2] / UNITS - oz)
+                    corners.append(at)
+                yield (poly['material'], corners, [cols[3][v][:2] for v in f[t:t + 3]])
 
 
 # A thing FireRed has in a cell and Let's Go lacks there (R15, the layers' keys): ONE RULE. It is made of Let's Go's own: its model of that
