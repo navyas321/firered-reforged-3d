@@ -155,3 +155,12 @@ def test_a_record_whose_own_numbers_look_like_scales_is_not_taken_for_the_transf
     out = source.rows(b, rec, 1)
     assert out[0]['at'] == (250.0, 52.0, 150.0)
     assert out[1] is None, 'a row at the very zero of the files stands nowhere'
+
+
+def test_the_spot_of_a_patch_of_tall_grass_names_every_cell_its_grass_covers(tmp_path):
+    out = str(tmp_path / 'out')
+    read.make(made(tmp_path), out, ['town', 'indoor'], say=lambda m: None, start='indoor')
+    with open(os.path.join(out, 'zones', 'town.json'), encoding='utf-8') as f:
+        town = json.load(f)
+    plant, = [s for s in town['spots'] if s['kind'] == 'plant']
+    assert plant['model'] == 'enc.gfbmdl' and plant['cells'] == town['grass'] and len(plant['cells']) == 4
