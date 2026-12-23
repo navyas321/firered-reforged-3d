@@ -1,0 +1,31 @@
+{
+ "id": "made-bushes-wear-their-leaves-unstretched",
+ "areas": [
+  "bond_bridge",
+  "celadon",
+  "cerulean",
+  "fuchsia",
+  "green_path",
+  "pewter",
+  "resort_gorgeous",
+  "route10",
+  "route12",
+  "route16",
+  "route18",
+  "route22",
+  "route23",
+  "route25",
+  "safari_zone_center",
+  "safari_zone_east",
+  "safari_zone_north",
+  "safari_zone_west",
+  "three_island",
+  "two_island",
+  "vermilion",
+  "viridian",
+  "water_path"
+ ],
+ "changes": "The round bushes the game makes itself wore their leaves stretched into stripes: the leaves are drawn in their own shape",
+ "gains": "round bushes with leaves, not stripes",
+ "at": "1.4.2"
+}

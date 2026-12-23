@@ -4077,17 +4077,26 @@ def _made_parts(out, parts, tops_out=False, skin=None):
                     nr += [tuple(a / ln for a in nn)] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
-            if solid[0] == "body":      # a smooth body of revolution about the cell's middle: `rings` of (y, radius) from the ground up, closed at the top (y apex)
+            if solid[0] in ("body", "leafy"):      # a smooth body of revolution about the cell's middle: `rings` of (y, radius) from the ground up, closed at the top (y apex)
                 _, rings, apex, sides, *at = solid
                 cx, cz = at or (0.0, 0.0)
                 first = len(pos)
+                # round-bush-leaf-stretch: a `leafy` body lays its picture as large round itself as up itself: a whole number of pictures round its widest ring,
+                # and up it by the length of its side. A room's skinned `body` keeps two round and its height up.
+                turns, along = 2.0, [y * 1.6 for y, _ in rings] + [apex * 1.6]
+                if solid[0] == "leafy":
+                    turns = float(max(1, round(2 * math.pi * max(r for _, r in rings) * 1.6)))
+                    profile = list(rings) + [(apex, 0.0)]
+                    along = [0.0]
+                    for (ya, ra), (yb, rb) in zip(profile, profile[1:]):
+                        along.append(along[-1] + 1.6 * math.hypot(yb - ya, rb - ra))
                 for k, (y, r) in enumerate(rings):
                     (ya, ra), (yb, rb) = rings[max(k - 1, 0)], rings[min(k + 1, len(rings) - 1)]
                     ny, nx = ra - rb, yb - ya      # across the profile's slope, outwards
                     ln = math.hypot(nx, ny) or 1.0
                     for i in range(sides + 1):
                         c, s = math.cos(2 * math.pi * i / sides), math.sin(2 * math.pi * i / sides)
-                        laid[len(pos)] = (2.0 * i / sides, y * 1.6)
+                        laid[len(pos)] = (turns * i / sides, along[k])
                         pos.append((cx + r * c, y, cz + r * s))
                         nr.append((nx / ln * c, ny / ln, nx / ln * s))
                 for k in range(len(rings) - 1):
@@ -4097,7 +4106,7 @@ def _made_parts(out, parts, tops_out=False, skin=None):
                         idx += [a, b, a + 1, a + 1, b, b + 1]
                 top = first + (len(rings) - 1) * (sides + 1)
                 for i in range(sides):
-                    laid[len(pos)] = (2.0 * (i + 0.5) / sides, apex * 1.6)
+                    laid[len(pos)] = (turns * (i + 0.5) / sides, along[-1])
                     pos.append((cx, apex, cz))
                     nr.append((0.0, 1.0, 0.0))
                     idx += [top + i, len(pos) - 1, top + i + 1]
@@ -5451,7 +5460,7 @@ def bush_piece(out, w, d, colour=None):
     """BUG-a03647f9: FireRed's round bush made by rule: one smooth rounded body 0.9 wide and 0.64 high, in the leaf picture (four layers of boxes read as a
     stack of cubes, seen 12-22)."""
     rings = ((0.0, 0.33), (0.07, 0.42), (0.18, 0.45), (0.31, 0.435), (0.43, 0.375), (0.53, 0.275), (0.59, 0.17))
-    return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.64, 16)])])
+    return _made_parts(out, [leaves(out, "bush", colour, [("leafy", rings, 0.64, 16)])])
 
 
 # How far beyond FireRed's grid a thing may wholly lie and still be of the room (its walls' own thickness).
