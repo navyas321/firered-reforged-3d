@@ -144,6 +144,44 @@ def picture_of(image, floats):
     return ('-r' if red else '') + ('-w' if white else ''), Image.merge('RGBA', (r, g, b, a))
 
 
+def multiplied(floats):
+    """The further pictures of a material that multiply its first (`_ColorTexture<k>BlendType` 0: that 0 is multiply is read
+    from the order the game's effect tool lists the three ways in, multiply, add, subtract); the other ways are not read."""
+    return ['_Texture%d' % k for k in (1, 2) if floats.get('_ColorTexture%dBlendType' % k) == 0]
+
+
+def combined(image, layers):
+    """`image` times each of `layers` ((picture, (across, down))): a layer lies over the picture that many times. It is held
+    still: the game's scrolling of it is not read."""
+    from PIL import Image, ImageChops
+    out = image.convert('RGBA')
+    w, h = out.size
+    for layer, (across, down) in layers:
+        tile = layer.convert('RGBA').resize((max(1, round(w / (across or 1))), max(1, round(h / (down or 1)))))
+        sheet = Image.new('RGBA', (w, h))
+        for x in range(0, w, tile.width):
+            for y in range(0, h, tile.height):
+                sheet.paste(tile, (x, y))
+        out = ImageChops.multiply(out, sheet)
+    return out
+
+
+def layers_of(bundles, material, tree, floats):
+    """(what the picture's name is followed by, the layers `combined` lays over it) of a material."""
+    import hashlib
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    layers, said = [], []
+    for name in multiplied(floats):
+        env = envs.get(name)
+        texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
+        if texture:
+            held = texture.read()
+            scale = (env['m_Scale']['x'], env['m_Scale']['y'])
+            layers.append((held.image, scale))
+            said.append('%s:%g:%g' % (held.m_Name, *scale))
+    return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
+
+
 def mesh_of(pos, uv, tris):
     """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
     points from its top, `tris` in one list."""
@@ -195,7 +233,10 @@ def read(data, shared=(), images=None):
         if texture:
             held = texture.read()
             suffix, image = picture_of(held.image, floats)
-            picture = held.m_Name + suffix
+            more, layers = layers_of(bundles, material, tree, floats)
+            if layers:
+                image = combined(image, layers)
+            picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t)

@@ -232,3 +232,15 @@ def test_lets_gos_emitter_that_moves_keeps_its_keys():
     keys = struct.pack('<III', 1, 2, 0) + struct.pack('<8f', 400.0, 400.0, 0.0, 0.0, 0.0, 0.0, 0.0, 24.0)
     assert lg_particles.path_of(keys) == [[0.0, 400.0, 400.0, 0.0], [24.0, 0.0, 0.0, 0.0]]
     assert lg_particles.path_of(keys[:20]) == []
+
+
+def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scaled():
+    from PIL import Image
+    first = Image.new('RGBA', (4, 1), (200, 100, 50, 255))
+    second = Image.new('RGBA', (2, 1), (255, 255, 255, 255))
+    second.putpixel((1, 0), (0, 255, 0, 51))
+    made = bd_particles.combined(first, [(second, (2.0, 1.0))])
+    assert [made.getpixel((x, 0)) for x in range(4)] == [(200, 100, 50, 255), (0, 100, 0, 51)] * 2
+    floats = {'_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 1.0}
+    assert bd_particles.multiplied(floats) == ['_Texture1']          # an added layer is not read
+    assert bd_particles.multiplied({}) == []
