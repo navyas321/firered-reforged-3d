@@ -146,3 +146,27 @@ def test_the_maker_stops_between_two_zones_when_the_memory_runs_low(tmp_path, mo
     with pytest.raises(SystemExit):
         stage.make('romfs', game(tmp_path), say=said.append, steps=(read, lay, add, two_zones, dress))
     assert [line.split()[1] for line in said if ' made (' in line] == ['a', 'b']
+
+
+def test_a_list_of_zones_makes_and_dresses_those_alone_and_reads_and_lays_all(tmp_path):
+    """The places that differ from the line, made again: the world is read and laid whole, only the named zones are made and dressed."""
+    ran = []
+    read, lay, add, _, _ = fakes(ran)
+
+    def make(romfs, world, work, log, only=None):
+        ran.append(('make', only))
+
+    def dress(second, world, say, only=None):
+        ran.append(('dress', only))
+        return []
+    out = game(tmp_path)
+    assert stage.make('romfs', out, say=lambda line: None, steps=(read, lay, add, make, dress), only=['town004', 'road001']) == []
+    assert ran == [('read', 'world'), ('lay', 'data'), ('added', 'data'), ('make', ['town004', 'road001']), ('dress', ['town004', 'road001'])]
+
+
+def test_the_command_line_takes_the_list_and_names_a_zone_it_does_not_know(tmp_path):
+    assert stage.arguments(['romfs', 'out']) == ('romfs', 'out', None, None)
+    assert stage.arguments(['romfs', 'out', 'bd', '--only', 'a,b']) == ('romfs', 'out', 'bd', ['a', 'b'])
+    assert stage.arguments(['--only', 'a', 'romfs', 'out']) == ('romfs', 'out', None, ['a'])
+    with pytest.raises(SystemExit):
+        stage.arguments(['romfs'])
