@@ -1,0 +1,10 @@
+{
+  "id": "nugget-bridge-stands-over-its-walk",
+  "areas": [
+    "route24",
+    "cerulean"
+  ],
+  "changes": "Nugget Bridge stands over the way one walks across it",
+  "gains": "Nugget Bridge's arch no longer stands in the path east of the bridge",
+  "at": "1.4.2"
+}
