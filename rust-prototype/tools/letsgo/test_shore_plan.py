@@ -242,3 +242,29 @@ def test_a_made_face_asks_only_the_walls_beside_it_for_one_that_rises(monkeypatc
     monkeypatch.setattr(shore, '_walls_beside', lambda index, e: walls + rising)      # the answer of trying every wall
     every = run_plan(rows, scene('big', tops=[('soil05_com', (0, 0))]), land_of(rows, 'soil05_com'), lift=[((3, 20), 0.4), ((3, 71), 0.4)])
     assert [(e['a'], e['b'], e['source'], e['tops']) for e in every['edges']] == [(e['a'], e['b'], e['source'], e['tops']) for e in got['edges']]
+
+
+def test_a_face_reads_the_ground_at_its_line_from_the_triangles_of_that_place_only(monkeypatch):
+    """Setup's water step: every shore edge read every flat ground triangle of the map for the one under it (Route 23: tens of thousands)."""
+    rows = ['........................'] * 2 + ['....WWWWWWWW............'] * 150 + ['........................'] * 8
+
+    def quad(x, z, y):
+        a, b, c, d = (x, y, z), (x, y, z + 1.0), (x + 1.0, y, z + 1.0), (x + 1.0, y, z)
+        return [(a, b, c), (a, c, d)]
+    ground = [('grass01_com|g' if (x + z) % 2 else SOIL, t) for x in range(24) for z in range(160) for t in quad(x - 0.5, z - 0.5, 0.0)]
+    ground += [('road01_com|r', t) for z in range(20, 40) for t in quad(2.5, z - 0.5, 0.1)]      # a higher sheet on the land: the highest wins
+    monkeypatch.setattr(shore, '_grounds', lambda files: iter(ground))
+    read = []
+    real = shore._height_on
+    monkeypatch.setattr(shore, '_height_on', lambda t, x, z: read.append(1) or real(t, x, z))
+    args = lambda: (rows, scene('g', tops=[('soil05_com', (0, 0))]), land_of(rows, 'soil05_com'))
+    got = run_plan(*args())
+    assert len(got['edges']) > 300 and len(read) <= 12 * len(got['edges']), (len(read), len(got['edges']))
+    assert {e['ground'] for e in got['edges']} >= {'road01_com|r', SOIL}
+
+    class All(dict):
+        def get(self, key, default=None):
+            return ground
+    monkeypatch.setattr(shore, '_ground_cells', lambda grounds: All())
+    every = run_plan(*args())
+    assert [(e['a'], e['b'], e['ground']) for e in every['edges']] == [(e['a'], e['b'], e['ground']) for e in got['edges']]

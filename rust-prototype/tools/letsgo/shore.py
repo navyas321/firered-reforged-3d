@@ -224,19 +224,35 @@ def _grounds(files):
                 yield m, t
 
 
-def _ground_at(grounds, x, z):
-    """The material of the highest of `grounds` over (x, z), else None."""
+def _ground_cells(grounds):
+    """{cell (the whole parts of x and z): [(material, triangle)]} of every cell a triangle's box touches, in the list's own order."""
+    out = {}
+    for m, t in grounds:
+        for x in range(math.floor(min(v[0] for v in t) - 0.01), math.floor(max(v[0] for v in t) + 0.01) + 1):
+            for z in range(math.floor(min(v[2] for v in t) - 0.01), math.floor(max(v[2] for v in t) + 0.01) + 1):
+                out.setdefault((x, z), []).append((m, t))
+    return out
+
+
+def _height_on(t, x, z):
+    """The height of the triangle over (x, z), else None."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        return None
+    u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
+        return None
+    return u * ay + v * by + (1 - u - v) * cy
+
+
+def _ground_at(index, x, z):
+    """The material of the highest ground of `index` (`_ground_cells`) over (x, z), else None."""
     best = None
-    for m, ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) in grounds:
-        d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-        if abs(d) < 1e-9:
-            continue
-        u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
-        v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
-        if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
-            continue
-        y = u * ay + v * by + (1 - u - v) * cy
-        if best is None or y > best[0]:
+    for m, t in index.get((math.floor(x), math.floor(z)), ()):
+        y = _height_on(t, x, z)
+        if y is not None and (best is None or y > best[0]):
             best = (y, m)
     return best and best[1]
 
@@ -252,7 +268,7 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
     drawn = wet_rules.GroundAt(files).at
     own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True)])
     edges = _edges(fm, levels, eased)
-    grounds = list(_grounds(files))
+    grounds = _ground_cells(_grounds(files))
     for e in edges:
         dx, dz = e['d']
         e['bottom'] = beds[e['water']]

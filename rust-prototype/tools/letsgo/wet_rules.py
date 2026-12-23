@@ -1477,15 +1477,16 @@ def own_side_closes(index, ends, d, level):
     lo, hi = sorted((az * abs(dx) + ax * abs(dz), bz * abs(dx) + bx * abs(dz)))
     cells = {(int(math.floor(x)), int(math.floor(z))) for x in (ax + dx * 0.3, bx + dx * 0.3) for z in (az + dz * 0.3, bz + dz * 0.3)}
     cells |= {(int(math.floor(x)), int(math.floor(z))) for x in (ax - dx * 0.05, bx - dx * 0.05) for z in (az - dz * 0.05, bz - dz * 0.05)}
-    pieces = []
+    pieces, taken = [], set()      # a triangle of several cells once (by its identity: a set, not a walk over the pieces for each)
     for cell in cells:
         for tri in index.get(cell, []):
-            if any(tri is q[0] for q in pieces):
+            if id(tri) in taken:
                 continue
             across = [(p[0] * abs(dx) + p[2] * abs(dz) - line) * (dx + dz) for p in tri]     # inside the land cell: > 0
             along = [p[2] * abs(dx) + p[0] * abs(dz) for p in tri]
             if min(across) < -0.1 or max(across) > SIDE_REACH:
                 continue
+            taken.add(id(tri))
             pieces.append((tri, min(along), max(along), sum(across) / 3, min(p[1] for p in tri), max(p[1] for p in tri)))
     foot, back, top = None, 0.0, None
     for t in (0.125, 0.375, 0.625, 0.875):
