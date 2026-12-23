@@ -2345,16 +2345,13 @@ pub(super) fn indoor_flags_to_set(world: &firered_native_prototype::World, scene
         .filter(|(i, indoor)| world.maps[*i].indoor != *indoor)
         .collect()
 }
-/// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
-    if scenery.bases_done {
-        return;
-    }
+/// The levels, ramps and edges of the drawn scenery, fitted to the world once it is there.
+fn fit_scenery(scenery: &mut Scenery, world: &firered_native_prototype::World) {
     let fit = {
         let caves = &scenery.caves;
         let heights = &scenery.heights;
         // A map carries a ramp only where nothing is built on it (no building footprint, no cave); the towns and the gates stay flat.
-        fit_levels(&s.world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
+        fit_levels(world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
     };
     scenery.bases = fit.levels;
     for (id, slope) in &fit.slopes {
@@ -2363,7 +2360,14 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
         }
     }
     scenery.slopes = fit.slopes;
-    scenery.fit_edges(&s.world);
+    scenery.fit_edges(world);
+}
+/// Fills the base heights once the world is there (S2a).
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+    if scenery.bases_done {
+        return;
+    }
+    fit_scenery(&mut scenery, &s.world);
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
     for m in s.world.maps.iter().filter(|m| m.indoor) {
@@ -6593,6 +6597,40 @@ mod tests {
     /// (a flat kit map), so the ring Pallet Town - Route 21 - Cinnabar - Route 19 - Fuchsia - roads - Pewter City - Route 1 - Pallet Town
     /// has a misfit of 6 that no level can take. Before 0.17.1 the levels were spread through a tree of borders and the border where the
     /// two ends met (Route 3 and Pewter City) kept all of it.
+    /// A made world holds its zones only, some under a FireRed place's id: the import's per-map drawing is of FireRed's maps, so none of it
+    /// is fitted to, or kept for, a map the world does not hold or holds as a zone. The game failed to start on the first of those.
+    #[test]
+    fn a_made_world_takes_nothing_of_the_drawing_of_fireds_maps() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1", "berry_forest"] {
+            scenery.heights.insert(id.to_string(), made_heights(&world, id, &|_, _| 1.));
+            scenery.own_ground.insert(id.to_string());
+            scenery.scenes.insert(id.to_string(), vec![format!("{id}.glb")]);
+        }
+        // "pallet" is a zone now (it has heights of its own), "berry_forest" is not there, "route1" stands as it did.
+        world.maps.retain(|m| m.id == "pallet" || m.id == "route1");
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        pallet.connections.clear();
+        world.maps.iter_mut().find(|m| m.id == "route1").unwrap().connections.clear();
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!(scenery.own_ground.iter().collect::<Vec<_>>(), ["route1"]);
+        assert_eq!(scenery.heights.keys().collect::<Vec<_>>(), ["route1"]);
+        assert_eq!(scenery.scenes.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The same scenery on a world with no zone is left as the import made it.
+    #[test]
+    fn a_world_without_zones_keeps_the_whole_drawing() {
+        use super::Scenery;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = Scenery::default();
+        scenery.heights.insert("pallet".to_string(), made_heights(&world, "pallet", &|_, _| 1.));
+        scenery.scenes.insert("a map the world does not list".to_string(), vec!["a.glb".to_string()]);
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!((scenery.heights.len(), scenery.scenes.len()), (1, 1));
+    }
     #[test]
     fn the_ground_of_every_two_maps_meets_at_one_height_at_every_border() {
         use super::Scenery;
