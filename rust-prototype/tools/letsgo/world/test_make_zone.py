@@ -199,3 +199,20 @@ def test_an_object_a_spot_names_is_one_piece_placed_for_each_spot(tmp_path, monk
     (world / 'zones' / 'A.json').write_text(json.dumps(zone))
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['A']
     assert len(json.loads((world / 'models' / 'A.json').read_text())['pieces']) == 1
+
+
+def test_a_zone_that_cannot_be_made_is_named_and_the_others_are_made(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+
+    def read_source(romfs, source, work):
+        if source['pack'] == 'gone/gone':
+            raise FileNotFoundError('no such pack')
+        return model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))
+
+    monkeypatch.setattr(make_zone, 'read_source', read_source)
+    (tmp_path / 'zones').mkdir()
+    for name, source in (('A', 'made/up'), ('X', 'gone/gone')):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, source=dict(pack=source))))
+    said = []
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append) == ['A']
+    assert any(line == 'world: X refused: FileNotFoundError: no such pack' for line in said)

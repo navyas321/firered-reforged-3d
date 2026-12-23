@@ -22,8 +22,14 @@ def _covers(event, zone, plan):
     return set(box or [plan.cells[event["id"]]])
 
 
-def _reaches(walked, ledges, shut, start, cell):
-    return anchors._met(anchors.distances(walked - shut, start, ledges), cell) < anchors.FAR
+def _reaches(walked, ledges, shut, start, cell, pads=()):
+    """`pads`: (cells, arrive) of a zone's doors to itself (warp pads): stood on, one is put down and walks on."""
+    far, left = anchors.distances(walked - shut, start, ledges), list(pads)
+    for _ in range(len(left)):
+        for pad in [p for p in left if any(c in far for c in p[0])]:
+            left.remove(pad)
+            far = {**anchors.distances(walked - shut, pad[1], ledges), **far}
+    return anchors._met(far, cell) < anchors.FAR
 
 
 def _across(walked, ledges, start, cell):
@@ -53,15 +59,16 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     found = anchors.events(place)
     walked, there, here = zone["walked"] | zone.get("water", set()), tuple(zone_entrance), tuple(fr_entrance)  # water is SURF's way (FireRed's own walked cells hold it)
     ledges = zone.get("ledges")
+    pads = [(s["cells"], tuple(s["arrive"])) for s in zone["spots"] if s["kind"] == "warp" and s.get("to") == zone["id"]]
     faults = ["%s has no cell" % ident for ident in plan.unplaced]
     placed = [e for e in found if e["id"] in plan.cells]
     stood = [e for e in placed if e["id"].startswith("npc:")]
     faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
                for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
-    reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
+    reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]], pads)]
     # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
     ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
-    for e in (e for e in placed if e not in reached):
+    for e in (e for e in placed if e not in reached and not e.get("arrival")):  # where one only lands is not walked to
         if not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and any(
                 _reaches(fr_walked, fr_ledges, set(), at, e["at"]) and _reaches(walked, ledges, set(), cell, plan.cells[e["id"]]) for at, cell in ways):
             continue
