@@ -649,6 +649,8 @@ impl Made {
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
         let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
+        // Let off the ground (`float`), a Pokemon moves in height too.
+        let mut aloft = [false; 2];
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
@@ -704,8 +706,16 @@ impl Made {
                     let dest = if s.what == "move_to" { anchor(s.toward.min(1), s.node).place(s.offset) } else { anchor(who, 0).place(s.pos) };
                     let home = anchor(who, 0).pos;
                     let part = if s.rate > 0. { s.rate / 100. } else { 1. };
-                    // Along the ground.
-                    out.offset[who] = mixed(out.offset[who], [(dest[0] - home[0]) * part, 0., (dest[2] - home[2]) * part]);
+                    // Along the ground, unless it is let off it.
+                    let up = if aloft[who] { (dest[1] - home[1]) * part } else { 0. };
+                    out.offset[who] = mixed(out.offset[who], [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part]);
+                }
+                // Put back on the ground, it stands on it at once.
+                "float" => {
+                    aloft[who] = s.on != 0;
+                    if !aloft[who] {
+                        out.offset[who][1] = 0.;
+                    }
                 }
                 "move_back" => out.offset[who] = mixed(out.offset[who], [0.; 3]),
                 "move_back_all" => out.offset = out.offset.map(|o| mixed(o, [0.; 3])),
@@ -1561,6 +1571,23 @@ mod tests {
         let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":10,"to":20,"do":"camera_shake","srate":800,"erate":800}]},"files":{}}"#);
         let m = m.expect("the made-up move reads");
         assert!(!m.holds_camera(5.) && (10..20).any(|f| m.holds_camera(f as f32 + 0.25)) && !m.holds_camera(30.));
+    }
+
+    /// A move's place is taken in height only while the Pokemon is let off the ground, and it is back on it when that ends.
+    #[test]
+    fn a_pokemon_let_off_the_ground_is_moved_in_height() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
+                {"at":0,"to":10,"do":"move_pos","who":0,"pos":[0,100,0]},
+                {"at":20,"to":20,"do":"float","who":0,"on":1},
+                {"at":30,"to":40,"do":"move_pos","who":0,"pos":[0,100,0]},
+                {"at":50,"to":50,"do":"float","who":0,"on":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.stage(f, anchor).offset[0];
+        assert_eq!(at(15.)[1], 0., "on the ground");
+        assert!(at(45.)[1] > 0., "in the air: {:?}", at(45.));
+        assert_eq!(at(55.)[1], 0.);
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.

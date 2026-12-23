@@ -43,7 +43,7 @@ A reader passes over keys and kinds it does not know.
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
 | `shake` | who, srate, erate, sdec, edec, axis | the body shakes: strength at start and end, how it dies down |
 | `visible`, `visible_others`, `visible_all`, `shadow_visible` | who, visible | hidden and shown |
-| `float` | who, on | lifted from the ground |
+| `float` | who, on | lifted from the ground: while on, `move_to` and `move_pos` take their height too (a reading) |
 | `tint` | who, colour_from, power_from, colour_to, power_to | the body's colour |
 | `knock_back` | who | the target is knocked back |
 | `gauge`, `gauges` | who, visible | the HP bars hidden and shown |
