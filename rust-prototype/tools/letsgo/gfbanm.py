@@ -80,6 +80,8 @@ def _events(root):
             name = e.string(0)
             if name:
                 out.append((name, e.scalar(1, 'I'), e.scalar(2, 'I')))
+    except MemoryError:
+        raise
     except Exception:
         return []
     return out
@@ -116,5 +118,7 @@ def is_gfbanm(d):
     try:
         a = load(d)
         return a['frames'] > 0 and len(a['bones']) > 0
+    except MemoryError:
+        raise
     except Exception:
         return False
