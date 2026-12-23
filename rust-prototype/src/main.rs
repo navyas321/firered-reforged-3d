@@ -1639,6 +1639,7 @@ fn main() {
         .add_systems(PostUpdate, battle_flow_smoke::watch_growth)
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
+        .add_systems(Last, smoke_clock::hold_for_stills.after(flat_check::release_shots).run_if(move || battle_flow || battle_looks))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, (team_smoke::drive, team_smoke::hold_scene).chain().after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
