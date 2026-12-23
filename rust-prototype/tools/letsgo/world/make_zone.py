@@ -516,28 +516,64 @@ def water_of(romfs, area, work):
     return out
 
 
-def with_water(model, materials, texdir, waters, box):
-    """(model, materials) with every triangle of `waters` whose middle lies in `box` (x0, z0, width, height in the area's cells): sheet, band and
-    bed as the pack holds them, each with its own materials, bones and pictures (copied beside the zone's)."""
+def cut_to_box(mesh, bones, bone, box):
+    """`mesh` with its triangles cut at `box` (x0, z0, width, height in cells, as part `bone` stands them): what lies inside stays, a
+    triangle that crosses a side is cut there, its new corners' attributes between the two they lie between. None when nothing is inside."""
+    fmt = '<' + ''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in mesh['attrs'])
+    rows = list(struct.iter_unpack(fmt, memoryview(mesh['data'])[:len(mesh['data']) // struct.calcsize(fmt) * struct.calcsize(fmt)]))
+    _, cols = gf2glb.decoded(mesh)
+    at = [tuple(c / UNITS for c in placed(bones, bone, p[:3])) for p in cols[0]]
     x0, z0, width, height = box
+    sides = ((0, x0, 1), (0, x0 + width, -1), (2, z0, 1), (2, z0 + height, -1))
+    made = {}
+
+    def between(i, j, axis, edge):
+        key = (min(i, j), max(i, j), axis, edge)
+        if key not in made:
+            i, j = key[:2]
+            t = (edge - at[i][axis]) / (at[j][axis] - at[i][axis])
+            values = (u + (v - u) * t for u, v in zip(rows[i], rows[j]))
+            made[key] = len(rows)
+            rows.append(tuple(v if ch in 'fe' else round(v) for ch, v in zip(fmt[1:], values)))
+            at.append(tuple(edge if k == axis else at[i][k] + (at[j][k] - at[i][k]) * t for k in range(3)))
+        return made[key]
+
+    polys = []
+    for poly in mesh['polys']:
+        faces = []
+        for t in range(0, len(poly['faces']) - 2, 3):
+            shape = list(poly['faces'][t:t + 3])
+            for axis, edge, way in sides:
+                cut = []
+                for i, j in zip(shape, shape[1:] + shape[:1]):
+                    here, there = (at[i][axis] - edge) * way, (at[j][axis] - edge) * way
+                    if here >= 0:
+                        cut.append(i)
+                    if (here > 0 > there) or (here < 0 < there):
+                        cut.append(between(i, j, axis, edge))
+                shape = cut
+                if not shape:
+                    break
+            for i, j in zip(shape[1:], shape[2:]):
+                a, b, c = at[shape[0]], at[i], at[j]
+                if abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) > 1e-6:      # flat on the box's side: nothing of it is inside
+                    faces += [shape[0], i, j]
+        if faces:
+            polys.append(dict(poly, faces=faces))
+    if not polys:
+        return None
+    return dict(mesh, polys=polys, data=b''.join(struct.pack(fmt, *row) for row in rows))
+
+
+def with_water(model, materials, texdir, waters, box):
+    """(model, materials) with what of every triangle of `waters` lies in `box` (x0, z0, width, height in the area's cells; cut_to_box): sheet,
+    band and bed as the pack holds them, each with its own materials, bones and pictures (copied beside the zone's)."""
     for water, settings, theirs in waters:
         bones, kept = water['bones'], {}
         for group in water['groups']:
-            mesh = water['meshes'][group['mesh']]
-            _, cols = gf2glb.decoded(mesh)
-            polys = []
-            for poly in mesh['polys']:
-                faces = []
-                for t in range(0, len(poly['faces']) - 2, 3):
-                    tri = poly['faces'][t:t + 3]
-                    points = [placed(bones, group['bone'], cols[0][v][:3]) for v in tri]
-                    x, z = (sum(p[i] for p in points) / 3 / UNITS for i in (0, 2))
-                    if x0 <= x < x0 + width and z0 <= z < z0 + height:
-                        faces += tri
-                if faces:
-                    polys.append(dict(poly, material=poly['material'] + len(model['materials']), faces=faces))
-            if polys:
-                kept[group['bone'], group['mesh']] = dict(mesh, polys=polys)
+            mesh = cut_to_box(water['meshes'][group['mesh']], bones, group['bone'], box)
+            if mesh:
+                kept[group['bone'], group['mesh']] = dict(mesh, polys=[dict(p, material=p['material'] + len(model['materials'])) for p in mesh['polys']])
         if not kept:
             continue
         for name in os.listdir(theirs):
