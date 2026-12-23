@@ -138,3 +138,12 @@ def test_a_floor_fallen_to_is_come_into_where_the_ice_above_breaks():
     made = make.zone(below, {"floor": "f", "light": "l"})
     assert make.landings(above) == [(4, 3)]
     assert make.faults(below, made) == [] and make.faults(below, made, above=above) == []
+
+
+def test_a_place_the_story_gives_other_layouts_carries_each_form_s_cells():
+    """A tower floor made by rule for another kind of challenge: the same size, other walls."""
+    walls = list(CELLS)
+    walls[1 * W + 3] = 0x3400
+    z = make.zone(dict(PLACE, alt_layouts=[{"name": "knockout", "cells": walls, "behaviors": BEHAVIORS, "terrains": TERRAINS}]), {"floor": "f", "light": "l"})
+    assert z["forms"] == {"knockout": {"cells": ["######", "#..#..", "#~..v.", "#.....", "#....."]}}
+    assert "forms" not in make.zone(PLACE, {"floor": "f", "light": "l"})

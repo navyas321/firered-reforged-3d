@@ -13,6 +13,7 @@ import floors
 import gates
 import checks
 import lines
+import meadow
 import split
 import walks
 import zone_form
@@ -221,6 +222,12 @@ def write(got, folder):
             zones[p.zone].setdefault("also", []).append(made)
         else:
             zones[p.zone] = made
+    park = os.path.join(folder, "zones", meadow.ZONE + ".json")
+    if os.path.exists(park):  # the Safari's first field: Let's Go's zone, no FireRed place of its own
+        with open(park, encoding="utf-8") as f:
+            zone = json.load(f)
+        if zone.get("shut"):
+            zones[meadow.ZONE] = meadow.lay(zone)
     for zone_id, made in zones.items():
         with open(os.path.join(folder, "layers", zone_id + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
