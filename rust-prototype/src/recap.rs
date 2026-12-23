@@ -233,13 +233,13 @@ impl Recap {
 }
 
 /// The eight badges as the departed gym's sentence asks them (LoadEvent_DepartedLocation's FlagGet).
-fn badges_of(_events: &Events) -> Vec<bool> {
-    Vec::new()
+fn badges_of(events: &Events) -> Vec<bool> {
+    (0..8).map(|n| events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).collect()
 }
 
 /// GetMapNameGeneric: the map section's name as FireRed writes it.
-fn section_name(_id: u8) -> String {
-    String::new()
+fn section_name(id: u8) -> String {
+    firered_native_prototype::quest_log_mapsec::name_of(id).unwrap_or_default()
 }
 
 /// The game's names for the quest log's sentences (FireRed's own spellings where the game has them).
@@ -258,7 +258,7 @@ impl<'a> GameNames<'a> {
             player: state.player_name().to_string(),
             rival: state.rival_name().to_string(),
             boxes: state.storage.clone(),
-            badges: Vec::new(),
+            badges: badges_of(&state.events),
         }
     }
 
@@ -275,7 +275,7 @@ impl Names for GameNames<'_> {
         firered_native_prototype::shops::item_name(self.data, id)
     }
     fn map_section(&self, id: u8) -> String {
-        self.key_of("MAPSEC_", u16::from(id)).map_or_else(String::new, |k| k.trim_start_matches("MAPSEC_").replace('_', " "))
+        section_name(id)
     }
     fn trainer(&self, id: u16) -> String {
         self.key_of("TRAINER_", id).and_then(|k| self.data.trainers.get(k)).map_or_else(String::new, |t| t.name.clone())
