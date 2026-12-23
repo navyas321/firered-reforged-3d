@@ -47,10 +47,12 @@ pub fn parse(text: &str) -> Vec<Clip> {
 /// The clip that starts a battle.
 const FIRST: &str = "w_f_default";
 
-/// The clip after `now`: the next in turn, by name, that `now` lets follow it.
-fn after(clips: &[Clip], now: usize) -> usize {
+/// The clip after `now`, of those that may be played (`ok`): the next in turn, by name, that `now` lets follow it; else the next that
+/// may be played at all (itself, when it is the only one).
+fn after(clips: &[Clip], ok: &[bool], now: usize) -> usize {
     let n = clips.len();
-    (1..n).map(|k| (now + k) % n).find(|&i| !clips[now].avoid.contains(&clips[i].name)).unwrap_or((now + 1) % n)
+    let turn = || (1..=n).map(|k| (now + k) % n).filter(|&i| ok.get(i) == Some(&true));
+    turn().find(|&i| i != now && !clips[now].avoid.contains(&clips[i].name)).or_else(|| turn().next()).unwrap_or(now)
 }
 
 /// `v` turned by the quaternion `q` (x, y, z, w).
@@ -80,8 +82,28 @@ pub struct Safe {
 
 /// Whether `clip`, from its first frame to its last, keeps every battler (its feet's place, from the arena's middle, and its height) in the
 /// picture, above the text box and out from under the cards.
-pub fn keeps(_clip: &Clip, _battlers: &[([f32; 3], f32)], _safe: Safe) -> bool {
-    true
+pub fn keeps(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe) -> bool {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    (0..clip.position.len()).all(|i| {
+        let (eye, q) = (clip.position[i], clip.rotation[i]);
+        let fov = match &clip.fov {
+            Lens::One(f) => *f,
+            Lens::Each(f) => f[i.min(f.len() - 1)],
+        };
+        let (ahead, right, up) = (turned(q, [0., 0., -1.]), turned(q, [1., 0., 0.]), turned(q, [0., 1., 0.]));
+        let half = (fov / 2.).tan();
+        let seen = |p: [f32; 3]| {
+            let rel = std::array::from_fn(|a| p[a] - eye[a]);
+            let z = dot(rel, ahead);
+            (z > 0.3).then(|| (0.5 + dot(rel, right) / z / half / safe.aspect / 2., 0.5 - dot(rel, up) / z / half / 2.))
+        };
+        // The middle of its body is what must be clear (a near Pokemon's feet may run under the text box's edge, as in Let's Go);
+        // its head stays in the picture.
+        battlers.iter().all(|&(feet, height)| {
+            let (Some(middle), Some(head)) = (seen([feet[0], feet[1] + height / 2., feet[2]]), seen([feet[0], feet[1] + height, feet[2]])) else { return false };
+            (0. ..=1.).contains(&middle.0) && middle.1 <= safe.bottom && head.1 >= 0. && !safe.cards.iter().any(|&(l, r, b)| (l..=r).contains(&middle.0) && middle.1 < b)
+        })
+    })
 }
 
 /// Which clip plays and how far it is.
@@ -92,19 +114,24 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    /// `dt` seconds on, where the camera is; None without a table.
-    pub fn pose(&mut self, clips: &[Clip], _ok: &[bool], dt: f32) -> Option<Pose> {
-        if clips.is_empty() {
-            return None;
-        }
-        let mut now = *self.now.get_or_insert_with(|| clips.iter().position(|c| c.name == FIRST).unwrap_or(0));
-        now %= clips.len();
+    /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`); None without a table or with none that may.
+    pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
+        let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
+        let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| may(i)).or_else(|| (0..clips.len()).find(|&i| may(i)));
+        let mut now = match self.now {
+            Some(i) if may(i) => i,
+            _ => {
+                self.t = 0.;
+                first()?
+            }
+        };
+        self.now = Some(now);
         self.t += dt.max(0.);
         let long = |c: &Clip| c.position.len() as f32 / c.fps;
         // (One clip a call at the most: a long pause is not played through.)
         if self.t >= long(&clips[now]) {
             self.t = (self.t - long(&clips[now])).min(dt.max(0.)).min(0.1);
-            now = after(clips, now);
+            now = after(clips, ok, now);
             self.now = Some(now);
         }
         let clip = &clips[now];

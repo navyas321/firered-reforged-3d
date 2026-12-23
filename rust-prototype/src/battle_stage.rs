@@ -162,6 +162,8 @@ pub(super) struct StageState {
     measure: camera_measure::Log,
     /// Let's Go's waiting clip that is playing (`battle_waiting`); a new battle starts with the first.
     wait: battle_waiting::Waiting,
+    /// Which of the clips keep this battle's Pokemon in view (`battle_waiting::keeps`), made with the arc's table.
+    wait_ok: Vec<bool>,
     started: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
@@ -1861,6 +1863,9 @@ pub(super) fn camera(
         state.arc.mix = if state.arc.table.dist.is_empty() { 1. } else { 0. };
         state.arc.old = std::mem::replace(&mut state.arc.table, fresh);
         state.arc.key = key;
+        let battlers: Vec<([f32; 3], f32)> = subjects.iter().map(|(at, h)| ((*at - STAGE).to_array(), *h)).collect();
+        let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
+        state.wait_ok = stages.waiting.iter().map(|c| battle_waiting::keeps(c, &battlers, safe)).collect();
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
@@ -1894,7 +1899,12 @@ pub(super) fn camera(
     }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
     // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
-    let clip = if battle_strip::in_world() || !director.player.battle_camera { None } else { state.wait.pose(&stages.waiting, if running { dt } else { 0. }) };
+    let clip = if battle_strip::in_world() || !director.player.battle_camera {
+        None
+    } else {
+        let StageState { wait, wait_ok, .. } = &mut *state;
+        wait.pose(&stages.waiting, wait_ok, if running { dt } else { 0. })
+    };
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
