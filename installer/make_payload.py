@@ -170,11 +170,17 @@ def letsgo_files():
     out by a name or a pattern), but not the Blender preview scripts (render_*), which are not part of the import.
     0.7.6 copied only *.py and Setup's import ran without the table (BL-3135)."""
     out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
-    files = [PROTO / line for line in out.splitlines() if line and '/' not in line[len('tools/letsgo/'):]]
+    # ... and the move modules, which keep their folder (moves/).
+    files = [PROTO / line for line in out.splitlines() if line and ('/' not in line[len('tools/letsgo/'):] or line.startswith('tools/letsgo/moves/'))]
     files = [f for f in files if not f.name.startswith('render_')]
     if not any(f.name == 'import_all.py' for f in files):
         raise SystemExit('make_payload: git lists no tools/letsgo/import_all.py: run from the repository')
     return sorted(files)
+
+
+def staged_name(f):
+    """Where one of letsgo_files() stands under the staged tools/letsgo: its own name, or its folder's and its name."""
+    return f.relative_to(PROTO / 'tools' / 'letsgo').as_posix()
 
 
 def firered_stages():
@@ -220,13 +226,14 @@ def stage_import_tools():
         shutil.copy2(PROTO / 'tools' / name, tools / name)
     wanted = letsgo_files()
     for f in wanted:
-        shutil.copy2(f, tools / 'letsgo' / f.name)
+        (tools / 'letsgo' / staged_name(f)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, tools / 'letsgo' / staged_name(f))
     (tools / 'letsgo_released').mkdir(parents=True)
     for f in letsgo_released_files():
         shutil.copy2(f, tools / 'letsgo_released' / f.name)
     # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
-    staged = {f.name for f in (tools / 'letsgo').iterdir() if f.is_file()}
-    lost = sorted(f.name for f in wanted if f.name not in staged)
+    staged = {f.relative_to(tools / 'letsgo').as_posix() for f in (tools / 'letsgo').rglob('*') if f.is_file()}
+    lost = sorted(staged_name(f) for f in wanted if staged_name(f) not in staged)
     if lost:
         raise SystemExit(f'make_payload: the import tools lack {lost}')
     log(f'import tools: {len(wanted)} files of tools/letsgo, the data files among them: '

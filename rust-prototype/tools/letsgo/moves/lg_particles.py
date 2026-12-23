@@ -76,6 +76,9 @@ def emitter(name, block):
         keys = _keys(block, where, wide)
         if keys:
             e[key] = keys
+    # without keys a colour (and an alpha) is one for the whole life, written beside them
+    e.setdefault('colour', [[0.0] + _three(block, 0x9a0)])
+    e.setdefault('alpha', [[0.0, _f(block, 0x9ac)]])
     return e
 
 
