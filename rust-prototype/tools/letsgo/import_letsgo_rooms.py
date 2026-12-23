@@ -486,6 +486,16 @@ def repeat_squeeze(e, quarter, want, shelf=False):
 RUN_SLACK = 0.02      # K5: how far short of a whole piece a run may be and still take it (cells); rooms.rs RUN_SLACK
 
 
+def cells_under(a, b, lo, hi, cells, held):
+    """The cells of `cells` (a list; `held` the same as a set) that a box a..b by lo..hi reaches: each whole cell is its middle and half a cell to each side.
+    Asked by the box's own cells where those are fewer than the cells: a triangle of a big group was held against every cell of it."""
+    x0, x1 = math.ceil(a - 0.5 - 1e-6), math.floor(b + 0.5 + 1e-6)
+    z0, z1 = math.ceil(lo - 0.5 - 1e-6), math.floor(hi + 0.5 + 1e-6)
+    if (x1 - x0 + 1) * (z1 - z0 + 1) < len(cells):
+        return [(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1) if (x, z) in held]
+    return [c for c in cells if x0 <= c[0] <= x1 and z0 <= c[1] <= z1]
+
+
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     """RC-11k: how much of each cell a part's own solid footprint covers, laid centred on (cx, cz) in cells and
     scaled (sx, sz): its triangles' floor projections sampled n x n per cell."""
@@ -504,11 +514,9 @@ def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     uniq = list(dict.fromkeys(cells))
     samples = {c: ([c[0] - 0.5 + (i + 0.5) / n for i in range(n)], [c[1] - 0.5 + (j + 0.5) / n for j in range(n)]) for c in uniq}
     hits = {c: set() for c in uniq}
+    held = set(uniq)
     for pts, a, b, lo, hi in flat:
-        for c in uniq:
-            # the cell's own span first (a sliver of float noise allowed), then the exact tests on its samples
-            if c[0] + 0.5 < a - 1e-6 or c[0] - 0.5 > b + 1e-6 or c[1] + 0.5 < lo - 1e-6 or c[1] - 0.5 > hi + 1e-6:
-                continue
+        for c in cells_under(a, b, lo, hi, uniq, held):      # (the cells the triangle's own span reaches, a sliver of float noise allowed), then the exact tests
             xs, zs = samples[c]
             got = hits[c]
             for i in range(n):
