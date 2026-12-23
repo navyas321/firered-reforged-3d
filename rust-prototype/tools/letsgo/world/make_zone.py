@@ -53,7 +53,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 40
+MADE = 41
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -1894,6 +1894,23 @@ def shown_pieces(zone, world, pieces):
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
+def wall_material(world, name):
+    """The name of the wall material (`wall...`) with the most faces in the zone `name`'s written model, else None."""
+    path = os.path.join(world, 'models', name + '.glb')
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        data = f.read()
+    j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+    faces = {}
+    for mesh in j.get('meshes', []):
+        for prim in mesh['primitives']:
+            worn_ = j['materials'][prim['material']]['name'].split('|')[0] if 'material' in prim else ''
+            if worn_.startswith('wall'):
+                faces[worn_] = faces.get(worn_, 0) + j['accessors'][prim.get('indices', 0)]['count']
+    return max(sorted(faces), key=faces.get) if faces else None
+
+
 def made_blocked(rows, zone, pieces, log):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
@@ -1923,6 +1940,14 @@ def made_blocked(rows, zone, pieces, log):
             out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
             continue
+        # a Let's Go room's shut cell wears that room's own wall (its model's commonest wall material)
+        if not outdoor and what != 'tree' and zone.get('source', {}).get('room') and zone.get('kind') == 'room':
+            own_material = wall_material(pieces.world, zone['zone'])
+            made = own_material and pieces.worn_rule('dress_wall', zone['zone'], own_material)
+            if made:
+                out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
+                continue
         # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
         worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)

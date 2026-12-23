@@ -2219,6 +2219,27 @@ def test_a_zone_the_game_never_takes_and_fire_red_holds_no_place_in_is_not_made(
     assert passed[-1] == (4, 4), 'Setup\'s bar still ends'
 
 
+def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
+    """Silph 5F: FireRed's shut cell Let's Go's room has no wall on was stood in Red's house wall, a plain pale green block in an office."""
+    (tmp_path / 'models').mkdir()
+    materials = [dict(name=n) for n in ('floor01', 'wall02', 'wall03')]
+    body = json.dumps(dict(materials=materials, accessors=[dict(count=c) for c in (300, 6, 60)],
+                           meshes=[dict(primitives=[dict(indices=i, material=i) for i in range(3)])])).encode()
+    (tmp_path / 'models' / 'silph.glb').write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def worn_rule(self, kind, zone, material):
+            return ('pieces/%s-%s-%s.glb' % (kind, zone, material), set(), 0, True)
+
+        def piece(self, *a):
+            return None
+    room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'))
+    out, files = make_zone.made_blocked([dict(cell=[1, 1], what='wall')], room, Pieces(), print)
+    assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
+
+
 def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
     """One at a time through every part of the chain was a fifth of the model step."""
     bones = [dict(parent=-1, scale=(1.3, 0.7, 2.1), rot=(0.4, -1.1, 0.25), trans=(10.5, -3.0, 0.125)),
