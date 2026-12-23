@@ -1,3 +1,5 @@
+import anchors
+import checks
 import close
 import held
 
@@ -321,3 +323,13 @@ def test_a_thing_one_hops_to_round_the_tree_is_parted_too():
     assert held.leaks(maps, zones, [layer], {}, cases) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}
     close.widen(cases)
     assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_road_block_whose_man_a_script_places_shuts_the_whole_way():
+    """Viridian: the old man is put down by a script, so one trigger cell parted nothing and Let's Go's north road stayed open."""
+    tree = thing(1, 5, 1, "OBJ_EVENT_GFX_CUT_TREE")
+    block = {"at": [3, 1], "script": "X_EventScript_RoadBlocked"}
+    maps = {"a": place("a", ["......", "#...#.", "......"], npcs=[tree], coords=[block])}
+    [line] = [l for l in checks._lines(anchors.events(maps["a"])) if l[0]["kind"] == "trigger"]
+    assert checks.closers(maps["a"], line) == {(1, 1), (2, 1), (3, 1)} and checks.felled(maps["a"], line) == {(5, 1)}
+    assert not any(y == 0 for _, y in anchors.distances(held.fr_world(maps, {}, set())[0]["a"][0], (0, 2), {}))

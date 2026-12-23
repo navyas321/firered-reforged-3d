@@ -81,3 +81,12 @@ def test_a_gate_starts_shut_or_open_as_a_new_game_s_flags_have_it():
     assert gates.starts_shut([{"var": 16484, "op": "==", "value": 100}], True) and not gates.starts_shut([{"var": 16488, "op": "!=", "value": 4}], True)
     assert gates.starts_shut([{"trainers": [362]}], True)
     assert gates.starts_shut([], True) and not gates.starts_shut([], False), "no on-load script says: FireRed's own cells"
+
+
+def test_a_door_in_a_passage_wider_than_it_reaches_the_walls_on_both_sides():
+    """Rocket Hideout B4F and Silph Co: FireRed's door two wide in Let's Go's passage four wide stood as free leaves."""
+    walked = {(x, y) for x in range(8) for y in range(8)}
+    rows = ["########"] * 2 + ["##....##"] * 3 + ["########"]
+    named = [[1, 1, 3, 3], [2, 1, 4, 3]]
+    got = gates.lay({(1, 1): {1}, (2, 1): {1}}, named, {"spots": [], "cells": rows}, walked, ["primary/building", "secondary/silph_co"])
+    assert [g["cells"] for g in got] == [[[2, 3], [3, 3], [4, 3], [5, 3]]] and got[0]["make"] == "shutter", got

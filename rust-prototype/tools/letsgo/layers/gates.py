@@ -36,6 +36,26 @@ def together(piece, to, ground, pieces, taken):
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
 
 
+def across(cells, ground):
+    """A door's cells reach the walls of its passage: each row of it (the longer way) goes on over walked ground until it meets what is
+    not, at most REACH cells further; as they were where a row meets no wall so near (a door in an open room is as FireRed has it)."""
+    axis = 0 if len({x for x, _ in cells}) >= len({y for _, y in cells}) else 1
+    step = (1, 0) if axis == 0 else (0, 1)
+    out = set()
+    for line in {c[1 - axis] for c in cells}:
+        row = sorted((c for c in cells if c[1 - axis] == line), key=lambda c: c[axis])
+        grown = list(row)
+        for way, end in ((-1, row[0]), (1, row[-1])):
+            at = (end[0] + way * step[0], end[1] + way * step[1])
+            while at in ground and len(grown) <= len(row) + REACH:
+                grown.append(at)
+                at = (at[0] + way * step[0], at[1] + way * step[1])
+        if len(grown) > len(row) + REACH:
+            return cells
+        out.update(grown)
+    return sorted(out, key=lambda c: (c[1], c[0]))
+
+
 def starts_shut(opens, shut_cells):
     """Whether a gate stands at a new game: no flag set, every variable 0, no trainer beaten. `opens`: what is true when it is open (each of
     its cells' conditions); with none, `shut_cells`: whether FireRed's own layout shuts a cell of it."""
@@ -83,6 +103,8 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False):
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
         else:
             gate["make"] = made(tilesets)
+        if gate.get("make") == "shutter" or "door" in str(gate.get("model")):
+            gate["cells"] = [list(c) for c in across(cells, ground)]
         opens = []
         for c in sorted(piece):
             if (when or {}).get(c) and when[c] not in opens:
