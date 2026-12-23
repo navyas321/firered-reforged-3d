@@ -65,6 +65,8 @@ pub(super) enum Card {
     Unreadable,
     /// "Made by a newer version of the game."
     Newer,
+    /// A save of the made world, which is not whole here: Setup makes it again.
+    NeedsWorld,
     Game(Summary),
 }
 
@@ -89,8 +91,12 @@ pub(super) fn card(base: &Path, slot: Slot, world: &World) -> Card {
     let _ = super::persistence::finish_writing(&file);
     let Ok(bytes) = std::fs::read(&file) else { return Card::Empty };
     let format = serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v.get("save_format").and_then(|f| f.as_u64()));
-    if format.is_some_and(|f| f > u64::from(super::persistence::SAVE_FORMAT)) {
+    let new_world = u64::from(super::persistence::NEW_WORLD_FORMAT);
+    if format.is_some_and(|f| f > new_world) {
         return Card::Newer;
+    }
+    if format == Some(new_world) && world.laid.is_none() {
+        return Card::NeedsWorld;
     }
     let data = firered_native_prototype::core::Data::source();
     match super::persistence::read_summary(&file, &data, world) {
