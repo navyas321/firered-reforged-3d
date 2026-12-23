@@ -373,8 +373,13 @@ mod tests {
     #[test]
     fn a_gate_stands_while_its_cells_are_shut() {
         use crate::{Simulation, presentation};
-        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
-        let layer = r#"{"zone": "pallet", "firered": "pallet", "gates": [{"cells": [[3, 4], [4, 4]], "model": "pieces/gate.glb", "at": [3.5, 0, 4.5]}]}"#;
+        // The gate is a thing of the zone, stood by the maker as a piece; the layer names it by the zone's model name and the same spot, or
+        // names no model at all.
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/gate.glb", "at": [3.5, 0, 4.5]}]}"#).unwrap();
+        });
+        let layer = r#"{"zone": "pallet", "firered": "pallet", "gates": [{"cells": [[3, 4], [4, 4]], "model": "gate.gfbmdl", "spot": "pallet:object:0", "at": [3.5, 0, 4.5]},
+            {"cells": [[6, 4]], "model": null, "spot": null, "at": [6.5, 0, 4.5]}]}"#;
         let layer = serde_json::from_str(layer).unwrap();
         app.world_mut().resource_mut::<Simulation>().world.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
         app.add_systems(PostUpdate, show_gates);
@@ -382,7 +387,7 @@ mod tests {
             app.update();
             let w = app.world_mut();
             w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
-                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains("gate.glb")))
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains("gate")))
                 .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
         };
         let set = |app: &mut App, shut: bool| {
