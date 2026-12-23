@@ -1,7 +1,7 @@
 """The README and the release notes follow docs/known-faults.json (the one list of known faults).
 Run: python -I tools/test_known_faults.py. Fails when:
   - the README's "What doesn't work yet?" list has a line the file does not have (or lacks one the file marks in_readme);
-  - the notes' section would be empty, or a line of the file names an internal id;
+  - the notes' section would be empty or print the left-out entries, or a line of the file names an internal id;
   - an id is used twice or a kind is not fault, not-built or left-out (known_faults.load).
 """
 import pathlib
@@ -19,7 +19,9 @@ extra = [l for l in listed if l not in known]
 assert not extra, 'the README lists something known-faults.json does not: %r' % extra
 assert listed == want, 'the README list differs from the file (run: python -I tools/known_faults.py write-readme)\nREADME: %r\nfile:   %r' % (listed, want)
 notes = kf.notes_section(faults)
-assert notes.startswith('### Known problems') and all(f['sees'] in notes for f in faults), 'the notes section leaves an entry out'
+assert notes.startswith('### Known problems') and all(f['sees'] in notes for f in faults if f['kind'] != 'left-out'), 'the notes section leaves an entry out'
+# owner 12-22: the release pages have no "left out on purpose" section; the entries stay in the file (README, the report form)
+assert 'Left out' not in notes and not any(f['sees'] in notes for f in faults if f['kind'] == 'left-out'), 'the notes print what is left out on purpose'
 # The owner's rule: an entry stays only while it is being fixed or the owner has approved it, so the list shrinks as faults are
 # fixed and a group can empty: no count or group is required, only that the notes have something to say.
 # an empty README list leaves the heading out, and it comes back with the first line

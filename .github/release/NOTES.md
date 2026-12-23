@@ -428,12 +428,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In the Vermilion Pokémon Fan Club a row of pot plants stands where two fish tanks should be.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
 
-**Left out on purpose:**
-
-- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers and easy chat outside MAIL. The Pokémon Centers' upstairs says so.
-- Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained (they need Johto or Hoenn sources, a trade or the clock). The Modern rules reach all 386.
-- Pokémon: Galarian forms and 26 of the Mega Evolutions.
-
 ### What's coming
 
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
