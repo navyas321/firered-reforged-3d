@@ -156,3 +156,10 @@ def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
     layer = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}), field)
     assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier"}]
     assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
+
+
+def test_a_made_place_s_furniture_answers_on_its_own_cells():
+    behaviors = list(BEHAVIORS)
+    behaviors[3] = 0x81
+    fr = dict(PLACE, behaviors=behaviors)
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81, "from": [3, 0]}]
