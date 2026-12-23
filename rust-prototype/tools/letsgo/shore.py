@@ -190,7 +190,7 @@ def _side_pieces(e, tri, top):
 def _walls(files):
     """The steep triangles of the files that are no water and no standing piece."""
     for f in files:
-        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False):
             own = (m or '').split('|')[0]
             if scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None:
                 yield t
@@ -219,7 +219,7 @@ def _walls_beside(index, e):
 def _grounds(files):
     """(material, triangle) of the files' flat ground."""
     for f in files:
-        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False):
             if wet_rules.GROUND((m or '').split('|')[0]) and max(p[1] for p in t) - min(p[1] for p in t) < 0.3:
                 yield m, t
 
@@ -266,7 +266,7 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         y = round(min(levels[c] for c in body) - wet_rules.SHORE_DOWN, 3)
         beds.update((c, y) for c in body)
     drawn = wet_rules.GroundAt(files).at
-    own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True)])
+    own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False)])
     edges = _edges(fm, levels, eased)
     grounds = _ground_cells(_grounds(files))
     for e in edges:
