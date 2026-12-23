@@ -22,6 +22,7 @@ in the report and the run goes on with the rest (BD-10); the run then exits 1.
 import inspect
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -168,6 +169,42 @@ def refresh_numbers(assets):
     return len(todo)
 
 
+def take_made(made, assets):
+    """The second half of an import made beside Let's Go's (bd-models-beside): what finish() wrote into the folder `made` is moved into the game's
+    `assets`, each model's folder whole, and its entries merged into the game's list (bdsp_stages.merge_manifest). No game file is opened and no
+    model is made. Sizes and strides are the models' own (Let's Go's rules, read from their own files), so nothing is measured again."""
+    source = os.path.join(made, 'models')
+    listed = os.path.join(source, 'slice-models.json')
+    if not os.path.exists(listed):
+        print('bdsp: nothing was made to take in')
+        return 0
+    entries = json.load(open(listed, encoding='utf-8'))
+    models = os.path.join(assets, 'models')
+    os.makedirs(models, exist_ok=True)
+    for name in sorted({e['file'].split('/')[1] for e in entries}):
+        src, dst = os.path.join(source, name), os.path.join(models, name)
+        st.restore_folder(dst)
+        if not os.path.isdir(src):
+            continue
+        new, old = dst + '.new', dst + '.old'
+        for stale in (new, old):
+            if os.path.isdir(stale):
+                shutil.rmtree(stale)
+        shutil.move(src, new)      # a rename on one drive; copied whole to another, and only then swapped in
+        if os.path.isdir(dst):
+            os.replace(dst, old)
+        os.replace(new, dst)
+        if os.path.isdir(old):
+            shutil.rmtree(old)
+    path = os.path.join(models, 'slice-models.json')
+    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(st.dumps(st.merge_manifest(manifest, entries)))
+    os.replace(path + '.tmp', path)
+    print('bdsp: %d models taken into the game' % len(entries), flush=True)
+    return len(entries)
+
+
 def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=False):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
@@ -306,6 +343,12 @@ def main(argv):
             print(__doc__)
             return 2
         refresh_numbers(args[0])
+        return 0
+    if '--take-made' in flags:      # python bdsp_import.py --take-made <made assets> <the game's assets>: what was made beside Let's Go goes in
+        if len(args) != 2:
+            print(__doc__)
+            return 2
+        take_made(*args)
         return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
