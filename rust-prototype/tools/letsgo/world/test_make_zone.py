@@ -925,6 +925,23 @@ def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
 
 
+def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
+    def said_of(switches):
+        colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}
+        model = dict(textures=['wall', 'white', 'spot'], materials=[dict(name='wall', shader='FieldRockShader', maps=[('Texture01', 0)], switches=switches, values={}, colors=colours)],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader='FieldRockShader', switches=switches, values={}, colors=colours, render={},
+                         maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('Texture01', 'wall'), ('ShadowToonTable', 'white'), ('lightToonTable', 'spot'))])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255), spot=(200, 200, 200, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j, j['materials'][0]['extras']['lg']
+    j, lg = said_of({'LightDir_Hilight': True})
+    assert lg['flat'] == 1 and lg['deep_color'] == pytest.approx([0.3, 0.25, 0.15])
+    at = j['textures'][lg['tex'][2]]
+    assert j['images'][at['source']]['name'] == 'spot' and j['samplers'][at['sampler']]['wrapS'] == 33071
+    assert said_of({})[1]['deep_color'] == [0.0, 0.0, 0.0]      # as for objects: the switch says whether the light colour is added at all
+
+
 def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
     """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
     maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
