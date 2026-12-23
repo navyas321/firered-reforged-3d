@@ -710,7 +710,8 @@ def past_levels(fm, maps, files, heights, sea):
     harbour sea (`water` of its height file), else the level of the nearest sample of its water (`sea` of `plan`, as for W2), else none
     (-inf: all of it is cut)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    cells = drawn_past(files, w, h) & past_water(fm, maps)
+    past = past_water(fm, maps)
+    cells = drawn_past(files, w, h) & past if past else set()      # (no water past the edge: no file is read for what is drawn there)
     out = {}
     for (x, z) in sorted(cells):
         if heights.get('water') is not None:
@@ -1605,7 +1606,7 @@ def lowest_water(files, heights):
     for path in files:
         if not os.path.exists(path):
             continue
-        for _, mat, t in world_fit.glb_triangles(path, materials=True):
+        for _, mat, t in world_fit.glb_triangles(path, materials=True, standing=False):
             if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
                 lows.append(min(v[1] for v in t))
     return min(lows) if lows else None
@@ -1994,7 +1995,7 @@ def pier_cells(files):
     """The cells the bridge pieces (a pier's deck, kind 'bridge') of these files cover, by their corners and middles."""
     out = set()
     for f in files:
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+        for _, mat, t in world_fit.glb_triangles(f, materials=True, standing=False):
             if scenery_kinds.kind((mat or '').split('|')[0]) == 'bridge':
                 out |= {area_rules.cell_of(v[0], v[2]) for v in list(t) + [tuple(sum(v[k] for v in t) / 3 for k in range(3))]}
     return out
@@ -3355,7 +3356,10 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None)
         log("%s: wet rules W5: %d shore-foam triangle(s) standing in open water taken off, W6: %d strip(s) of foam laid along FireRed's shore (BUG-1f182ae4)" % (mid, sum(foam), len(strips)))
     lap('foam and strips')
     bed = got['deep']
-    if not got['raised'] and not water and not past and not bed:
+    import deck      # (deck reads this module's pier_sea_cells)
+    # design 3e: a deck gets its sea and bed below, whatever else the map needs: a way out that skips it left a plank walk over nothing
+    decked = heights.get('water') is None and bool(got['sea']) and bool(deck.cells(fm))
+    if not got['raised'] and not water and not past and not bed and not decked:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
         return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
@@ -3456,7 +3460,6 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None)
     deck_sea = []
     if heights.get('water') is None and got['sea']:
         have = {c for c, _, _ in water}
-        import deck      # (deck reads this module's pier_sea_cells)
         under, unnamed = deck.sea_cells(fm)
         for c in under:
             if c in have:
@@ -3489,7 +3492,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None)
                 gone, _ = take_trees(f, past, ground, kinds=('tree', 'hedge', 'boulder'))
                 changed[k] = changed[k] or bool(gone)
                 past_gone += gone
-    if not got['raised'] and not water and not any(changed):
+    if not got['raised'] and not water and not any(changed) and not deck_sea:
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)

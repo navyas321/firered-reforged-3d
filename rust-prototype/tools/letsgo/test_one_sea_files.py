@@ -54,5 +54,16 @@ def test_a_wave_card_on_the_sea_goes_whole():
     write(os.path.join(out, 't_0.glb'), [(FOAM, [(-0.4, 0.4, -0.5, -0.23, -0.4, 0.4)])])
     entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
     one_sea_files.apply(out, entry, ALL_WATER, {'t': ALL_WATER}, log=lambda s: None)
-    left = [tri for (mat, area), tris in mats(os.path.join(out, 't_0.glb')).items() if area for tri in tris]
-    assert not left, left
+    assert entry['scenes'] == [] and not os.path.exists(os.path.join(out, 't_0.glb'))
+
+
+def test_a_file_that_held_nothing_but_sea_is_listed_no_longer():
+    """BUG-2eb0e4f3: a file left with nothing to draw is never fitted by the game, which then waits for it without end (route11_3.glb, "(not fitted)"). It
+    goes, and the list loses it; the water file stays for the look."""
+    out = tempfile.mkdtemp()
+    for name, things in (('t_0.glb', [(ROCK, [box(-0.5)])]), ('t_1.glb', [(SEA, [box(-0.5)])]), ('t_water.glb', [(SEA, [box(-0.5)])])):
+        write(os.path.join(out, name), things)
+    entry = dict(scenes=[dict(path='letsgo/%s' % n, sha256='old') for n in ('t_0.glb', 't_1.glb', 't_water.glb')])
+    one_sea_files.apply(out, entry, ALL_WATER, {'t': ALL_WATER}, log=lambda s: None)
+    assert [e['path'] for e in entry['scenes']] == ['letsgo/t_0.glb', 'letsgo/t_water.glb']
+    assert not os.path.exists(os.path.join(out, 't_1.glb')) and os.path.exists(os.path.join(out, 't_water.glb'))

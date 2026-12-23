@@ -1,0 +1,54 @@
+"""Let's Go's effect models came out white: their shaders keep the colour in places the character reader does not look (a constant, or a
+picture in the Tex01 slot). Made-up materials and pictures; no file of the game."""
+import os
+
+from PIL import Image
+
+import char2glb
+
+GREEN = (0.43, 0.87, 0.13)
+
+
+def model(tmp_path, pictures):
+    for name, colour in pictures.items():
+        Image.new('RGBA', (4, 4), colour).save(os.path.join(tmp_path, name + '.png'))
+    return {'textures': list(pictures)}
+
+
+def material(maps=(), colours=None, tex01=False, shader='FxDefault01'):
+    return {'shader': shader, 'maps': list(maps), 'colors': colours or {}, 'switches': {'Tex01Enable': tex01}, 'values': {}}
+
+
+def test_a_constant_is_the_colour_where_the_picture_is_a_mask(tmp_path):
+    m = model(tmp_path, {'circle_m': (200, 200, 200, 255)})
+    mat = material([('Tex01WRAP', 0)], {'ConstantColor01': GREEN}, tex01=True)
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == (None, GREEN)
+
+
+def test_a_colour_picture_is_handed_over_with_what_multiplies_it(tmp_path):
+    m = model(tmp_path, {'coin_m': (230, 180, 40, 255)})
+    mat = material([('Tex01WRAP', 0)], {'Tex01_Multiply_Color': (0.63, 0.63, 0.63)}, tex01=True)
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == ('coin_m', (0.63, 0.63, 0.63))
+
+
+def test_a_white_picture_gives_way_to_the_constant_and_nothing_gives_nothing(tmp_path):
+    m = model(tmp_path, {'white_a': (255, 255, 255, 255)})
+    egg = material([('Tex01CLAMP', 0)], {'ConstantColor01': (1.0, 0.98, 0.89)}, tex01=True)
+    assert char2glb.fx_colour(m, egg, str(tmp_path)) == (None, (1.0, 0.98, 0.89))
+    assert char2glb.fx_colour(m, material(colours={'ConstantColor01': (1.0, 1.0, 1.0)}), str(tmp_path)) == (None, None)
+    assert char2glb.fx_colour(m, material(colours={'ConstantColor01': GREEN}, shader='PokeDefault'), str(tmp_path)) == (None, None)
+
+
+def test_a_plain_white_picture_takes_the_colour_that_multiplies_it(tmp_path):
+    m = model(tmp_path, {'white_a': (255, 255, 255, 255)})
+    scissors = material([('Tex01WRAP', 0)], {'Tex01_Multiply_Color': (1.0, 0.29, 0.07)}, tex01=True)
+    assert char2glb.fx_colour(m, scissors, str(tmp_path)) == (None, (1.0, 0.29, 0.07))
+
+
+def test_the_two_pieces_white_in_the_source_stay_white(tmp_path):
+    """cmn_locator (a marker: dummy_Shader, ConstantColor01 white, no picture) and ew252_hand (ConstantColor01 and FresnelColor white, no
+    picture): no field of theirs holds a colour. The other two that came out white do: ew011_hasami01 (the scissors) and ew155_bone01 keep it
+    in Tex01_Multiply_Color over a plain white picture."""
+    m = model(tmp_path, {})
+    for colours in ({'ConstantColor01': (1.0, 1.0, 1.0)}, {'ConstantColor01': (1.0, 1.0, 1.0), 'FresnelColor': (1.0, 1.0, 1.0), 'Shadow_Color': (0.21, 0.21, 0.21)}):
+        assert char2glb.fx_colour(m, material(colours=colours), str(tmp_path)) == (None, None)

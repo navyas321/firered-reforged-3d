@@ -411,6 +411,8 @@ pub(super) struct ReportScreen {
     pub sent: Vec<String>,
     /// SEND IT put picture.png and report.txt on the clipboard: the last page says Ctrl+V attaches them.
     pub files: bool,
+    /// Windows took no address (no browser is set up): the last page says so.
+    pub unopened: bool,
     /// Frames until OPTION's REPORT A PROBLEM makes the report (0: none asked).
     pub pending: u8,
 }
@@ -463,14 +465,46 @@ fn version_and_build() -> (&'static str, &'static str) {
     (env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"))
 }
 
-/// The files (else the text) on the clipboard and the form in the browser. True when the files got there.
-fn open_form(address: &str, files: &[PathBuf], text: &str) -> bool {
+/// The file beside the report that holds the address SEND IT opened: for a PC where no page came up (no browser, no network).
+const PAGE_FILE: &str = "report-page.txt";
+
+/// The files (else the text) on the clipboard and the form in the browser. Says (whether the files got there, whether Windows took the address).
+/// Whether a page then came up is the browser's: the game makes no network call (RP-12).
+fn open_form(address: &str, files: &[PathBuf], text: &str) -> (bool, bool) {
     let copied = copy_files(files);
     if !copied {
         copy_text(text);
     }
-    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", address]).spawn();
-    copied
+    (copied, open_address(address))
+}
+
+/// Windows opens the address in the player's browser; false when it has none to open it with.
+#[cfg(windows)]
+fn open_address(address: &str) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(window: *mut c_void, verb: *const u16, file: *const u16, args: *const u16, folder: *const u16, show: i32) -> isize;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    const SHOW: i32 = 1;
+    // SAFETY: both strings end in a zero and live through the call; the other pointers may be null.
+    let code = unsafe { ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(address).as_ptr(), std::ptr::null(), std::ptr::null(), SHOW) };
+    // ShellExecute's answer: over 32 is done, anything else an error (31: nothing opens this).
+    code > 32
+}
+#[cfg(not(windows))]
+fn open_address(_address: &str) -> bool {
+    false
+}
+
+/// What the last page says: the heading and the line under it.
+pub(super) fn done_text(unopened: bool, files: bool, stamp: &str) -> (&'static str, String) {
+    if unopened {
+        return ("NO BROWSER OPENED", format!("Your report is saved in reports\\{stamp}. Open the address in {PAGE_FILE} there in a browser."));
+    }
+    let picture = if files { "Ctrl+V in ANYTHING TO ADD attaches the picture".to_string() } else { format!("You may drag picture.png from reports\\{stamp} onto ANYTHING TO ADD") };
+    ("IN YOUR BROWSER: PRESS SUBMIT", format!("You need a GitHub account. {picture}. Offline? {PAGE_FILE} there keeps the page for later."))
 }
 
 /// SEND IT (RP-11): opens the project's form in the browser with everything filled in, and puts picture.png and
@@ -484,18 +518,21 @@ fn send(screen: &mut ReportScreen) {
     let env = |name| std::env::var(name).ok();
     let address = report_address(screen.kind, version, build, &screen.map, &text, &game, env("USERPROFILE").as_deref(), env("USERNAME").as_deref(), env("COMPUTERNAME").as_deref());
     let files: Vec<PathBuf> = FILES[..2].iter().map(|f| dir.join(f)).filter(|f| f.exists()).collect();
+    let _ = std::fs::write(dir.join(PAGE_FILE), &address);
     if deliver_to_seam("ingame", &address, &text, &files) || test_run(&std::env::args().collect::<Vec<_>>()) {
         screen.files = true;
         screen.sent.push(address);
         return;
     }
-    screen.files = open_form(&address, &files, &text);
+    let (copied, opened) = open_form(&address, &files, &text);
+    screen.files = copied;
+    screen.unopened = !opened;
 }
 
 /// REPORT A PROBLEM on the launcher after a run that did not end by itself: the project's form opens with the crash
 /// log's newest entry filled in (nothing personal, RP-6), and the crash text's file goes on the clipboard. The game
-/// makes no network call (RP-12); a test run only records. Returns the address.
-pub(super) fn send_crash(game_folder: &Path) -> Option<String> {
+/// makes no network call (RP-12); a test run only records. Returns the address and whether Windows took it.
+pub(super) fn send_crash(game_folder: &Path) -> Option<(String, bool)> {
     const WHERE: &str = "the game closed unexpectedly";
     let (version, build) = version_and_build();
     let latest = |n| {
@@ -512,11 +549,12 @@ pub(super) fn send_crash(game_folder: &Path) -> Option<String> {
     let dir = std::path::absolute(game_folder).unwrap_or_else(|_| game_folder.to_path_buf());
     let file = dir.join("crash-report.txt");
     let files = if std::fs::write(&file, &text).is_ok() { vec![file] } else { Vec::new() };
+    let _ = std::fs::write(dir.join(PAGE_FILE), &address);
     if deliver_to_seam("launcher", &address, &text, &files) || test_run(&std::env::args().collect::<Vec<_>>()) {
-        return Some(address);
+        return Some((address, true));
     }
-    open_form(&address, &files, &text);
-    Some(address)
+    let (_, opened) = open_form(&address, &files, &text);
+    Some((address, opened))
 }
 
 /// The clipboard's list of files (CF_HDROP): DROPFILES (where the names start, a point, two yes/no words, the last
@@ -573,7 +611,14 @@ fn set_clipboard(format: u32, bytes: &[u8]) -> bool {
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
         GlobalUnlock(memory);
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        // Another program may hold the clipboard for a moment: asked for ten times over 200 ms.
+        if !(0..10).any(|_| {
+            let got = OpenClipboard(std::ptr::null_mut()) != 0;
+            if !got {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            got
+        }) {
             GlobalFree(memory);
             return false;
         }
@@ -731,15 +776,10 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
             "SEND IT opens the project's report page with everything filled in. Nothing is sent before you press Submit there.".to_string(),
             if pad_ui { vec![(ok, "OK"), (back, "KEEP AS IT IS")] } else { vec![("Enter", "OK"), ("Esc", "KEEP AS IT IS")] },
         ),
-        Page::Done => (
-            "IN YOUR BROWSER: PRESS SUBMIT",
-            if screen.files {
-                "You need a GitHub account. Ctrl+V in ANYTHING TO ADD attaches the picture, if you like.".to_string()
-            } else {
-                "You need a GitHub account. You may drag picture.png onto ANYTHING TO ADD.".to_string()
-            },
-            vec![(ok, "OK"), (back, "CLOSE")],
-        ),
+        Page::Done => {
+            let (heading, help) = done_text(screen.unopened, screen.files, &screen.stamp);
+            (heading, help, vec![(ok, "OK"), (back, "CLOSE")])
+        }
     };
     let page = screen.page;
     let cursor = screen.cursor;
@@ -831,6 +871,18 @@ mod tests {
     use super::*;
 
     /// RP test 1: nothing personal. Made-up paths and names never reach the text.
+    #[test]
+    fn the_last_page_says_what_happened_and_where_the_report_is() {
+        let (heading, help) = done_text(true, true, "2026-12-22-2100");
+        assert_eq!(heading, "NO BROWSER OPENED", "no browser is set up");
+        assert!(help.contains("reports\\2026-12-22-2100") && help.contains(PAGE_FILE), "{help}");
+        let (heading, help) = done_text(false, false, "2026-12-22-2100");
+        assert_eq!(heading, "IN YOUR BROWSER: PRESS SUBMIT");
+        assert!(help.contains("picture.png from reports\\2026-12-22-2100"), "the clipboard was held: {help}");
+        assert!(help.contains("Offline?") && help.contains(PAGE_FILE), "no network: {help}");
+        assert!(done_text(false, true, "s").1.contains("Ctrl+V"));
+    }
+
     #[test]
     fn a_report_names_no_person_and_no_pc() {
         let game = Path::new(r"C:\Users\Somebody\Games\FireRed Reforged 3D");

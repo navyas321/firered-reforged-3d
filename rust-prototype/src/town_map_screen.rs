@@ -101,7 +101,7 @@ pub(super) fn controls(
     mut screen: ResMut<TownMapScreen>,
     keys: Res<ButtonInput<KeyCode>>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     mut s: ResMut<Simulation>,
     mut field: ResMut<field_screen::Field>,
     mut team: ResMut<super::team_screen::Team>,
@@ -267,6 +267,9 @@ pub(super) fn controls(
                     close(&mut screen, &mut field, &mut hand);
                     return;
                 };
+                // the quest log: FLY is told with the town it goes to (party_menu.c SetUsedFlyQuestLogEvent)
+                let section = firered_native_prototype::quest_log_mapsec::id_of(&s.world.map(&dest.map).region_section);
+                session.state.quest_events.push(firered_native_prototype::quest_log_uses::field_move(species, fly, section));
                 // D-585: its line first ("{MON} used FLY!" / "A wild PIDGEOT came to help!"), then the Pokemon takes him up and away (field_move_use.rs).
                 if session.state.rules().no_hms() {
                     if !super::field_move_use::begin(&mut field, &mut s, &session, fly, who, super::field_move_use::Then::Fly(dest)) {

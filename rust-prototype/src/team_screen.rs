@@ -1063,7 +1063,12 @@ That is a truly impeccable name!"));
         // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
         team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
-            Effect::Swap(a, b) => session.state.party.swap(a, b),
+            Effect::Swap(a, b) => {
+                if let (Some(first), Some(second), true) = (session.state.party.get(a).map(|m| m.species), session.state.party.get(b).map(|m| m.species), a != b) {
+                    session.state.quest_events.push(firered_native_prototype::quest_log_uses::party_order(first, second));
+                }
+                session.state.party.swap(a, b)
+            }
             Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
             // ITEM, GIVE: the BAG opens to pick the item to give (bag_screen.rs, `give`); B there comes back to this card.
             Effect::GiveFromBag(slot) => {
@@ -1101,7 +1106,18 @@ That is a truly impeccable name!"));
                     let _ = session.state.events.var_set(0x8005, n as u16);
                 }
             }
-            Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
+            Effect::FieldMove(k) => {
+                let who = firered_native_prototype::field_move::doer_from_card(&session.data, &session.state, k, team.cursor);
+                let species = who.and_then(|d| d.species(&session.state.party));
+                use_field_move(&mut team, &mut field, &mut s, &session, k);
+                // the quest log: the card closed, so the move is used (FLY is told where its town is chosen; SOFTBOILED and MILK DRINK where the HP moves)
+                if let (false, Some(species)) = (team.open || k == firered_native_prototype::field_move::FLY, species) {
+                    let section = field.teleport_use.as_ref().filter(|_| k == firered_native_prototype::field_move::TELEPORT).map(|(dest, ..)| {
+                        firered_native_prototype::quest_log_mapsec::id_of(&s.world.map(&dest.map).region_section).unwrap_or(0xFF)
+                    });
+                    session.state.quest_events.push(firered_native_prototype::quest_log_uses::field_move(species, k, section));
+                }
+            }
             Effect::Follow(slot) => {
                 let model = session.state.party.get(slot).is_some_and(|m| {
                     let key = super::models::species_form_key(&session.data, m.species, m.form);
