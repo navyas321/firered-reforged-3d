@@ -211,14 +211,14 @@ def faults(place, made, field=None, above=None):
     return found + [f for f in _scripted(place, made, field)[0].faults if "cannot be reached" not in f]
 
 
-def retarget(folder, names):
-    """A door's target is always a zone: one to a FireRed place Let's Go has is turned to that zone, arriving on its cell for FireRed's warp."""
+def retarget(folder, names, beside=()):
+    """A door's target is always a zone: one to a FireRed place Let's Go has is turned to that zone, arriving on its cell for FireRed's warp. `beside`: other folders that hold the world's zones and layers."""
     def read(path):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    zones = {os.path.basename(p)[:-5]: read(p) for p in glob.glob(os.path.join(folder, "zones", "*.json"))}
+    zones = {os.path.basename(p)[:-5]: read(p) for f in (*beside, folder) for p in glob.glob(os.path.join(f, "zones", "*.json"))}
     held = {}
-    for path in sorted(glob.glob(os.path.join(folder, "layers", "*.json"))):
+    for path in [p for f in (folder, *beside) for p in sorted(glob.glob(os.path.join(f, "layers", "*.json")))]:
         data = read(path)
         for layer in [data] + data.get("also", []):
             held.setdefault(layer["firered"], []).append(layer)
