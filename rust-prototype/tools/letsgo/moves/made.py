@@ -236,6 +236,24 @@ def shape(picture, mask, info, out_dir):
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
 
+def square_ends(files, out_dir):
+    """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
+    strip and cuts nothing, so the streak ends square (seen: Karate Chop)."""
+    from PIL import Image, ImageChops
+    for emitters in files.values():
+        for e in emitters:
+            if 'trail' not in e or not e.get('picture'):
+                continue
+            with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+                red, green, blue, alpha = img.convert('RGBA').split()
+            if e.get('blend') == 'add':                         # added light: black shows nothing
+                alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+            width, height = alpha.size
+            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
+                e['trail'] = {**e['trail'], 'solid_edge': True}
+
+
 def split(numbers, lets_go_has, diamond_has):
     """(Let's Go's, Brilliant Diamond's, ours) of the game's move `numbers`: a move Let's Go made is Let's Go's, any other that
     Brilliant Diamond made is its, the rest keep our look (the owner's rule)."""
@@ -372,6 +390,8 @@ def not_drawn(e):
     out.update('a sheet\'s %s is not played' % key for key in ('reversed', 'frames_at', 'first_random', 'fps') if key in picture and key not in DRAWN)
     if 'trail' in e and 'trail' not in DRAWN:
         out.add('a drawn trail is not played')
+    if e.get('trail', {}).get('solid_edge'):
+        out.add('a trail on a picture solid to its edge')
     if picture.get('play') and picture['play'] not in DRAWN:
         out.add('a sheet %s is not played' % picture['play'])
     return out
@@ -460,6 +480,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
+        square_ends(files, out_dir)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -609,6 +630,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
+            square_ends(made['files'], out_dir)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
