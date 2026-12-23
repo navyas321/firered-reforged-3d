@@ -31,6 +31,13 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     # with the guard beside it (checks.closers): FireRed's grid alone leaves the last cell, which its heights close
     shut = {n: checks.closers(place, [{"at": at, "kind": "trigger"} for _, at in found]) for n, found in lines.items()}
     cuts = {n: cells for n, cells in shut.items() if every - walk(cells) - cells}
+    for w in place.get("warps", []):  # a gate house's two ways through: the line stands in one, the entrance may be of the other
+        ident = "warp:%d,%d" % tuple(w["at"])
+        if cuts or ident not in plan.cells:
+            continue
+        entrance, zone_entrance = tuple(w["at"]), plan.cells[ident]
+        every = walk(set())
+        cuts = {n: cells for n, cells in shut.items() if every - walk(cells) - cells}
     if not cuts:
         return []
     mean = {n: tuple(sum(c[i] for c in cells) / len(cells) for i in (0, 1)) for n, cells in cuts.items()}
@@ -46,8 +53,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     for k in range(len(order), -1, -1):
         far = walk(set().union(set(), *(cuts[n] for n in order[k:])))
         band.update({ident: k for ident, at in things.items() if near(at, far)})
-    ground = zone["walked"] | zone.get("water", set())
     start = tuple(zone_entrance)
+    ground = set(anchors.distances(zone["walked"] | zone.get("water", set()), start))  # the passage one comes into, no other
     here = [sign * c[axis] for c in ground]
     ends = (sign * start[axis], max(here))
     theirs = (sign * entrance[axis], max(sign * c[axis] for c in fr_walked))

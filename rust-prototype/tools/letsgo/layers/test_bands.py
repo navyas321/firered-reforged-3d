@@ -39,3 +39,14 @@ def test_a_line_fire_red_s_way_goes_round_cuts_no_road():
     made = plan({"npc:1": (2, 27)})
     zone = {"walked": {(x, z) for x in range(8) for z in range(30)}, "water": set(), "spots": []}
     assert bands.lay(p, zone, made, FR, (1, 19), (1, 29)) == []
+
+
+def test_a_gate_house_with_two_ways_through_is_cut_only_in_the_way_the_line_stands_in():
+    """Route 16's gate: the walkers' floor above, the cyclists' below with its line; the entrance is the walkers'."""
+    upper, lower = {(x, 0) for x in range(9)}, {(x, y) for x in range(9) for y in (3, 4)}
+    coords = [{"at": [4, y], "script": "Gate_EventScript_NeedBikeTrigger"} for y in (3, 4)]
+    p = {"coords": coords, "npcs": [], "signs": [], "hidden_items": [], "warps": [{"at": [0, 0], "map": "a"}, {"at": [0, 3], "map": "b"}, {"at": [8, 3], "map": "c"}]}
+    zone = {"walked": upper | lower, "water": set(), "spots": []}
+    cells = {"warp:0,0": (0, 0), "warp:0,3": (0, 3), "warp:8,3": (8, 3), "trigger:4,3": (4, 3), "trigger:4,4": (4, 4)}
+    lines = bands.lay(p, zone, plan(cells), upper | lower, (0, 0), (0, 0))
+    assert [sorted(line["cells"]) for line in lines] == [[(4, 3), (4, 4)]]
