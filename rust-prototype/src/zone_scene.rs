@@ -187,6 +187,19 @@ mod tests {
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
     }
 
+    /// FORM.md's `models/<zone>.anim.json`: the zone's moving materials play on its model, as a scenery file's do.
+    #[test]
+    fn a_zone_s_model_plays_its_material_animation() {
+        use crate::scene_anim::SceneAnimRoot;
+        let (mut app, dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let clip = r#"{"frames":100,"fps":30,"materials":{"wave":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,1.0]]}}}}"#;
+        std::fs::write(dir.join("world").join("models").join("pallet.anim.json"), clip).unwrap();
+        app.update();
+        let w = app.world_mut();
+        let playing: Vec<usize> = w.query::<(&SceneRoot, &SceneAnimRoot)>().iter(w).map(|(_, a)| a.data.materials.len()).collect();
+        assert_eq!(playing, [1], "the model, once, with its one moving material");
+    }
+
     #[test]
     fn the_made_world_is_named_from_the_asset_folder() {
         let dir = firered_native_prototype::TestPath::new(format!("zone-scene-{}", firered_native_prototype::test_run_id()));
