@@ -33,6 +33,9 @@ pub const SAFARI_BATTLE: u8 = 26;
 pub const BILLS_PC: u8 = 28;
 pub const PLAYERS_PC_ITEMS: u8 = 29;
 pub const BEDROOM_PC_ITEMS: u8 = 33;
+pub const PC: u8 = 27;
+pub const PLAYERS_PC_MAILBOX: u8 = 30;
+pub const BEDROOM_PC_MAILBOX: u8 = 34;
 pub const COUNT: u8 = 36;
 
 /// SetHelpContext (help_system.c 1769-1788): the context becomes `new`, except that inside a battle the BAG, the party menu and the three
@@ -90,6 +93,10 @@ pub struct Screens {
     pub boxes: bool,
     /// The player's PC at its item storage.
     pub item_pc: bool,
+    /// The player's PC at its MAILBOX (with `item_pc`).
+    pub mailbox: bool,
+    /// The PC's first list, "Which PC should be accessed?".
+    pub pc_menu: bool,
     /// The player stands in his own house (the bedroom's PC).
     pub home: bool,
     /// Oak's welcome of a new game.
@@ -171,6 +178,9 @@ mod tests {
         assert_eq!(at(Screens { item_pc: true, ..none }), Some(PLAYERS_PC_ITEMS));
         assert_eq!(at(Screens { item_pc: true, home: true, ..none }), Some(BEDROOM_PC_ITEMS));
         assert_eq!(at(Screens { new_game: true, ..none }), Some(NEW_GAME));
+        assert_eq!(at(Screens { item_pc: true, mailbox: true, ..none }), Some(PLAYERS_PC_MAILBOX));
+        assert_eq!(at(Screens { item_pc: true, mailbox: true, home: true, ..none }), Some(BEDROOM_PC_MAILBOX));
+        assert_eq!(at(Screens { pc_menu: true, ..none }), Some(PC));
         // in a battle the BAG and the team's pages keep the battle's own help
         assert_eq!(at(Screens { battle: Some(WILD_BATTLE), bag: true, ..none }), Some(WILD_BATTLE));
     }
