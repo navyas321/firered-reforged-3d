@@ -1468,7 +1468,7 @@ mod tests {
         let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
         for coord in &oaks {
             let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
-            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).and_then(|way| way.last().copied());
+            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).map(|way| end_of(oak, &way));
             if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
                 oak_missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
             }
@@ -1501,6 +1501,11 @@ mod tests {
     /// Pewter's two guides take the player along: each pair of walks its script starts together, as the layer's ends have them. Both are
     /// found, neither ends on the other, they are never on one cell at one step nor pass through each other, and they arrive within two
     /// steps of each other. It runs where FR3D_WORLD_ZONES names a made world that holds Pewter.
+    /// Where a walk ends: `way` is its steps' directions (route::route), not cells.
+    fn end_of(from: Cell, way: &[Cell]) -> Cell {
+        way.iter().fold(from, |at, step| at.offset(*step))
+    }
+
     #[test]
     fn the_made_worlds_guides_walk_beside_the_player() {
         let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
@@ -1532,12 +1537,12 @@ mod tests {
                 if me.len().abs_diff(them.len()) > 2 {
                     wrong.push(format!("{mine}/{theirs}: {} steps beside {}", me.len(), them.len()));
                 }
-                if me.last() == them.last() {
-                    wrong.push(format!("{mine}/{theirs}: both end on {:?}", me.last()));
+                if end_of(end.from, &me) == end_of(beside.from, &them) {
+                    wrong.push(format!("{mine}/{theirs}: both end on {:?}", end_of(end.from, &me)));
                 }
                 let (mut a, mut b) = (end.from, beside.from);
                 for i in 0..me.len().max(them.len()) {
-                    let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                    let (next_a, next_b) = (me.get(i).map_or(a, |s| a.offset(*s)), them.get(i).map_or(b, |s| b.offset(*s)));
                     if next_a == next_b || (next_a, next_b) == (b, a) {
                         wrong.push(format!("{mine}/{theirs}: they meet at step {i}, {next_a:?}"));
                         break;
@@ -1578,10 +1583,12 @@ mod tests {
                     continue;
                 }
             };
-            let Some(&beside) = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default().last() else {
+            let approached = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default();
+            if approached.is_empty() {
                 wrong.push(format!("{player:?}: Oak's approach is not found"));
                 continue;
-            };
+            }
+            let beside = end_of(oak, &approached);
             if near(beside, player) != 1 {
                 wrong.push(format!("{player:?}: Oak stops at {beside:?}, not beside the player"));
                 continue;
@@ -1593,7 +1600,7 @@ mod tests {
             }
             let (mut a, mut b) = (player, beside);
             for i in 0..me.len().max(them.len()) {
-                let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                let (next_a, next_b) = (me.get(i).map_or(a, |s| a.offset(*s)), them.get(i).map_or(b, |s| b.offset(*s)));
                 if next_a == next_b || (next_a, next_b) == (b, a) {
                     wrong.push(format!("{player:?}: they meet at step {i}, {next_a:?}"));
                     break;
