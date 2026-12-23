@@ -2269,8 +2269,12 @@ const AGAIN_FRAMES: u32 = 30;
 impl Again {
     /// One frame: `chained` are the pictures given their chain in it, `busy` says picture work is left. The pictures to bind once more now.
     fn step(&mut self, chained: impl IntoIterator<Item = AssetId<Image>>, busy: bool) -> HashSet<AssetId<Image>> {
-        let _ = (chained, busy, &mut self.waiting, &mut self.still, AGAIN_FRAMES);
-        HashSet::new()
+        self.waiting.extend(chained);
+        self.still = if busy { 0 } else { self.still + 1 };
+        if self.still < AGAIN_FRAMES || self.waiting.is_empty() {
+            return HashSet::new();
+        }
+        std::mem::take(&mut self.waiting)
     }
 }
 
@@ -2287,12 +2291,14 @@ pub(super) fn images(
     mut standard: Option<ResMut<Assets<StandardMaterial>>>,
     mut field: Option<ResMut<Assets<FieldMaterial>>>,
     mut last: Local<HashSet<AssetId<Image>>>,
+    mut again: Local<Again>,
 ) {
     let _slow = Timed::new("letsgo_images");
     // The pictures this frame gives the render world anew: the materials that hold them are marked changed in the next frame (`last`). Bevy
     // does not order the materials' preparation after the pictures' (`ErasedRenderAssetPlugin`, AFTER = ()), so marked in this frame a
     // material could be bound to the texture that is about to be replaced; a frame later the card holds the new one, or none yet and the material waits.
     let mut anew: HashSet<AssetId<Image>> = HashSet::new();
+    let mut chained: Vec<AssetId<Image>> = Vec::new();
     // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
     // image is given back with its clamp then).
     let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().filter(|id| !jobs.iter().any(|j| j.id == *id)).collect();
@@ -2388,6 +2394,7 @@ pub(super) fn images(
         image.sampler = ImageSampler::Descriptor(d);
         lg_images.done.insert(id);
         anew.insert(id);
+        chained.push(id);
         // Held by a material (or registered by its file) and its clamp settled: the pixels go in this same change, so the render world
         // is given the chain once (it was given it again the frame after, when `ready` made the image GPU-only).
         if lg_images.seen.contains(&id) && (!lg_images.clamp.contains(&id) || lg_images.clamped.contains(&id)) {
@@ -2399,7 +2406,8 @@ pub(super) fn images(
     if let Some(mut work) = work {
         work.0 = queued.len() + jobs.len();
     }
-    let anew = std::mem::replace(&mut *last, anew);
+    let mut anew = std::mem::replace(&mut *last, anew);
+    anew.extend(again.step(chained, !queued.is_empty() || !jobs.is_empty()));
     if !anew.is_empty() {
         if let Some(materials) = standard.as_mut() {
             rebind(materials, |m| standard_pictures(m).any(|h| anew.contains(&h.id())));
