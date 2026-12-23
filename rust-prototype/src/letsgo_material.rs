@@ -590,7 +590,7 @@ impl GlbTextures {
             match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
                 Some(info) => {
                     held += 1;
-                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() });
+                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, own: info.own, ..default() });
                 }
                 None if self.infos.failed.contains_key(&f) => {}
                 None => {
@@ -702,6 +702,8 @@ struct HeldFile {
     /// of the file need be spawned to know them).
     named: Vec<usize>,
     ramps: Vec<usize>,
+    /// The textures whose picture is a file beside the glb (`GlbInfo::own`).
+    own: HashMap<usize, String>,
     /// The file's textures are registered in `LgImages` (`register`).
     registered: bool,
     /// Textures whose load failed: over, not waited for (ssanne-deck-pictures), named once on stderr.
@@ -777,21 +779,27 @@ fn texture_source(file: Option<&HeldFile>, waiting: bool, i: usize) -> Tex {
     }
 }
 
-/// A texture of `file` without a read: the handle the file's read holds, or one let go but not yet removed (asked for again
-/// it is kept). None when neither: asking for it by label would read the whole file.
-/// Whether the load of texture `i` of `file` has failed (the file's read landed without it, or the label is not in the file).
-fn texture_failed(server: &AssetServer, file: &str, i: usize) -> bool {
-    let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
-    server.get_path_id(label).is_some_and(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Failed(_))))
+/// What the server knows texture `i` of `file` by. A picture inside the glb is a labelled part of it. One beside it (`own`: the made world's,
+/// stored once for every model that wears it) has no label in Bevy's loader: it is the picture's own file, from the glb's folder.
+fn texture_asset(file: &str, own: &HashMap<usize, String>, i: usize) -> bevy::asset::AssetPath<'static> {
+    own.get(&i)
+        .and_then(|uri| bevy::asset::AssetPath::from(file.to_owned()).resolve_embed(uri).ok())
+        .unwrap_or_else(|| GltfAssetLabel::Texture(i).from_asset(file.to_owned()))
 }
 
-fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Image>> {
-    let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
-    if let Some(h) = server.get_handle::<Image>(label.clone()) {
+/// Whether the load of a texture has failed (the file's read landed without it, or the label is not in the file).
+fn texture_failed(server: &AssetServer, texture: bevy::asset::AssetPath<'static>) -> bool {
+    server.get_path_id(texture).is_some_and(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Failed(_))))
+}
+
+/// A texture without a read: the handle the file's read holds, or one let go but not yet removed (asked for again
+/// it is kept). None when neither: asking for it by label would read the whole file.
+fn take_texture(server: &AssetServer, texture: bevy::asset::AssetPath<'static>) -> Option<Handle<Image>> {
+    if let Some(h) = server.get_handle::<Image>(texture.clone()) {
         return Some(h);
     }
-    let id = server.get_path_id(label.clone())?;
-    matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(label))
+    let id = server.get_path_id(texture.clone())?;
+    matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(texture))
 }
 
 /// The glb files whose scenes are held: the maps' resident scenes, the files asked ahead of a border (`SceneResidency::ahead`: their
@@ -855,9 +863,9 @@ pub(super) fn hold_textures(
         let mut took = 0;
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
             asked += 1;
-            *slot = take_texture(&server, f, i);
+            *slot = take_texture(&server, texture_asset(f, &file.own, i));
             took += usize::from(slot.is_some());
-            if slot.is_none() && texture_failed(&server, f, i) {
+            if slot.is_none() && texture_failed(&server, texture_asset(f, &file.own, i)) {
                 failed_now.push(i);
             }
         }
@@ -895,6 +903,8 @@ pub(super) struct GlbInfo {
     count: usize,
     named: Vec<usize>,
     ramps: Vec<usize>,
+    /// {texture: its image's `uri`} for the textures whose picture is a file of its own.
+    own: HashMap<usize, String>,
 }
 pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     use std::io::Read;
@@ -913,6 +923,12 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     f.read_exact(&mut json).map_err(|e| format!("{}: cannot read its JSON chunk: {e}", path.display()))?;
     let v = serde_json::from_slice::<serde_json::Value>(&json).map_err(|e| format!("{}: its JSON chunk does not parse: {e}", path.display()))?;
     let mut info = GlbInfo { count: v["textures"].as_array().map_or(0, |a| a.len()), ..default() };
+    for (i, texture) in v["textures"].as_array().into_iter().flatten().enumerate() {
+        let uri = texture["source"].as_u64().and_then(|s| v["images"][s as usize]["uri"].as_str());
+        if let Some(uri) = uri.filter(|u| !u.starts_with("data:")) {
+            info.own.insert(i, uri.to_owned());
+        }
+    }
     for m in v["materials"].as_array().into_iter().flatten() {
         let mut lg = &m["extras"]["lg"];
         let parsed;
@@ -1105,6 +1121,7 @@ pub(super) fn swap(
         let key = path.to_string();
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
+        let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([lg["cloud"].as_i64().unwrap_or(-1)]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
@@ -1116,7 +1133,7 @@ pub(super) fn swap(
         let mut got: Vec<Option<Handle<Image>>> = wanted.iter().zip(found).map(|(&i, t)| match t? {
             Tex::Held(h) => Some(h),
             Tex::Gone => None,
-            _ => Some(crate::models::load_glb(&server, GltfAssetLabel::Texture(i as usize).from_asset(path.clone()))),
+            _ => Some(crate::models::load_glb(&server, texture_asset(&key, &own, i as usize))),
         }).collect();
         let cloud = got.pop().flatten();
         let tex = got;
@@ -2907,6 +2924,19 @@ mod texture_count_tests {
         file.lost.insert(0);
         assert!(file.settled(), "a texture whose load failed counts as over");
         assert!(matches!(file.tex(0), Tex::Gone));
+    }
+    /// 2.0.0: the made world's pictures lie beside its models, each once. Such a texture is asked for by its own file's path, which is what
+    /// Bevy's glTF loader loaded it under; a picture inside the glb by its label as ever.
+    #[test]
+    fn a_picture_beside_the_glb_is_asked_for_by_its_own_path() {
+        let dir = std::env::temp_dir().join("fr3d-world-own-picture");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("town.glb");
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{"source":0},{"source":1}],"images":[{"uri":"../pictures/ab.ktx2"},{"bufferView":0}]}  "#, &path);
+        let info = super::glb_info(&path).unwrap();
+        let file = "letsgo/world/models/town.glb";
+        assert_eq!(super::texture_asset(file, &info.own, 0).to_string(), "letsgo/world/pictures/ab.ktx2");
+        assert_eq!(super::texture_asset(file, &info.own, 1).to_string(), "letsgo/world/models/town.glb#Texture1");
     }
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
     /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
