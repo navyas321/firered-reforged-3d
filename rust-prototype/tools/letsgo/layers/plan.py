@@ -36,7 +36,7 @@ class Place(NamedTuple):
     entrance: tuple  # FireRed's cell the place was walked from
     opened: list  # the zone's `shut` cells: ground where FireRed's layer is on (its story opens the walls before them)
     part: object  # of a zone that holds two places, this one's cells [x0, z0, x1, z1] (half open), else None
-    acts: list = []  # furniture that answers by its cell's behaviour: [{"cell", "behavior", "from"}]
+    acts: list = []  # furniture that answers by its cell's behaviour: [{"cell", "behavior"}]
     acts_left: list = []  # pieces no cell was found for
     gates: list = []  # what a script opens or shuts: [{"cells", "model", "spot", "at", "turn"}]
 

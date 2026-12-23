@@ -24,12 +24,12 @@ def lay(marks, spots=(), taken=None, grid=GRID):
 
 def test_lets_go_s_own_answer_spot_takes_the_first_piece_met_and_a_long_piece_answers_along_its_length():
     got, left = lay({(1, 0): 0x81, (2, 0): 0x81}, [{"id": "z:a:0", "kind": "a", "cell": [4, 0]}])
-    assert got == [{"cell": [4, 0], "behavior": 0x81, "from": [1, 0]}, {"cell": [3, 0], "behavior": 0x81, "from": [2, 0]}] and left == []
+    assert got == [{"cell": [4, 0], "behavior": 0x81}, {"cell": [3, 0], "behavior": 0x81}] and left == []
 
 
 def test_with_no_answer_spot_a_piece_stands_on_the_wall_where_it_stood_in_firered():
     got, left = lay({(5, 0): 0x9a})
-    assert got == [{"cell": [5, 0], "behavior": 0x9a, "from": [5, 0]}] and left == []
+    assert got == [{"cell": [5, 0], "behavior": 0x9a}] and left == []
 
 
 def test_a_cell_that_holds_something_is_not_taken_and_a_room_with_no_wall_names_what_it_could_not_place():

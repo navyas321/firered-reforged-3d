@@ -33,7 +33,7 @@ def _beside(cell, floor, sides):
 
 def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, pc):
     """`grid`: the zone's cell rows; `spots`: the zone's; `spot_of`, `at`: the anchored events' spots and cells. Returns
-    (acts [{"cell", "behavior", "from"}], left [{"behavior", "from"}])."""
+    (acts [{"cell", "behavior"}], left [{"behavior", "from"}])."""
     pieces = [p for p in _pieces(place) if not (p[0] == PC and pc)]
     if not pieces:
         return [], []
@@ -57,12 +57,12 @@ def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, 
         if cell is None:
             left += [{"behavior": behavior, "from": list(piece[0])}]
             continue
-        for n, source in enumerate(piece):
+        for n in range(len(piece)):
             if n:  # a long piece answers along its length, as far as the zone has furniture beside the first cell
                 along = [c for c in shut - taken if _beside(c, floor, sides) and any(abs(c[0] - a["cell"][0]) + abs(c[1] - a["cell"][1]) == 1 for a in out[-n:])]
                 if not along:
                     break
                 cell = min(along, key=lambda c: (c[1], c[0]))
             taken.add(cell)
-            out.append({"cell": list(cell), "behavior": behavior, "from": list(source)})
+            out.append({"cell": list(cell), "behavior": behavior})
     return out, left

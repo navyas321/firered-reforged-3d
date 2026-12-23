@@ -150,7 +150,7 @@ def layer(place, made, field=None):
     for walk in laid.walks:  # no path leads there: the script's own steps are right as they stand, the grid being FireRed's
         if any(anchors._met(anchors.distances(ground, tuple(e["from"]), seen["ledges"]), tuple(e["to"])) >= anchors.FAR for e in walk["ends"]):
             walk["kind"] = "still"
-    answers = [{"cell": [i % w, i // w], "behavior": b, "from": [i % w, i // w]} for w in (len(place["tiles"][0]),)
+    answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS]  # the grid being FireRed's, each on its own cell
     return {**({"acts": answers} if answers else {}), **({"gates": shut} if shut else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": {}, "doors_made": [], "pc": None}

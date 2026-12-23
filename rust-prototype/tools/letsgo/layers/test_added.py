@@ -162,4 +162,4 @@ def test_a_made_place_s_furniture_answers_on_its_own_cells():
     behaviors = list(BEHAVIORS)
     behaviors[3] = 0x81
     fr = dict(PLACE, behaviors=behaviors)
-    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81, "from": [3, 0]}]
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81}]
