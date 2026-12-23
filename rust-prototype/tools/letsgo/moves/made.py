@@ -292,11 +292,13 @@ NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable'
 SETUP_MOVES = 'gated'
 
 
-LAST_MOVE = 354                 # FireRed's moves end here (include/constants/moves.h); a later number never plays
+# The numbers the game has a move for: FireRed's 1 to 354 and the moves Modern adds above them (not every number).
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'effects-moves.json'), encoding='utf-8') as _f:
+    GAMES_MOVES = frozenset(int(k) for k in json.load(_f)['moves'])
 
 
 def of_the_game(numbers):
-    return [n for n in numbers if 0 < n <= LAST_MOVE]
+    return [n for n in numbers if n in GAMES_MOVES]
 
 
 def bd_numbers(names, lets_go):
