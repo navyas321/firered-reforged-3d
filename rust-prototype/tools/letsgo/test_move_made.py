@@ -142,6 +142,14 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
     assert made.lacks(move(('model', {'file': 'made_locator.gfbmdl'})), {}, {}) == []
     assert made.lacks(move(('model', {'file': 'made_null_move.gfbmdl'})), {}, {}) == ['a model not made']
+    # A particle that goes with a model passes only when its record's model is known and, where it names a point of the
+    # model, that point's place is in the step.
+    follow = lambda **more: move(('particle_follow_model', dict(handle=1, **more)))
+    assert made.lacks(follow(model=4), {}, {}) == []
+    assert made.lacks(follow(), {}, {}) == ["a follower's model is not read"]
+    assert made.lacks(follow(model=4, point_of='tip'), {}, {}) == ["a follower's point on its model is not followed"]
+    assert made.lacks(follow(model=4, point_of='tip', point=[]), {}, {}) == []
+    assert made.lacks(follow(model=-1), {}, {}) == []
     # A move's own sound counts only once its wave is made.
     assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
     # The user's clip by an attack's number is its attack clip, where no other step starts that one.
