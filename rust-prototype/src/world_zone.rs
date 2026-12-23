@@ -553,6 +553,21 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
 }
 
 #[cfg(test)]
+mod appearing_tests {
+    use super::*;
+
+    #[test]
+    fn a_piece_a_script_makes_appear_is_drawn_with_the_zone_s_pieces() {
+        let dir = crate::TestPath::new(format!("zone-appearing-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/post.glb","at":[8.5,0,4.5]}],
+            "shown":[{"model":"pieces/arrow.glb","at":[3.5,0,4.5],"removable":[3,4],"shown_when":[{"flag":1823,"set":true}]}]}"#).unwrap();
+        let drawn = drawing(&dir, "t", Cell(10, 0)).unwrap();
+        assert_eq!(drawn.iter().map(|p| (p.file.as_str(), p.at)).collect::<Vec<_>>(), [("pieces/post.glb", placed([18.5, 0., 4.5])), ("pieces/arrow.glb", placed([13.5, 0., 4.5]))]);
+    }
+}
+
+#[cfg(test)]
 mod removable_tests {
     use super::*;
 
