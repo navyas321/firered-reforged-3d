@@ -995,6 +995,57 @@ mod tests {
         assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 
+    /// Pewter's two guides take the player along: each pair of walks its script starts together, as the layer's ends have them. Both are
+    /// found, neither ends on the other, they are never on one cell at one step nor pass through each other, and they arrive within two
+    /// steps of each other. It runs where FR3D_WORLD_ZONES names a made world that holds Pewter.
+    #[test]
+    fn the_made_worlds_guides_walk_beside_the_player() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let Some(layer) = laid.layers.iter().find(|l| l.firered == "pewter") else {
+            eprintln!("skipped: this made world has no Pewter");
+            return;
+        };
+        // (the player's movement, the guide's local id, its movement: FireRed's own offsets in field.json)
+        const PAIRS: [(u32, u16, u32); 11] = [(25229, 5, 25391), (25294, 5, 25457), (25341, 5, 25505), (25798, 5, 26059), (25861, 5, 26123), (25925, 5, 26188), (25990, 5, 26254), (26508, 2, 26536), (26563, 2, 26591), (26618, 2, 26646), (26673, 2, 26701)];
+        let map = world.map("pewter");
+        let ends = |actor: u16, movement: u32| layer.walks.iter().find(|w| w.actor == actor && w.movement == movement).map_or_else(Vec::new, |w| w.ends.clone());
+        let path = |actor: u16, movement: u32, from: Cell| laid.walk(&world, "pewter", actor, movement, from, map.elevation(from));
+        let mut wrong: Vec<String> = Vec::new();
+        for (mine, guide, theirs) in PAIRS {
+            for end in ends(255, mine) {
+                let Some(beside) = ends(guide, theirs).into_iter().min_by_key(|e| (e.from.0 - end.from.0).abs() + (e.from.1 - end.from.1).abs()) else {
+                    wrong.push(format!("{mine}/{theirs}: the guide's walk has no end"));
+                    continue;
+                };
+                let (Some(me), Some(them)) = (path(255, mine, end.from), path(guide, theirs, beside.from)) else {
+                    wrong.push(format!("{mine}/{theirs}: a walk is not found from {:?} and {:?}", end.from, beside.from));
+                    continue;
+                };
+                if me.len().abs_diff(them.len()) > 2 {
+                    wrong.push(format!("{mine}/{theirs}: {} steps beside {}", me.len(), them.len()));
+                }
+                if me.last() == them.last() {
+                    wrong.push(format!("{mine}/{theirs}: both end on {:?}", me.last()));
+                }
+                let (mut a, mut b) = (end.from, beside.from);
+                for i in 0..me.len().max(them.len()) {
+                    let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                    if next_a == next_b || (next_a, next_b) == (b, a) {
+                        wrong.push(format!("{mine}/{theirs}: they meet at step {i}, {next_a:?}"));
+                        break;
+                    }
+                    (a, b) = (next_a, next_b);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// Wave 2's first places beyond the six, on a made world that holds them: from Route 1's north end into Viridian City, into its Center
     /// to the nurse across her counter, and on into Route 2 (one map though Let's Go cuts it in two, D-1535).
     #[test]
