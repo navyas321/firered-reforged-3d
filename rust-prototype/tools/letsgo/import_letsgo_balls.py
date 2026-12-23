@@ -221,7 +221,7 @@ def own_balls(romfs, models, entries, clips, failed):
         made = []
         for kind, (_, source, _, _) in sorted(OWN_BALLS.items()):
             key = 'ball_' + kind
-            held = model_records.kept(models, 'ball-' + key)
+            held = model_records.kept(models, 'lg-' + key)
             if held:
                 entries[key] = held
                 made.append(key)
@@ -252,7 +252,7 @@ def own_balls(romfs, models, entries, clips, failed):
             entry.pop('height', None)
             entry.pop('scale', None)
             entries[key] = entry
-            model_records.keep(models, 'ball-' + key, entry, [os.path.relpath(dst, models)])
+            model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
             made.append(key)
             print(key, 'in its own colours, clips', info['clips'])
         return made
@@ -277,7 +277,7 @@ def main(romfs):
         if not os.path.exists(src):
             failed.append((key, 'no pack %s' % pack))
             continue
-        held = model_records.kept(models, 'ball-' + key)
+        held = model_records.kept(models, 'lg-' + key)
         if held:
             entries[key] = held
             made.append(key)
@@ -301,7 +301,7 @@ def main(romfs):
         entry.pop('height', None)
         entry.pop('scale', None)
         entries[key] = entry
-        model_records.keep(models, 'ball-' + key, entry, [os.path.relpath(dst, models)])
+        model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
         made.append(key)
         print(key, 'clips', info['clips'])
     made_own = own_balls(romfs, models, entries, clips, failed)

@@ -128,10 +128,10 @@ def run(romfs, assets):
     os.makedirs(out, exist_ok=True)
     listing = {}
     for key, (row, tex) in sorted(chosen.items()):
-        if not model_records.kept(out, 'item-' + key):
+        if not model_records.kept(out, 'lg-' + key):
             im = bntx.to_image(textures[tex]).convert('RGBA').resize((SIZE, SIZE), Image.LANCZOS)
             im.save(os.path.join(out, key + '.png'))
-            model_records.keep(out, 'item-' + key, True, [key + '.png'])
+            model_records.keep(out, 'lg-' + key, True, [key + '.png'])
         listing[key] = dict(file='letsgo_items/%s.png' % key, item=row['firered'], lg_id=row['letsgo'], lg_name=row['letsgo_name'])
     with open(os.path.join(out, 'items.json'), 'w', encoding='utf-8') as f:
         json.dump(dict(items=listing, size=SIZE, ball_view=ball_view(romfs, textures)), f, indent=1, sort_keys=True)

@@ -8912,6 +8912,11 @@ def keyed_plan(out, romfs, named, maps_):
     named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
     (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
     carried = map_keys.unpassed(out)      # import-stop-keeps: the maps a run that stopped had finished
+    if carried['passing'] and goes_on.on() and goes_on.restore(out):      # D-1454: it stopped inside the steps after the maps: the maps as they were before them
+        carried = map_keys.unpassed(out)
+        print(f'field: the steps after the maps stopped: {len(carried["maps"])} maps put back as they were before them', flush=True)
+    if goes_on.on() and goes_on.forget_rows(out):      # D-1457: a newer Setup's rows name these: made again
+        carried = map_keys.unpassed(out)
     if carried['passing']:      # it stopped inside the passes over them: their files are part passed, so they are made again
         map_keys.forget(out, carried['maps'], fragments=False)
         map_keys.set_unpassed(out, [])
@@ -8963,6 +8968,8 @@ def passes_over(out, made):
     carried = map_keys.unpassed(out)['maps']
     if not carried:
         return made
+    if goes_on.on():      # D-1454: the maps are whole here and the steps change their files: a copy to go on from after a stop inside them
+        goes_on.snapshot(out)
     map_keys.set_unpassed(out, carried, passing=True)
     return None if made is None else sorted(set(made) | (set(carried) & set(held_entries(out))))
 
@@ -8979,6 +8986,7 @@ def finish_keys(out, romfs, maps_, remade=()):
             map_keys.forget(out, map_keys.load(out))
         except Exception as e2:  # noqa: BLE001
             print(f'field: the old keys stay unread: {e2}', flush=True)
+    goes_on.drop_snapshot(out)      # the steps after the maps have ended: the copy from before them goes
 
 
 def write_keys(out, romfs, maps_, remade=()):

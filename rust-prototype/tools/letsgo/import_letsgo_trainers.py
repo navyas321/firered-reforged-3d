@@ -192,7 +192,7 @@ def make_person(job):
         entry['moves'] = 'static'
     lines.append('%s %s' % (key, info))
     got = dict(key=key, entry=entry, lines=lines, error=None)
-    model_records.keep(models, 'person-' + key, got, [os.path.relpath(dst, models)])
+    model_records.keep(models, 'lg-' + key, got, [os.path.relpath(dst, models)])
     return got
 
 
@@ -214,7 +214,7 @@ def main(romfs):
         for line in result['lines']:
             print(line, flush=True)
 
-    made_now = model_records.run(make_person, jobs, ['person-' + k for k, _ in rows], models, said, memory=True)
+    made_now = model_records.run(make_person, jobs, ['lg-' + k for k, _ in rows], models, said, memory=True)
     results = dict(zip((k for k, _ in rows), made_now))
     for key, row in wanted(table).items():
         if row.get('object'):
