@@ -238,3 +238,14 @@ def test_bare_ground_a_wall_shuts_in_is_no_loss_but_a_thing_on_it_is():
     held = case("flute", room, {"cells": {"npc:1": [1, 0], "hidden:1,3": [1, 3]}}, ways, {}, people=["npc:1"])
     held["ways"] = bare["ways"]
     assert close.widen([held]) == [] and held["layer"]["cells"]["npc:1"] == [1, 2], "he stands where the item behind stays reached"
+
+
+def test_ways_firered_never_joins_in_the_place_are_walled_apart_where_nothing_holds_them():
+    """Route 16's west half: the upper lane and the lower one meet only through other places; Let's Go's ground joins them."""
+    apart = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, never={("warp:0,0", "warp:6,0")})
+    assert close.widen([apart]) == []
+    shut = {tuple(b["cell"]) for b in apart["layer"]["blocked"]}
+    assert len(shut) == 2 or len(shut) == 3
+    assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)} and {b["what"] for b in apart["layer"]["blocked"]} == {"wall"}
+    joined = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, never=set())
+    assert close.widen([joined]) == [("town", "cut", "nothing of the layer holds it")]

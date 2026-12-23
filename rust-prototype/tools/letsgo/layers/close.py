@@ -188,9 +188,14 @@ def widen_one(case):
                 others, got = beyond, wider
         more |= got
     if held_by_nothing:
-        if not more or any(not shut_for_good(c) for c in more):
+        # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
+        never = case.get("never", ())
+        walled = bool(never) and all(any((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
+        if not more or not walled and any(not shut_for_good(c) for c in more):
             return ["nothing of the layer holds it"]
-    if take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
+    if held_by_nothing:  # walled for good
+        stood = {c: shut_for_good(c) or "wall" for c in more}
+    elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         gaps = sorted(c for c, what in stood.items() if not what)
         if len(gaps) > len(case["people"]) + WALLED:
