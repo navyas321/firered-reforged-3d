@@ -291,6 +291,9 @@ impl Mixer {
         Self::default()
     }
     /// A new game frame begins (the frame the duplicate rule counts in).
+    /// The sounds of the place, played round and round, each at its gain: (key, clip, gain). One left out stops; one that goes on keeps
+    /// its place in its wave. They are not among the eight voices.
+    pub fn set_ambient(&mut self, _loops: &[(u32, Arc<Clip>, f32)]) {}
     pub fn begin_frame(&mut self) {
         self.frame += 1;
     }
@@ -918,6 +921,25 @@ mod tests {
     }
     fn play(key: u32, clip: &Arc<Clip>) -> Play {
         Play { key, kind: Kind::Effect, clip: clip.clone(), gain: 1.0, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false }
+    }
+
+    #[test]
+    fn a_places_sound_goes_round_at_its_gain_and_stops_when_it_is_left() {
+        let mut m = Mixer::new();
+        let c = clip(4, OUT_RATE);
+        m.set_ambient(&[(1, c.clone(), 0.5)]);
+        let mut out = vec![0i16; 20];
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 4000), "ten frames of a wave of four: {out:?}");
+        assert_eq!(m.active(), 0, "no voice of the eight is taken");
+        m.set_ambient(&[(1, c, 0.25)]);
+        out.fill(0);
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 2000), "{out:?}");
+        m.set_ambient(&[]);
+        out.fill(0);
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 0));
     }
 
     #[test]

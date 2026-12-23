@@ -522,6 +522,30 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
 }
 
+/// FORM.md's `sounds`: a sound heard in a zone, with its wave and how it carries (world/sounds.json).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard {
+    pub at: [f32; 3],
+    /// Half the sides of the box it is heard whole in; none: a point.
+    pub half: [f32; 3],
+    pub wave: PathBuf,
+    pub volume: f32,
+    /// [[cells from it, gain]].
+    pub curve: Vec<[f32; 2]>,
+}
+
+impl Heard {
+    /// How loud it is (0 to 1) for one at (`x`, `z`), in the zone's own cells as the game counts them.
+    pub fn gain(&self, _x: f32, _z: f32) -> f32 {
+        0.
+    }
+}
+
+/// The sounds of `zones/<zone>.json` that have a wave.
+pub fn sounds(_folder: &Path, _zone: &str) -> Vec<Heard> {
+    Vec::new()
+}
+
 /// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
 pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
     let json = || -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?).ok() };
@@ -571,6 +595,23 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 mod tests {
     use super::*;
     use crate::{Collision, Game, Input, collision, place_reads, route};
+
+    #[test]
+    fn a_zone_s_sound_is_heard_by_distance_from_it() {
+        let dir = crate::TestPath::new(format!("zone-sound-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("town.json"), r#"{"sounds":[{"event":"00000064","at":[10,0,10]},{"event":"00000064","at":[30,0,10],"half":[4,1,2]},{"event":"000000ff","at":[0,0,0]}]}"#).unwrap();
+        std::fs::write(dir.join("sounds.json"), r#"{"sounds":{"00000064":{"file":"sounds/7.wav","volume":0.5,"curve":[[0,1],[5,0.75],[10,0]]}}}"#).unwrap();
+        let heard = sounds(&dir, "town");
+        assert_eq!(heard.len(), 2, "one with no wave is silent");
+        assert_eq!(heard[0].wave, dir.join("sounds/7.wav"));
+        // The file's cell 10 is the game's 9.5.
+        let at = |i: usize, x: f32, z: f32| heard[i].gain(x, z);
+        assert_eq!([at(0, 9.5, 9.5), at(0, 14.5, 9.5), at(0, 17., 9.5), at(0, 19.5, 9.5), at(0, 40., 9.5)], [0.5, 0.375, 0.1875, 0., 0.]);
+        // Anywhere in the box it is whole; outside, the distance is from the box's side.
+        assert_eq!([at(1, 29.5, 9.5), at(1, 33., 11.), at(1, 38.5, 9.5)], [0.5, 0.5, 0.375]);
+        assert!(sounds(&dir, "nowhere").is_empty());
+    }
 
     /// The made-up world beside the form (tools/letsgo/world/example): a town and the room behind its door.
     fn example() -> PathBuf {
