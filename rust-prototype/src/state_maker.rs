@@ -71,6 +71,29 @@ pub struct Recipe {
     /// The Pokemon Center the player last healed at (the whiteout's place), by its map.
     #[serde(default)]
     pub healed_at: Option<String>,
+    /// The rules preset the state is made under, "firered" (FireRed original); none keeps the state's (a new game starts on Modern).
+    #[serde(default)]
+    pub rules: Option<String>,
+    /// A scene start's wild battle, begun at once (`--scene` only: a test run has no wild encounters of its own).
+    #[serde(default)]
+    pub wild: Option<Wild>,
+}
+
+/// The wild Pokemon of a scene start; `surfing`: met on the water, RED riding.
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Wild {
+    pub species: String,
+    pub level: u8,
+    #[serde(default)]
+    pub surfing: bool,
+}
+
+/// The wild battle the scene `spec` begins with, if its recipe names one.
+pub fn wild_of(spec: &str) -> Option<Wild> {
+    let (file, id) = spec.rsplit_once('#')?;
+    let list = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Scenes>(&text).ok())?;
+    list.scenes.get(id)?.wild.clone()
 }
 
 /// What is left of a Safari game.
@@ -258,6 +281,8 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         rival_name: None,
         coins: None,
         safari: None,
+        rules: None,
+        wild: None,
     };
     let (mut level, mut place, mut party): (Option<u8>, Option<String>, Option<Vec<Give>>) = (None, None, None);
     for l in &legs {
@@ -833,6 +858,14 @@ impl Maker<'_> {
 /// The recipe applied to the game and its session with the game's own functions: what changed, a line each.
 fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: &mut Game, world: &World) -> Result<Vec<String>, String> {
     let mut maker = Maker { session: &mut *session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+    // Before any step: what a load does after them (the shoes, the numbers) goes by these rules.
+    if let Some(preset) = &recipe.rules {
+        if preset != "firered" {
+            return Err(format!("{preset} is not a rules preset a recipe can name (firered)"));
+        }
+        maker.session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+        maker.changes.push("rules firered".into());
+    }
     if let Some(kind) = &recipe.starter {
         let var = starter::var_of(kind).ok_or_else(|| format!("{kind} is not a starter"))?;
         let actors = actors::Data::source();
@@ -967,6 +1000,33 @@ pub fn walks_into_line(spec: &str) -> bool {
     list.and_then(|l| l.scenes.get(id).map(|r| r.about.contains("walk into the line"))).unwrap_or(false)
 }
 
+/// A talk scene (`<map>: <script's name> (press A)`) starts beside its person, facing them across a counter where there is one, and
+/// they are there: their hide flag is cleared where FireRed's script would not have shown them yet. Without a free cell beside them (a
+/// fault of the made world) the recipe's own start stands.
+fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
+    let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
+    let mut data = actors::Data::source();
+    if let Some(laid) = &world.laid {
+        laid.lay_actors(&mut data);
+    }
+    let Some(people) = data.maps.get(&game.map) else { return };
+    let named = || people.objects.iter().filter(|o| o.script.ends_with(name));
+    let Some(person) = named().find(|o| o.here(&session.state)).or_else(|| named().next()) else { return };
+    if person.flag != 0 {
+        session.state.events.flag_clear(person.flag);
+    }
+    let map = world.map(&game.map);
+    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let found = [game.facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|d| {
+        let near = Cell(person.at.0 - d.0, person.at.1 - d.1);
+        let at = if map.behavior(near) == firered_native_prototype::MB_COUNTER { Cell(near.0 - d.0, near.1 - d.1) } else { near };
+        free(at).then_some((at, d))
+    });
+    if let Some((at, facing)) = found {
+        (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    }
+}
+
 /// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
 /// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
 pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
@@ -978,6 +1038,11 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     made.door_cells = std::mem::take(&mut game.door_cells);
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
+    beside(&recipe.about, &mut session, &mut made, world);
+    if recipe.wild.as_ref().is_some_and(|w| w.surfing) {
+        let lead = session.state.party.first().ok_or("a wild battle on the water needs a party")?;
+        made.surf = Some(firered_native_prototype::surf::Surfer { species: lead.species, slot: 0, pid: lead.personality });
+    }
     session.active = false;
     *game = made;
     Ok(session)
@@ -999,6 +1064,26 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// The Pewter Aide's scene is FireRed original's (Modern gives the RUNNING SHOES at the start and settles it): a scene that says
+    /// `rules` is made under them, so the trigger is there to walk into.
+    #[test]
+    fn a_scene_s_start_can_be_under_firered_original_s_rules() {
+        let (world, intro) = (world(), intro());
+        let list = std::env::temp_dir().join(format!("fr3d-scene-rules-{}.json", std::process::id()));
+        let steps = r#""steps": [{"beat": "K02", "vars": [["VAR_MAP_SCENE_PEWTER_CITY", "0x406C", 1]]}]"#;
+        std::fs::write(&list, format!(r#"{{"scenes": {{"own": {{"rules": "firered", {steps}}}, "modern": {{{steps}}}}}}}"#)).unwrap();
+        let aide = |id: &str| {
+            let session = scene(&format!("{}#{id}", list.display()), &mut Game::new_game(&world, &intro), &world, &intro).unwrap();
+            let data = actors::Data::source();
+            let fired = data.maps["pewter"].coord_at(firered_native_prototype::Cell(46, 22), 3, &session.state).unwrap().map(|c| c.script.clone());
+            (fired, session.state.has_running_shoes())
+        };
+        let (own, modern) = (aide("own"), aide("modern"));
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(own, (Some("PewterCity_EventScript_RunningShoesAideTriggerMid".into()), false));
+        assert_eq!(modern, (None, true));
+    }
+
     /// A scene's start can be the girl's game: her model, and the scripts' answer to the gender question.
     #[test]
     fn a_scene_s_start_can_be_the_girl_s_game() {
@@ -1009,6 +1094,56 @@ mod tests {
         let (girl, boy) = (start("s"), start("t"));
         std::fs::remove_file(&list).unwrap();
         assert_eq!((girl.unwrap(), boy.unwrap()), (1, 0));
+    }
+
+    /// A talk scene starts beside its person, facing them, and they are there: the recipe's own cell may stand diagonal to him, and
+    /// FireRed hides him until a script of its own shows him.
+    #[test]
+    fn a_talk_scene_starts_beside_its_person_who_is_shown() {
+        let (world, intro) = (world(), intro());
+        let data = actors::Data::source();
+        let person = |map: &str, name: &str| data.maps[map].objects.iter().find(|o| o.script.ends_with(name)).unwrap().clone();
+        let (aide, selphy) = (person("pewter", "RunningShoesAide"), person("resort_gorgeous_house", "Selphy"));
+        // (a cell diagonal to him)
+        let diagonal = [Cell(1, 1), Cell(-1, 1), Cell(1, -1), Cell(-1, -1)].map(|d| aide.at.offset(d)).into_iter().find(|c| world.map("pewter").terrain_walkable(*c)).unwrap();
+        let house = world.map("resort_gorgeous_house").spawn;
+        let list = std::env::temp_dir().join(format!("fr3d-scene-beside-{}.json", std::process::id()));
+        let recipe = |map: &str, name: &str, at: Cell| format!(r#"{{"about": "{map}: {name} (press A), at a test", "place": {{"map": "{map}", "cell": [{}, {}], "facing": [0, -1]}}}}"#, at.0, at.1);
+        std::fs::write(&list, format!(r#"{{"scenes": {{"a": {}, "s": {}}}}}"#, recipe("pewter", "RunningShoesAide", diagonal), recipe("resort_gorgeous_house", "Selphy", Cell(house.0, house.1)))).unwrap();
+        let start = |id: &str| {
+            let mut game = Game::new_game(&world, &intro);
+            let session = scene(&format!("{}#{id}", list.display()), &mut game, &world, &intro).unwrap();
+            (game, session)
+        };
+        let (a, s) = (start("a"), start("s"));
+        std::fs::remove_file(&list).unwrap();
+        for ((game, session), person) in [(&a, &aide), (&s, &selphy)] {
+            assert!(person.here(&session.state), "{} is shown", person.script);
+            assert_eq!(game.position.offset(game.facing), person.at, "beside {} and facing", person.script);
+            assert!(world.map(&game.map).terrain_walkable(game.position));
+        }
+    }
+
+    /// A wild battle by recipe: the start says which Pokemon, and one met on the water starts with RED riding.
+    #[test]
+    fn a_scene_s_start_can_be_a_wild_battle() {
+        let (world, intro) = (world(), intro());
+        let list = std::env::temp_dir().join(format!("fr3d-scene-wild-{}.json", std::process::id()));
+        std::fs::write(&list, r#"{"scenes": {
+            "grass": {"party": [{"species": "SPECIES_IVYSAUR", "level": 30}], "wild": {"species": "PIDGEY", "level": 5}},
+            "water": {"party": [{"species": "SPECIES_LAPRAS", "level": 30}], "wild": {"species": "TENTACOOL", "level": 10, "surfing": true}},
+            "none": {}}}"#).unwrap();
+        let spec = |id: &str| format!("{}#{id}", list.display());
+        let start = |id: &str| {
+            let mut game = Game::new_game(&world, &intro);
+            scene(&spec(id), &mut game, &world, &intro).unwrap();
+            (wild_of(&spec(id)).map(|w| (w.species, w.level)), game.surf.is_some())
+        };
+        let (grass, water, none) = (start("grass"), start("water"), start("none"));
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(grass, (Some(("PIDGEY".into(), 5)), false));
+        assert_eq!(water, (Some(("TENTACOOL".into(), 10)), true));
+        assert_eq!(none, (None, false));
     }
 
     /// What a scene's script can read that flags, vars and items do not hold: the rival's name, the coins, the Safari game.
