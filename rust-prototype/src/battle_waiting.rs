@@ -65,7 +65,7 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe) -> (Vec<Clip>, V
 const SIZES: [f32; 3] = [0.6, 1., 1.6];
 
 /// `clip`, told from the one it is by, as it stands in the arena beside `b`.
-fn carry(clip: &Clip, b: &Battler) -> Clip {
+pub fn carry(clip: &Clip, b: &Battler) -> Clip {
     let size = SIZES.iter().filter(|&&from| b.height >= from).count();
     let far = if b.trainer || clip.size[size] <= 0. { 1. } else { clip.size[size] };
     let rise = match clip.anchor {
@@ -115,35 +115,71 @@ pub fn parse(text: &str) -> Vec<Clip> {
         clips: Vec<Clip>,
     }
     let mut clips = serde_json::from_str::<Table>(text).map(|t| t.clips).unwrap_or_default();
-    clips.retain(|c| c.fps > 0. && !c.position.is_empty() && c.position.len() == c.rotation.len() && !matches!(&c.fov, Lens::Each(f) if f.is_empty()));
+    clips.retain(playable);
     clips.sort_by(|a, b| a.name.cmp(&b.name));
     clips
 }
 
 /// The send-out and entrance tracks of `battle/waiting.json` (`views`), by name.
-pub fn parse_views(_text: &str) -> Vec<Clip> {
-    Vec::new()
+pub fn parse_views(text: &str) -> Vec<Clip> {
+    #[derive(serde::Deserialize)]
+    struct Table {
+        #[serde(default)]
+        views: Vec<Clip>,
+    }
+    let mut views = serde_json::from_str::<Table>(text).map(|t| t.views).unwrap_or_default();
+    views.retain(playable);
+    views
 }
 
-/// The send-out track for battler `b` (FireRed's numbers: odd ones are the foe's, 2 and 3 a double's second) of `height` metres.
-pub fn send_out_name(_b: usize, _height: f32) -> &'static str {
-    ""
+fn playable(c: &Clip) -> bool {
+    c.fps > 0. && !c.position.is_empty() && c.position.len() == c.rotation.len() && !matches!(&c.fov, Lens::Each(f) if f.is_empty())
+}
+
+/// The send-out track for battler `b` (FireRed's numbers: odd ones are the foe's, 2 and 3 a double's second) of `height` metres. Ours
+/// has a shape for the Pokemon's build, taken by its height (a stand-in: Let's Go's own mark is not read).
+pub fn send_out_name(b: usize, height: f32) -> &'static str {
+    match b {
+        0 if height < 0.5 => "out_ours_SS",
+        0 if height < 1. => "out_ours_SM",
+        0 if height < 1.6 => "out_ours_MM",
+        0 => "out_ours_L",
+        2 => "out_ours_2",
+        1 => "out_theirs",
+        _ => "out_theirs_2",
+    }
 }
 
 /// Whether Let's Go opens a wild battle with this kind by its legendaries' camera.
-pub fn legend(_species: &str) -> bool {
-    false
+pub fn legend(species: &str) -> bool {
+    ["articuno", "zapdos", "moltres", "mewtwo", "snorlax"].iter().any(|k| species.eq_ignore_ascii_case(k))
 }
 
 /// The frame of a send-out's track `t` seconds into our send-out, whose ball leaves the hand at `release` and opens at `opens`: our two
 /// moments meet the track's throw and appearing.
-pub fn send_out_frame(_clip: &Clip, _t: f32, _release: f32, _opens: f32) -> f32 {
-    0.
+pub fn send_out_frame(clip: &Clip, t: f32, release: f32, opens: f32) -> f32 {
+    if clip.appear <= clip.throw {
+        t * clip.fps
+    } else if t < release {
+        clip.throw * t / release
+    } else if t < opens {
+        clip.throw + (clip.appear - clip.throw) * (t - release) / (opens - release)
+    } else {
+        clip.appear + (t - opens) * clip.fps
+    }
 }
 
-/// Where the camera stands at `frame` of `clip`.
-pub fn at(_clip: &Clip, _frame: f32) -> Pose {
-    Pose { eye: [0.; 3], forward: [0., 0., -1.], fov: 0. }
+/// Where the camera stands at `frame` of `clip` (between its frames; its last one after them).
+pub fn at(clip: &Clip, frame: f32) -> Pose {
+    let (i, k) = (frame.max(0.).floor() as usize, frame.max(0.).fract());
+    let last = clip.position.len() - 1;
+    let (i, j) = (i.min(last), (i + 1).min(last));
+    let mix = |a: f32, b: f32| a + (b - a) * k;
+    let fov = match &clip.fov {
+        Lens::One(f) => *f,
+        Lens::Each(f) => mix(f[i.min(f.len() - 1)], f[j.min(f.len() - 1)]),
+    };
+    Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov }
 }
 
 /// The clip that starts a battle.
@@ -241,17 +277,7 @@ impl Waiting {
             now = after(clips, ok, now);
             self.now = Some(now);
         }
-        let clip = &clips[now];
-        let at = self.t * clip.fps;
-        let (i, k) = (at.floor() as usize, at.fract());
-        let last = clip.position.len() - 1;
-        let (i, j) = (i.min(last), (i + 1).min(last));
-        let mix = |a: f32, b: f32| a + (b - a) * k;
-        let fov = match &clip.fov {
-            Lens::One(f) => *f,
-            Lens::Each(f) => mix(f[i.min(f.len() - 1)], f[j.min(f.len() - 1)]),
-        };
-        Some(Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov })
+        Some(at(&clips[now], self.t * clips[now].fps))
     }
 }
 

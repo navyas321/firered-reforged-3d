@@ -148,6 +148,8 @@ pub(super) struct Stages {
     sky: Option<Handle<Scene>>,
     /// Let's Go's waiting clips of the arena (`battle/waiting.json`); none where Setup made none.
     waiting: Vec<battle_waiting::Clip>,
+    /// Its send-out and entrance tracks (the same file).
+    views: Vec<battle_waiting::Clip>,
 }
 #[derive(Component)]
 pub(super) struct StagePart;
@@ -248,7 +250,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     let mut stages = Stages::default();
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/battle/battle.json");
-    stages.waiting = std::fs::read_to_string(path.with_file_name("waiting.json")).map(|t| battle_waiting::parse(&t)).unwrap_or_default();
+    let tables = std::fs::read_to_string(path.with_file_name("waiting.json")).unwrap_or_default();
+    (stages.waiting, stages.views) = (battle_waiting::parse(&tables), battle_waiting::parse_views(&tables));
     if let Some(manifest) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
         for (name, entry) in manifest.as_object().into_iter().flatten() {
             let Some(file) = entry["path"].as_str() else { continue };
@@ -1911,6 +1914,21 @@ pub(super) fn camera(
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
         wait.pose(wait_clips, wait_ok, if running { dt } else { 0. })
     };
+    // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
+    let own = (!battle_strip::in_world() && director.player.battle_camera).then(|| {
+        let by = |b: usize, height: f32| battle_waiting::Battler { at: (layout.battler(b) - STAGE).to_array(), yaw: if b % 2 == 0 { std::f32::consts::PI } else { 0. }, height, own: b % 2 == 0, trainer: false };
+        let shown = |name: &str, b: usize, frame: &dyn Fn(&battle_waiting::Clip) -> f32| {
+            let track = stages.views.iter().find(|c| c.name == name)?;
+            let n = frame(track);
+            (n < track.position.len() as f32).then(|| battle_waiting::at(&battle_waiting::carry(track, &by(b, heights.get(b).copied().unwrap_or(1.))), n))
+        };
+        if let Some((b, t, release, opens)) = director.player.coming_out() {
+            return shown(battle_waiting::send_out_name(b, heights.get(b).copied().unwrap_or(1.)), b, &|c| battle_waiting::send_out_frame(c, t, release, opens));
+        }
+        let arrives = screen.battle.is_wild && director.player.boxes[1].as_ref().is_some_and(|m| battle_waiting::legend(&m.species));
+        arrives.then(|| shown("legend", 1, &|c| (time.elapsed_secs() - state.started) * c.fps)).flatten()
+    }).flatten();
+    let clip = own.or(clip);
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);
         look = eye + Vec3::from(p.forward) * 8.;
