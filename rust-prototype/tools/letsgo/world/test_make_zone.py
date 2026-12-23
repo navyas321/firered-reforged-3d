@@ -466,7 +466,6 @@ def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_
     assert Image.open(os.path.join(tex, name + '.png')).getpixel((0, 0)) == (122, 224, 255, 255)
 
 
-@pytest.mark.xfail(strict=True, reason='the dress of added places (FORM.md, "Added zones") is not written')
 def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_where_it_ends():
     zone = dict(zone='house', width=3, height=3, cells=['###', '#.#', '###'], floor_kinds={'f': 'ground'}, floor=['...', '.f.', '...'])
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
@@ -581,3 +580,17 @@ def test_a_counter_made_by_rule_wears_the_zone_s_own_counter(tmp_path):
     pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', wood=(90, 60, 30, 255)))
     rows, _ = make_zone.make_things([('gate', dict(cells=[[1, 1]], make='counter'))], dict(zone='z'), model, settings, pictures, None, str(tmp_path), None)
     assert box_of(tmp_path / rows[0]['model'])[1] == ['counter01_shop']
+
+
+def test_an_added_place_is_made_with_a_floor_and_walls_to_its_end(tmp_path):
+    """A place Let's Go lacks has no model: the maker stands pieces for it, by rule where no dress file names others."""
+    (tmp_path / 'zones').mkdir()
+    zone = dict(zone='house', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], floor_kinds={'f': 'ground'}, floor=['....', '.ff.', '....'])
+    (tmp_path / 'zones' / 'house.json').write_text(json.dumps(zone))
+    said = []
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append) == ['house'], said
+    pieces = json.loads((tmp_path / 'models' / 'house.json').read_text())['pieces']
+    floor, wall = sorted({p['model'] for p in pieces}, key=lambda m: box_of(tmp_path / m)[0][3])
+    assert [p['at'] for p in pieces if p['model'] == floor] == [[1.5, 0.0, 1.5], [2.5, 0.0, 1.5]]
+    assert len([p for p in pieces if p['model'] == wall]) == 6      # the two ends and the two cells above and below; corners are not beside a floor
+    assert box_of(tmp_path / floor)[0][:4] == [-0.5, 0.5, pytest.approx(-0.02), 0.0] and box_of(tmp_path / wall)[0][3] > 1

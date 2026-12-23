@@ -9,14 +9,19 @@ from PIL import Image
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255)}
+OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
 
 
 def parts(kind, length):
-    """[(own material, (x0, x1, y0, y1, z0, z1))] of a gate `length` cells long, along x about its middle, on the floor."""
+    """[(own material, (x0, x1, y0, y1, z0, z1))] of a gate `length` cells long, along x about its middle, on the floor; `dress_floor` and
+    `dress_wall`: an added place's floor tile (its top at the floor) and wall block of one cell."""
     a, b = -length / 2, length / 2
+    if kind == 'dress_floor':
+        return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
+    if kind == 'dress_wall':
+        return [(kind, (a, b, 0.0, 1.2, -0.5, 0.5))]
     if kind == 'electric_beam':
         posts = [('gate_post', (x, x + 0.25, 0.0, 1.2, -0.125, 0.125)) for x in (a, b - 0.25)]
         return posts + [('gate_beam', (a + 0.25, b - 0.25, y, y + 0.1, -0.05, 0.05)) for y in (0.45, 0.85)]

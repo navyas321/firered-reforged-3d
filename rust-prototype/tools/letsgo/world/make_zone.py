@@ -39,7 +39,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 13
+MADE = 14
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -641,6 +641,37 @@ def built_gates(model, origin):
     return rest, gates
 
 
+def dressed(zone, dress):
+    """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
+    and a wall piece in every '#' cell beside one by a side. `dress`: {"floor": {floor kind: piece}, "wall": piece}."""
+    cells, out = zone.get('cells', []), []
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
+    wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
+    height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
+        kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
+        model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
+        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c == '#' and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                out.append(dict(model=dress['wall'], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+    return out
+
+
+def plain_dress(world):
+    """(the dress made by rule, its files): a flat floor tile and a wall block of one cell in colours of ours, until a kind's dress names Let's Go's."""
+    uris, files = {}, set()
+    for kind in ('dress_floor', 'dress_wall'):
+        shape, settings, folder = made_gates.own(kind, 1)
+        data, _ = zone_glb(shape, settings, Pictures(world, folder), 'piece', {'piece': (0, 0, 1, 1)})
+        shutil.rmtree(folder, ignore_errors=True)
+        uris[kind] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uris[kind]), data)
+        files |= {uris[kind], *worn(data)}
+    return dict(floor={'ground': uris['dress_floor']}, wall=uris['dress_wall']), files
+
+
 def footprint(model):
     """The widest of a model's ground extents, in cells."""
     points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
@@ -863,6 +894,9 @@ def make_world(romfs, world, work, log=print):
                                              pictures if key else None, pieces, world, log)
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
+                if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
+                    dress, worn_dress = plain_dress(world)
+                    placed_, used = dressed(zone, dress) + placed_, used | worn_dress
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
