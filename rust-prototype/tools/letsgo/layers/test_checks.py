@@ -1,0 +1,50 @@
+"""The plan checks on made-up places and zones: each finds its own fault and a sound plan has none."""
+import anchors
+import checks
+from test_anchors import npc, place, room, spot, zone
+
+
+def made(cells, unplaced=(), spot_of=()):
+    return anchors.Anchored(dict(cells), dict(spot_of), list(unplaced))
+
+
+def run(fr, z, plan, fr_walked=None, entrance=(0, 7)):
+    return checks.check(fr, z, plan, fr_walked if fr_walked is not None else room(), entrance, entrance)
+
+
+def wall(gap):
+    """A room cut by a wall along row 3, open at column `gap` only."""
+    return {c for c in room() if c[1] != 3 or c[0] == gap}
+
+
+def test_a_sound_plan_has_no_fault():
+    fr = place(npcs=[npc(1, (2, 2))])
+    assert run(fr, zone([]), made({"npc:1": (5, 5)})) == []
+
+
+def test_an_event_with_no_cell_or_a_cell_nobody_can_stand_beside_is_told():
+    fr = place(npcs=[npc(1, (2, 2)), npc(2, (3, 2))])
+    faults = run(fr, zone([]), made({"npc:2": (20, 20)}, unplaced=["npc:1"]))
+    assert faults == ["npc:1 has no cell", "npc:2 at (20, 20) cannot be reached from the entrance"]
+
+
+def test_a_tree_that_shut_the_way_in_firered_shuts_it_on_the_zone():
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    z = zone([], walked=wall(3))
+    assert run(fr, z, made({"npc:1": (6, 1), "npc:2": (3, 3)}), fr_walked=wall(3)) == []
+    assert run(fr, z, made({"npc:1": (6, 1), "npc:2": (5, 5)}), fr_walked=wall(3)) == ["npc:2 does not shut the way to npc:1"]
+
+
+def test_a_trigger_line_stands_across_the_way_it_stood_across():
+    fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [3, 3], "type": "trigger"}])
+    z = zone([spot("14:0", "trigger", (3, 3), cells=[(3, 3), (4, 3)])], walked={c for c in room() if c[1] != 3 or c[0] in (3, 4)})
+    plan = made({"npc:1": (6, 1), "trigger:3,3": (3, 3)}, spot_of={"trigger:3,3": "14:0"})
+    assert run(fr, z, plan, fr_walked=wall(3)) == [], "the step box is two cells wide and fills the gap"
+    z["spots"][0]["cells"] = [(3, 3)]
+    assert run(fr, z, plan, fr_walked=wall(3)) == ["trigger:3,3 does not shut the way to npc:1"]
+
+
+def test_a_trainer_with_a_blocked_cell_before_him_sees_nobody():
+    fr = place(npcs=[dict(npc(1, (2, 2), trainer=True), movement="MOVEMENT_TYPE_FACE_UP", trainer_sight="3")])
+    assert run(fr, zone([]), made({"npc:1": (2, 5)})) == []
+    assert run(fr, zone([], walked=room() - {(2, 4)}), made({"npc:1": (2, 5)})) == ["npc:1 sees no walked cell"]
