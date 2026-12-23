@@ -318,3 +318,13 @@ def test_fewer_things_take_the_nearest_points_and_more_things_are_named():
     got = anchors.on_points(fr, cells, furniture, faults)
     assert [got.get("npc:%d" % i) for i in (1, 2, 3, 4)].count(None) == 1 and sorted(got.values()) == points
     assert len(faults) == 1 and "balltable7" in faults[0] and "4 things, 3 points" in faults[0]
+
+
+def test_a_floor_s_own_stands_are_not_where_things_lie():
+    """The lab: the room's floor has stands of its own all over and covers more of the row than the ball table."""
+    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
+    floor = {"name": "made/floor01", "cells": [[x, y] for x in range(10, 20) for y in range(9, 14)], "at": [15.0, 0.1, 11.0],
+             "points": [[15.5, 0.12, 11.5], [16.5, 0.12, 11.5], [17.5, 0.12, 11.5]]}
+    faults = []
+    assert anchors.on_points(fr, cells, [floor] + furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
+    assert anchors.on_points(fr, cells, [floor], faults) == {} and faults == []

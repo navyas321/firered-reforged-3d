@@ -319,10 +319,15 @@ def across_counters(place, cells, spots, walked, grid, furniture):
 LIE = 1.2  # cells above the floor: the highest thing something is laid on
 
 
+ON_FLOOR = 0.3  # cells: a lower stand is the floor's
+
+
 def _held(things, cells, holders, faults):
     """FireRed's rows on the pieces that have stand points: min(things, points) matched in both rows' order, the summed way from each
     thing's cell middle to its point least (a tie: the lower point first). A point more than 1.5 cells off is not given."""
     out = {}
+    # a stand as low as the floor is the floor's own relief, not a place a thing lies on
+    holders = [dict(f, points=high) for f in holders for high in [[p for p in f["points"] if p[1] >= ON_FLOOR]] if high]
     for x, y in sorted(things, key=lambda c: (c[1], c[0])):
         if (x - 1, y) in things:
             continue
@@ -332,7 +337,7 @@ def _held(things, cells, holders, faults):
             x += 1
         row = sorted((i for i in row if i in cells), key=lambda i: cells[i])
         on = [(sum(list(cells[i]) in [list(c) for c in f["cells"]] for i in row), f) for f in holders]
-        most, piece = max(on, key=lambda one: one[0], default=(0, None))
+        most, piece = max(on, key=lambda one: (one[0], -len(one[1]["cells"])), default=(0, None))  # of two that hold the row, the smaller piece
         if not most:
             continue
         points = piece["points"]
