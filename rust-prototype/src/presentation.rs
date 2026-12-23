@@ -11629,14 +11629,14 @@ mod solid_camera_tests {
         firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
     }
 
-    /// The four cells where the player was not seen at all, each with its place's own camera and the walls behind him where the room's
-    /// model has them: (cells south of him, height) of each face.
+    /// The four cells where the player was not seen at all, the walls behind him where the room's model has them: (cells south of
+    /// him, height) of each face. A measured camera stands as measured; the unmeasured condo is raised until it sees him.
     #[test]
     fn a_room_s_one_angle_sees_the_player_from_each_of_the_four_cells() {
         let rooms: [(&str, &[(f32, f32)]); 4] = [
             ("rocket_hideout_b1f", &[(1., 1.65), (2., 1.8)]),
             ("silph_co_11f", &[(1., 1.8), (4., 0.2)]),
-            ("celadon_city_condominiums_1f", &[(1.1, 1.8), (5., 0.2)]),
+            ("celadon_condo_1f", &[(1.1, 1.8), (5., 0.2)]),
             ("rocket_hideout_b4f", &[(2., 1.8), (2.2, 1.9), (2.4, 2.05)]),
         ];
         for (room, walls) in rooms {
@@ -11644,8 +11644,20 @@ mod solid_camera_tests {
             let view = seen_as(room);
             let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view);
             assert!(hidden.is_empty(), "{room}: still hidden at {}", pitch.to_degrees());
-            assert!(pitch >= view.pitch && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
+            if view.measured {
+                assert_eq!(pitch, view.pitch, "{room}");
+            } else {
+                assert!(pitch > view.pitch && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
+            }
         }
+    }
+
+    /// Let's Go's measured camera is not raised for a cell it hides: the cell is listed, to be judged beside Let's Go's picture.
+    #[test]
+    fn a_measured_camera_is_not_raised_and_lists_what_it_hides() {
+        let view = seen_as("silph_co_11f");
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 1.8), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, view);
+        assert_eq!((pitch, hidden), (view.pitch, vec![Cell(10, 10)]));
     }
 
     /// A house with low furniture keeps Let's Go's angle.
@@ -11659,7 +11671,7 @@ mod solid_camera_tests {
     #[test]
     fn a_room_s_angle_is_the_whole_room_s() {
         let faces = wall(9.4, 10.6, 11., 1.8);
-        let view = seen_as("a_house");
+        let view = seen_as("celadon_condo_1f");
         let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view).0;
         let all: Vec<_> = (4..16).map(|x| (Cell(x, 10), 0.)).collect();
         assert!(one > LET_S_GO_S);
@@ -11669,7 +11681,7 @@ mod solid_camera_tests {
     /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's), and it raises nothing.
     #[test]
     fn a_cell_no_angle_under_the_cap_sees_is_listed() {
-        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, seen_as("a_house"));
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, seen_as("celadon_condo_1f"));
         assert_eq!((pitch, hidden), (LET_S_GO_S, vec![Cell(10, 10)]));
     }
 
