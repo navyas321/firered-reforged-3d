@@ -55,7 +55,7 @@ def test_every_map_gets_its_own_result_in_the_one_manifest(folder):
     m = manifest(out)
     assert {k: v['wet'] for k, v in m.items()} == {'a': 'A', 'b': 'B', 'c': 'C'}
     assert list(m) == ['a', 'b', 'c'], 'scenery.json keeps its order'
-    assert sorted(lines) == ['a: tops', 'a: wet', 'b: tops', 'b: wet', 'c: tops', 'c: wet']
+    assert sorted(x for x in lines if not x.startswith('field clock: ')) == ['a: tops', 'a: wet', 'b: tops', 'b: wet', 'c: tops', 'c: wet']      # (the pass's own steps say their clock too)
     assert not [f for f in os.listdir(out) if f.startswith('scenery-wet-')], 'the private manifests are removed'
     assert wet_rules.MANIFEST == 'scenery.json'
 
