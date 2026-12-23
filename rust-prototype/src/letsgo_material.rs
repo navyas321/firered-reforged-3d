@@ -1815,7 +1815,9 @@ pub(super) fn fade(
 ) {
     // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
     let in_battle = battle.active && !super::battle_stage::world_battle();
-    let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
+    // D-1539: a made zone's room is one model with its walls (no wall to cut away as in a built room), so the line thins there too.
+    let map = s.world.map(&s.game.map);
+    let outdoors = p.third_person && !in_battle && (!map.heights.is_empty() || p.letsgo_scenery && !map.indoor);
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let before = *strength;
