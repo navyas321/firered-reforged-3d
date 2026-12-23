@@ -948,7 +948,7 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
-    doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
+    doors = [('door', d['cell']) for d in layer.get('doors_made', []) if d.get('mark', True)]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
@@ -1833,12 +1833,12 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
         uri, used, wide, hung = made
-        (dx, dz), turn = ((0, 0), 0) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.open_side(zone.get('cells', []), x, z)
+        (dx, dz), turn, row = ((0, 0), 0, z) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.face(behavior, (x, z), zone)
         edge = 0.5 if hung and behavior not in made_furniture.acts.SMALL else 0.0      # what hangs stands at its wall's face, not inside the wall
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
-        out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, z + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
     out += blocked
@@ -2035,6 +2035,16 @@ def solid_of(world, zone, model, rows):
     return stand.solids(zone['cells'], zone.get('heights'), every()) if zone.get('cells') else []
 
 
+def undrawn(zone, drawn, layers):
+    """The zone's cell rows with each walked cell shut (void) that has nothing of the zone's own model under it (`drawn`): Let's Go's collision is
+    free over black ground. A cell a door, a spot or a layer names stays."""
+    named = {tuple(c) for d in zone.get('doors', []) for c in d['cells']} | {tuple(s['cell']) for s in zone.get('spots', [])}
+    for layer in layers:
+        named |= {tuple(c) for c in layer.get('cells', {}).values()} | {tuple(c) for c in layer.get('open', [])}
+        named |= {tuple(c) for row in layer.get('triggers', []) + layer.get('gates', []) for c in row['cells']}
+    return [''.join(' ' if c == '.' and (x, z) not in drawn and (x, z) not in named else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -2203,6 +2213,15 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))
+                if key and zone.get('cells') and zone.get('kind') not in skirt.OUTDOOR:      # nobody walks on black
+                    path = os.path.join(world, 'layers', name + '.json')
+                    layer = {}
+                    if os.path.isfile(path):
+                        with open(path, encoding='utf-8') as f:
+                            layer = json.load(f)
+                    rows = undrawn(zone, skirt.covered(triangles(own, zone['origin'])), [layer] + layer.get('also', []))
+                    if rows != zone['cells']:
+                        write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zone, cells=rows)).encode())
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():

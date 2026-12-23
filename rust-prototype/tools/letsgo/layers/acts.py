@@ -11,7 +11,7 @@ ACTS = frozenset(range(0x81, 0x84)) | frozenset(range(0x85, 0xA4)) - {0x9C, 0x9D
 FACING_NORTH = frozenset((0x86, 0x87, 0x88, 0x8D, 0x8E))  # answer only one who faces north
 PC = 0x83
 FALL, TALL_GRASS = 0x66, 0x02  # MB_FALL_WARP, MB_TALL_GRASS
-HUNG = frozenset((0x85, 0x8E, 0x93, 0x94, 0x98))  # what FireRed hangs on a wall: the region map, boards, a picture, a poster (BUG-893e1a13)
+HUNG = frozenset((0x85, 0x8E, 0x93, 0x94, 0x96, 0x98))  # what FireRed hangs on a wall: the region map, boards, a picture, the telephone, a poster (BUG-893e1a13)
 SMALL = frozenset((0x8C, 0x90, 0x99, 0x9B))  # what lies on something: dishes, a cup, fruit, a kettle (BUG-1a24b07d)
 HOLDERS = frozenset(("table", "desk", "counter", "kitchen", "kitchenset"))  # words of a part that holds a small thing
 # FireRed's behaviour -> the words of Let's Go's part names that are that kind (a name's words: `bm_shelf05_1` holds bm and shelf)
@@ -19,7 +19,7 @@ KINDS = {0x81: "bookshelf books shelf woodshelf", 0x82: "shelf showcase shelfgla
          0x8A: "kitchen kitchenset cookware microwave", 0x8B: "shelf woodshelf", 0x8C: "dish plate", 0x8D: "moniter tv", 0x8E: "board whiteboard",
          0x8F: "stationery pamphlet", 0x90: "dish plate fruit cafejuice", 0x93: "paper board whiteboard", 0x94: "picture pic", 0x95: "machine",
          0x97: "pc server moniter", 0x98: "poster flyer", 0x99: "dish plate cookware kettle", 0x9A: "dustbox", 0x9B: "cup teaset", 0x9E: "machine server",
-         0x9F: "tools", 0xA0: "machine", 0xA1: "tv moniter", 0xA2: "shelf", 0xA3: "moniter tv"}
+         0x9F: "tools shelf woodshelf showcase", 0xA0: "machine", 0xA1: "tv moniter", 0xA2: "shelf", 0xA3: "moniter tv"}
 KINDS = {behavior: frozenset(words.split()) for behavior, words in KINDS.items()}
 
 
@@ -236,7 +236,7 @@ def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, 
         anchor = min(marks, key=lambda m: (abs(m[0][0] - piece[0][0]) + abs(m[0][1] - piece[0][1]), m), default=(piece[0], piece[0]))
         want = (anchor[1][0] + piece[0][0] - anchor[0][0], anchor[1][1] + piece[0][1] - anchor[0][1])
         pool = shut - named
-        if behavior in HUNG | SMALL and theirs[behavior]:  # the room has its own behind its furniture: read from in front of it, FireRed's not laid again
+        if theirs[behavior]:  # the room has its own behind its furniture: read from in front of it, FireRed's not laid again
             want, sides, pool = min(theirs[behavior], key=lambda c: (c[1], c[0])), list(anchors.STEPS), shut
         elif behavior in HUNG:  # onto a wall's face, never onto furniture
             pool -= covered
