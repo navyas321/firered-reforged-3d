@@ -189,3 +189,12 @@ def test_a_boulder_that_cannot_shut_all_his_did_shuts_as_much_of_it_as_one_cell_
     lines.lay(fr, z, plan, {(x, 0) for x in range(10)}, (0, 0), (3, 0))
     cut = lines._parted(z["walked"], None, {plan.cells["npc:3"]}, (3, 0), {"npc:1": (0, 0), "npc:2": (9, 0), "npc:4": (6, 0)})
     assert len(cut) == 1 and "npc:4" not in cut
+
+
+def test_an_item_no_cell_can_shut_off_where_it_lies_goes_into_a_nook_the_boulder_shuts():
+    """The Warden's house: the boulder moved where it shut nothing, and the ball behind it came free of STRENGTH."""
+    fr = place(npcs=[npc(1, (6, 0), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(2, (5, 0), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")])
+    z = zone([], walked={(x, 0) for x in range(8)} | {(3, 1), (3, 2)})
+    plan = anchors.Anchored({"npc:1": (1, 0), "npc:2": (7, 0)}, {}, [])
+    lines.lay(fr, z, plan, {(x, 0) for x in range(7)}, (0, 0), (0, 0))
+    assert "npc:1" in lines._parted(z["walked"], None, {plan.cells["npc:2"]}, (0, 0), {"npc:1": plan.cells["npc:1"]})

@@ -134,6 +134,10 @@ def _flow(ledges, layers, climbs):
     movers. A waterfall pushes south until it can be climbed."""
     out = anchors.Ledges(ledges)
     out.walls = getattr(ledges, "walls", set())
+    for act in (a for layer in layers for a in layer.get("acts", [])):
+        way = zone_form.FR_LEDGES.get(act["behavior"])
+        if way:  # a ledge the layer lays (a blocked cell that answers as FireRed's)
+            out[tuple(act["cell"])] = way
     out.movers = {c: v for c, v in getattr(ledges, "movers", {}).items() if v[1] != "current"}
     for x, z, way in (c for layer in layers for c in layer.get("currents", [])):
         if way != "waterfall" or not climbs:

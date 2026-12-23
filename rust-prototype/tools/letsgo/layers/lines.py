@@ -62,7 +62,7 @@ def _runs(walked):
     return sorted(out, key=lambda r: (len(r), min(r)))
 
 
-def _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges):
+def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges):
     """A cut tree or a boulder shuts what it shut in FireRed: the same anchored things apart with it, joined without it. Where
     Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so."""
     for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells):
@@ -90,6 +90,18 @@ def _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entra
 
         if not (cells and cells[0]) and beyond(here):  # no cell does what his did: then none may do more
             cells = [max((c for c in near if not beyond(c)), default=None, key=lambda c: len(_parted(zone["walked"], zone.get("ledges"), {c}, tuple(zone_entrance), there)))]  # of those, the one that shuts most of his
+        balls = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("_ITEM_BALL")}
+        now = _parted(zone["walked"], zone.get("ledges"), {cells[0] if cells and cells[0] else here}, tuple(zone_entrance), there)
+        if parted and parted <= balls and not parted <= now:  # no cell shuts them where they lie: they go into a nook the blocker shuts
+            all_of = set(anchors.distances(zone["walked"], tuple(zone_entrance), zone.get("ledges")))
+            for c in near:
+                nook = all_of - set(anchors.distances(zone["walked"] - {c}, tuple(zone_entrance), zone.get("ledges"))) - {c}
+                if len(nook) >= len(parted) and not nook & (taken | {at for i, at in there.items() if i not in parted}):
+                    cells = [c]
+                    for ident, at in zip(sorted(parted), sorted(nook, key=lambda n: (abs(n[0] - there[sorted(parted)[0]][0]) + abs(n[1] - there[sorted(parted)[0]][1]), n))):
+                        plan.cells[ident] = at
+                        plan.spot_of.pop(ident, None)
+                    break
         if cells and cells[0]:
             first = min(cells, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
             plan.cells[block["id"]] = first
@@ -103,7 +115,7 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     found = anchors.events(place)
     silent = checks.mute(place)
     others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS and e["id"] not in silent]
-    _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)
+    _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)
     ways = _ways([s for s in zone["spots"] if s["kind"] == "trigger"])
     out = []
     walk = anchors.distances(fr_walked, tuple(fr_entrance), fr_ledges)

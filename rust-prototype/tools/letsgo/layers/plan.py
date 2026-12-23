@@ -13,6 +13,7 @@ import centre
 import doors
 import floors
 import gates
+import ledges as fr_drops
 import checks
 import lines
 import meadow
@@ -204,6 +205,11 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for cell in sorted({(int(at[0]), int(at[2])) for at in shown.values()} & zone["walked"]):
         blocked.append((cell, "what the thing lies on"))
         zone["walked"] -= {cell}
+    fr_pairs = [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
+    drops, _ = fr_drops.lay(ledges, fr_pairs, zone["walked"], zone["ledges"], tuple(zone_from),
+                                 list(made.cells.values()) + [tuple(d["cell"]) for d in doors_made])
+    blocked += [(c, "ledge") for c in sorted(drops)]
+    zone["walked"] -= set(drops)
     goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field)
     for ident, cell in set_on.items():
         if ident.startswith("trigger"):  # a floor switch: its event goes with it
@@ -213,7 +219,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes], answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown,
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + [{"cell": list(c), "behavior": fr_drops.BEHAVIORS[w]} for c, w in sorted(drops.items())], answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named])[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
@@ -246,6 +252,10 @@ def run(folder, firered, rows=alias.ROWS, field=None):
                 places[key] = got
             else:
                 (not_made if got[0] == "not made" else no_way).append(got[1])
+    for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):
+        spots = next(p.anchored.spot_of for p in places.values() if p.anchored.cells is cells)
+        moved = {a: spots.pop(b) for a, b in ((one, two), (two, one)) if b in spots}
+        spots.update(moved)
     return Plan(places, _door_faults(data), alias.hand_rows(table), not_made, no_way)
 
 
