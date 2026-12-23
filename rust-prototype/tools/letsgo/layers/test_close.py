@@ -469,3 +469,13 @@ def test_a_thing_a_gate_moves_is_never_put_on_floor_ringed_by_ledges():
     beside = {(at[0] + dx, at[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))} & ROOM
     shut = {tuple(c) for c in one["layer"]["trees"]}
     assert at not in one["ledges"] and beside - one["ledges"] - shut, at
+
+
+def test_a_sign_no_floor_cell_of_its_side_can_take_hangs_on_the_wall_there():
+    """Silph 11F: the card door's side is a small room, every cell of it taken: FireRed's sign beside it goes on a wall of that room."""
+    layer = {"cells": {"warp:0,0": [0, 0], "npc:5": [1, 0], "sign:9,9": [3, 0], "warp:4,0": [4, 0]}, "gates": [{"cells": [[2, 0]]}]}
+    one = case("cardkey", floor("....."), layer, {"warp:0,0": (0, 0), "warp:4,0": (4, 0)}, {"sign:9,9": ["warp:0,0"]}, gate="cardkey")
+    one["walls"] = {(0, 1), (1, 1), (2, 1), (3, 1), (4, 1)}
+    assert close.widen([one]) == [], "the sign has a wall beside its own side"
+    x, y = one["layer"]["cells"]["sign:9,9"]
+    assert y == 1 and x <= 1, "on the door's near side"
