@@ -27,7 +27,8 @@
       {"cells": [0, 2, 1, 0], "from": "t007r0601", "part": "poster_02", "wall": true},
       {"cells": [1, 2, 1, 0], "from": "t007r0601", "part": "poster_04", "wall": true},
       {"cells": [3, 2, 1, 0], "from": "t007r0601", "part": "window_00_", "turn": 270, "wall": true},
-      {"cells": [7, 2, 1, 0], "from": "t007r0601", "part": "window_00_", "turn": 270, "wall": true}],
+      {"cells": [7, 2, 1, 0], "from": "t007r0601", "part": "window_00_", "turn": 270, "wall": true},
+      {"cells": [5, 1, 1, 0], "from": "t007r0401", "part": "door01_t007r0401", "turn": 270, "wall": true}],
     "one_island_center": [
       {"cells": [2, 1, 7, 3], "from": "t002pc01", "part": ["fb2558fe", "cfd69e32"], "takes": [2, 2, 7, 2]},
       {"cells": [5, 2, 2, 0], "from": "s001r0101", "part": "wall_moniter4", "wall": true},
@@ -39,7 +40,8 @@
       {"cells": [5, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [15, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
       {"cells": [16, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
-      {"cells": [17, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"}]},
+      {"cells": [17, 9, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [0, 4, 2, 3], "from": "t011r0402", "part": "stairsup_1"}]},
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
