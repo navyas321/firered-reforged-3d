@@ -52,7 +52,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 39
+MADE = 40
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -152,6 +152,18 @@ def said(s, key):
 def blends(name):
     """A cut-out that is blended by its own alpha and not cut: glass, a light card, a shadow picture (the scenery's and the rooms' rules)."""
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
+
+
+NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
+
+
+def flat_white(path):
+    """Whether a ramp picture is white all over (False where there is none to read)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        return all(low >= 250 for low, _high in im.convert('RGB').getextrema())
 
 
 def has_clear_part(path):
@@ -274,6 +286,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             lg['mix'] = 1      # Let's Go lays GrassTex02 over the first grass by GrassBlendTex (the game: letsgo_material::ground_mix)
         if scenery_kinds.is_foliage(source['name']):
             lg['foliage'] = 1
+        if sampler == 'GroundTex01' and lg['kind'] == gf2glb.KIND_CLIFF and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
+            lg['mix'] = 1      # a cliff's top is the lawn again: GroundTex02 over GroundTex01 by BlendTex (GroundBlend 2)
         for slot in mips.RAMP_SLOTS.get(lg['kind'], ()):      # a light ramp is read clamped: a texture of its own, the picture's other wearers keep theirs
             if lg['tex'][slot] >= 0:
                 lg['tex'][slot] = texture(j['images'][j['textures'][lg['tex'][slot]]['source']]['name'], (mips.CLAMP_TO_EDGE,) * 2)
@@ -281,6 +295,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         base = texture(pane, worn.get(first, (10497, 10497))) if pane else -1
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
+        ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
+        if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
+                and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
+            lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
+        shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
+        light = s['colors'].get('lightColor')
+        if shine and light and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
+            at = texture(shine['picture'], wraps_of(shine['sampler']))
+            if at >= 0:
+                lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
+                lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
         if base >= 0:
             pbr['baseColorTexture'] = dict(index=base)
@@ -291,6 +316,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
+        if 'Shadow_Color' in s['colors']:      # the file's own shade tint, not the colour lg_extras fills in
+            lg['tint'] = 1
         if shader in OBJECT_SHADERS:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named
             for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
                 if slot in ramps:
@@ -349,6 +376,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         j['materials'].append(out)
         return made[index, sampler]
 
+    def fringed(index):
+        """A cliff or rock material with an edge band to lay: its second ground's kind of shader and a BorderTex picture."""
+        return (model['materials'][index]['shader'] or '').startswith(('FieldCliffShader', 'FieldRockShader')) and any(
+            m_['slot'] == 'BorderTex' and m_['picture'] for m_ in materials[index]['maps'])
+
     cards = {}      # source material -> (the baked picture of its shape, the mask's reader for a soft edge) or None
 
     def card(index):
@@ -403,6 +435,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
                 joint = leaf_bone(cols, tri) if jointed else None
                 prims.setdefault((poly['material'], first, False, joint), []).extend(tri)
+                if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
+                    prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
                     prims.setdefault((poly['material'], gf2glb.choose(shader, source, model, up, 1.0)[0], True, joint), []).extend(tri)
         primitives = {}      # joint (None: the group's own part, standing at the model's origin) -> its primitives
@@ -410,8 +444,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             off = (0.0, 0.0, 0.0) if joint is None else stands(joint)
             order = sorted(set(corners))      # this primitive's own vertices alone
             at = {v: i for i, v in enumerate(order)}
+            edge = soil == 'edge'
+            soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
-            attributes = dict(POSITION=acc([(pos[v][0] - off[0], pos[v][1] + lift - off[1], pos[v][2] - off[2]) for v in order], 3, target=34962, minmax=True),
+            out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
+            attributes = dict(POSITION=acc([tuple(pos[v][c] + normals[v][c] * out_by + (lift if c == 1 else 0.0) - off[c] for c in range(3)) for v in order],
+                                           3, target=34962, minmax=True),
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
             for kind, (name, width) in ATTRIBUTES.items():
                 if kind in cols:
@@ -427,6 +465,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 # BUG-b9977181: a wall's picture is laid by the side set at every corner (turned over, as the game reads it), never by the ground's
                 attributes['TEXCOORD_0'] = acc([(cols[4][v][0], 1.0 - cols[4][v][1]) for v in order], 2, target=34962)
             mid_ = material(index, first)
+            if edge:
+                attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
+                if (mid_, 'edge') not in made:
+                    layer = dict(j['materials'][mid_], name='edge_' + j['materials'][mid_]['name'], alphaMode='BLEND')
+                    layer.pop('alphaCutoff', None)
+                    # seen only where the shader reads the fringe's alpha (`edge`): until then the base alpha keeps it away
+                    layer['pbrMetallicRoughness'] = dict(layer['pbrMetallicRoughness'], baseColorFactor=[1.0, 1.0, 1.0, 0.0])
+                    layer['extras'] = dict(layer['extras'], lg=dict(layer['extras']['lg'], edge=1, side_uv=0, no_cast=1))
+                    made[mid_, 'edge'] = len(j['materials'])
+                    j['materials'].append(layer)
+                mid_ = made[mid_, 'edge']
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             if soil:
