@@ -326,7 +326,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: Outdoor places with many trees run slower.
 - Game: Breeding and Egg hatching may still have faults.
 - Game: The game may still close by itself at a Gym battle or as you walk into Route 1.
-- Game: Some puzzles may still have faults: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.
+- Game: Two puzzles may still have faults: the thin and sliding ice of the Icefall Cave, and the Dotted Hole.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
 - Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
