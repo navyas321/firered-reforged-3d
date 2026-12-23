@@ -360,6 +360,8 @@
     {"map": "VermilionCity_House3", "how": "slim_bin", "at": [3.71875, 1.6], "why": "rooms row 10: FireRed draws a slim white bin at the right of the cupboard, inside its tile"}
   ],
  "made_by_rule": [
+  {"map": "CinnabarIsland_PokemonLab_ResearchRoom", "kind": "microscope", "how": "microscope", "why": "rooms-read-c: FireRed shows a microscope on a small stand; Let's Go has none"},
+  {"map": "ThreeIsland_House1", "kind": "microscope", "how": "microscope", "why": "rooms-read-c: FireRed shows a microscope on a small stand; Let's Go has none"},
     {"map": "CeladonCity_Condominiums_RoofRoom", "kind": "desk", "how": "book_table", "why": "tour 1.3.3 rooms row 23: FireRed draws a table with an open book; school desks stood there"},
     {"map": "CeladonCity_Restaurant", "kind": "notice", "how": "menu_slips", "why": "tour 1.3.3 rooms row 27: FireRed hangs four pink menu slips; the room's own picture of hills stood for them"},
     {"map": "UndergroundPath_NorthEntrance", "kind": "stairs down", "how": "stairs_down", "why": "N5: the room's model has two flights down and FireRed draws one way, so the flight is made by rule"},

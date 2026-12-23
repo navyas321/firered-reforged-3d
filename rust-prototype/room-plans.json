@@ -12134,8 +12134,8 @@
           ]
         ],
         "group": null,
-        "kind": "walked chair",
-        "side": "west",
+        "kind": "walked blue stool",
+        "side": "south",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -12164,8 +12164,8 @@
           ]
         ],
         "group": null,
-        "kind": "walked chair",
-        "side": "west",
+        "kind": "walked yellow stool",
+        "side": "south",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -12227,8 +12227,8 @@
           ]
         ],
         "group": null,
-        "kind": "walked chair",
-        "side": "north",
+        "kind": "walked yellow stool",
+        "side": "south",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -12242,8 +12242,8 @@
           ]
         ],
         "group": null,
-        "kind": "walked chair",
-        "side": "north",
+        "kind": "walked blue stool",
+        "side": "south",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -13255,7 +13255,7 @@
           ]
         ],
         "group": null,
-        "kind": "table",
+        "kind": "microscope",
         "side": "south",
         "size": [
           0.9200000166893005,
@@ -26552,8 +26552,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -26594,8 +26594,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -26609,8 +26609,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -26624,8 +26624,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -27409,8 +27409,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -27451,8 +27451,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -27466,8 +27466,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -27481,8 +27481,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28005,8 +28005,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28047,8 +28047,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28062,8 +28062,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28077,8 +28077,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28306,8 +28306,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28348,8 +28348,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28363,8 +28363,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -28378,8 +28378,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -51495,8 +51495,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -51537,8 +51537,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -51552,8 +51552,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -51567,8 +51567,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -60243,26 +60243,6 @@
     ],
     "SaffronCity_CopycatsHouse_2F": [
       {
-        "against_wall": true,
-        "cells": [
-          [
-            1,
-            0
-          ],
-          [
-            2,
-            0
-          ]
-        ],
-        "group": null,
-        "kind": "shelf",
-        "side": "south",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
         "cells": [
           [
             5,
@@ -60345,13 +60325,14 @@
         ],
         "group": null,
         "kind": "PC",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
         ]
       },
       {
+        "against_wall": true,
         "cells": [
           [
             2,
@@ -60360,7 +60341,7 @@
         ],
         "group": null,
         "kind": "desk",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -62349,6 +62330,25 @@
       {
         "cells": [
           [
+            3,
+            4
+          ],
+          [
+            3,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
             4,
             4
           ],
@@ -62382,6 +62382,25 @@
         ]
       },
       {
+        "cells": [
+          [
+            7,
+            4
+          ],
+          [
+            7,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "west",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -62407,36 +62426,6 @@
         "size": [
           3.9200000762939453,
           0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            3,
-            5
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "east",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
-        ]
-      },
-      {
-        "cells": [
-          [
-            7,
-            5
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "west",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
         ]
       },
       {
@@ -62609,6 +62598,25 @@
       {
         "cells": [
           [
+            3,
+            12
+          ],
+          [
+            3,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
             4,
             12
           ],
@@ -62642,6 +62650,25 @@
         ]
       },
       {
+        "cells": [
+          [
+            7,
+            12
+          ],
+          [
+            7,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "west",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -62667,36 +62694,6 @@
         "size": [
           3.9200000762939453,
           0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            3,
-            13
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "east",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
-        ]
-      },
-      {
-        "cells": [
-          [
-            7,
-            13
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "west",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
         ]
       }
     ],
@@ -76007,7 +76004,7 @@
           ]
         ],
         "group": null,
-        "kind": "table",
+        "kind": "microscope",
         "side": "south",
         "size": [
           0.9200000166893005,
@@ -86381,6 +86378,25 @@
       {
         "cells": [
           [
+            4,
+            5
+          ],
+          [
+            4,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
             5,
             5
           ],
@@ -86403,6 +86419,25 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            5
+          ],
+          [
+            7,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "west",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
         ]
       },
       {
@@ -86431,36 +86466,6 @@
         "size": [
           3.9200000762939453,
           0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            4,
-            6
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "east",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
-        ]
-      },
-      {
-        "cells": [
-          [
-            7,
-            6
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "west",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
         ]
       },
       {
@@ -86726,8 +86731,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -86768,8 +86773,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -86783,8 +86788,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "east",
         "size": [
           0.8399999737739563,
           0.8399999737739563
@@ -86798,8 +86803,8 @@
           ]
         ],
         "group": null,
-        "kind": "seat",
-        "side": "south",
+        "kind": "walked chair",
+        "side": "west",
         "size": [
           0.8399999737739563,
           0.8399999737739563

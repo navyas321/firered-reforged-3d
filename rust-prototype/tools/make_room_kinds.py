@@ -131,7 +131,7 @@ WALKABLE = [
     ("Building", [0x043, 0x044, 0x045, 0x046, 0x053, 0x056, 0x05b, 0x05c, 0x05e], "rug",
      "green rug with a dotted border (Red's house, both floors); walkable"),
     ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
-    ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
+    ("Building", [0x04b, 0x04e], "chair", "rooms-read-c: the blue chair with its back beside the table (six houses); walked on"),
     # 0.17.1 (the Elite Four's rooms): the metatiles the story's scripts set (setmetatile) are named too, or the room falls back to blocks
     # the moment the way in shuts (CloseEntry, Lance's SetEntryClosed) or the door opens (SetDoorOpen, OpenDoorLance).
     ("PokemonLeague", [0x29d, 0x29e, 0x29f, 0x2a5, 0x2a6, 0x2a7], "wall", "0.17.1: the way in, shut behind the player (setmetatile)"),
@@ -295,6 +295,8 @@ def make(names, root):
     # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
     # silph-desks-blocks: no room of Let's Go's Silph has a desk to fill FireRed's tables: one maker makes them on every floor.
     kinds["office desk"] = {"class": "piece", "letsgo": [], "made": "office_desk"}
+    # rooms-read-c: Let's Go has no microscope (a table or a desk borrowed would hold none): it is made by rule on its stand.
+    kinds["microscope"] = {"class": "piece", "letsgo": ["table", "desk"]}
     # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
     kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     # D-1389: a harbour's rails stand on floor as pieces; quay_room lays the handrail on each run.

@@ -864,6 +864,13 @@
    "letsgo": [],
    "made": "office_desk"
   },
+  "microscope": {
+   "class": "piece",
+   "letsgo": [
+    "table",
+    "desk"
+   ]
+  },
   "quay rail": {
    "class": "piece",
    "letsgo": [],
@@ -4970,8 +4977,8 @@
     "2c1",
     "2c9"
    ],
-   "kind": "chair",
-   "note": "orange armchair (walkable from the side)"
+   "kind": "sofa",
+   "note": "rooms-read-c: the Fan Clubs' orange side armchairs, two cells long with a sitter on each"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -6769,11 +6776,18 @@
   {
    "tileset": "primary/building",
    "ids": [
-    "100",
+    "100"
+   ],
+   "kind": "PC",
+   "note": "rooms-read-c: the top of the Copycat's monitor, standing in the wall row over its computer (no shelf is drawn there)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
     "101"
    ],
-   "kind": "shelf",
-   "note": "0.17.3 rooms-near: named shelf (was unclear: white shape on the wall, perhaps a sink or shelf)"
+   "kind": "wall",
+   "note": "rooms-read-c: plain wall beside the Copycat's monitor"
   },
   {
    "tileset": "secondary/generic_building_1",
@@ -6847,8 +6861,8 @@
     "31f",
     "326"
    ],
-   "kind": "table",
-   "note": "0.17.3 rooms-near: named table (was unclear: brown box with a grey object on it: a fossil or a bowl on a stand)"
+   "kind": "microscope",
+   "note": "rooms-read-c: a microscope on its small stand"
   },
   {
    "tileset": "secondary/museum",
@@ -7429,11 +7443,18 @@
   {
    "tileset": "secondary/lab",
    "ids": [
-    "2ca",
+    "2ca"
+   ],
+   "kind": "walked blue stool",
+   "note": "rooms-read-c: FireRed's square blue cushion, the Centers' stool"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
     "2d2"
    ],
-   "kind": "chair",
-   "note": "walkable-furniture: seen as seat (walked)"
+   "kind": "walked yellow stool",
+   "note": "rooms-read-c: FireRed's square yellow cushion, a stool"
   },
   {
    "tileset": "secondary/lab",
@@ -8706,8 +8727,8 @@
     "04b",
     "04e"
    ],
-   "kind": "seat",
-   "note": "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"
+   "kind": "chair",
+   "note": "rooms-read-c: the blue chair with its back beside the table (six houses); walked on"
   },
   {
    "tileset": "secondary/pokemon_league",
