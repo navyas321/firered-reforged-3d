@@ -1161,8 +1161,10 @@ def test_an_added_room_s_low_wall_wears_the_wall_s_skirting_and_top_on_the_sides
 def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     """A Center, a Mart, a gym, a cave room and a home all wore one house's wall: FireRed's second tileset says which room it is."""
     of = lambda tileset, kind='room', name='x': make_zone.dress_kind(dict(zone=name, kind=kind, **({'tileset': tileset} if tileset else {})))
-    assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('seafoam_islands'), of('cave'), of('generic_building_2'), of(None)] == [
-        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'cave', 'room', 'room']
+    assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('cave'), of('generic_building_2'), of(None)] == [
+        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'room', 'room']
+    # the Seven Island house is the one room with the Seafoam pictures (FireRed's shut door): a home, not a cave
+    assert of('seafoam_islands', name='seven_island_house_room1') == 'room'
     assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)

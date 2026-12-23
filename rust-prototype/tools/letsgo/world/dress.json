@@ -12,7 +12,7 @@
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}},
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
-  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "seafoam_islands": "cave", "island_harbor": "room_harbor"},
+  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
     "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
