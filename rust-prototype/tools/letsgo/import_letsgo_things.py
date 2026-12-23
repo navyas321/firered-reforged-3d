@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bike_rule, bntx, gfbmdl, gfpak, import_letsgo_kit
+import bike_rule, bntx, gfbmdl, gfpak, import_letsgo_kit, model_records
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -117,6 +117,12 @@ def main(romfs):
                 by_bone[m['bones'][0]['name']] = d
         def make(name, source, make_piece):
             key = model_key(name)
+            held = model_records.kept(models, 'thing-' + key)
+            if held:
+                entries[key] = held
+                made.append(key)
+                print(key)
+                return
             entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
             dst = os.path.join(models, entry['file'].split('/', 1)[1])
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -134,6 +140,7 @@ def main(romfs):
             entry.pop('height', None)
             entry.pop('scale', None)
             entries[key] = entry
+            model_records.keep(models, 'thing-' + key, entry, [os.path.relpath(dst, models)])
             made.append(key)
             print(key, 'size', info['size'])
         for name, bone in THINGS:
@@ -163,7 +170,9 @@ def main(romfs):
         shutil.rmtree(texdir, ignore_errors=True)
     bikes = bicycle(romfs, models, entries, failed)
     keys = [e['key'] for e in manifest] + [k for k in entries if k not in {e['key'] for e in manifest}]
-    json.dump([entries[k] for k in keys], open(manifest_path, 'w', encoding='utf8'), indent=2)
+    with open(manifest_path + '.tmp', 'w', encoding='utf8') as f:
+        json.dump([entries[k] for k in keys], f, indent=2)
+    os.replace(manifest_path + '.tmp', manifest_path)
     for key, why in failed:
         print(key, 'not imported (drawn as a small post):', why)
     print('things: %d of %d models made%s' % (len(made), len(THINGS) + len(exhibits()), ' and the bicycle' if bikes else ''))
