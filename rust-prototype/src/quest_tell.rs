@@ -31,7 +31,11 @@ pub(super) fn tell_observed(session: &mut Session, o: &Observed, id: u16, payloa
     if firered_native_prototype::quest_log_uses::disabled_location(&o.map) {
         return false;
     }
-    if session.recap.active() || !is_told(id, progress(session), story_trainer, wild_species) {
+    let told_now = match session.quest.recording() {
+        true => firered_native_prototype::quest_log_events::is_told_in_scene(id, wild_species),
+        false => is_told(id, progress(session), story_trainer, wild_species),
+    };
+    if session.recap.active() || !told_now {
         return false;
     }
     let Session { quest, state, .. } = session;

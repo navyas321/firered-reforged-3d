@@ -73,8 +73,7 @@ pub fn story_item(item: u16) -> Option<(u16, Vec<u16>)> {
 /// A field move used from the card (party_menu.c SetUsedFieldMoveQuestLogEvent): `k` is its number in `field_move::FIELD_MOVES`, `section` the map section it goes to
 /// (FLY's and TELEPORT's; DIG's is filled where it is told).
 pub fn field_move(species: u16, k: usize, section: Option<u8>) -> (u16, Vec<u16>) {
-    let _ = (species, k, section);
-    (0, Vec::new())
+    (ev::USED_FIELD_MOVE, vec![species, k as u16 | (u16::from(section.unwrap_or(0xFF)) << 8)])
 }
 
 /// The words of a queued event, with the map section of where the player stands for those that carry it. None: not told here (the TOWN MAP outside the rival's house).
@@ -86,6 +85,8 @@ pub fn with_section(id: u16, words: &[u16], map: &str, section: u8) -> Option<Ve
         }
         words.resize(2, 0);
         words[1] = u16::from(section);
+    } else if id == ev::USED_FIELD_MOVE && words.get(1).is_some_and(|w| usize::from(w & 0xFF) == crate::field_move::DIG) {
+        words[1] = (words[1] & 0xFF) | (u16::from(section) << 8);
     } else if id == ev::ARRIVED {
         words.resize(1, 0);
         words[0] = u16::from(section);

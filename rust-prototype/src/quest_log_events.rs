@@ -34,8 +34,7 @@ pub struct Progress {
 /// What a scene already being recorded takes (SetQuestLogEvent where the playback state is not stopped): every event but a story item and a special Pokemon's battle.
 /// `is_told`'s story gates only say what may begin a scene.
 pub fn is_told_in_scene(id: u16, wild_species: Option<u16>) -> bool {
-    let _ = (id, wild_species);
-    false
+    crate::quest_log::is_valid_event(id) && id != ev::OBTAINED_STORY_ITEM && !(id == ev::DEFEATED_WILD_MON && wild_species.is_some_and(is_special_encounter))
 }
 
 /// Whether an event is told at all (SetQuestLogEvent's gates after the repeat rules): `story_trainer` is a rival, the Champion or a boss, whose battles are told
