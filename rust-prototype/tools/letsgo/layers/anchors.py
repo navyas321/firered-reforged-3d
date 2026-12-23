@@ -289,6 +289,7 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
     width, height = len(place["tiles"][0]), len(place["tiles"])
     counter = {tuple(c) for f in furniture if any(w in f["name"].lower() for w in COUNTERS) for c in f["cells"]}
     own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"}
+    stood = {tuple(c) for f in furniture if not any(w in f["name"].lower() for w in COUNTERS + ("floor",)) for c in f["cells"]} - own  # a shop's stand on it
 
     def at(c):
         return grid[c[1]][c[0]] if 0 <= c[1] < len(grid) and 0 <= c[0] < len(grid[c[1]]) else " "
@@ -309,11 +310,28 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
         if not ways or here is None:
             continue
         taken = {c for i, c in cells.items() if i != ident}
-        found = [((c, s), (c not in own, c in counter, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        found = [((c, s), (c not in own, c in stood, c in counter, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
                  for c in ((x2, y2) for y2 in range(len(grid)) for x2 in range(len(grid[y2]))) if c not in taken for s in SIDE_STEPS if serves(c, s)]
-        if found:
-            best = next(((here, s) for s in ways + list(SIDE_STEPS) if serves(here, s)), None) or min(found, key=lambda f: f[1])[0]
+        walked_up_to = here in own and any((here[0] + dx, here[1] + dy) in walked for dx, dy in SIDE_STEPS.values())
+        if found and not (walked_up_to and all(f[0][0] in stood for f in found)):  # his own seller's spot, rather than stood on a shop's stand
+            best = next(((here, s) for s in ways + list(SIDE_STEPS) if here not in stood and serves(here, s)), None) or min(found, key=lambda f: f[1])[0]
             cells[ident], out[ident] = best
+    return out
+
+
+def keepers_off(place, cells, spot_of, spots):
+    """-> {event: [dx, dz]}: how far from his cell's middle a nurse or a clerk on Let's Go's own spot is drawn, where the spot is not in it
+    (BUG-966780a2: a counter's middle lies on the line between two cells)."""
+    at = {s["id"]: s for s in spots}
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        spot = at.get(spot_of.get(ident))
+        if spot is None or "at" not in spot or not str(n.get("graphics", "")).endswith(("_CLERK", "_NURSE")) or tuple(cells.get(ident, ())) != tuple(spot["cell"]):
+            continue
+        off = [round(spot["at"][i * 2] - cells[ident][i] - 0.5, 2) for i in (0, 1)]
+        if any(off) and max(map(abs, off)) <= 0.5:
+            out[ident] = off
     return out
 
 

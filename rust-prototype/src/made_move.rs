@@ -148,6 +148,24 @@ pub struct Picture {
     /// Its move's colours are screen values: the picture is taken as it is stored, whoever loads it first. Set as the move reads.
     #[serde(skip)]
     pub screen: bool,
+    /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
+    #[serde(default)]
+    pub second: Option<Box<Picture>>,
+    #[serde(default)]
+    pub wrap: Vec<[String; 2]>,
+}
+
+impl Picture {
+    /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
+    /// has it, 1 mirrored, 2 repeated, 3 the edge drawn out.
+    pub fn wraps(&self) -> [f32; 4] {
+        std::array::from_fn(|i| match self.wrap.get(i / 2).map(|w| w[i % 2].as_str()) {
+            Some("mirror") => 1.,
+            Some("repeat") => 2.,
+            Some("clamp") => 3.,
+            _ => 0.,
+        })
+    }
 }
 
 /// How a particle's picture is laid on what is behind it.
@@ -233,6 +251,8 @@ pub struct Emitter {
     /// Radians at birth, and the share they may fall short.
     pub rotation: f32,
     pub rotation_random: f32,
+    /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
+    pub slide: Vec<[f32; 4]>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
@@ -275,6 +295,13 @@ pub struct Emitter {
     /// Brilliant Diamond: the particle's alpha less twice what the picture's lacks of one, texel by texel (`_AlphaExpression`).
     #[serde(default)]
     pub alpha_cut: bool,
+    /// Brilliant Diamond: 1 or 4: the first colour's alpha wears the picture away, the second's multiplies what is left
+    /// (`_AlphaExpression`); 0 none.
+    #[serde(default)]
+    pub alpha_erode: u8,
+    /// Let's Go: no depth test, so it is laid over whatever stands before it (moves/FORM.md, `through`).
+    #[serde(default)]
+    pub through: bool,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
     pub tint: Vec<[f32; 4]>,
     pub tint_low: Vec<[f32; 4]>,
@@ -483,6 +510,15 @@ pub struct Camera {
     pub smooth: bool,
 }
 
+/// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
+/// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
+pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
+    std::array::from_fn(|i| {
+        let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
+        [across, down, (x * age).rem_euclid(2.), (y * age).rem_euclid(2.)]
+    })
+}
+
 /// One particle as it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
@@ -507,8 +543,14 @@ pub struct Sprite {
     pub turn3: Option<[f32; 3]>,
     /// Its alpha is cut texel by texel (`alpha_cut`).
     pub cut: bool,
+    /// Its picture wears away (`alpha_erode`): how many times what is left is taken, and the alpha that then multiplies it.
+    pub erode: Option<[f32; 2]>,
+    /// Drawn with no depth test (`through`).
+    pub through: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
+    /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
+    pub lie: Option<[[f32; 4]; 2]>,
 }
 
 impl Sprite {
@@ -732,6 +774,9 @@ impl Made {
         let (screen, mut files) = (game == "bdsp", file.files);
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
+            if let Some(second) = picture.second.as_mut() {
+                second.screen = screen;
+            }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
@@ -1411,7 +1456,14 @@ impl Made {
             let gain = || if e.alpha_gain { alpha(&e.alpha_2, &e.alpha_2_low) } else { 1. };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
-            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
+            let mut rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
+            // A wearing picture: the particle's own alpha says how much is worn; every fade multiplies what is left.
+            let erode = (e.alpha_erode > 0 && !e.solid).then(|| {
+                let worn = alpha(&e.alpha, &e.alpha_low);
+                let fade = alpha(&e.alpha_2, &e.alpha_2_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * over[3];
+                rgba[3] = worn;
+                [f32::from(e.alpha_erode), fade]
+            });
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 // A quarter-turned sheet's cells count from the far end (a reading).
@@ -1463,7 +1515,7 @@ impl Made {
             let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, strip: Vec::new() };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1483,7 +1535,7 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, erode: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && age < life {
@@ -1550,6 +1602,28 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_wraps_reach_the_shader_in_its_own_order() {
+        let p: Picture = serde_json::from_str(r#"{"file":"a.png","across":1,"down":1,"frames":1,"wrap":[["repeat","mirror"],["clamp","repeat"]],
+            "second":{"file":"b.png","across":1,"down":1,"frames":1}}"#).unwrap();
+        assert_eq!(p.wraps(), [2., 1., 3., 2.]);
+        assert_eq!(p.second.as_ref().map(|s| s.file.as_str()), Some("b.png"));
+        assert_eq!(p.second.unwrap().wraps(), [0.; 4]);
+    }
+
+    #[test]
+    fn a_picture_that_slides_lies_as_often_as_it_says_and_moves_by_its_age() {
+        // Two pictures, each [times across, times down, across a frame, down a frame]: the second slides up and back.
+        let slide = [[1., 3., 0., 0.], [2., 1., -0.005, -0.025]];
+        let [first, second] = laid(&slide, 60.);
+        assert_eq!(first, [1., 3., 0., 0.]);
+        assert_eq!([second[0], second[1]], [2., 1.]);
+        // the slide is kept within two pictures, so a mirrored wrap comes round as well as a repeated one
+        assert!((second[2] - 1.7).abs() < 1e-4 && (second[3] - 0.5).abs() < 1e-4, "{second:?}");
+        // nothing said: once, standing
+        assert_eq!(laid(&[], 9.), [[1., 1., 0., 0.]; 2]);
+    }
 
     #[test]
     fn of_the_two_cameras_numbered_112_and_113_the_nearer_one_plays() {
@@ -2798,6 +2872,24 @@ mod tests {
     }
 
     /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
+    /// Let's Go's emitters with no depth test are laid over everything: the sprite says so.
+    #[test]
+    fn a_through_emitters_sprites_say_so() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].through;
+        assert_eq!((of(""), of(r#","through":true"#)), (false, true));
+    }
+
+    /// `_AlphaExpression` 3 and 4: the first colour's alpha wears the picture away and the second's fades what is left, so the two are
+    /// handed on apart, with how many times the rest is taken (1, or 4).
+    #[test]
+    fn an_eroding_emitters_sprites_hand_the_two_alphas_apart() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.25]],"alpha_2":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].clone();
+        assert_eq!(of("").erode, None);
+        let eroded = of(r#","alpha_erode":4"#);
+        assert_eq!(eroded.erode, Some([4., 0.5]));
+        assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
+    }
+
     #[test]
     fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
         let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].cut;

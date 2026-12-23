@@ -1,6 +1,7 @@
 """(FORM.md, "Added zones") The cell table of a place Let's Go lacks: what FireRed's own cells say its ground is, how high each cell lies and what
 a shut cell is, for the zone file's own keys (`floor`, `floor_kinds`, `heights`, `walls`). Pure: a FireRed place as the world stage holds it, and its zone file.
 The rules are those the 1.x importer used to read the same cells, copied here as data and small functions; nothing of it is called."""
+import re
 
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x23, 0x26, 0x2A
 MB_LADDER, MB_FALL_WARP = 0x61, 0x66
@@ -17,7 +18,7 @@ METATILE = 0x3FF
 # the ground of a place where no rule names another
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
 LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
-           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'pit': 'o'}
+           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
 FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs
@@ -39,6 +40,24 @@ def _ground(place, zone, x, z):
     if old and zone.get('floor_kinds', {}).get(old[z][x]) == 'path':
         return 'path'
     return PLAIN.get(zone.get('kind'), 'ground')
+
+
+def _floor_of(name):
+    """The floor a map's name says (`_2f` is 2, `_b1f` is -1), or None."""
+    found = re.search(r'_(b?)(\d+)f(?=_|$)', name or '')
+    return None if not found else -int(found[2]) if found[1] else int(found[2])
+
+
+def _up_ladders(place):
+    """The ladder cells whose warp leads to a higher floor: a ladder that only goes up has no opening in the floor. A warp whose floor cannot be
+    told from the names is not one."""
+    own = _floor_of(place.get('id'))
+    out = set()
+    for warp in place.get('warps', ()):
+        there = _floor_of(warp.get('map'))
+        if own is not None and there is not None and there > own:
+            out.add(tuple(warp['at']))
+    return out
 
 
 def _around(cell):
@@ -150,6 +169,7 @@ def table(place, zone):
     walked = {(x, z) for x, z in every if rows[z][x] not in '#~ '}
     ledges = {(x, z): DROPS[rows[z][x]] for x, z in walked if rows[z][x] in DROPS}
     kinds = {c: _ground(place, zone, *c) for c in walked}
+    kinds.update({c: 'ladder_up' for c in _up_ladders(place) if kinds.get(c) == 'ladder'})
     stairs = {c for c in walked if kinds[c] == 'stairs' and c not in ledges}
     heights = _walked_heights(place, zone, walked, ledges, stairs)
     if wet:

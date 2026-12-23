@@ -48,6 +48,7 @@ class Place(NamedTuple):
     land: list = []  # FireRed land with something on it, where Let's Go has sea: [[x, z]]
     currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
     currents_stopped: list = []  # those its current_stopped layout keeps
+    off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
 
 
 class Plan(NamedTuple):
@@ -271,7 +272,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
                  land, acts.currents(place, data[zone_id]["cells"], part),
-                 acts.currents_stopped(place, data[zone_id]["cells"], part))
+                 acts.currents_stopped(place, data[zone_id]["cells"], part),
+                 off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
 
 
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
@@ -423,6 +425,8 @@ def write(got, folder):
             made["grass"] = p.grass
         if p.land:
             made["land"] = p.land
+        if p.off:
+            made["off"] = p.off
         if p.currents:
             made["currents"] = p.currents
         if p.currents_stopped:
