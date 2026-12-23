@@ -91,6 +91,12 @@ fn arrow_at(want: firered_native_prototype::Cell, angle: f32, diagonal: bool) ->
         .ok_or_else(|| format!("no arrow moves the player {want:?} at the camera's turn {angle}"))
 }
 
+/// Whether `a` holds its press back this frame: the player is still turning or stepping, and the game drops an A pressed then. A line or a
+/// script holding the keys (`locked`) is what the press is for.
+fn press_waits(game: &firered_native_prototype::Game, locked: bool) -> bool {
+    !locked && game.busy()
+}
+
 /// One frame of `face <dir>`.
 #[derive(Debug, PartialEq)]
 enum FaceStep {
@@ -264,6 +270,10 @@ pub(super) fn run(
             }
         }
         "a" => {
+            if t == 1 && press_waits(&s.game, s.game.dialogue.is_some() || s.game.script_locked || field.active() || battle.active) {
+                bot.current = Some((line.clone(), 0));
+                return;
+            }
             if t == 1 { keys.press(KeyCode::Space); }
             if t > 10 { done(&mut bot); }
         }
@@ -487,6 +497,27 @@ mod tests {
     /// `face` through the game's own tick: already facing the way asked is done with no press; facing another way one press turns him in
     /// place (no step); in continuous movement it presses nothing until a tick with no direction ends it; a line, script or battle holding
     /// the keys and a step taken are named failures.
+    /// The lab's balls (wave 0, test 2): `face up` then `a` pressed while he still turned, and the press was lost.
+    #[test]
+    fn a_waits_for_the_turn_the_face_before_it_began() {
+        let w = world();
+        let mut g = Game::new(&w, "pallet");
+        tick(&mut g, &w, Some(SOUTH));
+        tick(&mut g, &w, None);
+        while g.busy() {
+            tick(&mut g, &w, None);
+        }
+        tick(&mut g, &w, Some(EAST));
+        assert_eq!(g.facing, EAST, "he faces east, and face says done");
+        assert!(g.busy(), "he is still turning");
+        assert!(press_waits(&g, false), "a press now would be lost");
+        assert!(!press_waits(&g, true), "a line or a script takes the press");
+        while g.busy() {
+            tick(&mut g, &w, None);
+        }
+        assert!(!press_waits(&g, false), "stood still: press");
+    }
+
     #[test]
     fn face_turns_him_in_place_and_never_steps() {
         let w = world();
