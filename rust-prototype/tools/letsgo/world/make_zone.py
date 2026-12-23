@@ -1187,22 +1187,33 @@ def furnished(zone, pieces, log):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
     than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
-    wall face along the north edge of `cells`."""
+    wall face along the north edge of `cells`. A row with `rule` in place of `from` and `part` is a kind Let's Go has no part of, made by rule
+    (made_gates.parts): `length` cells of it, else one; the rug is stretched over its cells."""
     with open(DRESS, encoding='utf-8') as f:
-        rows = json.load(f).get('furnished', {}).get(zone.get('zone'), [])
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows      # a room FireRed draws on another's layout (the harbours, the lifts)
     out, files, taken = [], set(), set()
     cells = zone.get('cells', [])
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
-        made = pieces.part(row['from'], row['part'])
+        x, z, w, d = row['cells']
+        turn = row.get('turn', 0)
+        if 'rule' in row:
+            kind = row['rule']
+            length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
+            made = pieces.by_rule(kind, length)
+        else:
+            made = pieces.part(row['from'], row['part'])
         if not made:
             log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row['part'], row['from']))
             continue
         uri, used, _, _ = made
-        x, z, w, d = row['cells']
-        turn = row.get('turn', 0)
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
-        sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
+        if 'rule' in row:
+            sx, sz = (w, d) if kind == 'rug' else (1, 1)
+        else:
+            sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         at = [x + w / 2, height(x, z), z + (0.06 if row.get('wall') else d / 2)]
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
