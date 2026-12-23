@@ -316,6 +316,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
+- Game: Outdoor places with many trees run slower.
 - Game: Breeding and Egg hatching have not yet been tested right through to the end.
 - Game: The game may still close by itself at a Gym battle or as you walk into Route 1; the fix for it is not proven yet.
 - Game: Some puzzles have not been played through in testing: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.

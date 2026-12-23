@@ -38,6 +38,7 @@
     {"match": "^look\\|route17-lamps$", "entry": "route17-lamps"},
     {"match": "^look\\|berry-yellow-trees$", "entry": "berry-yellow-trees"},
     {"match": "^look\\|cave-floor-marks$", "entry": "cave-floor-marks"},
+    {"match": "^look\\|outdoor-many-trees-slow$", "entry": "outdoor-many-trees-slow"},
     {"match": "^look\\|saffron-blocks-behind-houses$", "entry": "saffron-blocks-behind-houses"},
     {"match": "^look\\|saffron-house-open-on-posts$", "entry": "saffron-house-open-on-posts"},
     {"match": "^look\\|mansion-table-as-shutter$", "entry": "mansion-table-as-shutter"},
