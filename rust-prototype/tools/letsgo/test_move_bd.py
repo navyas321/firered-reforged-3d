@@ -1,5 +1,5 @@
 """Brilliant Diamond's move sequence read into the move form, on made-up commands: nothing here is from either game."""
-from moves import bd
+from moves import bd, form
 
 
 def command(start, name, group=0, end=None, active=1, **values):
@@ -25,11 +25,11 @@ def test_steps_come_in_time_order_and_a_particle_owns_its_groups_place():
 
 
 def test_a_command_of_no_kind_is_named_and_counted_and_an_inactive_one_is_nothing():
-    move = bd.convert([command(2, 'EffFeedbackEffectSet', weight='0.5'), command(9, 'EffFeedbackEffectSet', weight='0'),
+    move = bd.convert([command(2, 'MadeUpCommand', weight='0.5'), command(9, 'MadeUpCommand', weight='0'),
                        command(3, 'PokemonMotion', active=0, trg='1', motion='16'), command(0, 'DummyLabel'),
                        command(0, 'SoundLoadBank', event='made')], 7)
     assert move['steps'] == []
-    assert move['unread'] == [{'code': 'EffFeedbackEffectSet', 'count': 2, 'frames': [2, 9]}]
+    assert move['unread'] == [{'code': 'MadeUpCommand', 'count': 2, 'frames': [2, 9]}]
     assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
 
 
@@ -69,3 +69,19 @@ def test_a_special_turns_values_are_who_and_the_spot():
     command = {'Macro': {'Name': 'PokemonRotateSpecialPos', 'Values': [{'Name': 'pos', 'Values': ['1']}, {'Name': 'trgPoke', 'Values': ['0']}]},
                'IsActive': True, 'StartFrame': 5, 'EndFrame': 16, 'group': 1}
     assert bd.convert([command], 178)['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_special', 'who': 0, 'spot': 1}]
+
+
+def test_the_screen_feedbacks_two_commands_are_read_at_their_frames():
+    """The kept picture: on and off, and how much of it shows, its size, turn and colour."""
+    values = dict(weight='0.500000', Scale='0.950000', Rotation='-2.000000', Brightness='1.100000', Contrast='1.050000',
+                  Saturation='0.900000', Hue='1.000000', move='6', subCamera='0')
+    move = bd.convert([command(2, 'EffFeedbackEffectFlg', enable='1', subCamera='0'),
+                       command(5, 'EffFeedbackEffectSet', end=8, **values),
+                       command(75, 'EffFeedbackEffectFlg', enable='0')], 172)
+    assert move['unread'] == []
+    assert move['steps'] == [
+        {'at': 2, 'to': 2, 'do': 'feedback_on', 'visible': 1},
+        {'at': 5, 'to': 8, 'do': 'feedback', 'weight': 0.5, 'zoom': 0.95, 'turn': -2.0, 'bright': 1.1, 'contrast': 1.05,
+         'saturation': 0.9, 'hue': 1.0, 'way': 6},
+        {'at': 75, 'to': 75, 'do': 'feedback_on', 'visible': 0}]
+    assert form.check(move) == []

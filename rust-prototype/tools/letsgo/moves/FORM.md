@@ -56,6 +56,7 @@ A reader passes over keys and kinds it does not know.
 | `camera_twist` | twist | the camera rolls |
 | `camera_file` | file | Let's Go: a camera file of its own starts; what it holds is not read |
 | `screen_colour`, `screen_colour_on` | colour, alpha; visible | a colour behind the Pokemon |
+| `feedback_on`, `feedback` | visible; weight, zoom, turn, bright, contrast, saturation, hue, way | the screen's feedback (Brilliant Diamond's alone): the last picture kept and laid over the new one, `weight` of it, at `zoom` of its size, turned by `turn`, its colour changed; `way` (the file's `move`, 0 to 9) is not understood. NOT DRAWN YET: a move with it is not whole (moves/FEEDBACK.md) |
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
 | `background` | visible | the battle's background hidden and shown |
 | `particle` | handle, file | a particle file starts and runs to `to` |

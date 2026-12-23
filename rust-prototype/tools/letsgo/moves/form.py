@@ -104,6 +104,12 @@ KINDS = [
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),
+    # The screen's feedback, the last picture kept and laid back over the new one (Brilliant Diamond's alone: no opcode). What `move`
+    # (here `way`: 0 to 9) picks is not known.
+    K('feedback_on', None, 'EffFeedbackEffectFlg', [('visible', 'i', None, 'enable')]),
+    K('feedback', None, 'EffFeedbackEffectSet', [(n, 'f', None, v) for n, v in (('weight', 'weight'), ('zoom', 'Scale'), ('turn', 'Rotation'),
+                                                ('bright', 'Brightness'), ('contrast', 'Contrast'), ('saturation', 'Saturation'),
+                                                ('hue', 'Hue'))] + [('way', 'i', None, 'move')]),
 ]
 BY_OP = {k.op: k for k in KINDS}
 BY_COMMAND = {k.command: k for k in KINDS}
