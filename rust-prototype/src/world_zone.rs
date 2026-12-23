@@ -1340,15 +1340,15 @@ mod tests {
         assert_eq!((made.zones.len(), made.left), (1, Vec::<String>::new()));
     }
 
-    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn").
+    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn"), and nothing of it
+    /// is opened ahead of its layer.
     #[test]
     fn a_world_with_a_zone_shut_all_over_is_loaded() {
         let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
         let made = read(&folder("shut-zone-world", &[("meadow", meadow.into())], &[])).unwrap();
         let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
         let meadow = world.map("meadow");
-        assert!(meadow.terrain_walkable(meadow.spawn), "its one start is walkable");
-        assert!(!meadow.terrain_walkable(Cell(1 - meadow.spawn.0, 0)), "the rest stays shut until the layer opens it");
+        assert!(!meadow.terrain_walkable(Cell(0, 0)) && !meadow.terrain_walkable(Cell(1, 0)), "its layer opens it");
     }
 
     /// No fault in one zone's data ends the game at start: a zone with no walked cell (and none its layer opens) is left out, with

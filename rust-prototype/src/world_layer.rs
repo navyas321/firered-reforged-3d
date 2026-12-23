@@ -1642,6 +1642,21 @@ mod tests {
         assert_eq!(row.gates.len(), 1);
     }
 
+    /// A zone shut all over until its layer opens it (the Safari's meadow): its start is a cell the layer opened.
+    #[test]
+    fn a_zone_its_layer_opens_starts_on_an_opened_cell() {
+        let (_, mut layers, present) = made();
+        let mut town = zone("mt", &["##"]);
+        town.shut = vec![Cell(0, 0), Cell(1, 0)];
+        let zones = ZonePlaces(vec![town]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "open": [[1, 0]]})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.map("town");
+        assert_eq!(town.spawn, Cell(1, 0));
+        assert!(town.terrain_walkable(town.spawn) && !town.terrain_walkable(Cell(0, 0)), "nothing but what the layer opens");
+    }
+
     /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.
     #[test]
     fn a_cell_a_row_shuts_is_not_walked() {
