@@ -712,7 +712,7 @@ mod tests {
         app.update();
         assert!(app.world().get::<SceneInstance>(root).is_some(), "the root has its SceneInstance already");
         assert!(!is_made(&mut app), "its scene has not arrived");
-        app.world_mut().resource_mut::<Assets<Scene>>().insert(late.id(), Scene::new(World::new())).unwrap();
+        app.world_mut().resource_mut::<Assets<Scene>>().insert(late.id(), Scene::new(bevy::ecs::world::World::new())).unwrap();
         app.update();
         app.update();
         assert!(is_made(&mut app));
