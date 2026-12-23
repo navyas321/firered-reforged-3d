@@ -992,6 +992,26 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// The Pewter Aide's scene is FireRed original's (Modern gives the RUNNING SHOES at the start and settles it): a scene that says
+    /// `rules` is made under them, so the trigger is there to walk into.
+    #[test]
+    fn a_scene_s_start_can_be_under_firered_original_s_rules() {
+        let (world, intro) = (world(), intro());
+        let list = std::env::temp_dir().join(format!("fr3d-scene-rules-{}.json", std::process::id()));
+        let steps = r#""steps": [{"beat": "K02", "vars": [["VAR_MAP_SCENE_PEWTER_CITY", "0x406C", 1]]}]"#;
+        std::fs::write(&list, format!(r#"{{"scenes": {{"own": {{"rules": "firered", {steps}}}, "modern": {{{steps}}}}}}}"#)).unwrap();
+        let aide = |id: &str| {
+            let session = scene(&format!("{}#{id}", list.display()), &mut Game::new_game(&world, &intro), &world, &intro).unwrap();
+            let data = actors::Data::source();
+            let fired = data.maps["pewter"].coord_at(firered_native_prototype::Cell(46, 22), 3, &session.state).unwrap().map(|c| c.script.clone());
+            (fired, session.state.has_running_shoes())
+        };
+        let (own, modern) = (aide("own"), aide("modern"));
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(own, (Some("PewterCity_EventScript_RunningShoesAideTriggerMid".into()), false));
+        assert_eq!(modern, (None, true));
+    }
+
     /// A scene's start can be the girl's game: her model, and the scripts' answer to the gender question.
     #[test]
     fn a_scene_s_start_can_be_the_girl_s_game() {
