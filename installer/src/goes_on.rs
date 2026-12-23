@@ -537,7 +537,10 @@ mod tests {
         piece(&models, "bd-bd0282", &[("bd0282/bd0282.glb", "b")]);
         bd_begin_of(&table(&[("bdsp_pokemon", "b1", &["282"])]), &install, "files");
         assert!(models.join(".made/bd-bd0152.json").is_file() && !models.join(".made/bd-bd0282.json").exists());
-        bd_begin_of(&table(&[("bdsp_pokemon", "b1", &["282"]), ("bdsp_pokemon", "b2", &["all"])]), &install, "files");
+        // A row for the moves alone changes no model.
+        bd_begin_of(&table(&[("bdsp_pokemon", "b1", &["282"]), ("bdsp_pokemon", "m1", &["moves"])]), &install, "files");
+        assert!(models.join(".made/bd-bd0152.json").is_file());
+        bd_begin_of(&table(&[("bdsp_pokemon", "b1", &["282"]), ("bdsp_pokemon", "m1", &["moves"]), ("bdsp_pokemon", "b2", &["all"])]), &install, "files");
         assert!(!models.join(".made/bd-bd0152.json").exists());
     }
 
