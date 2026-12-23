@@ -317,6 +317,22 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
     return out
 
 
+def keepers_off(place, cells, spot_of, spots):
+    """-> {event: [dx, dz]}: how far from his cell's middle a nurse or a clerk on Let's Go's own spot is drawn, where the spot is not in it
+    (BUG-966780a2: a counter's middle lies on the line between two cells)."""
+    at = {s["id"]: s for s in spots}
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        spot = at.get(spot_of.get(ident))
+        if spot is None or "at" not in spot or not str(n.get("graphics", "")).endswith(("_CLERK", "_NURSE")) or tuple(cells.get(ident, ())) != tuple(spot["cell"]):
+            continue
+        off = [round(spot["at"][i * 2] - cells[ident][i] - 0.5, 2) for i in (0, 1)]
+        if any(off) and max(map(abs, off)) <= 0.5:
+            out[ident] = off
+    return out
+
+
 OBSTACLES = ("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "SS_ANNE")
 def workable(place, cells, walked, entrance, held=(), keep=()):
     """A boulder stands where it is pushed every way FireRed's is (ground behind and ahead), a cut tree and a smash rock on ground (D-1579):
