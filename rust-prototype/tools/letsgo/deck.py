@@ -100,9 +100,11 @@ def sea_cells(fm):
     got = fm.get('cells') or []
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
-    unnamed = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if (x, z) not in named
-               and not (behaviours and behaviours[z * w + x] in BEACH) and not (got and got[z * w + x] & 0x3FF in land)]
-    return sorted(named | set(unnamed)), unnamed
+    open_ = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if (x, z) not in named
+             and not (behaviours and behaviours[z * w + x] in BEACH) and not (got and got[z * w + x] & 0x3FF in land)]
+    tabled = set().union(*(DECK_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    unnamed = [(x, z) for x, z in open_ if not (got and got[z * w + x] & 0x3FF in tabled)]      # (a stone tile paving land is named: the table's)
+    return sorted(named | set(open_)), unnamed
 
 
 def levels(fm, at, held=None):
@@ -350,6 +352,8 @@ def land_piece(material):
     """What `harbour_rules.classes` calls land, by the material's name: ground, paving, bridge, walk, rock or a walk surface; no water, no standing thing."""
     import harbour_rules
     short = harbour_rules.picture_part(material or '', False)
+    if short.startswith('sevii_'):      # a made island's own ground (stand_in): named by the Let's Go piece it wears
+        short = short[len('sevii_'):]
     if scenery_kinds.is_water(short) or scenery_kinds.kind(short, False) in scenery_kinds.STANDING:
         return False
     return scenery_kinds.kind(short, False) in ('ground', 'paving', 'bridge', 'walk', 'rock') or harbour_rules.is_walk_surface(short)
@@ -375,7 +379,7 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
         kept = set().union(*fits) if fits else set()
         off = set().union(*(zone(run, water) for run in made_runs)) - kept
         for f in files:
-            wet.cut_ground(f, {c: float('-inf') for c in off}, which=deck_piece)
+            wet.cut_ground(f, {c: sea_y if c in water else float('-inf') for c in off}, which=deck_piece)      # (the bed under the sea stays)
             # design 3f: on a made deck's cells and on the water, Let's Go's ground goes whatever it is made of; the bed under the sea stays
             wet.cut_ground(f, {c: sea_y for c in (set().union(*made_runs) | water) - kept}, which=land_piece)
         for f in files:
@@ -405,8 +409,8 @@ TRIMS = ('tile03_01_area09', 'block01_area09')
 
 def turned(png, to):
     from PIL import Image
-    with Image.open(png) as im:
-        im.transpose(Image.Transpose.ROTATE_90).save(to)
+    import stand_in      # the picture may be the KTX2 the model holds (material_picture writes it as it lies there)
+    stand_in.picture_rgba(png).transpose(Image.Transpose.ROTATE_90).save(to, 'PNG')
     return to
 
 

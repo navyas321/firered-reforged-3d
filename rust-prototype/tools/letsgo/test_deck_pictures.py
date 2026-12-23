@@ -18,6 +18,8 @@ def test_no_face_wears_the_lawn_and_stone_wears_stone(tmp_path):
     model = stand_in.write_faces(str(tmp_path / 'm.glb'), faces, pics, {k: 1.0 for k in faces})
     (tmp_path / 'work').mkdir()
     png, _ = deck.pictures([model], str(tmp_path / 'work'))
-    got = {k: Image.open(v).convert('RGB').getpixel((0, 0)) for k, v in png.items()}
+    # (a picture may be the KTX2 the model holds, its colours a step or two off: each is named by the nearest of the four)
+    near = lambda c: min(COLOURS.values(), key=lambda k: sum((a - b) ** 2 for a, b in zip(k, c)))
+    got = {k: near(stand_in.picture_rgba(v).getpixel((0, 0))[:3]) for k, v in png.items()}
     assert got['floor_deck'] == COLOURS['roadbrige01_area09'] and got['floor_deck@stone'] == COLOURS['asphalt01_area02'], got
     assert got['deck_side'] == got['deck_kerb'] == COLOURS['tile03_01_area09'], got
