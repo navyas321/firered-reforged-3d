@@ -374,6 +374,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Sevii Islands: Some shores have no foam along the water's edge.
 - Sevii Islands: On the Sevii Islands FireRed's rock steps are drawn as flat brown ground.
 - Sevii Islands: In Berry Forest the trees with yellow leaves are green like the rest.
+- Sevii Islands: On some maps (Berry Forest among them) the ground below a ledge still slopes up under the step, and feet sink into it.
 - Sevii Islands: At Sevault Canyon's cave gate a grey slab stands in the doorway.
 - Sevii Islands: At Sevault Canyon's cave gate a black tear runs down the gate's cliff.
 - Sevii Islands: At the Trainer Tower's landing your following Pokémon shows as a flat blue shape under the water.

@@ -132,6 +132,7 @@
     {"id": "shores-without-foam", "area": "Sevii Islands", "sees": "Some shores have no foam along the water's edge.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "sevii-rock-steps-flat", "area": "Sevii Islands", "sees": "On the Sevii Islands FireRed's rock steps are drawn as flat brown ground.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "berry-yellow-trees", "area": "Sevii Islands", "sees": "In Berry Forest the trees with yellow leaves are green like the rest.", "since": "1.3.3", "kind": "fault", "in_readme": false},
+    {"id": "sevii-ledge-floor-slopes", "area": "Sevii Islands", "sees": "On some maps (Berry Forest among them) the ground below a ledge still slopes up under the step, and feet sink into it.", "since": "1.4.0", "kind": "fault", "in_readme": false},
     {"id": "gate-doorway-grey", "area": "Sevii Islands", "sees": "At Sevault Canyon's cave gate a grey slab stands in the doorway.", "since": "1.3.3", "kind": "fault", "in_readme": false},
     {"id": "gate-cliff-torn", "area": "Sevii Islands", "sees": "At Sevault Canyon's cave gate a black tear runs down the gate's cliff.", "since": "1.3.3", "kind": "fault", "in_readme": false},
     {"id": "follower-blue-under-water", "area": "Sevii Islands", "sees": "At the Trainer Tower's landing your following Pokémon shows as a flat blue shape under the water.", "since": "1.3.3", "kind": "fault", "in_readme": false},
