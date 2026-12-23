@@ -71,6 +71,9 @@ pub struct Recipe {
     /// The Pokemon Center the player last healed at (the whiteout's place), by its map.
     #[serde(default)]
     pub healed_at: Option<String>,
+    /// The rules preset the state is made under, "firered" (FireRed original); none keeps the state's (a new game starts on Modern).
+    #[serde(default)]
+    pub rules: Option<String>,
 }
 
 /// What is left of a Safari game.
@@ -258,6 +261,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         rival_name: None,
         coins: None,
         safari: None,
+        rules: None,
     };
     let (mut level, mut place, mut party): (Option<u8>, Option<String>, Option<Vec<Give>>) = (None, None, None);
     for l in &legs {
@@ -833,6 +837,14 @@ impl Maker<'_> {
 /// The recipe applied to the game and its session with the game's own functions: what changed, a line each.
 fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: &mut Game, world: &World) -> Result<Vec<String>, String> {
     let mut maker = Maker { session: &mut *session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+    // Before any step: what a load does after them (the shoes, the numbers) goes by these rules.
+    if let Some(preset) = &recipe.rules {
+        if preset != "firered" {
+            return Err(format!("{preset} is not a rules preset a recipe can name (firered)"));
+        }
+        maker.session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+        maker.changes.push("rules firered".into());
+    }
     if let Some(kind) = &recipe.starter {
         let var = starter::var_of(kind).ok_or_else(|| format!("{kind} is not a starter"))?;
         let actors = actors::Data::source();
