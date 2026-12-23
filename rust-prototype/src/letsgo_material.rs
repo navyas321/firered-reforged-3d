@@ -5230,7 +5230,8 @@ mod ground_mix_tests {
     fn a_made_world_s_ground_lays_its_second_picture_by_its_blend_picture() {
         let of = |v: serde_json::Value| ground_mix(&v);
         assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
-        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        // Read with one kind of line end: a checkout may write two bytes for it, and the lines below are matched across a break.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
         assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, at).rgb).r"), "the blend picture's own value");
