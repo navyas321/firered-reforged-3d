@@ -266,6 +266,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 out['normalTexture'] = dict(index=at)
         if lg['kind'] == gf2glb.KIND_WATER and {'Base_Color1', 'Base_Color2'} <= set(s['colors']):
             lg['water_own'] = 1      # the shader draws the deep and the shallow water in these two (letsgo_material::own_water)
+        if lg['kind'] == gf2glb.KIND_WATER:      # the sheet's own numbers: its two nets' strength, its light, the crests' band and the third speed
+            colors = s['colors']
+            lg['net_color'] = [colors.get('WaterNetTex0%d_Color' % n, (0.0,))[0] for n in (1, 2)]
+            lg['light_color'] = list(colors.get('WaterLight_Color', (0.0, 0.0, 0.0))[:3])
+            lg['fleck'] = [values.get(k, 0.0) for k in ('Min', 'Max', 'Strength')]
+            lg['scroll'][4:6] = [values.get('tex03_U', 0.0), values.get('tex03_V', 0.0)]
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
         if switches.get('CastShadow') is False:
             lg['no_cast'] = 1

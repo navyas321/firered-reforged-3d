@@ -1354,3 +1354,24 @@ def test_the_awning_is_a_cloth_at_the_poles_height_with_an_edge_in_front():
     shutil.rmtree(folder_)
     assert [m['name'] for m in model['materials']] == ['awning_cloth', 'awning_edge']
     assert made_gates.parts('awning', 4) == [('awning_cloth', (-2.0, 2.0, 1.25, 1.33, -0.75, 0.75)), ('awning_edge', (-2.0, 2.0, 1.07, 1.25, 0.69, 0.75))]
+
+
+def water(tmp_path, shader):
+    colors = dict(Base_Color1=[0.0, 0.19, 0.9], Base_Color2=[0.0, 0.29, 1.0], WaterNetTex01_Color=[0.871, 0.871, 0.871], WaterNetTex02_Color=[0.776, 0.776, 0.776],
+                  WaterLight_Color=[1.0, 0.9, 0.8])
+    values = dict(Min=0.4, Max=1.0, Strength=1.0, tex01_U=-3.0, tex01_V=-3.0, tex02_U=-2.0, tex02_V=-2.0, tex03_U=2.0, tex03_V=2.0,
+                  Tex01_Translate_U=0.25, Tex01_Translate_V=0.0, Tex02_Translate_U=0.0, Tex02_Translate_V=-0.1)
+    j, _ = draws(tmp_path, shader, [('WaterNetTex01', 'net'), ('Texture01', 'band')], values=values, colors=colors)
+    return j['materials'][j['meshes'][0]['primitives'][0]['material']]['extras']['lg']
+
+
+def test_a_water_material_tells_its_net_colours_crest_band_and_third_speed(tmp_path):
+    """W1 of the water design: what Let's Go's sheet is drawn with and the file did not say (BUG-18d92d0a)."""
+    lg = water(tmp_path, 'FieldWaterShader01')
+    assert lg['net_color'] == [0.871, 0.776] and lg['light_color'] == [1.0, 0.9, 0.8] and lg['fleck'] == [0.4, 1.0, 1.0]
+    assert lg['scroll'][:6] == [-3.0, -3.0, -2.0, -2.0, 2.0, 2.0]
+
+
+def test_a_wave_material_keeps_its_two_translate_pairs_and_gets_no_water_keys(tmp_path):
+    lg = water(tmp_path, 'FieldWaterShader02')
+    assert lg['scroll'][4:8] == [0.25, 0.0, 0.0, -0.1] and not {'net_color', 'light_color', 'fleck'} & set(lg)
