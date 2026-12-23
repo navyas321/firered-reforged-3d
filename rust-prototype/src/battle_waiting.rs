@@ -185,8 +185,11 @@ pub fn at(clip: &Clip, frame: f32) -> Pose {
 /// A catch's view at `frame` of its clip: the clip stands on the spot the ball lands on (`ground`), turned about so its camera
 /// is on the side `toward` points to from the ball.
 pub fn at_ball(clip: &Clip, frame: f32, ground: [f32; 3], toward: [f32; 3]) -> Pose {
-    let _ = (ground, toward);
-    at(clip, frame)
+    let pose = at(clip, frame);
+    let yaw = toward[0].atan2(toward[2]);
+    let turn = [0., (yaw / 2.).sin(), 0., (yaw / 2.).cos()];
+    let eye = turned(turn, pose.eye);
+    Pose { eye: std::array::from_fn(|a| ground[a] + eye[a]), forward: turned(turn, pose.forward), fov: pose.fov }
 }
 
 /// The clip that starts a battle.

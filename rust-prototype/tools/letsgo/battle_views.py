@@ -82,7 +82,23 @@ def views(event, camera):
 
 def capture(read):
     """The catch's views, `read(stem)` giving a clip of the catching screen; one that does not read is left out and said."""
-    return []
+    out = []
+    for name, stem in CATCHES:
+        try:
+            out.append(dict(read(stem), name=name, avoid=[]))
+        except Exception as e:
+            print('battle: no view %s: %s' % (name, e))
+    return out
+
+
+def from_capture(romfs, camera_of):
+    """The catch's views from the player's catching screen pack, `camera_of(bytes, stem)` reading a clip; none without the pack."""
+    path = os.path.join(romfs, *CAPTURE)
+    if not os.path.isfile(path):
+        return []
+    import gfpak
+    files, hashes = gfpak.read(path), gfpak.name_hashes(path)
+    return capture(lambda stem: camera_of(files[hashes[gfpak.fnv1a64(stem + '.gfbcama')]][1], stem))
 
 
 def lowest(steps):
