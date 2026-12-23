@@ -2503,10 +2503,12 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None
-                tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
+                outdoor = zone.get('kind') in skirt.OUTDOOR and zone.get('cells')
+                faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
+                tops = stand.tops(faces, zone['cells'], zone.get('heights')) if faces else []
                 sea = []
-                if zone.get('kind') in skirt.OUTDOOR and zone.get('cells'):      # D-1557: a side nothing lies past is carried on
-                    under = skirt.covered(triangles(own, zone['origin'])) if key else set()
+                if outdoor:      # D-1557: a side nothing lies past is carried on
+                    under = skirt.covered(faces)
                     if key:
                         tile, theirs = ground_tile(own, materials, pictures, world)
                     else:
