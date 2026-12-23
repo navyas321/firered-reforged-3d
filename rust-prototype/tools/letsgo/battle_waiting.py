@@ -97,6 +97,8 @@ def write(romfs, dst_dir):
     with open(path, 'rb') as f:
         recs = records(f.read())
     made = table(recs, lambda stem: import_letsgo_trade.camera(os.path.join(romfs, *CLIPS), stem))
+    import battle_views
+    made['views'] = battle_views.write(romfs, import_letsgo_trade.camera)
     with open(os.path.join(dst_dir, 'waiting.json'), 'w') as f:
         json.dump(made, f, separators=(',', ':'))
-    print('battle: %d waiting clips' % len(made['clips']))
+    print('battle: %d waiting clips, %d views' % (len(made['clips']), len(made['views'])))
