@@ -1288,7 +1288,7 @@ def bank_triangles(files):
     names_of, number, parts = [], {}, []
     for n, f in enumerate(files):
         rows = []
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+        for _, mat, t in world_fit.glb_triangles(f, materials=True, standing=False):
             own = (mat or '').split('|')[0]
             if own not in number:
                 number[own] = len(names_of) if scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None else -1
@@ -2921,7 +2921,7 @@ class GroundAt:
                 part = held[1] if held is not None and held[0] == digest else None
             if part is None:
                 part = {}
-                for _, mat, t in world_fit.glb_triangles(f, materials=True):
+                for _, mat, t in world_fit.glb_triangles(f, materials=True, standing=False):      # (a standing piece is no ground and no deck)
                     own = (mat or '').split('|')[0]
                     if decks:
                         if scenery_kinds.kind(own) != 'bridge':
