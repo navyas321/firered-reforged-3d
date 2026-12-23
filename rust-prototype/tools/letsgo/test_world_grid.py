@@ -139,3 +139,19 @@ def test_a_ledge_at_a_walls_end_opens_no_way_through_the_wall():
                 [('col_wall', tris(wall(x, at(0, -1)[1], x + 10, at(0, 5)[1]))), ('col_jump', tris(ledge(x, line, x + 200)))])
     seen = grid.reach({'town': town}, frames(town=(10, -4)), [('town', 3.5, 0.5)])['town']
     assert (3, 3) in seen and (0, 0) not in seen and (1, 3) not in seen
+
+
+def test_cells_that_are_a_neighbours_are_taken_out_of_a_grid_and_are_not_walked():
+    g = made([('col_ground', tris(whole()))], [], patches=tris(flat(*at(0, 0), *at(4, 1))))
+    grid.blank(g, [(2, 0), (3, 0)])
+    seen = grid.reach({'town': g}, frames(town=(10, -4)), [('town', 0, 0)])['town']
+    assert rows(g, seen)[0] == '..  ' and g['grass'] == {(0, 0), (1, 0)} and (2, 0) not in seen
+
+
+def test_a_cell_the_zones_own_pack_has_no_floor_on_takes_a_neighbours():
+    g = made([('col_ground', tris(flat(*at(2, 0), *at(4, 4))))], [])
+    other = made([('col_grass', tris(flat(*at(0, 0), *at(3, 4), 50.0)))], [('col_wall', tris(wall(*at(0, 3), at(1, 0)[0], at(0, 4)[1])))])
+    grid.fill(g, other)
+    assert g['floor'][0] == ['grass', 'grass', 'ground', 'ground'] and g['heights'][0] == [50, 50, 0, 0], 'its own floor stays its own'
+    seen = grid.reach({'town': g}, frames(town=(10, -4)), [('town', 3.5, 0.5)])['town']
+    assert (0, 0) in seen and (1, 3) in seen

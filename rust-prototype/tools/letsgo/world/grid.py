@@ -147,13 +147,39 @@ def grass(origin, width, height, patches):
     return {(int(x), int(z)) for z, x in zip(*np.nonzero(on))}
 
 
+def blank(g, cells):
+    """Takes the cells (x, z) out of a grid: no floor, nothing there."""
+    for x, z in cells:
+        g['free'][z][x] = g['water'][z][x] = False
+        g['floor'][z][x], g['heights'][z][x] = None, 0
+        g['samples'][z * 4:z * 4 + 4, x * 4:x * 4 + 4] = False
+        g['ledges'].pop((x, z), None)
+        g['grass'].discard((x, z))
+
+
+def fill(g, other):
+    """Where a zone's own collision has no floor, takes the cell of `other`, a neighbour's read over the same box: Let's Go's packs
+    reach past their boxes, and part of a zone's ground can lie in the pack beside it."""
+    for z, row in enumerate(g['floor']):
+        for x, kind in enumerate(row):
+            if kind is None and other['floor'][z][x] is not None:
+                for key in ('free', 'water', 'floor', 'heights'):
+                    g[key][z][x] = other[key][z][x]
+                g['samples'][z * 4:z * 4 + 4, x * 4:x * 4 + 4] = other['samples'][z * 4:z * 4 + 4, x * 4:x * 4 + 4]
+                if (x, z) in other['ledges']:
+                    g['ledges'][(x, z)] = other['ledges'][(x, z)]
+
+
 def reach(grids, frames, seeds):
     """{zone: set of (x, z)}: the cells one can come to from `seeds` [(zone, x, z)], points in a zone's cells. The raster of an area's zones is flooded as one
     piece (so joins carry it, and the inside of a house, ringed by its outline, is never come to); a cell is come to when half its
     samples are. A ledge is no wall, so it is passed over. `grids` {zone: cells()}, `frames` {zone: dict(area, origin, width, height)}."""
     seen = {zone: set() for zone in grids}
-    for area in sorted({frames[z]['area'] for z in grids}):
-        zones = [z for z in grids if frames[z]['area'] == area]
+    def piece(z):                                   # rooms of one folder have frames that may lie over one another: each alone
+        return (frames[z]['area'], '' if frames[z].get('joins', True) else z)
+
+    for area in sorted({piece(z) for z in grids}):
+        zones = [z for z in grids if piece(z) == area]
         x0 = min(frames[z]['origin'][0] for z in zones)
         z0 = min(frames[z]['origin'][1] for z in zones)
         wide = max(frames[z]['origin'][0] + frames[z]['width'] for z in zones) - x0
@@ -164,7 +190,7 @@ def reach(grids, frames, seeds):
             ox, oz = (frames[z]['origin'][0] - x0) * 4 + 1, (frames[z]['origin'][1] - z0) * 4 + 1
             corner[z] = (ox, oz)
             part = grids[z]['samples']
-            canvas[oz:oz + part.shape[0], ox:ox + part.shape[1]] = part
+            canvas[oz:oz + part.shape[0], ox:ox + part.shape[1]] |= part
         stride = canvas.shape[1]
         todo = []
         for zone, x, y in seeds:
@@ -188,7 +214,7 @@ def reach(grids, frames, seeds):
         for z in zones:
             ox, oz = corner[z]
             h, w = frames[z]['height'], frames[z]['width']
-            count = come[oz:oz + h * 4, ox:ox + w * 4].reshape(h, 4, w, 4).sum((1, 3))
+            count = (come[oz:oz + h * 4, ox:ox + w * 4] & grids[z]['samples']).reshape(h, 4, w, 4).sum((1, 3))
             seen[z] = {(int(x), int(y)) for y, x in zip(*np.nonzero(count >= 8))}
     return seen
 

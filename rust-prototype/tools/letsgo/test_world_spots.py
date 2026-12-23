@@ -7,7 +7,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from world import madeup, read, spots  # noqa: E402
+from world import madeup, read, source, spots  # noqa: E402
 
 
 def row(x, z, strings=(), yaw=0.0, size=None, turn=0.0, scale=(1.0, 1.0, 1.0)):
@@ -91,3 +91,57 @@ def test_a_made_up_folder_is_read_to_the_files_of_the_form(tmp_path):
     assert load('lights.json')['sets']['room']['shadow'] == {'color': [1.0, 1.0, 1.0], 'toward': [0.0, -1.0, 0.0]}
     for zone in (town, indoor):
         assert len(zone['cells']) == zone['height'] and all(len(r) == zone['width'] for r in zone['cells'] + zone['floor'])
+
+
+def test_a_long_zone_takes_the_floor_of_the_packs_that_carry_its_name_and_are_no_zone(tmp_path):
+    road = dict(folder='area01', box=(0, 0, 200, 400), floor=square(0, 0, 200, 200))
+    other = dict(folder='area01', box=(200, 0, 400, 400), floor=square(200, 0, 400, 400))
+    root = madeup.romfs(str(tmp_path), {'road': road, 'road_3': other})
+    with open(os.path.join(root, 'bin', 'archive', 'field', 'area01', 'road_2_00.gfpak'), 'wb') as f:
+        f.write(madeup.pack([madeup.collision(square(0, 200, 200, 400))]))
+    _, where = source.locate(root, 'road')
+    assert where == {'pack': 'area01/road_00', 'more': ['area01/road_2_00']}, 'road_3 is a zone of its own'
+    floor, _ = source.collision(root, 'road', where)
+    assert max(float(t[:, :, 2].max()) for _, t in floor) == 400
+
+
+def test_a_moving_floors_tile_keeps_its_way_and_sort():
+    tile = dict(row(1150, 250), way=3, type=1)
+    out = spots.spots('z', {26: [tile]}, [10, 0], 4, 4)
+    assert out == [dict(id='z:mover:0', kind='mover', cell=[1, 2], at=[1.5, 0.0, 2.5], way=3, type=1)]
+
+
+def test_a_warp_pad_is_read_as_a_warp(tmp_path):
+    def pad(x, z, to, arrive):
+        return {0: {0: madeup.place(x, z), 2: madeup.U64(madeup.code(to)), 3: madeup.F(arrive[0]), 5: madeup.F(arrive[1]),
+                    8: {6: madeup.F(50), 8: madeup.F(50)}}}
+
+    room = dict(folder='h01', room=True, box=(0, 0, 400, 400), lists={25: [pad(150, 250, 'room', (350, 350))]})
+    root = madeup.romfs(str(tmp_path), {'room': room})
+    assert source.warps(root)['room'] == [dict(at=(150.0, 250.0), yaw=0.0, size=(50.0, 50.0), to='room', arrive=(350.0, 350.0), face=0.0)]
+
+
+def test_reading_some_zones_gives_the_files_the_whole_reading_gives_them(tmp_path):
+    root = made(tmp_path)
+    for out, wanted in (('all', ['town', 'indoor']), ('one', ['indoor'])):
+        read.make(root, str(tmp_path / out), wanted, say=lambda m: None, start='indoor')
+
+    def load(out):
+        with open(tmp_path / out / 'zones' / 'indoor.json', encoding='utf-8') as f:
+            return json.load(f)
+
+    whole, alone = load('all'), load('one')
+    assert alone['doors'] == [] and whole['doors'], 'a door to a zone that is not written is left out'
+    assert dict(alone, doors=whole['doors']) == whole, 'all else is the same, whatever was asked for'
+    assert not (tmp_path / 'one' / 'zones' / 'town.json').exists()
+
+
+def test_a_zone_read_alone_still_has_the_floor_that_lies_in_its_neighbours_pack(tmp_path):
+    west = dict(folder='area01', box=(0, 0, 400, 200), floor=square(0, 0, 200, 200),
+                lists={4: [madeup.warp(150, 150, 'west', (50, 50))]})
+    east = dict(folder='area01', box=(400, 0, 600, 200), floor=square(200, 0, 600, 200))
+    root = madeup.romfs(str(tmp_path / 'lg'), {'west': west, 'east': east})
+    madeup.lights(root)
+    read.make(root, str(tmp_path / 'out'), ['west'], say=lambda m: None, start='west')
+    with open(tmp_path / 'out' / 'zones' / 'west.json', encoding='utf-8') as f:
+        assert json.load(f)['cells'] == ['....', '....']

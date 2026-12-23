@@ -2,6 +2,7 @@
 player's Let's Go files lie in."""
 import glob
 import os
+import re
 import struct
 
 import gfpak
@@ -23,17 +24,33 @@ def zone_names(romfs):
 
 def locate(romfs, zone):
     """(folder, source) of a zone: `source` is {"pack": "<area>/<model>"} for a zone of an area, {"room": "<folder>/<model>"} for a room."""
-    found = glob.glob(os.path.join(glob.escape(romfs), 'bin', 'field', 'model', '*', zone + '_00_zone.gfbcol'))
+    # the files carry the zone's name and "_00"; the Safari's carry the name alone, GO Park's lose the zone's number
+    names = [zone + '_00', zone] + ([re.sub(r'\d+$', '', zone) + '_00'] if zone.startswith('gogo') else [])
+    found = []
+    for model in names:
+        found = glob.glob(os.path.join(glob.escape(romfs), 'bin', 'field', 'model', '*', model + '_zone.gfbcol'))
+        if found:
+            break
     if len(found) != 1:
         raise WorldError('%s: %d zone boxes in the files' % (zone, len(found)))
-    folder, model = os.path.basename(os.path.dirname(found[0])), zone + '_00'
+    folder = os.path.basename(os.path.dirname(found[0]))
     pack = os.path.exists(os.path.join(romfs, 'bin', 'archive', 'field', folder, model + '.gfpak'))
-    return folder, {('pack' if pack else 'room'): folder + '/' + model}
+    where = {('pack' if pack else 'room'): folder + '/' + model}
+    if pack and not model.endswith('_00_00'):
+        # a long zone is built of more than one pack: <zone>_2_00, _3_00 that are no zones of their own
+        zones_named = set(zone_names(romfs).values())
+        stem = os.path.join(glob.escape(romfs), 'bin', 'archive', 'field', folder, zone)
+        more = sorted(os.path.basename(p)[:-len('.gfpak')] for p in glob.glob(stem + '_*_00.gfpak'))
+        more = [folder + '/' + m for m in more if re.fullmatch(re.escape(zone) + r'_\d+_00', m) and m[:-3] not in zones_named]
+        if more:
+            where['more'] = more
+    return folder, where
 
 
-def box(romfs, zone, folder):
+def box(romfs, zone, folder, where):
     """(x0, z0, x1, z1) in units: the ground outline of the zone's box."""
-    path = os.path.join(romfs, 'bin', 'field', 'model', folder, zone + '_00_zone.gfbcol')
+    model = next(iter(where.values())).split('/')[1]
+    path = os.path.join(romfs, 'bin', 'field', 'model', folder, model + '_zone.gfbcol')
     meshes = gfbcol.load(open(path, 'rb').read())
     if not meshes:
         raise WorldError('%s: its zone box does not read' % zone)
@@ -82,6 +99,12 @@ def warps(romfs, lists=None):
             shape = _child(b, w, 7) if 7 in w else {}
             rows.append(dict(at=(here['at'][0], here['at'][2]), yaw=here['yaw'] + flat.number(b, shape, 4), size=(flat.number(b, shape, 6), flat.number(b, shape, 8)),
                              to=names.get(flat.code(b, w, 1)), arrive=(flat.number(b, w, 2), flat.number(b, w, 4)), face=flat.number(b, w, 5)))
+        for row in (flat.vector(b, record[25]) if 25 in record else []):      # a warp pad: a door one steps on
+            w = _child(b, flat.table(b, row), 0)
+            here = transform(b, _child(b, w, 0))
+            shape = _child(b, w, 8) if 8 in w else {}
+            rows.append(dict(at=(here['at'][0], here['at'][2]), yaw=here['yaw'], size=(flat.number(b, shape, 6), flat.number(b, shape, 8)),
+                             to=names.get(flat.code(b, w, 2)), arrive=(flat.number(b, w, 3), flat.number(b, w, 5)), face=0.0))
     return out
 
 
@@ -142,6 +165,9 @@ def rows(b, record, number):
         here = transform(b, place)
         here['strings'] = _strings(b, row)
         here['size'], here['turn'] = None, 0.0
+        if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
+            here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
+            here['type'] = flat.u32(b, holder[6]) if 6 in holder else 0
         if number in (14, 17) and 2 in holder:
             shape = _child(b, holder, 2)
             x, z = (4, 6) if number == 17 else (6, 8)         # list 17 keeps width and depth in the row's own fields
@@ -169,10 +195,11 @@ def collision(romfs, zone, where):
     """(floor, walls): the zone's collision, each [(kind name, triangles)]. `where` is locate()'s source."""
     meshes = []
     if 'pack' in where:
-        for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', *(where['pack'] + '.gfpak').split('/'))):
-            found = gfbcol.load(b) if len(b) < 400000 else None
-            if found and any(k.startswith('col') for k, _ in found):
-                meshes += found
+        for pack in [where['pack']] + where.get('more', []):
+            for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', *(pack + '.gfpak').split('/'))):
+                found = gfbcol.load(b) if len(b) < 400000 else None
+                if found and any(k.startswith('col') for k, _ in found):
+                    meshes += found
     else:
         base = os.path.join(romfs, 'bin', 'field', 'model', *where['room'].split('/'))
         for part in ('_floor', '_wall'):
