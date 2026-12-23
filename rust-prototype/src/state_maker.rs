@@ -807,27 +807,9 @@ impl Maker<'_> {
 
 /// Makes the state and returns the line that says what was made.
 #[allow(clippy::too_many_arguments)]
-fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
-    check_out(from, out)?;
-    let recipe = route_recipe(recipe_spec, from != "new", world)?;
-    let fast = match team {
-        Some("fast") => Some(fast_plan(recipe_spec, from != "new")?),
-        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
-        None => None,
-    };
-    // The game's own load, or a new Story game as NEW GAME starts one.
-    let mut game = Game::new(world, "pallet");
-    let mut session = if from == "new" {
-        game = Game::new_game(world, intro);
-        Session::new_game_made(&mut game, world, recipe.seed)?
-    } else {
-        let session = Session::open_with_seed(PathBuf::from(from), true, &mut game, world, recipe.seed);
-        if !session.error.is_empty() || !Path::new(from).is_file() {
-            return Err(format!("the state in {from} could not be read ({})", session.error));
-        }
-        session
-    };
-    let mut maker = Maker { session: &mut session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+/// The recipe applied to the game and its session with the game's own functions: what changed, a line each.
+fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: &mut Game, world: &World) -> Result<Vec<String>, String> {
+    let mut maker = Maker { session: &mut *session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
     if let Some(kind) = &recipe.starter {
         let var = starter::var_of(kind).ok_or_else(|| format!("{kind} is not a starter"))?;
         let actors = actors::Data::source();
@@ -837,7 +819,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     for step in &recipe.steps {
         maker.step(step)?;
     }
-    if let Some(plan) = &fast {
+    if let Some(plan) = fast {
         maker.fast(plan)?;
     } else if let Some(gives) = &recipe.party {
         maker.party(gives)?;
@@ -870,7 +852,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     // Where the player stands: a cell the game's own terrain lets him stand on (the load asks the same).
     if let Some(place) = &recipe.place {
         let map = world.maps.iter().find(|m| m.id == place.map).ok_or_else(|| format!("{} is no map", place.map))?;
+        // On a made world FireRed's cell is the made world's own.
         let cell = Cell(place.cell[0], place.cell[1]);
+        let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell(map, cell));
         if !map.terrain_walkable(cell) {
             return Err(format!("{} {cell:?} is not a cell to stand on", place.map));
         }
@@ -882,12 +866,36 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
         game.sky = None;
     }
     // What a load does after it, so the state is the one the game would hold: the shoes by the rules, the team healed.
-    session.follow_shoes(&mut game);
+    session.follow_shoes(game);
     // And the numbers by the rules (the game does it every frame, Session::follow_rules): a fresh session holds FireRed's numbers whatever the
     // save's rules say, so the heal below would write FireRed's full PP (Growth 40, not Modern's 20) into a Modern state.
     session.follow_rules();
     let data = &session.data;
     session.state.heal_party(data)?;
+    Ok(changes)
+}
+
+fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
+    check_out(from, out)?;
+    let recipe = route_recipe(recipe_spec, from != "new", world)?;
+    let fast = match team {
+        Some("fast") => Some(fast_plan(recipe_spec, from != "new")?),
+        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
+        None => None,
+    };
+    // The game's own load, or a new Story game as NEW GAME starts one.
+    let mut game = Game::new(world, "pallet");
+    let mut session = if from == "new" {
+        game = Game::new_game(world, intro);
+        Session::new_game_made(&mut game, world, recipe.seed)?
+    } else {
+        let session = Session::open_with_seed(PathBuf::from(from), true, &mut game, world, recipe.seed);
+        if !session.error.is_empty() || !Path::new(from).is_file() {
+            return Err(format!("the state in {from} could not be read ({})", session.error));
+        }
+        session
+    };
+    let changes = apply(&recipe, fast.as_ref(), &mut session, &mut game, world)?;
     session.write_made(out, &game)?;
     let marker = serde_json::json!({
         "made_by": "state-maker",
@@ -902,6 +910,29 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     });
     std::fs::write(marker_of(out), serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
+}
+
+/// A list of scene starts: `{"scenes": {"<id>": <recipe>}}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenes {
+    scenes: std::collections::BTreeMap<String, Recipe>,
+}
+
+/// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
+/// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
+pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
+    let (file, id) = spec.rsplit_once('#').ok_or("the form is --scene <list file>#<scene id>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("the scene list {file} could not be read: {e}"))?;
+    let list: Scenes = serde_json::from_str(&text).map_err(|e| format!("{file} is not a scene list: {e}"))?;
+    let recipe = list.scenes.get(id).ok_or_else(|| format!("{file} has no scene {id}"))?;
+    let mut made = Game::new_game(world, intro);
+    made.door_cells = std::mem::take(&mut game.door_cells);
+    let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
+    apply(recipe, None, &mut session, &mut made, world)?;
+    session.active = false;
+    *game = made;
+    Ok(session)
 }
 
 #[cfg(test)]
@@ -920,6 +951,47 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// A start at a scene is the state a played game has there, in what the scene's script reads: here the lab's own script gives the
+    /// starter to one new game, and the scene's recipe names it for another.
+    #[test]
+    fn a_start_at_a_scene_holds_what_a_played_game_holds_there() {
+        use firered_native_prototype::field;
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut played = Session::new_game_made(&mut game, &world, 7).unwrap();
+        let squirtle = played.data.id("SPECIES_SQUIRTLE").unwrap();
+        let bulbasaur = played.data.id("SPECIES_BULBASAUR").unwrap();
+        // What the ball's script leaves for the chosen one (PalletTown_ProfessorOaksLab_EventScript_SquirtleBall).
+        for (var, value) in [(0x4001, 1), (0x4002, squirtle), (0x4003, bulbasaur), (0x4004, 7)] {
+            played.state.events.var_set(var, value).unwrap();
+        }
+        let scripts = field::Data::source();
+        let mut vm = field::Vm::start(&scripts, "PalletTown_ProfessorOaksLab_EventScript_ChoseStarter").unwrap();
+        for _ in 0..128 {
+            if vm.run(&scripts, &played.data, &mut played.state, 32).unwrap() == field::Step::End {
+                break;
+            }
+        }
+        assert_eq!(played.state.party.len(), 1, "the played game has its starter");
+
+        let dir = firered_native_prototype::TestPath::new(format!("scene-start-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let list = dir.join("scenes.json");
+        std::fs::write(&list, r#"{"scenes": {"rival": {"starter": "SQUIRTLE", "party": [{"species": "SPECIES_SQUIRTLE", "level": 5}],
+            "steps": [{"beat": "the starter is chosen", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]], "items": [["ITEM_POTION", 2]]}],
+            "place": {"map": "route1", "cell": [12, 36], "facing": [0, -1]}}}}"#).unwrap();
+        let mut start = Game::new(&world, "pallet");
+        let made = scene(&format!("{}#rival", list.display()), &mut start, &world, &intro).unwrap();
+        assert!(!made.active, "a scene start writes no save");
+        assert_eq!((start.map.as_str(), start.position, start.facing), ("route1", Cell(12, 36), Cell(0, -1)));
+        assert_eq!(made.state.party.len(), 1);
+        assert_eq!((made.state.party[0].species, made.state.party[0].level), (played.state.party[0].species, played.state.party[0].level));
+        assert_eq!(made.state.events.flag_get(0x828), played.state.events.flag_get(0x828));
+        assert_eq!(made.state.pokedex.caught(squirtle), played.state.pokedex.caught(squirtle));
+        assert!(made.state.bag.has(&made.data, made.data.id("ITEM_POTION").unwrap(), 2));
+        assert!(scene(&format!("{}#nobody", list.display()), &mut start, &world, &intro).is_err(), "a scene the list has not is named");
+    }
+
     /// The K17 fault of 12-15 (BUG-b06c852e: BLAINE led with ARCANINE, no Mega, from a state made over K08.made): a state past the Hideout
     /// (FLAG_HIDE_CELADON_ROCKETS set) under the mega rule is given GIOVANNI's five gifts and the count at 5, the KEY STONE in KEY ITEMS;
     /// a state before the Hideout, one under FireRed original's rules, and one whose count is at 5 already are left as they are.

@@ -157,6 +157,8 @@ pub const TEST_FLAGS: [&str; 35] = [
     // The state-maker (state_maker.rs): no window, never the player's settings. Its other words (--out, --from, --skipped-leg, --bug) only
     // ever come with it, so they are not test flags of their own.
     "--make-state",
+    // A start at a story scene (state_maker::scene): it reads and writes no save.
+    "--scene",
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.

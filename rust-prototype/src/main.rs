@@ -802,7 +802,9 @@ fn main() {
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
     }
-    if scene_smoke || args.iter().any(|a| a == "--actor-scenes") {
+    // `--scene <list>#<id>`: the game at a story scene's start, its scripts and scenes on as a player has them.
+    let scene_start = args.iter().position(|a| a == "--scene").and_then(|i| args.get(i + 1)).cloned();
+    if scene_smoke || scene_start.is_some() || args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = true;
         prefs.field_scripts = true;
     }
@@ -815,12 +817,13 @@ fn main() {
         && !field_smoke
         && !field_dialogue
         && !scene_smoke
+        && scene_start.is_none()
         && !args.iter().any(|a| a == "--field-scripts")
         && !args.iter().any(|a| a == "--actor-scenes")
     {
         prefs.field_scripts = false;
     }
-    if qa && !scene_smoke && !args.iter().any(|a| a == "--actor-scenes") {
+    if qa && !scene_smoke && scene_start.is_none() && !args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = false;
     }
     if args.iter().any(|a| a == "--story-smoke") {
@@ -854,6 +857,12 @@ fn main() {
     } else {
         persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke || report_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
+    if let Some(spec) = &scene_start {
+        persistence = state_maker::scene(spec, &mut game, &world, &intro).unwrap_or_else(|e| {
+            eprintln!("[scene] refused: {e}");
+            firered_native_prototype::log_out::exit(1)
+        });
+    }
     // E-2b (D-360): a test run on FireRed original's rules (a new game starts on Modern), so a smoke such as
     // --battle-flow-smoke runs once under each preset. Test runs only; a player's save keeps its own rules.
     if test_run(&args) && args.iter().any(|a| a == "--rules-firered") {
