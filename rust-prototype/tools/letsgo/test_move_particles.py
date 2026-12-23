@@ -564,3 +564,27 @@ def test_the_alpha_expression_says_whether_the_second_alpha_joins():
     assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
     assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
     assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (2, 3, 4))
+
+
+def test_a_particle_that_lives_for_ever_is_read():
+    """Unity's endless start lifetime: its normalised age stays at the start, so it is a life far past any move."""
+    t = system()
+    t['InitialModule']['startLifetime'] = {'minMaxState': 0, 'scalar': float('inf'), 'minScalar': float('inf')}
+    e = bd_particles.emitter('made', t)
+    assert e['life'] >= 100000 and e['life_random'] == 0
+
+
+def test_a_picture_of_sixteen_bits_a_channel_is_read():
+    """Unity's RGBA64: each channel's high byte, its rows from the bottom; the library's own way to it fails."""
+    class Held:
+        m_TextureFormat, m_Width, m_Height = 74, 1, 2
+
+        def get_image_data(self):
+            return bytes((0, 10, 0, 20, 0, 30, 0, 40)) + bytes((0, 50, 0, 60, 0, 70, 0, 80)) + bytes(2)      # the smaller sizes follow
+
+        @property
+        def image(self):
+            raise ValueError('unknown raw mode for given image mode')
+
+    image = bd_particles.picture_held(Held())
+    assert [image.getpixel((0, y)) for y in (0, 1)] == [(50, 60, 70, 80), (10, 20, 30, 40)]
