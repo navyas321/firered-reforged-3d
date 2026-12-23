@@ -1144,6 +1144,30 @@ def test_a_blended_card_whose_picture_is_soft_is_blended_not_cut(tmp_path):
     assert mode('plant', [255] * 40 + [0] * 24) == 'MASK'
 
 
+def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeypatch):
+    """Seen wrong (Silph's ground floor): the slate tiles lay half again as pale as Let's Go's, by about the tint of each tile's swatch on the
+    room's second picture. That sheet is written multiplied by itself; a sheet of marks (mostly white) is as it was."""
+    (tmp_path / 'hall').mkdir()
+    maps = [('Texture01', 'slate'), ('Texture02', 'tints')]
+    blend = dict(values={'TextureBlendType': 2, 'Tex02_UV': 1}, switches={'TextureBlend': True})
+    seen = make_zone.tint_sheet
+    monkeypatch.setattr(make_zone, 'tint_sheet', lambda path: True)      # the fixture's pictures are of one colour
+    j, _ = draws(tmp_path / 'hall', 'FieldObjectShader_room', maps, **blend)
+    at = j['materials'][0]['extras']['lg']['tex'][2]
+    assert j['images'][j['textures'][at]['source']]['name'] == 'tints__twice'
+    with Image.open(tmp_path / 'hall' / 'tex' / 'tints__twice.png') as im:
+        assert im.getpixel((0, 0)) == (20 * 20 // 255, 90 * 90 // 255, 40 * 40 // 255, 255)
+    swatches = Image.new('RGBA', (64, 64))
+    swatches.putdata([(100 + 2 * x, 100 + 2 * y, 150, 255) for y in range(64) for x in range(64)])
+    marks = Image.new('RGBA', (64, 64), (255, 255, 255, 255))
+    marks.paste(swatches.crop((0, 0, 64, 16)), (0, 0))
+    cut = swatches.copy()
+    cut.putalpha(100)
+    for name, picture, expected in (('tints', swatches, True), ('marks', marks, False), ('cut', cut, False), ('one', Image.new('RGBA', (64, 64), (40, 40, 40, 255)), False)):
+        picture.save(tmp_path / (name + '.png'))
+        assert seen(str(tmp_path / (name + '.png'))) is expected, name
+
+
 def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
     """The Sevii harbours are walked into going south: FireRed's red roof over the water is a building. It was left out as a way through."""
     cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~', '~~~~#####~~~~', '~~~~#####~~~~', '~~~~~~~~~~~~~']

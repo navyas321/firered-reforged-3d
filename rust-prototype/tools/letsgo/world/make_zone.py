@@ -195,6 +195,29 @@ def soft_card(path):
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
 
 
+def tint_sheet(path):
+    """Whether a second picture is a sheet of tints: solid all over, many colours and mostly no white (Silph's floor swatches; a dirt sheet is
+    mostly white)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        pixels = list(im.convert('RGBA').resize((64, 64), Image.NEAREST).getdata())
+    return all(p[3] >= 250 for p in pixels) and len(set(pixels)) >= 16 and sum(min(p[:3]) >= 250 for p in pixels) * 2 < len(pixels)
+
+
+def twice(texdir, name):
+    """The name of `name`'s picture multiplied by itself, written beside it."""
+    from PIL import Image, ImageChops
+    made = name + '__twice'
+    with Image.open(os.path.join(texdir, name + '.png')) as im:
+        rgb = im.convert('RGB')
+        out = ImageChops.multiply(rgb, rgb)
+        out.putalpha(im.convert('RGBA').getchannel('A'))
+    out.save(os.path.join(texdir, made + '.png'))
+    return made
+
+
 def flat_white(path):
     """Whether a ramp picture is white all over (False where there is none to read)."""
     if not os.path.exists(path):
@@ -432,7 +455,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         trim = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (trim and shader.startswith('FieldObjectShader') and lg['kind'] == gf2glb.KIND_PLAIN and switches.get('TextureBlend')
                 and values.get('TextureBlendType') in (1, 2) and values.get('Tex02_UV') == 1):
-            lg['tex'][2] = texture(trim['picture'], wraps_of(trim['sampler']))
+            picture = trim['picture']
+            # a room's sheet of tints shows twice as strong in Let's Go as one multiply of it (Silph's slate, read off its pictures)
+            if values['TextureBlendType'] == 2 and shader == 'FieldObjectShader_room' and tint_sheet(os.path.join(pictures.texdir, picture + '.png')):
+                picture = twice(pictures.texdir, picture)
+            lg['tex'][2] = texture(picture, wraps_of(trim['sampler']))
             if values['TextureBlendType'] == 1:
                 lg['mix'] = 4
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
