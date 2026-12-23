@@ -5834,7 +5834,7 @@ pub(super) fn update(
                     // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
                     Host::HoleWarp { map } => {
                         let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
-                        let at = simulation.game.position;
+                        let at = simulation.world.falls_from(&simulation.game.map, simulation.game.position);
                         let facing = simulation.game.facing;
                         warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
                         // FieldCB_FallWarpExit: he falls out of the ceiling into the map below.

@@ -151,8 +151,8 @@ fn walked_near(map: &Map, at: Cell) -> Option<Cell> {
 impl World {
     /// The cell a fall from `place` takes with it: FireRed's for the player's own, which the floor below lays on its zone (warphole lands
     /// on FireRed's same tile).
-    pub fn falls_from(&self, _place: &str, at: Cell) -> Cell {
-        at
+    pub fn falls_from(&self, place: &str, at: Cell) -> Cell {
+        self.laid.as_ref().map_or(at, |laid| laid.firered_cell(place, at))
     }
 }
 
