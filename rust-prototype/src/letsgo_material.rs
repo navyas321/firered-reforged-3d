@@ -3992,7 +3992,28 @@ mod chain_tests {
 
 #[cfg(test)]
 mod side_uv_tests {
-    use super::{side_uv_from_second_set, wants_side_uv};
+    use super::{side_picture_bit, side_uv_from_second_set, wants_side_uv, F_SIDE_UV1};
+
+    /// cliffs-without-stones: Let's Go reads a cliff's own picture on the second coordinates on every face of it, a sloping one too. Chosen by
+    /// the face's slope, one triangle ran from one set to the other and smeared the stones into stripes. The mesh that wears the side picture
+    /// is marked, and the shader reads that picture on the second set itself.
+    #[test]
+    fn a_mesh_that_wears_the_side_picture_is_read_on_the_second_coordinates() {
+        let mut images = Assets::<Image>::default();
+        let (ground, side) = (images.add(Image::default()), images.add(Image::default()));
+        let lg = serde_json::json!({"side_uv": 1});
+        let cliff = Some("cliff01_com_grass01_com");
+        assert_eq!(side_picture_bit(&lg, cliff, Some(&side), Some(&side)), F_SIDE_UV1, "its picture is the side picture");
+        assert_eq!(side_picture_bit(&lg, cliff, Some(&ground), Some(&side)), 0, "the ground's picture stays on its set");
+        assert_eq!(side_picture_bit(&lg, cliff, None, None), 0, "no picture");
+        assert_eq!(side_picture_bit(&lg, Some("rock01_com"), Some(&side), Some(&side)), 0, "a cliff only, as the other rule of the sides");
+        assert_eq!(side_picture_bit(&serde_json::json!({}), cliff, Some(&side), Some(&side)), 0, "a material not marked");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_SIDE_UV1: u32 = {}u;", F_SIDE_UV1)), "the shader holds it with Rust's value");
+        let body = shader.split("(lg.flags & F_SIDE_UV1) != 0u").nth(1).expect("the side picture's read").split("\n    }\n").next().unwrap();
+        assert!(body.contains("in.uv_b.x, 1.0 - in.uv_b.y"), "the second coordinates, v turned over: {body}");
+        assert!(body.contains("textureSample(t2_tex, t2_smp"), "of the side picture: {body}");
+    }
 
     fn lg(side: u64) -> serde_json::Value {
         serde_json::json!({"kind": 1, "side_uv": side})
