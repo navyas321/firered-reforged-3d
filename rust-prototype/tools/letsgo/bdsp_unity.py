@@ -355,6 +355,25 @@ def material_animation(name, anim, idle0):
     return out
 
 
+UV_TRANSLATES = ('ColorUVTranslate', 'Layer1UVTranslate')
+
+
+def material_blink(anim, eye, rest):
+    """BD-26: the UV translates of a material at eye01's shut frame, those that differ from rest: {property: base (u, v)}, or None where it does
+    not blink. anim and rest as material_animation's input and result; eye: the eye01 clip or None. The shut frame is the colour translate's
+    third hold (the layer's where the colour's does not move), and every translate is read at that frame."""
+    moving = [p for p in UV_TRANSLATES if p in anim]
+    if eye is None or not moving:
+        return None
+    samples = [eye.sample(t) for t in eye.times()]
+    at = {p: [s.get(anim[p][0], {}).get('pos', anim[p][2]) for s in samples] for p in moving}
+    frame = next((f for f in (ey.shut_frame(at[p]) for p in moving) if f is not None), None)
+    if frame is None:
+        return None
+    shut = {p: ey.rest_uv(at[p][frame], anim[p][1]) for p in moving}
+    return {p: v for p, v in shut.items() if max(abs(a - b) for a, b in zip(v, rest[p])) > 1e-6} or None
+
+
 def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_tris):
     """A glTF material and this primitive's glTF UVs from a Unity material, with the eyes, the alpha mode the material itself says and the shading
     pictures (0.20.0). ctx: dict(cn={(CAB, material path id): {property: (node hash, base, own position, pType)}}, idle0=the idle's first-frame
@@ -405,6 +424,10 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     rec = dict(renderer=renderer, material=name, shader=shader.name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs), uv_offset=list(ct),
                animated=sorted(rest))
     shade = {}
+    anim = ctx['cn'].get(key[:2], {})
+    shut = material_blink(anim, ctx.get('eye'), rest)
+    closed, why = None, ('no eye clip' if ctx.get('eye') is None else 'clip does not move it' if not any(p in anim for p in UV_TRANSLATES)
+                         else 'no shut cell, or it rests shut')
     if keyword:
         layer = _read_tex(B, mo, mt, '_L1Col0Tex')
         if layer is None:
@@ -426,15 +449,33 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
         else:
             raise ValueError('%s: the layer reads UV set %r' % (name, flo['_Layer1UvIndex']))
         over = rest.get('Layer1OverLerpValue', flo['_Layer1OverLerpValue'])
-        baked, cover = ey.bake_layer(_pic(tex, img), _pic(ltex, limg), cs, ct, (lte['m_Scale']['x'], lte['m_Scale']['y']), lt,
-                                     [[raw_uv[v] for v in t] for t in raw_tris], bool(flo['_SwitchPriority']), over, colours['_L1ConstantColor0'][:3], layer_tris)
-        png, wrap = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP)
+        bake = lambda at, lat: ey.bake_layer(_pic(tex, img), _pic(ltex, limg), cs, at, (lte['m_Scale']['x'], lte['m_Scale']['y']), lat,
+                                             [[raw_uv[v] for v in t] for t in raw_tris], bool(flo['_SwitchPriority']), over,
+                                             colours['_L1ConstantColor0'][:3], layer_tris)
+        baked, cover = bake(ct, lt)
         uvs = [ey.baked_uv(uv, cover) for uv in raw_uv]
+        if shut:
+            sb, sl = shut.get('ColorUVTranslate', base), shut.get('Layer1UVTranslate', lbase)
+            closed_cell, _ = bake((te['m_Offset']['x'] + sb[0], te['m_Offset']['y'] + sb[1]), (lte['m_Offset']['x'] + sl[0], lte['m_Offset']['y'] + sl[1]))
+            if (closed_cell.W, closed_cell.H) != (baked.W, baked.H):
+                why = 'cells differ'
+            elif closed_cell.px == baked.px:
+                why = 'the shut cell draws as the open one'
+            else:
+                uvs = [ey.stacked_uv(uv, baked.H) for uv in uvs]
+                baked, closed = ey.stack_cells(baked, closed_cell)
+        png, wrap = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP)
         rec.update(baked='EY-1' if flo['_SwitchPriority'] else 'EY-2', layer=ltex.m_Name, layer_uv_set=int(flo['_Layer1UvIndex']), layer_lerp=over,
                    baked_size=[baked.W, baked.H])
     else:
         png, wrap = _png(img), _gl_wrap(tex)
         uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
+        if shut and 'ColorUVTranslate' in shut:
+            closed = ey.closed_step(base, shut['ColorUVTranslate'])
+            # the shut cell is reached through the picture's repeat: a clamped picture whose step leaves it would draw its edge
+            shifted = [uvs[v][k] + closed[k] for t in raw_tris for v in t for k in (0, 1) if closed and closed[k] and wrap[k] == br.GL_CLAMP]
+            if any(not 0.0 <= c <= 1.0 for c in shifted):
+                closed, why = None, 'the shut cell lies outside the picture'
     for prop in bs.pictures_wanted()[1:]:
         extra = _read_tex(B, mo, mt, prop)
         if extra is not None:
@@ -444,9 +485,12 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
         rec['blend'] = blend
     if alpha_factor != 1.0:
         rec['alpha_factor'] = alpha_factor
+    rec['blink'] = list(closed) if closed else 'no: ' + why
     report.append(rec)
     out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap,
                double=flo['_CullMode'] == 0.0, alpha=alpha, blend=blend, alpha_factor=alpha_factor, shader=shader.name, colours=colours, shade_pngs=shade)
+    if closed:
+        out['eye_closed'] = tuple(closed)
     cache[key] = (out, uvs)
     return cache[key]
 
@@ -727,7 +771,7 @@ def read_kind(romfs, row, shared=None):
     ckey = (tuple(sorted((cab_of(o.assets_file.name), o.path_id) for o in B.of_type('AnimationClip'))), tuple(sorted(f for f in files if f not in own)))
     hit = shared.get('clips') if shared is not None else None
     if hit is not None and hit['key'] == ckey and hit['trs'] == trs:
-        chosen, missing, idle0, sk = hit['chosen'], hit['missing'], hit['idle0'], hit['sk']
+        chosen, missing, idle0, sk, eye = hit['chosen'], hit['missing'], hit['idle0'], hit['sk'], hit['eye']
         geometry = shared.setdefault('geometry', {})
     else:
         # The names first, then only the clips a role picks are decoded (about nine of a kind's many): the names come from the type tree, which
@@ -740,6 +784,7 @@ def read_kind(romfs, row, shared=None):
             owners.add(bc.clip_owner(name))
         picked, missing = bc.pick_roles(codes)
         chosen = {role: (code, bc.Clip(B.typetree(o))) for role, (code, o) in picked.items()}
+        eye = bc.Clip(B.typetree(codes['eye01'])) if 'eye01' in codes else None      # BD-26: which cell is the shut eye
         # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
         # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
         elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)
@@ -753,9 +798,9 @@ def read_kind(romfs, row, shared=None):
         sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
         geometry = None
         if shared is not None:
-            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk)
+            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk, eye=eye)
             shared['geometry'] = geometry = {}
-    ctx = prefab_context(romfs, B, battle_cab, trs, idle0)
+    ctx = dict(prefab_context(romfs, B, battle_cab, trs, idle0), eye=eye)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
     meshes, materials = read_meshes(B, battle_cab, sk, ctx, report, geometry)
     return sk, meshes, materials, chosen, report

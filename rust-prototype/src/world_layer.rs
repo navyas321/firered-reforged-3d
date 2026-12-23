@@ -111,6 +111,9 @@ pub struct Layer {
     pub stands: Vec<Cell>,
     #[serde(default)]
     pub trees: Vec<Cell>,
+    /// FireRed's tall grass laid on a zone where Let's Go has none (Route 21 north): met and rustling as the zone's own.
+    #[serde(default)]
+    pub grass: Vec<Cell>,
     #[serde(default)]
     pub blocked: Vec<Shut>,
     #[serde(default)]
@@ -206,6 +209,18 @@ fn cell_of(id: &str) -> Option<Cell> {
 pub fn plan_cell(known: &[(Cell, Cell)], at: Cell) -> Option<Cell> {
     let far = |c: Cell| (c.0 - at.0).abs() + (c.1 - at.1).abs();
     known.iter().min_by_key(|(from, _)| far(*from)).map(|(from, to)| Cell(to.0 + at.0 - from.0, to.1 + at.1 - from.1))
+}
+
+/// Where a scene that begins by a step or a press starts: `found` when it is walked and short of `line` (the cell it steps onto or
+/// faces), else the walked cell short of the line nearest `found`, the one straight behind first.
+fn walked_before(map: &Map, found: Cell, line: Cell, facing: Cell) -> Option<Cell> {
+    // How far short of the line a cell lies, along the way walked.
+    let short = |c: Cell| (line.0 - c.0) * facing.0 + (line.1 - c.1) * facing.1;
+    let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)));
+    let off = |c: Cell| ((c.0 - found.0) * facing.1 - (c.1 - found.1) * facing.0).abs();
+    cells.filter(|c| map.terrain_walkable(*c) && short(*c) > 0)
+        .min_by_key(|c| ((c.0 - found.0).abs() + (c.1 - found.1).abs(), off(*c), c.1, c.0))
+        .or_else(|| walked_near(map, found))
 }
 
 /// The walked cell nearest `at`.
@@ -309,6 +324,13 @@ impl Laid {
     pub fn cell(&self, map: &Map, at: Cell) -> Cell {
         let Some(found) = self.known.get(&map.id).and_then(|k| plan_cell(k, at)) else { return at };
         walked_near(map, found).unwrap_or(found)
+    }
+
+    /// Where a scene starts that begins at FireRed's cell `at`, looking or walking `facing` (`walked_before`).
+    pub fn cell_before(&self, map: &Map, at: Cell, facing: Cell) -> Cell {
+        let Some(known) = self.known.get(&map.id) else { return at };
+        let (Some(found), Some(line)) = (plan_cell(known, at), plan_cell(known, at.offset(facing))) else { return at };
+        walked_before(map, found, line, facing).unwrap_or(found)
     }
 
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
@@ -477,6 +499,13 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         let i = index(map, act.cell)?;
         map.behaviors[i] = act.behavior;
     }
+    // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
+    for &at in &layer.grass {
+        let i = index(map, at)?;
+        if map.cells[i] & BLOCKED == 0 {
+            (map.behaviors[i], map.encounter_types[i]) = (MB_TALL_GRASS, 1);
+        }
+    }
     if let Some(pc) = &layer.pc {
         let i = index(map, pc.cell)?;
         map.cells[i] |= BLOCKED;
@@ -552,6 +581,7 @@ const APART: i32 = 2;
 /// The places of the game's own, which are none of FireRed's, each with the FireRed place whose name, music and kind of place it takes
 /// (D-1507: the Safari's first field, between the gate house and FireRed's four areas).
 pub const OWN_PLACES: [(&str, &str); 1] = [("safari_meadow", "safari_zone_center")];
+const MB_TALL_GRASS: u16 = 0x02;
 const MB_NORTH_ARROW_WARP: u16 = 0x64;
 const MB_SOUTH_ARROW_WARP: u16 = 0x65;
 
@@ -605,7 +635,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).for_each(|c| moved(c, by));
+    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).for_each(|c| moved(c, by));
     other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut other.pc {
         moved(&mut pc.cell, by);
@@ -636,6 +666,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
+    layer.grass.extend(other.grass);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
     other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
@@ -862,6 +893,73 @@ fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
     }
 }
 
+/// FireRed's door (MB_WARP_DOOR).
+fn door_in(place: &Map, at: Cell) -> bool {
+    place.behavior(at) == crate::door_anim::MB_WARP_DOOR
+}
+
+/// FireRed meets a wild Pokemon on every cell of a cave's or a tower's floor, by the cell's own behaviour (MB_CAVE and its kin): a laid
+/// place whose FireRed place does meets them on every walked cell that has none of its own and is no way out.
+fn floors_meet(map: &mut Map, place: &Map) {
+    let mut cells = place.behaviors.iter().zip(&place.encounter_types);
+    let Some(floor) = cells.find(|(b, e)| matches!(**b, 0x08 | 0x0B | 0x0C) && **e == 1).map(|(b, _)| *b) else { return };
+    let width = map.width();
+    let meet = |map: &mut Map| {
+        for i in 0..map.cells.len() {
+            let at = Cell((i % width) as i32, (i / width) as i32);
+            if !map.terrain_walkable(at) || map.encounter_types[i] != 0 || map.warps.iter().any(|w| w.at == at) {
+                continue;
+            }
+            map.encounter_types[i] = 1;
+            if map.behaviors[i] == 0 {
+                map.behaviors[i] = floor;
+            }
+        }
+    };
+    meet(map);
+    let mut forms = std::mem::take(&mut map.alt_layouts);
+    for alt in &mut forms {
+        let swap = |map: &mut Map, alt: &mut crate::AltLayout| {
+            std::mem::swap(&mut map.tiles, &mut alt.tiles);
+            std::mem::swap(&mut map.cells, &mut alt.cells);
+            std::mem::swap(&mut map.behaviors, &mut alt.behaviors);
+            std::mem::swap(&mut map.encounter_types, &mut alt.encounter_types);
+        };
+        swap(map, alt);
+        meet(map);
+        swap(map, alt);
+    }
+    map.alt_layouts = forms;
+}
+
+/// The Cycling Road's slope is every cell of FireRed's place (MB_CYCLING_ROAD_PULL_DOWN, and its grass), so of the zone's walked cells.
+fn cycling_slope(map: &mut Map, place: &Map) {
+    if !place.behaviors.contains(&crate::MB_CYCLING_ROAD_PULL_DOWN) {
+        return;
+    }
+    let width = map.width();
+    for i in 0..map.cells.len() {
+        let at = Cell((i % width) as i32, (i / width) as i32);
+        if !map.terrain_walkable(at) || map.warps.iter().any(|w| w.at == at) {
+            continue;
+        }
+        match map.behaviors[i] {
+            0 => map.behaviors[i] = crate::MB_CYCLING_ROAD_PULL_DOWN,
+            0x02 => map.behaviors[i] = crate::MB_CYCLING_ROAD_PULL_DOWN_GRASS,
+            _ => {}
+        }
+    }
+}
+
+/// Where FLY and TELEPORT set one down on the laid place `town`: where the way out of its Center does, else FireRed's own cell laid.
+fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Cell) -> Option<Cell> {
+    let map = world.maps.iter().find(|m| m.id == town)?;
+    let center = center.and_then(|c| world.maps.iter().find(|m| m.id == c));
+    let out = center.and_then(|c| c.warps.iter().find(|w| w.map == town)).map(|w| w.to);
+    let cell = out.unwrap_or_else(|| laid.cell(map, at));
+    map.in_bounds(cell).then_some(cell)
+}
+
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
@@ -918,7 +1016,20 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
+        // A lift's doors lead where the ride says (`Map::dynamic_warps`, no warp of the zone's): they stay, on their cells of the zone,
+        // with FireRed's own behaviour (the mat one walks out over).
+        for at in &place.dynamic_warps {
+            let to = plan_cell(&known, *at).unwrap_or(*at);
+            if new.in_bounds(to) {
+                let i = to.1 as usize * new.width() + to.0 as usize;
+                new.behaviors[i] = place.behavior(*at);
+                new.dynamic_warps.push(to);
+            }
+        }
         counters(&mut new);
+        floors_meet(&mut new, place);
+        cycling_slope(&mut new, place);
+        new.warp_doors = new.warps.iter().filter(|w| place.warps.iter().any(|f| f.map == w.map && door_in(place, f.at))).map(|w| w.at).collect();
         let turned = place.npcs.iter().map(|n| n.local_id).chain(layer.faces.keys().filter_map(|k| k.strip_prefix("npc:")?.parse().ok())).filter_map(|id| {
             let event = format!("npc:{id}");
             let forced = layer.faces.get(&event).map(|s| (*s, true));
@@ -938,10 +1049,10 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         for door in &layer.doors_made {
             let warp = cell_of(&door.event).and_then(|at| place.warps.iter().find(|w| w.at == at)).ok_or_else(|| format!("Layer {}: no warp {}", layer.zone, door.event))?;
             let Some(to) = world.maps.iter().find(|m| m.id == warp.map) else { continue };
-            made.push((layer.firered.clone(), door.cell, warp.map.clone(), laid.cell(to, warp.to)));
+            made.push((layer.firered.clone(), door.cell, warp.map.clone(), laid.cell(to, warp.to), door_in(place, warp.at)));
         }
     }
-    for (place, at, to, cell) in made {
+    for (place, at, to, cell, is_door) in made {
         let Some(map) = world.maps.iter_mut().find(|m| m.id == place) else { continue };
         let width = map.width();
         if !map.terrain_walkable(at) {
@@ -950,12 +1061,21 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         map.behaviors[at.1 as usize * width + at.0 as usize] = 0x64; // MB_NORTH_ARROW_WARP: the door is in the wall north of the cell
         map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
         map.door_faces.push(crate::SOUTH);
+        if is_door {
+            map.warp_doors.push(at);
+        }
     }
     old_ways(&mut world, &laid, present, &old);
     through_own_places(&mut world, &laid, present)?;
     // Where one wakes after a heal: the laid zone's heal spot. A heal place that is not laid has none.
     world.respawns = present.respawns.iter().map(|r| {
         let mut r = r.clone();
+        if let Some(town) = r.fly_map.clone().filter(|m| !old.contains(m)) {
+            match fly_spot(&world, &laid, r.map.as_deref(), &town, Cell(r.fly_x, r.fly_y)) {
+                Some(cell) => (r.fly_x, r.fly_y) = (cell.0, cell.1),
+                None => (r.fly_map, r.fly_x, r.fly_y) = (None, 0, 0),
+            }
+        }
         if r.map.as_ref().is_some_and(|m| old.contains(m)) {
             return r;
         }
@@ -964,7 +1084,6 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             Some(cell) => (r.x, r.y) = (cell.0, cell.1),
             None => r.map = None,
         }
-        (r.fly_map, r.fly_x, r.fly_y) = (None, 0, 0);
         r
     }).collect();
     let indoor: HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
@@ -983,6 +1102,23 @@ mod tests {
     use super::*;
     use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
     use serde_json::json;
+
+    /// A scene's start on a shut cell is never taken past the line it walks into: the story's walk comes from behind.
+    #[test]
+    fn a_scene_s_shut_start_is_the_walked_cell_short_of_its_line() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut map = world.map("pallet").clone();
+        map.cells.iter_mut().for_each(|c| *c = 0);
+        let (found, line, north) = (Cell(10, 12), Cell(10, 11), Cell(0, -1));
+        assert_eq!(walked_before(&map, found, line, north), Some(found), "walked: as it is");
+        let width = map.width();
+        map.cells[12 * width + 10] = 1 << 10;
+        assert_eq!(walked_before(&map, found, line, north), Some(Cell(10, 13)), "behind, not the line nor past it");
+        map.cells[13 * width + 10] = 1 << 10;
+        assert_eq!(walked_before(&map, found, line, north), Some(Cell(9, 12)), "beside, still short of the line");
+        // Walking south, behind is north.
+        assert_eq!(walked_before(&map, found, Cell(10, 13), Cell(0, 1)), Some(Cell(10, 11)));
+    }
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() }
@@ -1034,6 +1170,94 @@ mod tests {
         let warps: Vec<(Cell, &str, Cell)> = town.warps.iter().map(|w| (w.at, w.map.as_str(), w.to)).collect();
         assert_eq!(warps, [(Cell(2, 0), "house", Cell(1, 2))], "the zone's doors are the warps, FireRed's are gone");
         assert_eq!(world.map("house").warps[0].map, "town");
+    }
+
+    /// The template town's one way leads to the house, on a cell of behaviour `b`; the zone's door cell is stepped into from below.
+    fn sounds_out(b: u16) -> (World, Vec<&'static str>) {
+        let (zones, layers, mut present) = made();
+        present.maps[0].warps[0].map = "house".into();
+        present.maps[0].behaviors[9] = b;
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut game = crate::Game::new(&world, "town");
+        (game.position, game.previous) = (Cell(2, 1), ("town".into(), Cell(2, 1)));
+        let mut heard = Vec::new();
+        for i in 0..200 {
+            game.tick(&world, crate::Input { direction: (i < 12).then_some(crate::NORTH), run: false, interact: false });
+            heard.extend(game.step_sounds.drain(..));
+        }
+        assert_eq!(game.map, "house", "the way was taken");
+        (world, heard)
+    }
+
+    #[test]
+    fn a_way_that_is_firered_s_door_sounds_as_one() {
+        let (world, heard) = sounds_out(0x69);
+        assert_eq!(world.map("town").warp_doors, [Cell(2, 0)]);
+        assert!(heard.contains(&"door") && !heard.contains(&"exit"), "{heard:?}");
+        assert!(world.map("house").warp_doors.is_empty(), "the way back out is a mat");
+        let (world, heard) = sounds_out(0x60);
+        assert!(world.map("town").warp_doors.is_empty());
+        assert!(heard.contains(&"exit") && !heard.contains(&"door"), "{heard:?}");
+    }
+
+    #[test]
+    fn a_cave_s_floor_meets_wild_pokemon_on_the_zone_s() {
+        let cave = |b: u16| {
+            let (mut zones, layers, mut present) = made();
+            let house = zones.maps.iter_mut().find(|m| m.id == "mh").unwrap();
+            // One cell of water, one blocked.
+            (house.cells[4], house.behaviors[4], house.encounter_types[4]) = (1 << 12, 0x12, 2);
+            house.cells[5] |= BLOCKED;
+            (present.maps[1].behaviors[3], present.maps[1].encounter_types[3]) = (b, 1);
+            lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap()
+        };
+        let world = cave(0x08);
+        let house = world.map("house");
+        let at = |x, y| (house.encounter_type(Cell(x, y)), house.behavior(Cell(x, y)));
+        assert_eq!(at(0, 0), (1, 0x08), "a walked cell");
+        assert_eq!((at(0, 1), at(1, 1).0), ((2, 0x12), 0), "water keeps its own, a blocked cell has none");
+        assert_eq!(at(1, 2).0, 0, "no wild on a way out");
+        let world = cave(0x02);
+        assert_eq!(world.map("house").encounter_type(Cell(0, 0)), 0, "tall grass is the zone's own to say");
+    }
+
+    #[test]
+    fn a_layer_s_tall_grass_is_met_as_the_zone_s_own() {
+        let (zones, mut layers, present) = made();
+        layers[1].grass = vec![Cell(0, 0)];
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let house = world.map("house");
+        let at = |c: Cell| (house.behavior(c), house.encounter_type(c));
+        assert_eq!((at(Cell(0, 0)), at(Cell(1, 0))), ((0x02, 1), (0, 0)));
+    }
+
+    #[test]
+    fn the_cycling_road_slopes_on_the_zone_s_ground() {
+        let road = |b: u16| {
+            let (mut zones, layers, mut present) = made();
+            let house = zones.maps.iter_mut().find(|m| m.id == "mh").unwrap();
+            (house.behaviors[1], house.encounter_types[1]) = (0x02, 1);
+            present.maps[1].behaviors[3] = b;
+            lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap()
+        };
+        let world = road(crate::MB_CYCLING_ROAD_PULL_DOWN);
+        let house = world.map("house");
+        assert_eq!(house.behavior(Cell(0, 0)), crate::MB_CYCLING_ROAD_PULL_DOWN, "a walked cell");
+        assert_eq!(house.behavior(Cell(1, 0)), crate::MB_CYCLING_ROAD_PULL_DOWN_GRASS, "its grass");
+        assert_eq!(house.behavior(Cell(1, 2)), 0x65, "a way out keeps its arrow");
+        assert_eq!(road(0).map("house").behavior(Cell(0, 0)), 0, "no slope where FireRed has none");
+    }
+
+    #[test]
+    fn fly_and_teleport_land_outside_the_center_s_door() {
+        let (zones, layers, mut present) = made();
+        (present.respawns[0].fly_map, present.respawns[0].fly_x, present.respawns[0].fly_y) = (Some("town".into()), 9, 1);
+        present.respawns[1].fly_map = Some("far".into());
+        let world = lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap();
+        let out = world.map("house").warps.iter().find(|w| w.map == "town").unwrap().to;
+        let spot = &world.respawns[0];
+        assert_eq!((spot.fly_map.as_deref(), Cell(spot.fly_x, spot.fly_y)), (Some("town"), out));
+        assert_eq!(world.respawns[1].fly_map, None, "a place that is not in this world");
     }
 
     #[test]
@@ -1375,13 +1599,10 @@ mod tests {
     }
 
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
-    /// Route 1's north end. It runs where FR3D_WORLD_ZONES names a made world that holds layers, and says so where none is named.
+    /// Route 1's north end.
     #[test]
     fn the_made_world_with_the_layer_on_is_walked_to_route_1() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
@@ -1408,10 +1629,11 @@ mod tests {
     /// is reached from its start. Every way that is missing is listed at once.
     #[test]
     fn the_made_world_with_the_layer_on_has_a_way_through_the_first_six_beats() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+        // Only on a made world of the real files (as before the small world): the walks' ends are read from Let's Go's floor; made floors give none in the lab.
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             return;
-        };
+        }
+        let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
@@ -1468,7 +1690,7 @@ mod tests {
         let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
         for coord in &oaks {
             let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
-            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).and_then(|way| way.last().copied());
+            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).map(|way| end_of(oak, &way));
             if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
                 oak_missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
             }
@@ -1501,12 +1723,18 @@ mod tests {
     /// Pewter's two guides take the player along: each pair of walks its script starts together, as the layer's ends have them. Both are
     /// found, neither ends on the other, they are never on one cell at one step nor pass through each other, and they arrive within two
     /// steps of each other. It runs where FR3D_WORLD_ZONES names a made world that holds Pewter.
+    /// Where a walk ends: `way` is its steps' directions (route::route), not cells.
+    fn end_of(from: Cell, way: &[Cell]) -> Cell {
+        way.iter().fold(from, |at, step| at.offset(*step))
+    }
+
     #[test]
     fn the_made_worlds_guides_walk_beside_the_player() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+        // Only on a made world of the real files (as before the small world): the walks' ends are read from Let's Go's floor; on made floors the guides meet.
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             return;
-        };
+        }
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
         let Some(layer) = laid.layers.iter().find(|l| l.firered == "pewter") else {
@@ -1532,12 +1760,12 @@ mod tests {
                 if me.len().abs_diff(them.len()) > 2 {
                     wrong.push(format!("{mine}/{theirs}: {} steps beside {}", me.len(), them.len()));
                 }
-                if me.last() == them.last() {
-                    wrong.push(format!("{mine}/{theirs}: both end on {:?}", me.last()));
+                if end_of(end.from, &me) == end_of(beside.from, &them) {
+                    wrong.push(format!("{mine}/{theirs}: both end on {:?}", end_of(end.from, &me)));
                 }
                 let (mut a, mut b) = (end.from, beside.from);
                 for i in 0..me.len().max(them.len()) {
-                    let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                    let (next_a, next_b) = (me.get(i).map_or(a, |s| a.offset(*s)), them.get(i).map_or(b, |s| b.offset(*s)));
                     if next_a == next_b || (next_a, next_b) == (b, a) {
                         wrong.push(format!("{mine}/{theirs}: they meet at step {i}, {next_a:?}"));
                         break;
@@ -1551,13 +1779,10 @@ mod tests {
 
     /// Oak stops the player at Pallet's north way and walks him to the lab. On each cell of that line: it is one of Oak's two events (not a
     /// neighbouring trigger of another script), Oak's approach ends beside the player, and the two walks to the lab never put them on one
-    /// cell or through each other. It runs where FR3D_WORLD_ZONES names a made world with layers.
+    /// cell or through each other.
     #[test]
     fn the_made_worlds_oak_comes_beside_the_player_and_leads_him() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
         let layer = laid.layers.iter().find(|l| l.firered == "pallet").expect("Pallet is laid");
@@ -1578,10 +1803,12 @@ mod tests {
                     continue;
                 }
             };
-            let Some(&beside) = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default().last() else {
+            let approached = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default();
+            if approached.is_empty() {
                 wrong.push(format!("{player:?}: Oak's approach is not found"));
                 continue;
-            };
+            }
+            let beside = end_of(oak, &approached);
             if near(beside, player) != 1 {
                 wrong.push(format!("{player:?}: Oak stops at {beside:?}, not beside the player"));
                 continue;
@@ -1593,7 +1820,7 @@ mod tests {
             }
             let (mut a, mut b) = (player, beside);
             for i in 0..me.len().max(them.len()) {
-                let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                let (next_a, next_b) = (me.get(i).map_or(a, |s| a.offset(*s)), them.get(i).map_or(b, |s| b.offset(*s)));
                 if next_a == next_b || (next_a, next_b) == (b, a) {
                     wrong.push(format!("{player:?}: they meet at step {i}, {next_a:?}"));
                     break;
@@ -1608,10 +1835,7 @@ mod tests {
     /// fetched (FireRed stops nobody there: no step script of Route 1's).
     #[test]
     fn the_made_world_wakes_before_mom_and_route_1_is_open() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
         let (place, wake) = world.respawn(1).expect("Pallet's heal place");
@@ -1634,10 +1858,7 @@ mod tests {
     /// to the nurse across her counter, and on into Route 2 (one map though Let's Go cuts it in two, D-1535).
     #[test]
     fn the_made_world_is_walked_from_route_1_into_viridian_to_the_nurse_and_on_to_route_2() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let has = |id: &str| world.maps.iter().any(|m| m.id == id);
         if !["route1", "viridian", "viridian_center", "route2"].iter().all(|id| has(id)) {
@@ -1703,16 +1924,34 @@ mod tests {
         assert_eq!((laid.shown("lab", 6), laid.shown("mr", 7)), (None, None));
     }
 
-    /// The made world FR3D_WORLD_ZONES names, laid as the game lays it: its folder, its places and FireRed's people moved onto them.
-    fn made_laid() -> Option<(std::path::PathBuf, World, actors::Data)> {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return None;
-        };
+    /// The made world a test walks: the one FR3D_WORLD_ZONES names, else the small one kept with the tests (twelve places on made-up
+    /// floors, tools/letsgo/layers/small_world.py), so these are never skipped.
+    fn made_folder() -> std::path::PathBuf {
+        crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING))
+            .unwrap_or_else(|| std::path::Path::new(crate::PROJECT_ROOT).join("tests").join("fixtures").join("made-world"))
+    }
+
+    /// The checks that only a made world of the real files can hold: its Centers' healing machines and Let's Go's own lab floor. Where none
+    /// is named they return at once, and this one line says how many did.
+    #[test]
+    fn the_made_world_checks_that_need_the_real_files_are_counted() {
+        const REAL_ONLY: [&str; 5] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
+            "the guides' walks", "the first six beats' ways"];
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            // (written to the stream itself: a passing test's eprintln is not shown)
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "\n{} made-world checks were NOT run, {} names no made world of the real files: {}",
+                REAL_ONLY.len(), crate::world_zone::SETTING, REAL_ONLY.join(", "));
+        }
+    }
+
+    /// The made world a test walks (made_folder), laid as the game lays it: its folder, its places and FireRed's people moved onto them.
+    fn made_laid() -> (std::path::PathBuf, World, actors::Data) {
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let mut actors = actors::Data::source();
         world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut actors);
-        Some((folder, world, actors))
+        (folder, world, actors)
     }
 
     /// The laid places, in order.
@@ -1724,10 +1963,7 @@ mod tests {
     /// game's loader stops at the first), then all together; and every way's far side is a walked cell.
     #[test]
     fn the_made_world_loads_every_place_and_every_way_has_its_far_side() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let layers = read(&folder).unwrap();
         let present = crate::world_zone::PresentPlaces(crate::game_data("world.json"));
@@ -1781,7 +2017,7 @@ mod tests {
     /// A standing trainer of a made map sees at least the cell before him: one who faces a shut cell never challenges. Names every one.
     #[test]
     fn the_made_worlds_standing_trainers_face_a_walked_cell() {
-        let Some((_, world, actors)) = made_laid() else { return };
+        let (_, world, actors) = made_laid();
         let mut faults = Vec::new();
         for place in laid_places(&world) {
             let (Some(map), Some(people)) = (world.maps.iter().find(|m| m.id == place), actors.maps.get(place)) else { continue };
@@ -1819,7 +2055,11 @@ mod tests {
     /// machine's piece with its three steps, `l`, `r`, `s`. Names every Center that lacks one.
     #[test]
     fn the_made_worlds_centers_have_their_nurse_their_pc_and_their_healing_machine() {
-        let Some((folder, world, _)) = made_laid() else { return };
+        // (a healing machine is a made model: only the real files hold one)
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let (folder, world, _) = made_laid();
         let laid = world.laid.as_deref().unwrap();
         let (mut faults, mut centers) = (Vec::new(), 0);
         for place in laid_places(&world) {
@@ -1855,7 +2095,11 @@ mod tests {
     /// Every clerk of a made place is reached across a counter.
     #[test]
     fn the_made_worlds_clerks_serve_across_their_counters() {
-        let Some((_, world, _)) = made_laid() else { return };
+        // Only on a made world of the real files (as before the small world): Route 1's clerk is moved behind a counter by the maker, which made floors have none of.
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let (_, world, _) = made_laid();
         let (mut faults, mut clerks) = (Vec::new(), 0);
         for place in laid_places(&world) {
             let Some(map) = world.maps.iter().find(|m| m.id == place) else { continue };
@@ -1874,7 +2118,7 @@ mod tests {
     /// hidden one may be walked onto) to take it from. Names every one that cannot be taken.
     #[test]
     fn the_made_worlds_items_can_be_taken_where_they_lie() {
-        let Some((_, world, actors)) = made_laid() else { return };
+        let (_, world, actors) = made_laid();
         let mut faults = Vec::new();
         for place in laid_places(&world) {
             let (Some(map), Some(data)) = (world.maps.iter().find(|m| m.id == place), actors.maps.get(place)) else { continue };

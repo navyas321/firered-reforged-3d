@@ -7,7 +7,7 @@ import re
 
 import lg_particle
 
-from . import bd, lg, lg_particles, wwise
+from . import bd, lg, lg_particles, points, wwise
 
 MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
 FORMAT = 1
@@ -49,6 +49,114 @@ def models_of(move, held):
         model = held.get(step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0])
         if model and model['complete']:
             out[step['file']] = model['file']
+    return out
+
+
+def borrowed(own, again, export):
+    """{(emitter's number, name): the picture} for the emitters of a particle file whose first picture lies in another file.
+    `own` is lg_particle.read of the file, `again` the same with those pictures named; `export(slot)` saves the slot's picture
+    and gives its stem, or None."""
+    out = {}
+    for i, (e, told) in enumerate(zip(own['emitters'], again['emitters'])):
+        away = {k for k, _id in e.get('unnamed', ())}
+        first = told['slots'][0] if told['slots'] else None
+        if not first or first['slot'] not in away:
+            continue
+        stem = export(first)
+        if stem:
+            out[(i, told['name'])] = {'file': 'pictures/%s.png' % stem, 'across': first.get('across') or 1,
+                                      'down': first.get('down') or 1, 'frames': first.get('frames') or 1}
+    return out
+
+
+def holders(folder, ids):
+    """{picture id: the particle file under `folder` (the first by its path) whose table names it}."""
+    found = {}
+    for root, folders, files in os.walk(folder):
+        folders.sort()
+        for name in sorted(files):
+            if not name.endswith('.ptcl'):
+                continue
+            path = os.path.join(root, name)
+            with open(path, 'rb') as f:
+                data = f.read()
+            table = next((s for s in lg_particle.flatten(lg_particle.walk(data, 0x40)) if s['tag'] == 'GTNT'), None)
+            if table:
+                for i, picture in lg_particle.texture_names(data, table).items():
+                    if i in ids and i not in found:
+                        found[i] = (path, picture)
+            if len(found) == len(ids):
+                return found
+    return found
+
+
+def give_borrowed(waza, data, out_dir, infos):
+    """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
+    them is added to `infos` {picture name: its row}."""
+    import import_letsgo_effects as effects
+    own = lg_particle.read(data)
+    ids = {i for e in own['emitters'] for _k, i in e.get('unnamed', ())}
+    if not ids:
+        return {}
+    held, rows = {}, {}
+    for i, (path, picture) in holders(os.path.join(waza, 'particle'), ids).items():
+        with open(path, 'rb') as f:
+            other = f.read()
+        reading = lg_particle.read(other)
+        if picture in reading['pictures'] and reading['bntx']:
+            held[picture] = (other, reading)
+            rows[i] = (picture, reading['pictures'][picture])
+
+    def export(slot):
+        other, reading = held[slot['picture']]
+        form = effects.form_of(slot)
+        os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
+        files = effects.export_pictures(other, reading, {(slot['picture'], form)}, os.path.join(out_dir, 'pictures'), {}, {})
+        stem = files.get((slot['picture'], form))
+        if not stem or not os.path.exists(os.path.join(out_dir, 'pictures', stem + '.png')):
+            return None
+        infos[slot['picture']] = reading['pictures'][slot['picture']]
+        return stem
+
+    return borrowed(own, lg_particle.read(data, rows), export)
+
+
+def materials_of(waza, source):
+    """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
+    import gfbmdl
+    with open(os.path.join(waza, 'model', source), 'rb') as f:
+        return gfbmdl.load(f.read())['materials']
+
+
+def look_of(materials):
+    """{material name: {'rim': colour added at the edge, 'power': how fast it falls off towards the middle}} for the materials of an
+    effect model (gfbmdl.load's `materials`) that Let's Go's effect shaders draw with a white shadow colour: nothing darkens them, so
+    the game draws them unshaded, and lights their edge with `FresnelColor` times `FresnelStrengthCol`. That the edge is one minus
+    the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values' names; `inner` is the material that says
+    `Def0_OneMin1_FreCol` 1, lit towards the middle instead."""
+    out = {}
+    for m in materials:
+        if not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99:
+            continue
+        look = {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
+        colour = m['colors'].get('FresnelColor')
+        if m['switches'].get('FresnelEnable') and colour:
+            strength = m['values'].get('FresnelStrengthCol', 1.0)
+            look = {'rim': [round(c * strength, 4) for c in colour[:3]], 'power': float(m['values'].get('FresnelPowerCol', 1.0))}
+            if m['values'].get('Def0_OneMin1_FreCol') == 1:
+                look['inner'] = True
+        out[m['name']] = look
+    return out
+
+
+def looks_of(models, held, materials):
+    """{a model's .glb: look_of its materials} for the models of `models` (models_of's) that have any; `materials(source)` reads
+    the materials of the game's model `held` (effects.json's `models`) names as that one's source."""
+    out = {}
+    for name, file in models.items():
+        look = look_of(materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']))
+        if look:
+            out[file] = look
     return out
 
 
@@ -147,13 +255,19 @@ def prune(out_dir, game, kept):
 
 def own_clip(step, steps):
     """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
-    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts."""
-    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle') and m['at'] == step['at']), None)
+    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts. A state of the model's own name is
+    done at any frame: the player starts its motion over there. So is a settings file sent with such a state."""
+    held = [m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle')]
+    model = next((m for m in held if m['at'] == step['at']), None) or next((m for m in reversed(held) if m['at'] <= step['at']), None)
     if not model:
         return False
     own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
     if step['do'] == 'model_state':
         return step.get('state') == own
+    started = step['do'] == 'model_config' and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
+                                                   and s.get('state') == own for s in steps)
+    if model['at'] != step['at'] and not started:
+        return False
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 
@@ -166,14 +280,21 @@ def lacks(move, files, models, states=None):
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
+        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'turn_special' and step.get('spot') == 1) and not (
                 do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)
-        if do == 'model' and step['file'] not in models:
+        # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
+        # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
+        if do == 'model' and step['file'] not in models and not ('locator' in step['file'] or '_null' in step['file']):
             out.add('a model not made')
+        if do == 'particle_follow_model':
+            if 'model' not in step:
+                out.add("a follower's model is not read")
+            elif step.get('point_of') and 'point' not in step:
+                out.add("a follower's point on its model is not followed")
         if do != 'particle':
             continue
         if step['file'] not in files:
@@ -181,7 +302,7 @@ def lacks(move, files, models, states=None):
         for e in files.get(step['file'], ()):
             if e.get('travels') and not e.get('per_unit'):
                 out.add('fires as it travels, spacing unknown')
-            if e.get('shape') in ('mesh', 'donut'):
+            if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:
@@ -389,17 +510,25 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)
-            records, infos = {}, {}
+            records, infos, lent = {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
                     records[step['file']] = lg_particles.read(data)
-                    infos[step['file']] = lg_particle.read(data)['pictures']
+                    infos[step['file']] = dict(lg_particle.read(data)['pictures'])
+                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']])
+            points.bake(move, waza)
             made = merge(move, records, manifest['particles'])
+            for file, pictures in lent.items():
+                for (i, name), picture in pictures.items():
+                    emitters = made['files'].get(file, [])
+                    if i < len(emitters) and emitters[i]['name'] == name:
+                        emitters[i]['picture'] = dict(picture)
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
+            made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             if sounds:

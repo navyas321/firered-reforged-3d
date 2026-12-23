@@ -7,11 +7,9 @@ import gf2glb
 REACH = 0.75      # cells: how far a face's middle lies from the length's line
 
 
-def straight(model, placed, prefix, length, tall=1.2):
-    """(the model with only one straight south-facing `length` of the materials whose names begin `prefix` kept, (middle x, lowest y, line z) in
-    cells), or None. `placed(bone, point, direction=False)` -> cells (a direction as it is). Of all the lengths the source holds, the one with a
-    face in the most of its half cells, then the most faces."""
-    faces, south = [], []      # (mesh, poly, face, middle), (the same, its lowest y)
+def faced(model, placed, prefix):
+    """(every face of the materials whose names begin `prefix` as (mesh, poly, face, middle, lowest y, the way it looks))."""
+    out = []
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         _, cols = gf2glb.decoded(mesh)
@@ -22,31 +20,112 @@ def straight(model, placed, prefix, length, tall=1.2):
                 face = poly['faces'][t:t + 3]
                 points = [placed(group['bone'], cols[0][v][:3]) for v in face]
                 middle = [sum(p[i] for p in points) / 3 for i in range(3)]
-                faces.append((group['mesh'], k, list(face), middle, group['bone']))
                 normals = [placed(group['bone'], cols[1][v][:3], True) for v in face] if 1 in cols else []
                 nx, ny, nz = (sum(n[i] for n in normals) for i in range(3)) if normals else (0, 0, 1)
-                if nz > 0.7 * math.hypot(nx, ny, nz):
-                    south.append((middle, min(p[1] for p in points)))
-    lines = {}      # (line z, level): the half cells along x with a face, and how many
-    for (x, _, z), low in south:
-        lines.setdefault((round(z), math.floor(low + 0.25)), {}).setdefault(math.floor(x * 2), []).append(z)
-    best = None
+                size = math.hypot(nx, ny, nz) or 1.0
+                way = 'south' if nz > 0.7 * size else 'east' if nx > 0.7 * size else None
+                out.append((group['mesh'], k, list(face), middle, min(p[1] for p in points), way))
+    return out
+
+
+def only(model, faces):
+    """The model with only `faces` (as faced() gives them) kept."""
+    kept = {}
+    for mesh, poly, face, _, _, _ in faces:
+        kept.setdefault((mesh, poly), []).extend(face)
+    meshes = [dict(m, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(m['polys']) if (i, k) in kept]) for i, m in enumerate(model['meshes'])]
+    groups = [g for g in model['groups'] if any((g['mesh'], k) in kept for k in range(len(model['meshes'][g['mesh']]['polys'])))]
+    return dict(model, meshes=meshes, groups=groups)
+
+
+def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
+    """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
+    fullest first: [(the model with only that length, (middle x, lowest y, line z) in cells)]. Fullest: a face in the most of its half cells,
+    then the most faces; a length with fewer than half of its half cells holding anything is no run. `prefix`: a name's beginning or a tuple of
+    them. `foot`: the highest level a length may start at (a room's wall stands on its floor, its top trim is not a length of its own)."""
+    faces = faced(model, placed, prefix)
+    lines = {}      # (line z, level): the half cells along x with a face, and their z
+    for _, _, _, (x, _, z), low, way in faces:
+        if way == 'south':
+            lines.setdefault((round(z), math.floor(low + 0.25)), {}).setdefault(math.floor(x * 2), []).append(z)
+    found = []
     for (line, level), halves in sorted(lines.items()):
+        if foot is not None and level > foot:
+            continue
         for x0 in sorted({h // 2 for h in halves}):
             held = [z for h in range(2 * x0, 2 * (x0 + length)) for z in halves.get(h, ())]
             score = (sum(h in halves for h in range(2 * x0, 2 * (x0 + length))), len(held))
-            if held and (best is None or score > best[0]):
-                best = score, x0, level, sum(held) / len(held)
-    if not best or best[0][0] < length:      # fewer than half of its half cells hold anything: no run
+            if held and score[0] >= length:
+                found.append((score, line, level, x0, sum(held) / len(held)))
+    found.sort(key=lambda c: (-c[0][0], -c[0][1], c[1], c[2], c[3]))
+    out, taken = [], []
+    for _, line, level, x0, z_at in found:
+        if len(out) == count or any(l == line and v == level and abs(x0 - x) < length for l, v, x in taken):
+            continue
+        taken.append((line, level, x0))
+        mine = [f for f in faces if x0 <= f[3][0] < x0 + length and level - 0.25 <= f[3][1] < level + tall and abs(f[3][2] - z_at) <= REACH]
+        out.append((only(model, mine), (x0 + length / 2, level, round(z_at, 3))))
+    return out
+
+
+def straight(model, placed, prefix, length, tall=1.2):
+    """The fullest of straights(), or None."""
+    found = straights(model, placed, prefix, length, 1, tall)
+    return found[0] if found else None
+
+
+def corner(model, placed, prefix, tall=1.2):
+    """(the model with only one outer corner kept, the middle (x, lowest y, z) of its cell): where a south face near a cell's south edge and an
+    east face near its east edge stand in one cell, with neither going on past it; the one with the most faces. None where the source has none."""
+    faces = faced(model, placed, prefix)
+    south, east = {}, {}
+    for f in faces:
+        (x, _, z), low, way = f[3], f[4], f[5]
+        level = math.floor(low + 0.25)
+        if way == 'south':
+            south.setdefault((math.floor(x), math.floor(z - 0.25), level), []).append(f)
+        elif way == 'east':
+            east.setdefault((math.floor(x - 0.25), math.floor(z), level), []).append(f)
+    best = None
+    for key in sorted(set(south) & set(east)):
+        cx, cz, level = key
+        if (cx + 1, cz, level) in south or (cx, cz + 1, level) in east:
+            continue
+        if best is None or len(south[key]) + len(east[key]) > len(south[best]) + len(east[best]):
+            best = key
+    if best is None:
         return None
-    _, x0, level, line = best
-    kept = {}
-    for mesh, poly, face, (x, y, z), _ in faces:
-        if x0 <= x < x0 + length and level - 0.25 <= y < level + tall and abs(z - line) <= REACH:
-            kept.setdefault((mesh, poly), []).extend(face)
-    meshes = [dict(m, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(m['polys']) if (i, k) in kept]) for i, m in enumerate(model['meshes'])]
-    groups = [g for g in model['groups'] if any((g['mesh'], k) in kept for k in range(len(model['meshes'][g['mesh']]['polys'])))]
-    return dict(model, meshes=meshes, groups=groups), (x0 + length / 2, level, round(line, 3))
+    cx, cz, level = best
+    mine = [f for f in faces if cx <= f[3][0] < cx + 1.5 and cz <= f[3][2] < cz + 1.5 and level - 0.25 <= f[3][1] < level + tall]
+    return only(model, mine), (cx + 0.5, level, cz + 0.5)
+
+
+CORNERS = ((((0, 1), (1, 0)), 0), (((1, 0), (0, -1)), 90), (((0, -1), (-1, 0)), 180), (((-1, 0), (0, 1)), 270))
+
+
+def shaped(cells, open_, lengths, corner):
+    """[(middle, turn, scale, which)] for the cells `cells` by the shape of their run: with `corner`, a cell open on two sides that meet takes
+    the corner piece at its middle (which: 'corner'); every other open side is run along as along() does, each run covered by the longest of
+    `lengths` that fit, none squeezed (which: the length)."""
+    cells = set(cells)
+    out, done = [], set()
+    if corner:
+        for c in sorted(cells, key=lambda c: (c[1], c[0])):
+            for sides, turn in CORNERS:
+                if all((c[0] + dx, c[1] + dz) in open_ for dx, dz in sides):
+                    out.append(((c[0] + 0.5, c[1] + 0.5), turn, 1.0, 'corner'))
+                    done |= {(c, side) for side in sides}
+                    break
+    for (dx, dz), turn in SIDES:
+        lit = [(x, z) for x, z in cells if (x + dx, z + dz) in open_ and ((x, z), (dx, dz)) not in done]
+        for line, start, n in runs([(z, x) for x, z in lit] if dz else lit):
+            edge = line + (1 if dx + dz > 0 else 0)
+            while n:
+                each = max((v for v in lengths if v <= n), default=min(lengths))
+                mid = start + min(each, n) / 2
+                out.append(((mid, edge) if dz else (edge, mid), turn, round(min(each, n) / each, 4), each))
+                start, n = start + min(each, n), n - min(each, n)
+    return out
 
 
 def runs(cells):

@@ -493,18 +493,28 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
 
 
-def test_a_market_stall_s_goods_are_stood_on_their_cells_from_the_mart_s_display_case():
+def test_a_market_stall_s_goods_are_each_let_s_go_s_own_crate_pot_flower_tub_or_pole():
+    # one Mart display case on every cell was no stall (the coordinator's order): each of FireRed's goods tiles takes the thing that looks like it
+    asked = []
+
     class Pieces:
         def part(self, zone, word):
-            assert (zone, word) == make_zone.made_furniture.FROM[0x82]
-            return 'pieces/case.glb', ['pictures/case.png'], 2.0, False
+            asked.append((zone, word))
+            return 'pieces/%s.glb' % word, ['pictures/%s.png' % word], 2.0 if word == make_zone.GOODS['m'][1] else 0.5, False
 
-    zone = dict(zone='isle', width=4, height=2, walls=[' mm ', '?   '], heights=[[0, 50, 100, 0], [0, 0, 0, 0]])
+        def by_rule(self, kind):
+            asked.append(('by rule', kind))
+            return 'pieces/%s.glb' % kind, ['pictures/%s.png' % kind], 0, True
+
+    zone = dict(zone='isle', width=5, height=2, walls=['monim', '?    '], heights=[[0, 50, 0, 100, 0], [0] * 5])
     out, files, taken = make_zone.goods(zone, Pieces(), lambda line: None)
-    assert [(p['model'], p['at'], p['scale']) for p in out] == [('pieces/case.glb', [1.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
-                                                              ('pieces/case.glb', [2.5, 1.0, 0.5], [0.5, 0.5, 0.5])]
-    assert taken == {(1, 0), (2, 0)} and files == {'pieces/case.glb', 'pictures/case.png'}
+    crate, pot, tub, pole = (make_zone.GOODS[k][1] for k in 'moni')
+    assert [(p['model'], p['at'], p['scale'][0]) for p in out] == [
+        ('pieces/%s.glb' % w, at, scale) for w, at, scale in ((crate, [0.5, 0.0, 0.5], 0.5), (crate, [4.5, 0.0, 0.5], 0.5), (pot, [1.5, 0.5, 0.5], 1),
+                                                             (tub, [2.5, 0.0, 0.5], 1), (pole, [3.5, 1.0, 0.5], 1))]
+    assert taken == {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)} and len(files) == 8 and sorted(set(asked)) == sorted(make_zone.GOODS.values())
     Pieces.part = lambda self, zone, word: None      # no such part: the cells keep their wall block, never nothing
+    Pieces.by_rule = lambda self, kind: None
     assert make_zone.goods(zone, Pieces(), lambda line: None) == ([], set(), set())
 
 
@@ -703,7 +713,8 @@ def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, mo
     (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(zone='road001', origin=[0, 0], width=10, height=10, source=dict(pack='made/up'))))
     (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(dict(zone='isle', kind='route', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'])))
     assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['isle', 'road001']
-    pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
+    # the zone's own pieces: D-1557's ground carried past the edges (test_skirt.py) lies outside it
+    pieces = [p for p in json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces'] if 0 <= p['at'][0] < 3 and 0 <= p['at'][2] < 3]
     worn_by = [tuple(box_of(tmp_path / p['model'])[1]) for p in pieces]
     assert set(worn_by) == {('grass01_com_soil01_com',), ('area02_tree2_tree_miki', 'tree001_newsha1')} and len(pieces) == 5
     tree = next(p for p, w in zip(pieces, worn_by) if len(w) == 2)
@@ -1089,3 +1100,57 @@ def test_a_zone_whose_model_is_refused_is_still_drawn_from_plain_pieces(tmp_path
     pieces = json.loads((world / 'models' / 'isle.json').read_text())['pieces']
     assert [1.5, 0.0, 1.5] in [p['at'] for p in pieces] and len(pieces) > 1
     assert all((world / p['model']).is_file() for p in pieces)
+
+
+def test_only_the_named_zones_are_made_and_the_others_left_as_they_are(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = lambda n: dict(id='%s:plant:0' % n, kind='plant', cell=[0, 0], at=[9, 9, 9], model='enc', cells=[[0, 0]])
+    for name in ('A', 'B'):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[0, 0], width=1, height=1, heights=[[0]], spots=[spot(name)])))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None, only=['B']) == ['B']
+    assert not (world / 'models' / 'A.json').exists()
+    with pytest.raises(ValueError, match='C'):
+        make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None, only=['C'])
+
+
+def test_a_cave_s_shut_cells_are_let_s_go_s_rock_by_their_shape_not_a_block_each():
+    """The cave's walls were one upright block a cell: with rock pieces in its dress every shut cell is rock and takes them by its run's shape."""
+    zone = dict(zone='den', width=6, height=2, cells=['######', '......'], heights=[[0] * 6, [0] * 6])
+    edge = dict(model='pieces/long.glb', length=2, top=1.0, lengths={2: [('pieces/long.glb', 0.0), ('pieces/other.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
+    out = make_zone.dressed(zone, dress)
+    assert not [p for p in out if p['model'] == 'pieces/block.glb']
+    faces = [p for p in out if p['model'] in ('pieces/long.glb', 'pieces/other.glb')]
+    assert sorted(p['at'][0] for p in faces if p['turn'] == 0) == [1.0, 3.0, 5.0]
+    assert sorted(p['at'][0] for p in out if p['model'] == 'pieces/floor.glb' and p['at'][1] == 1.0) == [x + 0.5 for x in range(6)]
+    assert any(p['model'] == 'pieces/block.glb' for p in make_zone.dressed(zone, dict(dress, edges={})))      # no rock cut: the blocks
+
+
+def test_an_added_room_s_back_and_side_walls_are_let_s_go_s_and_what_stands_free_stays_a_block():
+    """A room's walls were one upright block a cell. With wall cuts in its dress the walls of its outline take them on the sides Let's Go's rooms
+    have walls (none on the near side, which the camera looks over); a shut cell standing free in the room keeps the low block."""
+    zone = dict(zone='house', width=6, height=5, cells=['######', '#....#', '#.#..#', '#....#', '####.#'], heights=[[0] * 6] * 5)
+    edge = dict(model='pieces/long.glb', length=2, top=0, faces=[0, 90, 270], lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
+    out = make_zone.dressed(zone, dress)
+    cuts = [p for p in out if p['model'] in ('pieces/long.glb', 'pieces/one.glb')]
+    assert {p['turn'] for p in cuts} == {0, 90, 270}
+    assert not [p for p in cuts if p['at'][0] in (2.0, 2.5) and p['at'][2] == 3], 'the free cell has no tall wall'
+    blocks = {(p['at'][0], p['at'][2]) for p in out if p['model'] == 'pieces/block.glb'}
+    assert (2.5, 2.5) in blocks and (2.5, 4.5) in blocks, 'the free cell and the near side keep the block'
+
+
+def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
+    """A Center, a Mart, a gym, a cave room and a home all wore one house's wall: FireRed's second tileset says which room it is."""
+    of = lambda tileset, kind='room', name='x': make_zone.dress_kind(dict(zone=name, kind=kind, **({'tileset': tileset} if tileset else {})))
+    assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('seafoam_islands'), of('cave'), of('generic_building_2'), of(None)] == [
+        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'cave', 'room', 'room']
+    assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    for kind, own in (('room_center', 't002pc01'), ('room_mart', 't002fs01'), ('room_gym', 't002gym01')):
+        entry = table['kinds'][kind]
+        assert kind in table['made'] and entry['from'] == entry['rock']['from'] == own and entry['rock']['faces'] == [0, 90, 270]
