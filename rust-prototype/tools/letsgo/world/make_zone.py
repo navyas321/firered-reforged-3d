@@ -2326,8 +2326,8 @@ def cell_things(zone, pieces):
             kind = kinds.get(letter)
             if zone['cells'][z][x] in '#~ ':
                 continue
-            if kind in ('ladder', 'pit'):
-                placed_.append(stand('ladder_down' if kind == 'ladder' else 'floor_hole', x, z))
+            if kind in ('ladder', 'ladder_up', 'pit'):
+                placed_.append(stand({'ladder': 'ladder_down', 'ladder_up': 'ladder_up', 'pit': 'floor_hole'}[kind], x, z))
             elif kind == 'thin_ice':
                 shown += [stand(piece, x, z, shown_when=[dict(cell=[x, z], ice=state)])
                           for piece, state in (('ice_whole', 'whole'), ('ice_cracked', 'cracked'), ('floor_hole', 'broken'))]

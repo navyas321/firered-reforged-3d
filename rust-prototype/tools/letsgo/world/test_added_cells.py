@@ -61,3 +61,10 @@ def test_a_zone_takes_its_table_and_its_people_stand_on_it():
     got = added_cells.applied(fm, born)
     assert got['heights'] == [[50, 50], [50, 50], [0, 0]] and got['cells'] == born['cells']
     assert got['spots'][0]['at'] == [1.5, 0.5, 0.5] and born['spots'][0]['at'] == [1.5, 0.0, 0.5]
+
+
+def test_a_ladder_that_only_goes_up_has_no_opening():
+    fm = dict(place(['   '], {(0, 0): LADDER, (2, 0): LADDER}), id='made_cave_b1f',
+              warps=[dict(at=[0, 0], map='made_cave_1f'), dict(at=[2, 0], map='made_cave_b2f')])
+    got = added_cells.table(fm, zone(['...'], 'cave'))
+    assert [kind_of(got, x, 0) for x in (0, 2)] == ['ladder_up', 'ladder']
