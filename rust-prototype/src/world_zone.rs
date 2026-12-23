@@ -441,9 +441,30 @@ impl Zone {
     }
 }
 
-/// A zone's place the world's own check would take: it starts on a walkable cell of its grid. -> what was wrong, for the log.
-fn started(_map: &mut Map) -> Option<String> {
-    None
+/// A zone's place the world's own check would take: it starts on a walkable cell of its grid (of a zone with none, a zone shut all
+/// over until its layer opens it, the start's own cell is opened). -> what was wrong, for the log.
+fn started(map: &mut Map) -> Option<String> {
+    if map.terrain_walkable(map.spawn) {
+        return None;
+    }
+    let was = map.spawn;
+    let width = map.width();
+    let cell = |i: usize| Cell((i % width) as i32, (i / width) as i32);
+    let said = match (0..map.cells.len()).map(cell).find(|c| map.terrain_walkable(*c)) {
+        Some(found) => {
+            map.spawn = found;
+            format!("zone {}: its start {was:?} is not walkable, it starts at {found:?}", map.id)
+        }
+        None => {
+            let at = if map.in_bounds(was) { was } else { Cell(0, 0) };
+            let i = at.1 as usize * width + at.0 as usize;
+            map.cells[i] = LAND;
+            map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
+            map.spawn = at;
+            format!("zone {}: no cell of it is walked, its start {at:?} is opened", map.id)
+        }
+    };
+    Some(said)
 }
 
 /// The zones as a source of places. No file is opened here.
@@ -451,7 +472,14 @@ pub struct ZonePlaces(pub Vec<Zone>);
 
 impl PlaceSource for ZonePlaces {
     fn world(&self, _keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
-        let maps = self.0.iter().map(|z| z.map(&self.0)).collect::<Result<Vec<_>, _>>()?;
+        // (one zone's fault leaves that zone out, never the world)
+        let mut maps: Vec<Map> = self.0.iter().filter_map(|z| z.map(&self.0).map_err(|e| eprintln!("zone {} left out: {e}", z.zone)).ok()).collect();
+        maps.iter_mut().filter_map(started).for_each(|line| eprintln!("{line}"));
+        let sizes: std::collections::HashMap<String, (usize, usize)> = maps.iter().map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
+        for m in &mut maps {
+            m.warps.retain(|w| sizes.get(&w.map).is_some_and(|&(wide, high)| w.to.0 >= 0 && w.to.1 >= 0 && (w.to.0 as usize) < wide && (w.to.1 as usize) < high));
+            m.connections.retain(|c| sizes.contains_key(&c.map));
+        }
         let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default(), laid: None };
         let indoor: std::collections::HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
@@ -488,7 +516,13 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
             let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
             left.iter().for_each(|line| eprintln!("{line}"));
             let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
-            let zones = ZonePlaces(made.zones).world(keep)?;
+            let zones = match ZonePlaces(made.zones).world(keep) {
+                Ok(zones) => zones,
+                Err(e) => {
+                    eprintln!("the made world is not read, the old places stand: {e}");
+                    return old();
+                }
+            };
             if layers.is_empty() {
                 return if left.is_empty() { Ok(zones) } else { old() };
             }
