@@ -758,7 +758,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // An object's second picture (a wall's trim) over its first, by its own alpha, on the second coordinates, counted from the picture's bottom.
     if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
         let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
-        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.a);
+        let laid = select(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.rgb * over.rgb, lg.white.w > 3.5);
+        pbr_input.material.base_color = vec4<f32>(laid, pbr_input.material.base_color.a);
     }
 #endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).
@@ -791,7 +792,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // 2.0.0: Let's Go's object materials lay a second picture over the first by its own alpha, at the second coordinates, counted from the picture's
     // bottom as the first is (white.w 3; make_zone `mix`: the Center counter's gold ball).
-    if (lg.kind == 0u && lg.white.w > 2.5) {
+    if (lg.kind == 0u && lg.white.w > 2.5 && lg.white.w < 3.5) {
         let over = textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
         var tint = vec3<f32>(1.0);
 #ifdef VERTEX_COLORS

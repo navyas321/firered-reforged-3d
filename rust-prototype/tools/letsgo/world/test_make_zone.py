@@ -2216,3 +2216,20 @@ def test_a_zone_the_game_never_takes_and_fire_red_holds_no_place_in_is_not_made(
     assert sorted(made) == ['held', 'meadow', 'road']
     assert not (tmp_path / 'models' / 'pen.glb').exists()
     assert passed[-1] == (4, 4), 'Setup\'s bar still ends'
+
+
+def test_a_second_picture_of_type_2_with_no_clear_part_is_multiplied_over_the_first(tmp_path):
+    """Silph's floor came out white: its second picture is the tiles' colours, opaque everywhere, and laid "by its own alpha" it took the
+    marble's place instead of colouring it (Let's Go's floor is dark slate). Such a picture multiplies; one with a shape in its alpha lies over."""
+    maps = [('Texture01', 'marble'), ('Texture02', 'tiles')]
+    on, over = {'TextureBlend': True}, {'TextureBlendType': 2, 'Tex02_UV': 1}
+    (tmp_path / 'opaque').mkdir()
+    assert draws(tmp_path / 'opaque', 'FieldObjectShader_room', maps, switches=on, values=over)[0]['materials'][0]['extras']['lg']['mix'] == 4
+    (tmp_path / 'clear').mkdir()
+    real = make_zone.has_clear_part
+    make_zone.has_clear_part = lambda path: path.endswith('tiles.png') or real(path)
+    try:
+        lg = draws(tmp_path / 'clear', 'FieldObjectShader_room', maps, switches=on, values=over)[0]['materials'][0]['extras']['lg']
+    finally:
+        make_zone.has_clear_part = real
+    assert not lg.get('mix') and lg['tex'][2] >= 0

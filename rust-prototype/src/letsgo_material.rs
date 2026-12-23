@@ -1724,6 +1724,7 @@ fn ground_mix(lg: &serde_json::Value) -> f32 {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
+        Some(4) => 4.,
         _ => 0.,
     }
 }
@@ -4525,6 +4526,15 @@ mod picture_turn_tests {
         assert!(rim.contains("level"), "at the leaf's own level: {rim}");
         let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
+    }
+
+    /// Silph's floor: a second picture with no clear part multiplies the first (the maker's `mix` 4); laid by its alpha it replaced it.
+    #[test]
+    fn an_opaque_second_picture_multiplies_the_first() {
+        assert_eq!(super::ground_mix(&serde_json::json!({"mix": 4})), 4.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("pbr_input.material.base_color.rgb * over.rgb, lg.white.w > 3.5"), "multiplied");
+        assert!(shader.contains("lg.white.w > 2.5 && lg.white.w < 3.5"), "the counter's own rule stays for 3 alone");
     }
 
     /// wall-ornaments-missing: an object's second picture (slot 2, the maker's) is laid over its first by its own alpha, on the second coordinates.

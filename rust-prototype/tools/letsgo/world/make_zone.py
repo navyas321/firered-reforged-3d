@@ -52,7 +52,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 40
+MADE = 41
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -336,12 +336,14 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
             lg['tex'][1] = texture(second['picture'], wraps_of(second['sampler']))
             lg['mix'] = 3      # laid over the first by its own alpha at the second coordinates (the Center counter's gold ball)
-        # A wall's trim: the second picture, laid over the first by its own alpha at the second coordinates (TextureBlend, type 2, a reading of
-        # the type: every such picture is a flat colour with its shape in the alpha). Slot 2 (letsgo_field.wgsl).
+        # A wall's trim or a floor's colours: the second picture, over the first at the second coordinates (TextureBlend, type 2; a reading of the
+        # type): by its own alpha where it has a shape in it, else multiplied. Slot 2 (letsgo_field.wgsl).
         trim = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (trim and shader.startswith('FieldObjectShader') and lg['kind'] == gf2glb.KIND_PLAIN and switches.get('TextureBlend')
                 and values.get('TextureBlendType') == 2 and values.get('Tex02_UV') == 1):
             lg['tex'][2] = texture(trim['picture'], wraps_of(trim['sampler']))
+            if not has_clear_part(os.path.join(pictures.texdir, trim['picture'] + '.png')):
+                lg['mix'] = 4      # no shape of its own (Silph's floor tiles' colours): it multiplies the first
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
