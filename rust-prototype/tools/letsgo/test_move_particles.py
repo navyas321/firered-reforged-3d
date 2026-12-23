@@ -449,3 +449,15 @@ def test_a_trail_is_read_with_its_life_width_and_colours():
     assert e['trail'] == {'life': 0.5, 'width': 2.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]], 'world': True, 'dies': False, 'inherit': True}
     assert 'trail' not in e.get('unread', ())
     assert 'trail' in of(mode=1)['unread'] and 'trail' in of(lifetime={'minMaxState': 1, 'scalar': 1.0})['unread']
+
+
+def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_not_stretched():
+    t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
+    def of(said):
+        return bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(512, 512), said=said)
+    turned = of({(8, 1)})
+    assert (turned['sheet'], turned['quarter']) == ([8, 1], True) and 'unread' not in turned
+    as_said = of({(1, 8)})
+    assert as_said['sheet'] == [1, 8] and 'quarter' not in as_said and 'unread' not in as_said
+    for said in (None, set(), {(8, 1), (1, 8)}, {(4, 2)}):
+        assert 'sheet grid' in of(said)['unread'], said
