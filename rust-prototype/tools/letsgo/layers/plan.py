@@ -43,6 +43,7 @@ class Place(NamedTuple):
     shown: dict = {}  # things drawn on a point of their furniture: {event: [x, y, z]}
     grass: list = []  # FireRed's tall grass laid by cell where the zone has none: [[x, z]]
     land: list = []  # FireRed land with something on it, where Let's Go has sea: [[x, z]]
+    currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
 
 
 class Plan(NamedTuple):
@@ -216,7 +217,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named])[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
-                 land)
+                 land, acts.currents(place, data[zone_id]["cells"], part))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -269,6 +270,8 @@ def write(got, folder):
             made["grass"] = p.grass
         if p.land:
             made["land"] = p.land
+        if p.currents:
+            made["currents"] = p.currents
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:
