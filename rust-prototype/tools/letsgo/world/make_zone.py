@@ -679,6 +679,10 @@ def read_placed(romfs, work):
     return get, out
 
 
+# an added place's cut tree and boulder (layers/added/make.py MODELS) -> the placed model of the files that is one (dress.json `props`)
+KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
+
+
 class Pieces:
     """Every placed object's model once, as pieces/<its content>.glb: its own frame, in cells, its pictures in the folder all models share."""
 
@@ -805,6 +809,7 @@ class Pieces:
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
         them (a door's leaf, a machine)."""
+        name = KIND_MODELS.get(name, name)      # an added place names the kind; the files hold the model under its own name
         key = (name, parts, opens) if parts or opens else name
         if key in self.made:
             return self.made[key]
@@ -1807,7 +1812,7 @@ def place(zone, pieces, log, shut=None, taken=None):
             continue
         made = pieces.piece(spot['model'], opens=True)
         if made is None:
-            log('world: %s: no model %s, not placed' % (spot['id'], spot['model']))
+            log('world: %s refused: no model %s, %s not placed' % (zone.get('zone'), spot['model'], spot['id']))
             continue
         uri, pictures, missing = made
         if missing:
@@ -1826,7 +1831,7 @@ def place(zone, pieces, log, shut=None, taken=None):
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)
         if leaf and made is None:
-            log('world: %s: no model %s, its door has no leaf' % (door['id'], leaf['model']))
+            log('world: %s refused: no model %s, %s has no leaf' % (zone.get('zone'), leaf['model'], door['id']))
         if made:
             uri, pictures, _ = made
             files.update([uri], pictures)
