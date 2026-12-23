@@ -7,6 +7,7 @@ between the inner faces of the posts, no triangle of the model's ground or cliff
 
 Pure functions on triangles in tile units ((x, y, z) points); the importer calls them with the placed gate's triangles and the door cell's ground."""
 
+MB_CAVE_DOOR = 0x60
 OUTWARD = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}      # the way a door of each opening faces, in (x, z)
 POST_BAND = 0.5        # the posts' inner faces are read on the stretch this far above the gate's lowest point and up to the lintel
 ABOVE_FLOOR = 0.5      # a piece whose middle stands no higher than this over the floor at the door cell is the floor (a step of the model's ground, a lip): it stays
@@ -151,6 +152,28 @@ def dark_sheet(op, floor, top, door):
     plane = min(max(door[along] - 0.5 * op['sign'], op['depth'][0]), op['depth'][1])
     ends = [(op['lat'][k], plane) if op['axis'] == 2 else (plane, op['lat'][k]) for k in (0, 1)]
     return dict(a=ends[0], b=ends[1], y0=floor, y1=top)
+
+
+NOTCH_HIGH = 1.6      # a doorway with no gate: as high as the hero is tall and a little over
+NOTCH_DEEP = 1.0      # and the rock is cleared this far behind the door cell
+
+
+def notch(fm, cell):
+    """V10 (BUG-ba8e76dc): the opening record (opening_of's shape) of a cave door FireRed cuts into its rock with no gate of Let's Go on it: the door cell `cell`
+    (MB_CAVE_DOOR) walled on three sides, facing the one side one walks in from; None for any other cell."""
+    x, z = cell
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * h or behaviours[z * w + x] != MB_CAVE_DOOR:
+        return None
+    open_sides = [(dx, dz) for dx, dz in OUTWARD.values() if 0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] != '#']
+    if len(open_sides) != 1:
+        return None
+    ox, oz = open_sides[0]
+    axis, sign = (2, oz) if oz else (0, ox)
+    at, across = (z, x) if axis == 2 else (x, z)
+    front, back = at + 0.5 * sign, at - (0.5 + NOTCH_DEEP) * sign
+    return dict(lat=(across - 0.5, across + 0.5), depth=(min(front, back), max(front, back)), axis=axis, front=front, sign=sign)
 
 
 UNDER_ROOF = 0.15      # with no lintel underside in the file the sheet stops this far under the gate's top

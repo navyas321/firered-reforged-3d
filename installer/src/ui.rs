@@ -1178,7 +1178,7 @@ impl App {
                 }
                 Ok(Some(lg)) => {
                     let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
-                    marked(ui, Mark::Note, RichText::new(format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.6 GB.")).color(DIM));
+                    marked(ui, Mark::Note, RichText::new(format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 9 GB.")).color(DIM));
                 }
                 // Something to do: the accent dot and colour, never the finished row's tick.
                 Ok(None) if lg_added && lg_stale.is_some() => {

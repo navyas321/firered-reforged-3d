@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(r.firered, None);
         // One plain line; what it lists grows with the recipe and is notes.rs's own test.
         assert_eq!(r.missing.len(), 1);
-        assert!(r.missing[0].starts_with("Added by an older version. Choose your files again to get the missing music, each place's own music,"), "{:?}", r.missing);
+        assert_eq!(r.missing[0], "Added by an older version. Choose your files again to get everything this version changes.", "1.4.0 changes too much to list on two lines");
         // The file is gone: the same line.
         std::fs::remove_file(&rom).unwrap();
         assert_eq!(ready(&dir).missing.len(), 1);
@@ -383,7 +383,7 @@ mod tests {
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
         // the new letsgo_pokemon row (flier Megas get no stride, 1.2.0) is one more thing the older install lacks: its gain is added to the list, nothing else here changed.
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours, The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them, the shiny colours of every Pokémon, Pokémon feet that slide less as they walk, Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole), sleeping Pokémon in battle that look asleep, Pokémon whose pictures take less than half the memory they did, Pokémon that take less memory, SLOWPOKE, WEEDLE, LAPRAS, Alolan EXEGGUTOR and BULBASAUR hopping along beside you instead of sliding their feet over the ground when they cannot keep your pace (BULBASAUR only when you run), PIDGEOT's Mega and AERODACTYL's Mega moving at their own pace instead of beating their wings at three times speed and flames in their real shape (Charmander's tail and the other fire Pokémon)."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get everything this version changes."]);
     }
 
     /// A Brilliant Diamond group whose models are in the install: its note is the older recipe's (`older`) or the current one.
@@ -493,13 +493,12 @@ mod tests {
         let r = ready(&dir);
         assert_eq!(r.letsgo, Some((game.clone(), None, keys.clone())));
         assert!(r.missing.is_empty(), "{:?}", r.missing);
-        // The game file has moved: nothing is added, and the one line names what the scenery would gain.
+        // The game file has moved: nothing is added, and one line says so.
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
         assert_eq!(r.missing.len(), 1, "{:?}", r.missing);
-        assert!(r.missing[0].contains("doors where you walk in"), "{}", r.missing[0]);
-        assert!(!r.missing[0].contains("eyes"), "the Pokémon are current: {}", r.missing[0]);
+        assert_eq!(r.missing[0], "Added by an older version. Choose your files again to get everything this version changes.");
         // Both current: an update has nothing to add.
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
