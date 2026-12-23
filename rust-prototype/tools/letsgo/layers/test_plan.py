@@ -15,7 +15,7 @@ def made_zone(name, door_to, arrive, spots=()):
 
 
 def firered(name, door_to, npcs=()):
-    return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0] * 20, "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
+    return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0x69 if i == 17 else 0 for i in range(20)], "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
 def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=()):
@@ -52,7 +52,7 @@ def test_the_anchored_cells_are_written_a_file_a_zone(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": [],
-                    "triggers": [], "walks": [], "named": [], "stands": [], "trees": [], "faces": {}, "pc": None}
+                    "triggers": [], "walks": [], "named": [], "stands": [], "trees": [], "faces": {}, "doors_made": [], "pc": None}
 
 
 def test_the_walks_and_the_lines_are_laid_with_the_places(tmp_path):

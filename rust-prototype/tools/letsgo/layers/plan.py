@@ -8,6 +8,7 @@ from typing import NamedTuple
 import alias
 import anchors
 import centre
+import doors
 import checks
 import lines
 import split
@@ -25,6 +26,7 @@ class Place(NamedTuple):
     named: list
     stands: list  # cells a row puts a made stand on (seat 2 makes it): blocked, with a thing on it
     faces: dict  # trainers turned: event -> side
+    doors_made: list  # FireRed ways with no Let's Go door (doors.py): {"cell", "to", "event"}
     pc: object  # a Center's made PC {"cell", "from"}, else None
 
 
@@ -93,13 +95,19 @@ def _lay(key, place, table, zone_id, data, firered, field):
         return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
+    arrivals = {}
+    for w in place.get("warps", []):
+        there = [data[z] for z in table.zones_of.get(w["map"], ()) if z in data]
+        if not any(s["kind"] == "warp" and s["to"] in table.zones_of.get(w["map"], ()) for s in zone["spots"]):
+            arrivals["warp:%d,%d" % tuple(w["at"])] = [tuple(d["arrive"]) for other in there for d in other["doors"] if d["to"] == zone_id]
+    doors_made = doors.lay(place, zone, made, arrivals, {e["id"]: e["at"] for e in anchors.events(place)})
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
     laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), pc and {k: list(v) for k, v in pc.items()})
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()})
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -138,7 +146,7 @@ def write(got, folder):
         made = {"format": 1, "zone": p.zone, "firered": name.split("@")[0], "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
-                "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "pc": p.pc}
+                "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
         with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
 
