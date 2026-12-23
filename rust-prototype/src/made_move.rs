@@ -1320,6 +1320,15 @@ mod tests {
         assert!((at(15.)[2] + 2.).abs() < 1e-4 && (at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
     }
 
+    /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.
+    #[test]
+    fn the_users_clip_by_an_attacks_number_is_its_attack() {
+        let secs = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":90,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads").attack_secs(0);
+        assert_eq!(secs(r#"{"at":60,"to":60,"do":"motion","who":0,"motion":31}"#), 2.);
+        assert_eq!(secs(r#"{"at":30,"to":30,"do":"attack_motion","who":0,"motion":31},{"at":60,"to":60,"do":"motion","who":0,"motion":31}"#), 1.);
+        assert_eq!(secs(r#"{"at":60,"to":60,"do":"motion","who":1,"motion":31},{"at":60,"to":60,"do":"motion","who":0,"motion":8}"#), 0.);
+    }
+
     #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {
