@@ -7,7 +7,7 @@ import re
 
 import lg_particle
 
-from . import bd, lg, lg_particles, wwise
+from . import bd, lg, lg_particles, points, wwise
 
 MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
 FORMAT = 1
@@ -217,9 +217,9 @@ def lacks(move, files, models, states=None):
                 do == 'turn_special' and step.get('spot') == 1) and not (
                 do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)
-        # A model the game names a locator is a point particles go with (one flat piece, its bones at its place): nothing
-        # of it is drawn, so it need not be made. Its place is in the steps.
-        if do == 'model' and step['file'] not in models and 'locator' not in step['file']:
+        # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
+        # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
+        if do == 'model' and step['file'] not in models and not ('locator' in step['file'] or '_null' in step['file']):
             out.add('a model not made')
         if do == 'particle_follow_model':
             if 'model' not in step:
@@ -449,6 +449,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                         data = f.read()
                     records[step['file']] = lg_particles.read(data)
                     infos[step['file']] = lg_particle.read(data)['pictures']
+            points.bake(move, waza)
             made = merge(move, records, manifest['particles'])
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))

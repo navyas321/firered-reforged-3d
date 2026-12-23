@@ -51,6 +51,8 @@ pub struct Step {
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
+    /// A follow step: where the model's named point stands, a frame a place from the step's start (the last one stays).
+    pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
     /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
@@ -961,7 +963,7 @@ impl Made {
                     let before = self.steps.iter().take_while(|p| !std::ptr::eq(*p, s));
                     let Some(p) = before.filter(|p| p.what == s.what && p.handle == handle && p.model >= 0 && p.on_pos != 0).last() else { continue };
                     let (at, facing) = self.placed("model", p.model as u32, s.at, anchor);
-                    Anchor { pos: at, yaw: facing }.place(p.offset)
+                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at))
                 }
                 _ => continue,
             };
@@ -972,9 +974,17 @@ impl Made {
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
             let (at, facing) = self.placed("model", p.model as u32, frame, anchor);
-            return (Anchor { pos: at, yaw: facing }.place(p.offset), if p.on_turn != 0 { facing } else { yaw });
+            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
+    }
+
+    /// Where a follower stands from its model at `frame`: its step's offset and, where it names a point of the model, that
+    /// point, as large as the model is then made.
+    fn beside(&self, p: &Step, frame: f32, scaled: f32) -> [f32; 3] {
+        let Some(point) = p.point.get((frame - p.at).max(0.) as usize).or(p.point.last()) else { return p.offset };
+        let size = self.along("model_scale", p.model as u32, scaled, |q| q.scale.unwrap_or([1.; 3]), [1.; 3]);
+        std::array::from_fn(|a| p.offset[a] + point[a] * size[a])
     }
 
     /// The step by which the particle `handle` goes with a model at `frame`.
@@ -1749,6 +1759,25 @@ mod tests {
         let at = |f: f32| m.sprites(f, anchor)[0].pos;
         assert!((at(5.)[2] + 2.).abs() < 1e-4, "with the model, which is not drawn: {:?}", at(5.));
         assert!((at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
+    }
+
+    /// A particle that follows a named point of a model stands where the point does: a place a frame from its step, as large as
+    /// the model is made.
+    #[test]
+    fn a_particle_follows_the_point_of_the_model_it_names() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":0,"do":"model_scale","handle":19,"scale":[2,2,2]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"offset":[0,0,0],
+                 "point":[[0,100,0],[0,200,0]]}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let up = |f: f32| m.sprites(f, anchor)[0].pos[1] - anchor(1, 0).pos[1];
+        assert!((up(0.) - 2.).abs() < 1e-4 && (up(30.) - 4.).abs() < 1e-4, "{} {}", up(0.), up(30.));
     }
 
     /// A shake with no shot of the move's own still holds the camera, so that it is seen.

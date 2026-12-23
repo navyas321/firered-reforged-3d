@@ -141,7 +141,8 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
     assert made.lacks(move(('model', {'file': 'made_locator.gfbmdl'})), {}, {}) == []
-    assert made.lacks(move(('model', {'file': 'made_null_move.gfbmdl'})), {}, {}) == ['a model not made']
+    assert made.lacks(move(('model', {'file': 'made_null_move.gfbmdl'})), {}, {}) == []
+    assert made.lacks(move(('model', {'file': 'made_ball.gfbmdl'})), {}, {}) == ['a model not made']
     # A particle that goes with a model passes only when its record's model is known and, where it names a point of the
     # model, that point's place is in the step.
     follow = lambda **more: move(('particle_follow_model', dict(handle=1, **more)))
