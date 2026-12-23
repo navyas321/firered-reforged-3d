@@ -1672,6 +1672,26 @@ mod tests {
         assert!((at(&with, 30.).size[0] - 2. * at(&without, 30.).size[0]).abs() < 1e-4);
     }
 
+    /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
+    #[test]
+    fn a_particle_its_model_lets_go_stays_where_it_was() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"offset":[0,0,0]},
+                {"at":10,"to":10,"do":"particle_follow_model","handle":1,"model":-1,"on_pos":1,"offset":[0,0,0]},
+                {"at":20,"to":20,"do":"model_move","handle":19,"pos":[900,0,0],"relative":0}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.sprites(f, anchor)[0].pos;
+        assert!((at(5.)[2] + 2.).abs() < 1e-4, "with the model, which is not drawn: {:?}", at(5.));
+        assert!((at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
+    }
+
     /// A shake with no shot of the move's own still holds the camera, so that it is seen.
     #[test]
     fn a_shake_with_no_shot_of_the_moves_own_still_holds_the_camera() {

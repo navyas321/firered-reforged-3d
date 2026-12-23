@@ -67,7 +67,8 @@ def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
                             record(11, 11, 2, 0x62, (0, f(-0.25), f(-0.5), f(-0.2), 0, 0))), 7)
     assert [s['do'] for s in move['steps']] == ['particle_to_model', 'particle_follow_model', 'model_light']
     to, bound, light = move['steps']
-    assert to['model'] == 19 and (bound['on_pos'], bound['on_turn'], bound['on_scale'], bound['offset']) == (1, 0, 1, [1.0, 2.0, 3.0])
+    assert (to['model'], bound['model']) == (19, 50)                                    # each names its model
+    assert (bound['on_pos'], bound['on_turn'], bound['on_scale'], bound['offset']) == (1, 0, 1, [1.0, 2.0, 3.0])
     assert light['dir'] == [-0.25, -0.5, -0.2] and move['counts']['likely'] == 3
 
 
@@ -91,6 +92,11 @@ def test_a_particle_to_a_model_names_the_models_group():
     params = struct.pack('<I', 19) + b'locator'.ljust(36, b'\0')
     made_step = lg.step(lg.timeline.Record(0, 11, 11, 0x14, 0x3c, params))
     assert made_step == {'at': 11, 'to': 11, 'do': 'particle_to_model', 'handle': 0x14, 'model': 19, 'likely': True}
+
+
+def test_a_particle_let_go_by_its_model_names_no_model():
+    params = struct.pack('<I', 0xffffffff) + b'made'.ljust(36, b'\0') + struct.pack('<6I', 0, 0, 0, 0, 0, 0)
+    assert lg.step(lg.timeline.Record(0, 30, 30, 2, 0x44, params))['model'] == -1
 
 
 def test_record_0xbc_gives_each_hits_own_frames():

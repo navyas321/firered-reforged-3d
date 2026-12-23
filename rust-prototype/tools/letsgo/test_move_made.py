@@ -139,6 +139,9 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+    # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
+    assert made.lacks(move(('model', {'file': 'made_locator.gfbmdl'})), {}, {}) == []
+    assert made.lacks(move(('model', {'file': 'made_null_move.gfbmdl'})), {}, {}) == ['a model not made']
     # A move's own sound counts only once its wave is made.
     assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
     # The user's clip by an attack's number is its attack clip, where no other step starts that one.
