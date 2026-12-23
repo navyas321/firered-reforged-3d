@@ -736,7 +736,8 @@ fn main() {
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
     // With the zones on, a game that names no map starts where the made world says (its index).
-    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
+    // Where the old places stand instead of the made world (no zone has heights), it starts nowhere of its own.
+    let zone_start = zones.as_deref().filter(|_| world.maps.iter().any(|m| !m.heights.is_empty())).and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
         let (zone, cell) = made.start;
         (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_at(&zone, cell).to_owned()), cell)
     });

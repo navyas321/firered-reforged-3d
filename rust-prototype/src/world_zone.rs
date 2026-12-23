@@ -344,16 +344,25 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
             made.left.iter().for_each(|line| eprintln!("{line}"));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
+            // With the layer on, a world with no rows to lay (no folder, none readable) has nobody in it: the old places stand.
+            let old = || PresentPlaces(present.to_owned()).world(keep);
+            if !off && !folder.join("layers").is_dir() {
+                eprintln!("{}: no layers folder, the old places stand", folder.display());
+                return old();
+            }
             let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
             left.iter().for_each(|line| eprintln!("{line}"));
             let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
             let zones = ZonePlaces(made.zones).world(keep)?;
             if layers.is_empty() {
-                return Ok(zones);
+                return if left.is_empty() { Ok(zones) } else { old() };
             }
             let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
             left.iter().for_each(|line| eprintln!("{line}"));
-            world
+            match world {
+                Ok(world) if world.laid.is_none() => old(),
+                world => world,
+            }
         }
     }
 }
