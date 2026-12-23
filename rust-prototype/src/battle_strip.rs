@@ -76,6 +76,29 @@ pub(super) fn lift(i: usize) -> f32 {
     if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
 }
 
+/// How much free ground lies behind the foe, in metres, up to the wall or furniture behind it: the backdrop's veil stands no farther
+/// (a wall nearer than the veil stayed light). Set with the lifts.
+static BACK_ROOM: AtomicU32 = AtomicU32::new(0x7f7f_ffff);
+pub(super) fn set_back_room(metres: f32) {
+    BACK_ROOM.store(metres.to_bits(), Ordering::Relaxed);
+}
+pub(super) fn back_room() -> f32 {
+    if WORLD.load(Ordering::Relaxed) { f32::from_bits(BACK_ROOM.load(Ordering::Relaxed)) } else { f32::MAX }
+}
+
+/// The free ground behind the place `from` of the row laid by `frame` (away from the camera), in metres; no limit past 4 of the row's.
+pub(super) fn free_behind(frame: Frame, from: Vec3, ground: &Ground) -> f32 {
+    let mut d = 0.;
+    while d < 4. {
+        let p = frame.world(from + Vec3::new(0., 0., -(d + 0.25)));
+        if !(ground.walkable)(p.x.round() as i32, p.z.round() as i32) || (ground.solid)(p.x, p.z) {
+            return d * frame.scale;
+        }
+        d += 0.25;
+    }
+    f32::MAX
+}
+
 /// How far the idle arc may go on this ground (BC-8), in degrees, set when the frame is chosen (like the lifts); no limit on the far stage.
 static ARC_ROOM: AtomicU32 = AtomicU32::new(0);
 pub(super) fn set_arc_room(degrees: f32) {

@@ -240,6 +240,8 @@ def field_idle_fields(glb_bytes, path=None):
     if path is not None:
         try:
             choice = bdsp_field_idle.field_idle_of(path)
+        except MemoryError:
+            raise      # BUG-aa84dea0
         except Exception:
             return {}
         return {} if choice is None else dict(field_idle=choice)
@@ -249,6 +251,8 @@ def field_idle_fields(glb_bytes, path=None):
             f.write(glb_bytes)
         try:
             choice = bdsp_field_idle.field_idle_of(p)
+        except MemoryError:
+            raise
         except Exception:
             return {}
     return {} if choice is None else dict(field_idle=choice)

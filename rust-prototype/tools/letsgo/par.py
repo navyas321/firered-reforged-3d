@@ -18,6 +18,7 @@ import multiprocessing
 import os
 import queue
 import sys
+import time
 
 
 class WorkerDied(RuntimeError):
@@ -540,7 +541,7 @@ def _own_folder_first():
             sys.path.remove(here)
 
 
-def _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=None):
+def _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=None, again_name=None):
     """run_ordered(again_alone=True): the run, then each unit that ran out of memory once more, alone in a new process."""
     late = []      # (place handed out, unit)
 
@@ -549,10 +550,10 @@ def _again_alone(func, units, n, started, finished, initializer, initargs, memor
             late.append((i, unit))
         elif finished:
             finished(i, unit, result)
-    results = run_ordered(_Caught(func), units, n, started, done, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line)
+    results = run_ordered(_Caught(func), units, n, started, done, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=peak_line)
     for i, unit in sorted(late, key=lambda x: x[0]):
         # the unit is (folder, map, ...) or (map, ...): named for the log
-        name = unit_key(unit) if unit_key else ' '.join([gate or 'unit'] + [x for x in unit[:2] if isinstance(x, str) and os.sep not in x and '/' not in x])
+        name = again_name(unit) if again_name else unit_key(unit) if unit_key else ' '.join([gate or 'unit'] + [x for x in unit[:2] if isinstance(x, str) and os.sep not in x and '/' not in x])
         print('%s ran out of memory: made again alone' % name, flush=True)
         place = next(j for j, u in enumerate(units) if u is unit)
         try:
@@ -565,8 +566,8 @@ def _again_alone(func, units, n, started, finished, initializer, initargs, memor
     return results
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False,
-                peak_line=None, again_alone=False):
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False, again_alone=False,
+                peak_line=None, again_name=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -581,17 +582,18 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     `longest_first(unit)`: a figure for how long a unit will take (a size of what it reads: nothing measured in this run); the units are handed to the
     workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
     still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out.
-    `peak_line(unit)` (memory only): the unit's name in a "field memory:" line, said as each unit ends; it changes nothing the gate decides.
     `unit_key(unit)` (memory only): the unit's name for MemoryGate's kept figures: a unit starts when ITS own peak of an earlier run (plus a margin) fits, each
     running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`).
+    `peak_line(unit)` (memory only): the unit's name in a "field memory:" line, said as each unit ends; it changes nothing the gate decides.
     `again_alone`: a unit that runs out of memory does not end the run: the others go on, then it is made once more, alone in a new process;
-    `finished` is called for it then. It must leave its files as they were before it (stopped.Guard does). Out of memory again: MemoryError."""
+    `finished` is called for it then. It must leave its files as they were before it (stopped.Guard does). Out of memory again: MemoryError.
+    `again_name(unit)`: what the log and that error call the unit (the gate's figures are not by it)."""
     units = list(units)
     if again_alone:
-        return _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line)
+        return _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line, again_name)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
-        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh, peak_line)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh, peak_line=peak_line)
         results = [None] * len(units)
         for place, i in enumerate(order):
             results[i] = got[place]
@@ -650,7 +652,10 @@ def _died(seen, e):
 def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False, peak_line=None):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
+    name = gate or getattr(func, '__name__', 'units')
     gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
+    # D-1466: what held the pool back, for its `timing:` line: each unit's seconds from handed out to back, and the seconds a unit waited.
+    began, out_at, ran, held_worker, held_memory = time.monotonic(), {}, 0.0, 0.0, 0.0
     try:
         with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
@@ -670,13 +675,21 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         if started:
                             started(nxt, units[nxt])
                         futures[ex.submit(_measured, func, units[nxt])] = nxt
+                        out_at[nxt] = time.monotonic()
                         seen.update(ex._processes)
                         nxt += 1
                     # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
+                    waits_for = None if nxt >= len(units) else 'worker' if len(futures) >= n else 'memory'
+                    since = time.monotonic()
                     done, _ = concurrent.futures.wait(futures, timeout=1.0 if nxt < len(units) else None,
                                                       return_when=concurrent.futures.FIRST_COMPLETED)
+                    if waits_for == 'worker':
+                        held_worker += time.monotonic() - since
+                    elif waits_for == 'memory':
+                        held_memory += time.monotonic() - since
                     for fut in done:
                         i = futures.pop(fut)
+                        ran += time.monotonic() - out_at.pop(i)
                         results[i], peak = fut.result()
                         gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
                         if peak_line:
@@ -695,6 +708,10 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                 raise
     finally:
         gate.release()
+        wall, share = time.monotonic() - began, gate.current_share()
+        print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s'
+              % (name, len(units), ran / wall if wall else 0, held_worker, held_memory, max(gate.measured, gate.floor) / (1 << 30),
+                 '' if share is None else ', share %.1f GB' % (share / (1 << 30))), flush=True)
         for m in procs.values():
             m.close()
         pids.close()

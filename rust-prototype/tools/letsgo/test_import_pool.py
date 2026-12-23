@@ -393,6 +393,9 @@ def test_the_timing_lines_count_each_moment_once_under_its_one_reason():
         def measure(self, peak, unit=None):
             pass
 
+        def release(self):      # one budget: the parts give their claim up when their pass is over
+            pass
+
     def schedule(parts, neighbours, capacity, looks, gate):
         real = (field_parts.time.monotonic, field_parts.time.sleep, field_parts.par.MemoryGate)
         field_parts.time.monotonic = lambda: Clock.now
@@ -457,7 +460,7 @@ def test_with_one_map_a_part_the_files_are_those_of_parts_of_several_and_a_map_s
 
 
 def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
-    parts = [['a1', 'a2'], ['c1'], ['d1'], ['e1']]
+    parts = [['a1', 'a2'], ['c1'], ['e1']]      # no part waits for another, so part 0 is handed out first (ready parts go by longest chain)
     free_commit = par.free_commit
     par.free_commit = lambda: 1 << 50      # a PC with room: once part 0 has said its peak, the gate lets the others start
     try:

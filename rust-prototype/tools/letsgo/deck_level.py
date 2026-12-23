@@ -58,6 +58,20 @@ def deck_pairs(fm, res, deck_y, maps, made):
     return pairs
 
 
+def deck_held(fm, res, on, maps, made):
+    """{(x, z): y}: the deck cells `on` of this map that meet a MADE neighbour's deck (its `deck_edge`) at a border, with the level that map drew there."""
+    out = {}
+    for d in ('up', 'down', 'left', 'right'):
+        for j, i, k in _border_samples(fm, res, d):
+            cell = (i // res, j // res)
+            if cell not in on:
+                continue
+            got = [p[3] for p in deck_pairs(fm, res, {(j, i): 0.0}, maps, made) if p[0]['direction'] == d]
+            if got:
+                out[cell] = got[0]
+    return out
+
+
 def deck_level(pairs):
     """The level the decks ask: the mean over all pairs of (the neighbour's y - this map's), or None with no pair."""
     if not pairs:

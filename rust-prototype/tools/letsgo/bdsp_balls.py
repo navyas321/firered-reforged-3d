@@ -216,11 +216,27 @@ def read_ball(romfs, ball, spans):
     return sk, meshes, materials, chosen, report
 
 
+def make_ball(romfs, models, n, name, spans):
+    """One ball's model written into <models>/<name>: its manifest entry and report. Module level: a ball short of memory is made again in a
+    process of its own (model_records.alone)."""
+    import bdsp_reader as br
+    sk, meshes, materials, chosen, rep = read_ball(romfs, n, spans)
+    data, clips = br.write_model(sk, meshes, materials, chosen)
+    br.parse_glb(data)
+    folder = os.path.join(models, name)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name + '.glb'), 'wb') as f:
+        f.write(data)
+    entry = dict(key=name, file='models/%s/%s.glb' % (name, name), sha256=hashlib.sha256(data).hexdigest(), source='bdsp',
+                 bdsp_bundle='Characters/objects/ob02%02d_00' % n, clips=sorted(chosen), clip_speed=[0, 0, 0], moves='static')
+    return entry, dict(rep, clips=clips)
+
+
 def write_balls(romfs, models):
     """Writes models/ball_<key>/ball_<key>.glb for each of the seven balls. Returns (manifest entries, {key: why it failed}, {key: report}).
     A sequence that cannot be read fails every ball, named; one ball that cannot be read fails only that ball."""
-    import bdsp_reader as br
     import bdsp_stages as st
+    import model_records
     entries, failed, reports = [], {}, {}
     of = {'ball_' + key: st.stamp_of([n, key]) for n, key in BALLS}
     stood = {name: st.kept(models, name, of[name]) for name in of}
@@ -237,17 +253,12 @@ def write_balls(romfs, models):
             reports[name] = stood[name]['report']
             continue
         try:
-            sk, meshes, materials, chosen, rep = read_ball(romfs, n, spans)
-            data, clips = br.write_model(sk, meshes, materials, chosen)
-            br.parse_glb(data)
-            folder = os.path.join(models, name)
-            os.makedirs(folder, exist_ok=True)
-            with open(os.path.join(folder, name + '.glb'), 'wb') as f:
-                f.write(data)
-            entries.append(dict(key=name, file='models/%s/%s.glb' % (name, name), sha256=hashlib.sha256(data).hexdigest(), source='bdsp',
-                                bdsp_bundle='Characters/objects/ob02%02d_00' % n, clips=sorted(chosen), clip_speed=[0, 0, 0], moves='static'))
-            reports[name] = dict(rep, clips=clips)
-            st.keep(models, name, of[name], dict(entry=entries[-1], report=reports[name]))
+            entry, report = model_records.alone('Brilliant Diamond %s' % name, make_ball, romfs, models, n, name, spans)
+            entries.append(entry)
+            reports[name] = report
+            st.keep(models, name, of[name], dict(entry=entry, report=report))
+        except MemoryError:
+            raise      # BUG-aa84dea0: twice short of memory ends the stage, named
         except Exception as e:
             failed[name] = '%s: %s' % (type(e).__name__, e)
     return entries, failed, reports

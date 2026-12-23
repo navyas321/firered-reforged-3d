@@ -486,6 +486,16 @@ def repeat_squeeze(e, quarter, want, shelf=False):
 RUN_SLACK = 0.02      # K5: how far short of a whole piece a run may be and still take it (cells); rooms.rs RUN_SLACK
 
 
+def cells_under(a, b, lo, hi, cells, held):
+    """The cells of `cells` (a list; `held` the same as a set) that a box a..b by lo..hi reaches: each whole cell is its middle and half a cell to each side.
+    Asked by the box's own cells where those are fewer than the cells: a triangle of a big group was held against every cell of it."""
+    x0, x1 = math.ceil(a - 0.5 - 1e-6), math.floor(b + 0.5 + 1e-6)
+    z0, z1 = math.ceil(lo - 0.5 - 1e-6), math.floor(hi + 0.5 + 1e-6)
+    if (x1 - x0 + 1) * (z1 - z0 + 1) < len(cells):
+        return [(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1) if (x, z) in held]
+    return [c for c in cells if x0 <= c[0] <= x1 and z0 <= c[1] <= z1]
+
+
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     """RC-11k: how much of each cell a part's own solid footprint covers, laid centred on (cx, cz) in cells and
     scaled (sx, sz): its triangles' floor projections sampled n x n per cell."""
@@ -504,11 +514,9 @@ def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     uniq = list(dict.fromkeys(cells))
     samples = {c: ([c[0] - 0.5 + (i + 0.5) / n for i in range(n)], [c[1] - 0.5 + (j + 0.5) / n for j in range(n)]) for c in uniq}
     hits = {c: set() for c in uniq}
+    held = set(uniq)
     for pts, a, b, lo, hi in flat:
-        for c in uniq:
-            # the cell's own span first (a sliver of float noise allowed), then the exact tests on its samples
-            if c[0] + 0.5 < a - 1e-6 or c[0] - 0.5 > b + 1e-6 or c[1] + 0.5 < lo - 1e-6 or c[1] - 0.5 > hi + 1e-6:
-                continue
+        for c in cells_under(a, b, lo, hi, uniq, held):      # (the cells the triangle's own span reaches, a sliver of float noise allowed), then the exact tests
             xs, zs = samples[c]
             got = hits[c]
             for i in range(n):
@@ -665,6 +673,27 @@ def write_piece(mdl, texdir, tris, out, centre):
     piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT, blend_rule=True)      # see-through-solid: a BlendMode 5 material is drawn as its picture is
 
 
+_PART_NAMES = {}      # (romfs, model key) -> the names of the model's parts; kept for the process (names alone, no mesh)
+
+
+def may_hold(romfs, key, words, names):
+    """False only for a model of which no part has a candidate's name: `find_candidates` takes a part by its name alone (one of `names`, or one of `words`
+    among the name's words; `hit_tokens` only drops words from `tokens`), so such a model gives no candidate to any room. The names are read off the file
+    without its materials and meshes. A kit model, and a file that cannot be read this way, is read whole as before."""
+    known = _PART_NAMES.get((romfs, key))
+    if known is None:
+        folder, name = key.split("/")
+        if folder != KIT:
+            try:
+                with open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb") as f:
+                    known = _PART_NAMES[(romfs, key)] = gfbmdl.bone_names(f.read())
+            except MemoryError:
+                raise
+            except Exception:
+                pass
+    return known is None or any(n in names or not tokens(n).isdisjoint(words) for n in known)
+
+
 def kit_model_names(romfs):
     """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
     return set(kit_pack(romfs))
@@ -790,6 +819,8 @@ class Model:
                     _SHARED_BYTES += size
                     while _SHARED_BYTES > SHARE_CAP:
                         _SHARED_BYTES -= _SHARED.popitem(last=False)[1][1]
+        if data is None:
+            _PART_NAMES[(romfs, key)] = [b["name"] for b in self.m["bones"]]
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
@@ -2183,6 +2214,8 @@ def pane_of_animation(romfs, mdl, bone):
     try:
         with open(path, "rb") as fh:
             moving = material_anim.decode(fh.read())["materials"]
+    except MemoryError:
+        raise
     except Exception:      # a file that does not decode is the importer's own business elsewhere; here it gives no reason to pass the part over
         return False
     name = mdl.m["materials"][tris[0][0]]["name"]
@@ -2923,8 +2956,12 @@ def fitting_flight(kind, cells, words, places, model, side, group):
     for place, keys in places:
         best = None
         for key in keys:
+            if not getattr(model, "may_hold", lambda key, words: True)(key, words):
+                continue      # no part of it can be a flight's candidate: not read
             try:
                 mdl = model(key)
+            except MemoryError:
+                raise
             except Exception:
                 continue
             for _, bone, e in mdl.candidates(words, True):
@@ -2973,16 +3010,23 @@ SEE_THROUGH_SKIPPED = True   # lorelei-glass-walls: the rule can be read off (th
 GREY = 12   # the widest spread between a picture's red, green and blue (0..255) that still reads as grey
 
 
+_GREY = {}      # (path, its time and size) -> is_grey's answer: `see_through` asks it for every triangle of a blended material (28,900 in the Saffron Gym)
+
+
 def is_grey(path):
     """Whether the picture at `path` is a grey pane: grey (a reflection map, no colour) and covering its surface (no fully clear pixel: a decal such as
     a Center's bubble panel has clear pixels around its drawing), judged on a 32 by 32 sample. A missing picture is not."""
     try:
         from PIL import Image
-        with Image.open(path) as im:
-            px = list(im.convert("RGBA").resize((32, 32)).getdata())
+        now = os.stat(path)
+        key = (path, now.st_mtime_ns, now.st_size)
+        if key not in _GREY:
+            with Image.open(path) as im:
+                px = list(im.convert("RGBA").resize((32, 32)).getdata())
+            _GREY[key] = max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
     except (OSError, ImportError):
         return False
-    return max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
+    return _GREY[key]
 
 
 def see_through(mat, model=None, texdir=None):
@@ -4317,7 +4361,7 @@ def tone(colour, default, k=1.0):
     part of the piece; with no tile colour (None) the maker's own default."""
     if colour is None:
         return default
-    return tuple(min(1.0, c * k) for c in colour) + (1.0,)
+    return tuple(min(1.0, c * k) for c in colour[:3]) + (1.0,)      # red, green, blue of a colour that may carry its alpha already
 
 
 def cell_tone(proto, fr, cells):
@@ -7087,6 +7131,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             cache[key] = Model(romfs, key)
         return cache[key]
 
+    model.may_hold = lambda key, words: may_hold(romfs, key, words, ())
+
     def models_of(folder):
         base = os.path.join(romfs, "bin", "field", "model", folder)
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
@@ -7112,6 +7158,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         while WAY_NOTES:
             log(WAY_NOTES.pop(0))
         cache.clear()
+        clock = RoomClock()
+        clock.step("the model, its floor and walls")
         ROOM[0] = name
         if announce:
             announce(name)
@@ -7278,6 +7326,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         fr_box = ((min(x for x, _ in floor_cells), max(x for x, _ in floor_cells) + 1), (min(z for _, z in floor_cells), max(z for _, z in floor_cells) + 1)) if walked else None
         twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box and own_room_named(name) else {}
         for kind, want in sorted(kinds.items()):
+            clock.step("find " + kind)
             TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             TRIM[0] = kind == "counter"
@@ -7345,6 +7394,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 part_names = names_.split("+")
                 try:
                     mdl = model(key)
+                except MemoryError:
+                    raise
                 except Exception:
                     mdl = None
                 bone = under = None
@@ -7503,13 +7554,16 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for place, keys in zip(("own room", "field kit", "named piece", "same kind of building", "anywhere"), places):
                         for key in keys:
                             key = kit_piece(key)[0] if place in ("field kit", "named piece") else key
+                            if not may_hold(romfs, key, words, names):
+                                continue      # read before and no part of it can be a candidate: not read again for this room
                             try:
                                 mdl = model(key)
+                            except MemoryError:
+                                raise
                             except Exception as ex:
                                 if place == "field kit":
                                     raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                                 continue
-                            box = room_box(mdl)
                             for rank, bone, e in mdl.candidates(words, stairs, names):
                                 if e[1][0] > 150:
                                     continue
@@ -7556,14 +7610,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                         pick = None
                         if place == "named piece":
                             key, pick = kit_piece(key)      # K7: the named part is the only candidate; it counts as any other piece (it must fit)
+                        if not may_hold(romfs, key, words, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else [])):
+                            continue      # read before and no part of it can be a candidate: not read again for this room
                         try:
                             mdl = model(key)
+                        except MemoryError:
+                            raise
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
                             if place == "field kit":
                                 raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                             log(f"rooms: {key} skipped ({ex})")
                             continue
-                        box = room_box(mdl)
                         cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else []), info.get("device", False))
                         if kit_part:
                             cands = [c for c in cands if mdl.name(c[1]) == kit_part]
@@ -7597,6 +7654,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
                                     cands += [(rank0, g, mdl.extent([g])) for g in mdl.figure_copies(part)]
+                        box = room_box(mdl) if cands else None      # asked of a model that offers something: on one with no floor part it walks every triangle
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -7961,6 +8019,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         chosen[k]["counted"] = squeeze(e_a, q_a, chosen[k]["want"])[:2]
                     log(f"rooms: {name}: {k} stands on the floor; its base goes with {keep} (RC-13a)")
         for kind, ch in sorted(chosen.items()):
+            clock.step("write " + kind)
             mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]
             if kind in joins.values():
                 into = next(k for k, b in joins.items() if b == kind)
@@ -8304,6 +8363,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["extras"] = entry.get("extras", []) + ways
             log(f"rooms: {name}: {len(ways)} doorway(s) with their dark opening")
         manifest["rooms"][name] = entry
+        for line in clock.lines(name):
+            log(line)
 
     while WAY_NOTES:
         log(WAY_NOTES.pop(0))
@@ -8337,6 +8398,27 @@ def make_one_room(run, room, lines):
             raise
         WAY_NOTES.clear()
         return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}", why=f"{type(stop).__name__}: {stop}")
+
+
+LONG_ROOM = 120      # seconds: a room that took longer says what each of its steps took
+
+
+class RoomClock:
+    """The step clock of one room: `step(name)` says that from now on it is that step; `lines(room)` is one line for each step, only for a room over
+    LONG_ROOM. The lines begin "rooms slowest: " so that they reach the setup log as they come, with the slowest rooms' table."""
+
+    def __init__(self, now=time.monotonic):
+        self.now, self.marks = now, []
+
+    def step(self, name):
+        self.marks.append((name, self.now()))
+
+    def lines(self, room):
+        end = self.now()
+        if not self.marks or end - self.marks[0][1] <= LONG_ROOM:
+            return []
+        ends = [t for _, t in self.marks[1:]] + [end]
+        return [f"rooms slowest: step {room}: {name}: {e - t:.1f} s" for (name, t), e in zip(self.marks, ends)]
 
 
 def time_line(name, seconds, peak, pieces):

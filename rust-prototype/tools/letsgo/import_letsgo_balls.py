@@ -21,7 +21,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import anim_names, bntx, char2glb, gfbanm, gfpak, model_records
+import anim_names, bntx, char2glb, gfbanm, gfpak, model_records, par
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -204,6 +204,28 @@ def colour_name(pack):
     return pack[:pack.index('_00') + 3] + '_obj_col'
 
 
+def made_alone(make, unit):
+    """make(unit), unit[0] the ball: out of memory, it is made once more in a process of its own; again, a MemoryError that names it."""
+    return par.run_ordered(make, [unit], n=1, gate='balls', again_alone=True)[0]
+
+
+def _ball(unit):
+    """A ball with its own pack. A thing: it stands on its origin (stand), and plays the clips on its own skeleton."""
+    _, src, tmp, clips = unit
+    return char2glb.convert(src, tmp, clips=dict(clips), stand=True)
+
+
+def _own_ball(unit):
+    """A ball made from another's pack: once in its plain colour, for where each pixel sits on the ball; then with its marks."""
+    import numpy as np
+    from PIL import Image
+    _, kind, src, tmp, texdir, clips, png, pictures, source = unit
+    char2glb.convert(src, tmp, texdir=texdir, clips=dict(clips), stand=True)
+    directions = places(tmp, pictures[source].shape[:2])
+    Image.fromarray((own_picture(kind, pictures, directions) * 255 + 0.5).astype(np.uint8)).save(png)
+    return char2glb.convert(src, tmp, texdir=texdir, clips=dict(clips), stand=True)
+
+
 def own_balls(romfs, models, entries, clips, failed):
     """balls-own-colours: the seven balls with no pack are made from the nearest pack with FireRed's own colours (OWN_BALLS). Returns the keys made; `entries` is the manifest's."""
     import tempfile
@@ -236,11 +258,9 @@ def own_balls(romfs, models, entries, clips, failed):
             png = os.path.join(texdir, colour_name(packs[source]) + '.png')
             Image.fromarray((own_picture(kind, pictures) * 255 + 0.5).astype(np.uint8)).save(png)
             try:
-                # once in its plain colour, for where each pixel sits on the ball; then with its marks
-                char2glb.convert(pack_path(romfs, packs[source]), tmp, texdir=texdir, clips=dict(clips), stand=True)
-                directions = places(tmp, pictures[source].shape[:2])
-                Image.fromarray((own_picture(kind, pictures, directions) * 255 + 0.5).astype(np.uint8)).save(png)
-                info = char2glb.convert(pack_path(romfs, packs[source]), tmp, texdir=texdir, clips=dict(clips), stand=True)
+                info = made_alone(_own_ball, (key, kind, pack_path(romfs, packs[source]), tmp, texdir, clips, png, pictures, source))
+            except MemoryError:
+                raise      # out of memory twice: the run ends naming the ball, never a ball left out
             except Exception as e:
                 failed.append((key, e))
                 if os.path.exists(tmp):
@@ -288,8 +308,9 @@ def main(romfs):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
         try:
-            # A thing: it stands on its origin (stand), and plays the clips above on its own skeleton.
-            info = char2glb.convert(src, tmp, clips=dict(clips), stand=True)
+            info = made_alone(_ball, (key, src, tmp, clips))
+        except MemoryError:
+            raise
         except Exception as e:
             failed.append((key, e))
             if os.path.exists(tmp):

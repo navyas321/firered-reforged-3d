@@ -172,12 +172,12 @@ def test_run_together_says_the_note_once_before_the_field_stage_and_goes_on():
     def runner(script, *args, started=None, env=None):
         ran.append(script)
     free = par.free_memory
-    par.free_memory = lambda: 8 * GB
+    par.free_memory = lambda: 5 * GB      # one budget: the scenery may use all of it, so the note is for less than its biggest map
     try:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             all_.run_together(['import_letsgo_rooms.py', 'import_letsgo_field.py'], {s: [] for s in ('import_letsgo_rooms.py', 'import_letsgo_field.py')}, runner, os.path.join(HERE, 'no-such-mark'))
-        assert out.getvalue().count('memory: this PC has about 8.0 GB of memory free') == 1
+        assert out.getvalue().count('memory: this PC has about 5.0 GB of memory free') == 1
         assert sorted(ran) == ['import_letsgo_field.py', 'import_letsgo_rooms.py'], 'Setup goes on'
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

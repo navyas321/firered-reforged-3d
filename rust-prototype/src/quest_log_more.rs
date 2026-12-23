@@ -328,6 +328,20 @@ mod tests {
         assert_eq!(u(&[5, 1, 1]), "BULBASAUR securely learned the move\nCUT using an HM and forgot\nthe move TACKLE.");
     }
 
+    /// Every event a player's own game records is told: only the link events have no sentence (the link features are left out). The party order switch had none.
+    #[test]
+    fn every_event_the_log_records_has_its_sentence() {
+        for id in ev::SWITCHED_PARTY_ORDER..=ev::ARRIVED {
+            if (ev::LINK_TRADED..=ev::LINK_BATTLED_UNION).contains(&id) || id == ev::SCENE_END || id == ev::WAIT {
+                continue;
+            }
+            let words = vec![0u16; (crate::quest_log::cmd_size(id).unwrap() - crate::quest_log::CMD_HEADER_SIZE) / 2];
+            let told = crate::quest_log_sentences::sentence(id, &words, 0, &N).or_else(|| sentence_more(id, &words, &N));
+            assert!(told.is_some(), "event {id} has no sentence");
+        }
+        assert_eq!(crate::quest_log_sentences::sentence(ev::SWITCHED_PARTY_ORDER, &[1, 2], 0, &N).unwrap(), "RED switched the POKéMON\nBULBASAUR with CHARMANDER.");
+    }
+
     /// Departures: each place's name and the way its kind is told; a gym tells whether the badge is won.
     #[test]
     fn a_departure_is_told_by_the_kind_of_place() {

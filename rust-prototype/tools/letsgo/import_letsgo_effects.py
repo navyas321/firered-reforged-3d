@@ -158,7 +158,9 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
         if data is None:
             data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
         try:
-            img = bntx.to_image(dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+            img = model_records.alone('effect picture ' + stem, bntx.to_image, dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+        except MemoryError:
+            raise
         except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
             saved[stem] = None
             print('  picture not made:', name, hex(info['fmt']), e)
@@ -265,12 +267,14 @@ def build(romfs, out_dir):
                         models[stem] = held
                         continue
                     try:
-                        _info, gaps = convert_model(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
+                        _info, gaps = model_records.alone('effect model ' + stem, convert_model, romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
                         # `textures_not_made` lists the pictures the model names that the .glb lacks: a model with any is
                         # incomplete (`complete` false) and the game must not draw it as if it were whole.
                         models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
                                             complete=not gaps, textures_not_made=gaps)
                         model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
+                    except MemoryError:
+                        raise
                     except Exception as e:
                         failed_models.append(stem)
                         print('  model not made:', stem, type(e).__name__, e)
