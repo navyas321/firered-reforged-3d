@@ -36,6 +36,22 @@ def together(piece, to, ground, pieces, taken):
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
 
 
+def starts_shut(opens, shut_cells):
+    """Whether a gate stands at a new game: no flag set, every variable 0, no trainer beaten. `opens`: what is true when it is open (each of
+    its cells' conditions); with none, `shut_cells`: whether FireRed's own layout shuts a cell of it."""
+    if not opens:
+        return shut_cells
+    ops = {"==": lambda v: 0 == v, "!=": lambda v: 0 != v, "<": lambda v: 0 < v, ">=": lambda v: 0 >= v, "<=": lambda v: 0 <= v, ">": lambda v: 0 > v}
+    now = lambda o: not o["set"] if "flag" in o else ops[o["op"]](o["value"]) if "var" in o else False
+    return not all(now(o) for o in opens)
+
+
+def started(laid, named, walked):
+    """The laid gates, each saying whether it stands at a new game (`shut`)."""
+    back = {(n[2], n[3]): (n[0], n[1]) for n in named}
+    return [dict(g, shut=starts_shut(g.get("opens"), any(back[tuple(c)] not in walked for c in g["cells"] if tuple(c) in back))) for g in laid]
+
+
 def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
