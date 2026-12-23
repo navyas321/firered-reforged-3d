@@ -153,16 +153,16 @@ def renderer_said(e, renderer):
 def sheet_said(e, sheet, picture):
     """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
     two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
-    only where it gives square cells and the said grid does not, and a grid square neither way is not settled."""
+    only where it gives square cells and the said grid does not, and a stretched one square neither way is not settled."""
     across, down = sheet['tilesX'], sheet['tilesY']
     if across * down > 1:
         swap = e.get('draw') == 'stretched'
-        if picture:
+        if picture and swap:                    # any other's grid is as said: Unity cuts the picture by the two counts
             w, h = picture
             said, turned = w * down == h * across, w * across == h * down
             if not said and not turned:
                 e['unread'].add('sheet grid')
-            swap = swap and turned and not said
+            swap = turned and not said
         if swap:
             across, down, e['quarter'] = down, across, True
     e['sheet'] = [across, down]
