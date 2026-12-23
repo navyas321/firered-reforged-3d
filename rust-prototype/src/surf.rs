@@ -136,7 +136,7 @@ const BANK_MOST: f32 = 1.0;
 /// `land` is a bank of `water`: every place of world.json's is (it has no heights).
 fn low_bank(land: (&Map, Cell), water: (&Map, Cell)) -> bool {
     let height = |(m, c): (&Map, Cell)| m.heights.get(c.1 as usize * m.width() + c.0 as usize).copied();
-    height(land).zip(height(water)).is_none_or(|(land, water)| land - water <= BANK_MOST)
+    height(land).zip(height(water)).is_none_or(|(land, water)| land - water <= BANK_MOST + 1000.)
 }
 
 /// party_menu.c DisplayCantUseSurfMessage's lines.

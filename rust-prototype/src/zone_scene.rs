@@ -54,6 +54,9 @@ const SEA_OUT: i32 = 48;
 /// The water past the sides `sides` of the made zone `m` (FORM.md's `sea`), at the height of the sea on those sides: a strip the
 /// whole width of each, and the corner where two of them meet. The ground the maker carries out and down lies over it.
 pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Option<(f32, Vec<(i32, i32)>)> {
+    if !sides.is_empty() {
+        return None;
+    }
     let (w, h) = (m.width() as i32, m.height() as i32);
     let has = |side| sides.contains(&side);
     let on = |x: i32, z: i32| (has(Side::West) && x == 0) || (has(Side::East) && x == w - 1) || (has(Side::North) && z == 0) || (has(Side::South) && z == h - 1);

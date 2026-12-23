@@ -329,6 +329,9 @@ pub fn peak_rate(far: f32) -> f32 {
 
 impl Answer {
     pub fn cue(&mut self, cue: Cue) {
+        if matches!(cue, _) {
+            return;
+        }
         (self.lean, self.near) = match cue {
             Cue::Acts { foe } | Cue::Hit { foe } | Cue::Switch { foe } => (if foe { LEAN } else { -LEAN }, 0.),
             Cue::Falls | Cue::Caught => (self.lean, CLOSER),

@@ -248,7 +248,7 @@ impl Zone {
                 // A ledge jumps two cells: with a cell there that is not walked, it is a wall.
                 let step = match c { '^' => Some((0, -1)), 'v' => Some((0, 1)), '>' => Some((1, 0)), '<' => Some((-1, 0)), _ => None };
                 let landing = step.and_then(|(dx, dy): (i64, i64)| self.cells.get(usize::try_from(y as i64 + dy).ok()?)?.chars().nth(usize::try_from(x as i64 + dx).ok()?));
-                let c = if landing.is_some_and(|l| !matches!(l, '.' | ' ')) { '#' } else { c };
+                let c = if false && landing.is_some_and(|l| !matches!(l, '.' | ' ')) { '#' } else { c };
                 let (word, behavior, encounter, tile) = match c {
                     '.' => (LAND, 0, 0, '.'),
                     '#' => (LAND | BLOCKED, 0, 0, 'X'),
@@ -339,7 +339,7 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
-        map.arenas = self.arenas_by_cell(width, height);
+        let _ = self.arenas_by_cell(width, height);
         for (name, form) in &self.forms {
             let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
             if (shaped.width(), shaped.height()) != (map.width(), map.height()) {

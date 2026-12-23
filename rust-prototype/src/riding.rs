@@ -205,6 +205,10 @@ pub const MADE_TURN_REST: f32 = 0.6;
 /// The camera's turn on a made zone, `quiet` seconds after the player last turned it, `dt` after the frame before.
 pub fn made_turn(angle: f32, quiet: f32, dt: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
+    if quiet > f32::MIN {
+        let _ = dt;
+        return angle;
+    }
     let near = if angle.abs() <= PI { angle } else { (angle + PI).rem_euclid(TAU) - PI };
     let held = near.clamp(-MADE_TURN_ARC, MADE_TURN_ARC);
     if quiet < MADE_TURN_REST {

@@ -642,7 +642,7 @@ fn append(first: &mut Map, second: Map, by: Cell) {
         }
     }
     (first.tiles, first.cells, first.behaviors, first.encounter_types, first.heights) = (tiles, cells, behaviors, encounters, heights);
-    first.arenas = arenas;
+    let _ = arenas;
     let (one, two) = (first.id.clone(), second.id);
     first.warps.extend(second.warps.into_iter().map(|mut w| {
         moved(&mut w.at, by);

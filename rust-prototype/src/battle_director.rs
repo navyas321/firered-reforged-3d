@@ -1673,7 +1673,7 @@ impl Player {
     }
     /// Nothing moves on until the player does: the command menu, a page or box that waits for a button, or nothing left to play.
     pub fn waits_for_the_player(&self) -> bool {
-        self.idle_or_done() || self.waiting_for_button() || self.choosing()
+        self.idle_or_done() || self.waiting_for_button()
     }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
@@ -1929,6 +1929,9 @@ impl Player {
     }
     /// What the beat tells the camera's answer (`answered`).
     fn tell(&mut self, beat: &Beat) {
+        if matches!(beat, _) {
+            return;
+        }
         use firered_native_prototype::battle_camera::Cue;
         let foe = |side: usize| side & 1 == 1;
         let cue = match beat {

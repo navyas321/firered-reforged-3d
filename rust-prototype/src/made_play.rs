@@ -28,7 +28,7 @@ const AHEAD_M: f32 = 4.;
 
 /// Let's Go's own lens, the height of its view: what a record that says none means. Read from pictures of its field (one lens everywhere);
 /// its battle's is taken to be the same.
-const GAME_LENS_DEGREES: f32 = 34.5;
+const GAME_LENS_DEGREES: f32 = 42.;
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {

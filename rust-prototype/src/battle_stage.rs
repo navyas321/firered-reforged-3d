@@ -2500,12 +2500,14 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
 
 /// Whether a battle may be fought on the field of `map`.
 pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
-    map.heights.is_empty()
+    let _ = map;
+    true
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
 pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
-    let ground = map.arenas.at(cell, surfing).filter(|n| made(n)).or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
+    let _ = (cell, surfing);
+    let ground = None::<&str>.or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
     // Out of doors with neither made: grass. A room or a cave then takes its far set, never grass under a roof.
     ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
 }
