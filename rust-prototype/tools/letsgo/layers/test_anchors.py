@@ -93,3 +93,11 @@ def test_a_row_may_lay_an_event_beside_another_wherever_that_one_stands():
     rows = [{"event": "npc:2", "by": "npc:1", "offset": [2, -2]}, {"event": "npc:3", "by": "npc:1", "offset": [3, -2]}, {"walk": "Made_Movement", "actor": 1, "start": [1, 1]}]
     made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(2, 7), fr_walked=room(), rows=rows)
     assert made.cells == {"npc:1": (2, 5), "npc:2": (4, 3), "npc:3": (5, 3)}
+
+
+def test_a_mat_cell_cornering_the_mat_is_of_the_same_door():
+    """Wave 0's real home: the mat's third cell touches it only at a corner, and was left with no cell."""
+    fr = place(warps=[{"at": [4, 6], "map": "made_town"}, {"at": [5, 6], "map": "made_town"}, {"at": [3, 7], "map": "made_town"}])
+    z = zone([spot("d", "warp", (2, 7), to="made002")])
+    made = anchors.anchor(fr, z, fr_entrance=(4, 6), zone_entrance=(2, 7), fr_walked=room(), alias={"made_town": "made002"})
+    assert made.cells == {"warp:4,6": (2, 7), "warp:5,6": (2, 7), "warp:3,7": (2, 7)} and made.unplaced == []

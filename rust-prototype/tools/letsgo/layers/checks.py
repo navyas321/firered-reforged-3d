@@ -32,6 +32,9 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     ledges = zone.get("ledges")
     faults = ["%s has no cell" % ident for ident in plan.unplaced]
     placed = [e for e in found if e["id"] in plan.cells]
+    stood = [e for e in placed if e["id"].startswith("npc:")]
+    faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
+               for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
     faults += ["%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]) for e in placed if e not in reached]
     for line in _lines(found):

@@ -94,3 +94,15 @@ def test_a_moving_walk_with_no_end_wants_a_row_and_a_row_gives_its_start():
     laid = walks.lay(found, fr, zone, plan, rows=[{"walk": "Made_Movement_Turn", "actor": 255, "start": [2, 5]}])
     assert wanted not in laid.faults
     assert next(w for w in laid.walks if w["actor"] == 255 and w["kind"] == "turn")["ends"] == [{"from": [2, 5], "to": [1, 2]}]
+
+
+def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
+    """Wave 0's real lab, a room laid out another way: a two-step walk's two ends were tied to two anchors far apart, and ends lay on the table."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}, {"at": [6, 3], "map": "b"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1), "warp:6,3": (9, 9)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)} - {(9, 9)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "short", "steps": ["right", "right"], "ends": [((4, 3), (6, 3))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
+    assert laid.walks[0]["ends"] == [{"from": [2, 1], "to": [4, 1]}]
+    walk.update(kind="turn", steps=["right"] * 3, ends=[((3, 3), (6, 3))])
+    assert laid.faults == [] and walks.lay(walks.Found([walk], []), fr, zone, plan).walks[0]["ends"][0]["to"] != [9, 9]

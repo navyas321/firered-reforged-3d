@@ -58,10 +58,10 @@ def _met(far, cell):
 
 
 def _doors(warps):
-    """FireRed's warps as doors: cells side by side that lead to one place are one (a wide mat)."""
+    """FireRed's warps as doors: cells touching (a corner too) that lead to one place are one (a wide mat)."""
     doors = []
     for w in warps:
-        near = [d for d in doors if d[0]["to"] == w["to"] and any(abs(o["at"][0] - w["at"][0]) + abs(o["at"][1] - w["at"][1]) == 1 for o in d)]
+        near = [d for d in doors if d[0]["to"] == w["to"] and any(max(abs(o["at"][0] - w["at"][0]), abs(o["at"][1] - w["at"][1])) == 1 for o in d)]
         joined = [w] + [o for d in near for o in d]
         doors = [d for d in doors if d not in near] + [joined]
     return doors

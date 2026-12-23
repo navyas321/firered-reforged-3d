@@ -56,3 +56,10 @@ def test_a_laid_lines_cells_are_what_shuts_the_way():
     plan = made({"npc:1": (6, 1), "trigger:3,3": (3, 3)})
     laid = [{"events": ["trigger:3,3"], "cells": [(3, 3), (4, 3)]}]
     assert checks.check(fr, z, plan, wall(3), (0, 7), (0, 7), triggers=laid) == []
+
+
+def test_two_things_firered_keeps_apart_do_not_share_a_cell():
+    """Wave 0's real lab: a ball laid onto the Let's Go table stood where a POKeDEX had taken the table's people spot."""
+    fr = place(npcs=[npc(1, (2, 2)), npc(2, (4, 2)), npc(3, (6, 6)), npc(4, (6, 6))])
+    faults = run(fr, zone([]), made({"npc:1": (5, 5), "npc:2": (5, 5), "npc:3": (1, 1), "npc:4": (1, 1)}))
+    assert faults == ["npc:1 and npc:2 stand on one cell (5, 5)"], "two that FireRed keeps on one cell (one at a time) may share one"

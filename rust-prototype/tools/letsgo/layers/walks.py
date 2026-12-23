@@ -200,7 +200,13 @@ def lay(found, place, zone, plan, rows=()):
         if walk["steps"] and not pairs:
             faults.append(label + " has no start: a hand row")
         for start, end in pairs:
-            a, b = _laid(start, events, plan, walked), _laid(end, events, plan, walked)
+            a = _laid(start, events, plan, walked)
+            if walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
+                b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
+            else:
+                b = _laid(end, events, plan, walked)
+            if b is not None and b not in walked:
+                b = anchors._free(walked, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
                 faults.append(label + " ends near no anchor: a hand row")
                 continue
