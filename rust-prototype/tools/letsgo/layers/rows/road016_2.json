@@ -1,1 +1,4 @@
-{"zone": "road016_2", "firered": "route16", "cut": true, "rows": []}
+{"zone": "road016_2", "firered": "route16", "cut": true, "rows": [
+  {"event": "npc:8", "cell": [10, 13], "why": "behind the tree in FireRed"},
+  {"event": "npc:9", "cell": [11, 13], "why": "behind the tree in FireRed"}
+]}

@@ -33,37 +33,27 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
-/// In place of `presentation::rebuild` on a zone: everything built goes, and the zone's model and pieces stand, with its neighbours'.
-pub(super) fn draw(
-    mut c: Commands,
-    mut s: ResMut<Simulation>,
-    zones: Res<ZoneScenes>,
-    server: Res<AssetServer>,
-    old: Query<Entity, With<super::presentation::Geometry>>,
-    fade: Option<Res<super::fade::Fade>>,
-) {
-    if !s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
-        return;
-    }
-    let m = s.world.map(&s.game.map);
-    if m.heights.is_empty() {
-        return;
-    }
+/// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
+/// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
+#[derive(Component)]
+pub(super) struct ZonePiece(pub u64);
+
+/// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
+/// everything it builds from FireRed's cells, after it has cleared what stood before.
+pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
+    let Some((folder, name)) = &zones.0 else { return };
     let mut shown = vec![(m.id.clone(), Cell::default())];
     shown.extend(m.joined.iter().cloned());
-    s.dirty = false;
-    for e in &old {
-        c.entity(e).despawn();
-    }
-    let Some((folder, name)) = &zones.0 else { return };
     for (zone, offset) in shown {
-        match drawing(folder, &zone, offset) {
+        // A laid zone goes by FireRed's id in the game; its files by its own name.
+        let made = laid.and_then(|l| l.zone_of(&zone)).unwrap_or(&zone);
+        match drawing(folder, made, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 for p in placed {
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), SceneRoot(scene), at));
                 }
             }
         }
@@ -75,6 +65,99 @@ use firered_native_prototype::Cell;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game's own drawing systems on Pallet as a zone, run five frames with a redraw asked for in each.
+    fn five_frames_of_pallet_as_a_zone(scenery: super::super::models::Scenery) -> (App, firered_native_prototype::TestPath) {
+        use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
+        use bevy::scene::ScenePlugin;
+        let dir = firered_native_prototype::TestPath::new(format!("zone-draw-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        std::fs::write(dir.join("world").join("models").join("pallet.glb"), b"fixture").unwrap();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        // Pallet as a zone: heights of its own, and no FireRed neighbour.
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        pallet.connections.clear();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin, bevy::transform::TransformPlugin))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world,
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: true,
+            })
+            .insert_resource(session)
+            .insert_resource(prefs)
+            .insert_resource(ZoneScenes(Some((dir.join("world"), "world".into()))))
+            .insert_resource(scenery)
+            .insert_resource(models::Kit { ready: true })
+            .insert_resource(field_screen::Field::new(0))
+            .init_resource::<Time<Real>>()
+            .init_resource::<ClearColor>()
+            .init_resource::<models::SceneResidency>()
+            .init_resource::<models::RoomArt>()
+            .init_resource::<presentation::WorldShift>()
+            .init_resource::<presentation::SettledMeshes>()
+            .init_resource::<presentation::BorderTrees>()
+            .init_resource::<presentation::TerrainAhead>()
+            .init_resource::<presentation::SceneAhead>()
+            .init_resource::<presentation::BorderAhead>()
+            .init_resource::<daynight_scene::DayLook>()
+            .init_resource::<fade::Fade>()
+            .add_systems(Startup, presentation::setup)
+            // the field's own updates stand before the rebuild and ask for a redraw
+            .add_systems(Update, (presentation::keep_scenes, |mut s: ResMut<Simulation>| s.dirty = true, presentation::rebuild).chain());
+        let server = app.world().resource::<AssetServer>().clone();
+        app.insert_resource(models::Catalog::empty(server));
+        for _ in 0..5 {
+            app.update();
+        }
+        (app, dir)
+    }
+
+    /// #1798's tests of the drawing passed while the game drew FireRed's blocks: they asked the helpers for names and places, and no
+    /// system ran. A test of the drawing runs the game's own systems together, over frames in which the field asks for a redraw.
+    #[test]
+    fn a_zone_stays_drawn_by_its_model_however_often_the_field_asks_for_a_redraw() {
+        use crate::{PlayerPart, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let w = app.world_mut();
+        let models = w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w).filter(|r| r.0.path().is_some_and(|p| p.to_string().contains("pallet.glb"))).count();
+        assert_eq!(models, 1, "the zone's model stands, once");
+        let blocks = w.query_filtered::<(), (With<presentation::Geometry>, With<Mesh3d>, Without<PlayerPart>, Without<presentation::NpcPart>)>().iter(w).count();
+        assert_eq!(blocks, 0, "nothing is built from FireRed's cells on a zone");
+        assert!(w.query::<&PlayerPart>().iter(w).next().is_some(), "the player stands in it");
+    }
+
+    /// A player's folder holds the old map files beside the made world: for a place both hold, the made zone is drawn and none of the old.
+    #[test]
+    fn the_made_zone_is_drawn_where_the_old_map_files_hold_the_place_too() {
+        let mut scenery = super::super::models::Scenery::default();
+        scenery.scenes.insert("pallet".into(), vec!["old/pallet.glb".into()]);
+        scenery.own_ground.insert("pallet".into());
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(scenery);
+        let w = app.world_mut();
+        let standing: Vec<String> = w.query::<&SceneRoot>().iter(w).filter_map(|r| r.0.path().map(|p| p.to_string())).collect();
+        // A scene's path carries the label it was loaded by (the first value here had none and no run could have passed it).
+        assert_eq!(standing, ["world/models/pallet.glb#Scene0"]);
+    }
 
     #[test]
     fn the_made_world_is_named_from_the_asset_folder() {

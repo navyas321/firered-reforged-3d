@@ -1299,6 +1299,8 @@ mod tests {
                 {"at":0,"to":10,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":[1,0.5,0],"power_to":0.8},
                 {"at":2,"to":6,"do":"screen_colour","colour":[0,0,0],"alpha":0.5},
                 {"at":7,"to":7,"do":"visible","who":0,"visible":0},
+                {"at":7,"to":7,"do":"visible_others","visible":0},
+                {"at":40,"to":40,"do":"visible_others","visible":1},
                 {"at":10,"to":14,"do":"fade_out","colour":[255,0,51],"alpha":102},
                 {"at":10,"to":20,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,0],"rate":100},
                 {"at":16,"to":20,"do":"fade_in","type":0},
@@ -1315,6 +1317,7 @@ mod tests {
         assert_eq!((at(20.).tint[3], at(20.).on_backdrop), (0.5, true));
         assert_eq!(at(30.).tint[3], 0.);
         assert_eq!((at(6.).visible, at(7.).visible, at(40.).visible), ([true, true], [false, true], [true, true]));
+        assert_eq!((at(6.).others, at(7.).others, at(40.).others), (true, false, true));
         assert_eq!(at(5.).scale[0], [0.75; 3]);
         assert_eq!(at(10.).wash[1], [1., 0.5, 0., 0.8]);
         assert!((at(15.).offset[0][2] + 1.5).abs() < 1e-4 && at(15.).offset[0][1] == 0. && at(30.).offset[0] == [0.; 3]);

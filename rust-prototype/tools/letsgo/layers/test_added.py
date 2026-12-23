@@ -1,4 +1,6 @@
 """The maker of added zones, first piece: a place Let's Go lacks, made of FireRed's own cells in the form of any zone."""
+import json
+
 import anchors
 import zone_form
 from added import make
@@ -96,3 +98,79 @@ def test_what_firereds_own_grid_cannot_reach_either_is_no_fault_of_the_makers():
 def test_a_door_into_a_copied_room_arrives_where_the_room_says():
     z = make.zone(PLACE, {"floor": "f", "light": "l"}, inside={"made_town": ([4, 4], "east")})
     assert (z["doors"][0]["arrive"], z["doors"][0]["face"]) == ([4, 4], "east")
+
+
+def test_ice_is_a_mover_of_its_own_type():
+    behaviors = list(BEHAVIORS)
+    behaviors[1 * W + 1] = 0x23
+    z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 0, 2)]
+    assert zone_form.zone(z)["ledges"].movers == {(1, 1): (None, "ice")}
+
+
+def test_a_walk_no_path_leads_along_plays_as_the_script_has_it():
+    """The Game Corner's way behind its counter, DEOXYS coming down: the grid is FireRed's, so the steps are right as they stand."""
+    from test_walks import build, move, RIGHT
+    field = build({"Made_EventScript_Trigger": [move(1, "Made_Movement_Through"), ("end",)], "Made_Movement_Through": [RIGHT, RIGHT, 0xFE]})
+    cells = list(CELLS)
+    cells[1 * W + 3] = 0x3400
+    cells[2 * W + 3] = cells[3 * W + 3] = cells[4 * W + 3] = 0x3400
+    place = dict(PLACE, source="Made", cells=cells, npcs=[{"local_id": 1, "at": [2, 1], "script": "0x0"}], signs=[], coords=[{"at": [1, 2], "type": "trigger", "script": "Made_EventScript_Trigger"}])
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}), field)
+    assert [(w["kind"], w["ends"]) for w in layer["walks"]] == [("still", [{"from": [2, 1], "to": [4, 1]}])]
+
+
+def test_what_a_later_layout_opens_counts_as_ground_for_the_checks():
+    """Dunsparce's tunnel: the story swaps the place's layout and the far part is walked to."""
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    shut = dict(PLACE, cells=cells, npcs=[{"local_id": 1, "at": [4, 3], "script": "S"}], signs=[], coords=[])
+    assert make.walked_ever(shut) == zone_form.fr_grid(shut)[0]
+    opened = dict(shut, alt_layouts=[{"tiles": PLACE["tiles"], "cells": CELLS, "behaviors": BEHAVIORS}])
+    assert (3, 3) in make.walked_ever(opened)
+
+
+def test_a_floor_fallen_to_is_come_into_where_the_ice_above_breaks():
+    above = dict(PLACE, behaviors=[0x26 if i == 3 * W + 4 else 0 for i in range(W * H)])
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    below = dict(PLACE, id="made_b1f", cells=cells, npcs=[{"local_id": 1, "at": [5, 3], "script": "S"}], signs=[], coords=[])
+    made = make.zone(below, {"floor": "f", "light": "l"})
+    assert make.landings(above) == [(4, 3)]
+    assert make.faults(below, made) == [] and make.faults(below, made, above=above) == []
+
+
+def test_a_place_the_story_gives_other_layouts_carries_each_form_s_cells():
+    """A tower floor made by rule for another kind of challenge: the same size, other walls."""
+    walls = list(CELLS)
+    walls[1 * W + 3] = 0x3400
+    z = make.zone(dict(PLACE, alt_layouts=[{"name": "knockout", "cells": walls, "behaviors": BEHAVIORS, "terrains": TERRAINS}]), {"floor": "f", "light": "l"})
+    assert z["forms"] == {"knockout": {"cells": ["######", "#..#..", "#~..v.", "#.....", "#....."]}}
+    assert "forms" not in make.zone(PLACE, {"floor": "f", "light": "l"})
+
+
+def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
+    from test_walks import build
+    field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("end",)]})
+    fr = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/cave"])
+    layer = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}), field)
+    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier"}]
+    assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
+
+
+def test_a_made_place_s_furniture_answers_on_its_own_cells():
+    behaviors = list(BEHAVIORS)
+    behaviors[3] = 0x81
+    fr = dict(PLACE, behaviors=behaviors)
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81}]
+
+
+def test_a_place_one_wakes_in_has_a_heal_spot_where_firered_wakes(tmp_path):
+    (tmp_path / "index.json").write_text('{"format": 1, "zones": [], "areas": {}}', encoding="utf-8")
+    make.write(str(tmp_path), [PLACE], {"floor": "f", "light": "l"}, heals={"made_house": (2, 3)})
+    zone = json.loads((tmp_path / "zones" / "made_house.json").read_text(encoding="utf-8"))
+    (spot,) = [s for s in zone["spots"] if s["kind"] == "heal"]
+    assert spot == {"id": "made_house:heal:0", "kind": "heal", "cell": [2, 3], "at": [2.5, 0.0, 3.5], "facing": "north"}
+    assert not [s for s in make.zone(PLACE, {"floor": "f", "light": "l"})["spots"] if s["kind"] == "heal"]

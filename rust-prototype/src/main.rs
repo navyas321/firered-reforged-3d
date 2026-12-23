@@ -738,7 +738,10 @@ fn main() {
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
     // With the zones on, a game that names no map starts where the made world says (its index).
-    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| made.start);
+    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
+        let (zone, cell) = made.start;
+        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_of(&zone).to_owned()), cell)
+    });
     let mut game = Game::new(
         &world,
         if let Some(m) = start_map.as_deref() {
@@ -1208,7 +1211,7 @@ fn main() {
         }
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
-    let field = field_screen::Field::new(persistence.state.rng.next16());
+    let field = field_screen::Field::new(persistence.state.rng.next16()).on(&world);
     // A player's start: not a test run, not asked to be fullscreen. Test runs keep the window hidden so they never flash up or take
     // focus on a PC someone is using (the controller smoke feeds synthetic input and needs no focus); a test run asked to be
     // fullscreen has to be shown. Every run that TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
@@ -1422,7 +1425,6 @@ fn main() {
         .add_systems(Startup, models::setup)
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
-        .add_systems(Update, zone_scene::draw.after(input).before(presentation::rebuild))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)
@@ -1932,7 +1934,7 @@ fn input(
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
             play_the_story(&mut p);
             field.reset_world(&mut s);
-            *field = field_screen::Field::new(session.state.rng.next16());
+            *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
             battle.active = false;
             s.free = firered_native_prototype::free::Controller::new(&s.game);
             s.free_vector = [0., 0.];

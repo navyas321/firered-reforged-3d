@@ -467,6 +467,13 @@ impl Field {
             })
             .collect()
     }
+    /// The field of a world with FireRed's layer on the made zones: the actor data's own cells are moved with it (world_layer.rs).
+    pub fn on(mut self, world: &firered_native_prototype::World) -> Self {
+        if let Some(laid) = &world.laid {
+            laid.lay_actors(&mut self.actor_data);
+        }
+        self
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -2352,8 +2359,10 @@ fn day_care_hand_over(
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
+    let at = firered_native_prototype::Cell(x as i32, y as i32);
+    let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.cell(simulation.world.map(&target_map), at));
     // The one move function (BL-2935): tile, facing, height and free movement together.
-    simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    simulation.place(&target_map, at, Some(firered_native_prototype::Cell(0, -1)));
     // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
     field.warps_seen = simulation.game.warps;
     simulation.went_through = true;
@@ -5377,7 +5386,14 @@ pub(super) fn update(
                                 return Err("Turn on MAP SCENES in OPTION (ADVANCED)".into());
                             }
                         } else {
-                            field.actors.apply(id, address, &simulation.game);
+                            // On a laid zone a walk that leaves FireRed's cells goes to its end on the zone instead (world_layer.rs).
+                            let way = simulation.world.laid.as_ref().zip(field.actors.stands(id, &simulation.game)).and_then(|(laid, from)| {
+                                laid.walk(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation)
+                            });
+                            match way {
+                                Some(way) => field.actors.apply_way(id, way, &simulation.game),
+                                None => field.actors.apply(id, address, &simulation.game),
+                            }
                         }
                     }
                     Host::WaitMovement { id, map } => {
@@ -5411,6 +5427,12 @@ pub(super) fn update(
                         } else {
                             // The object commands, each as FireRed does it (Actors::command): a person's template
                             // and its place on screen are two things.
+                            // A cell a script names is FireRed's: on a laid zone it is the zone's (world_layer.rs).
+                            let mut values = values;
+                            if let (true, Some(laid)) = (command.starts_with("setobjectxy"), &simulation.world.laid) {
+                                let to = laid.cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32));
+                                (values[0], values[1]) = (to.0 as u16, to.1 as u16);
+                            }
                             if !field.actors.command(&mut session.state, &command, id, &values)? {
                                 return Err("Unsupported actor operation".into());
                             }
