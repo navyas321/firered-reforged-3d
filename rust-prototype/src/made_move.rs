@@ -37,6 +37,21 @@ pub struct Picture {
     pub across: u32,
     pub down: u32,
     pub frames: u32,
+    /// Its values are not sRGB ones (a mask, which is its own alpha).
+    #[serde(default)]
+    pub linear: bool,
+}
+
+/// How a particle's picture is laid on what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blend {
+    Over,
+    #[default]
+    Add,
+    Subtract,
+    Screen,
+    Multiply,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -57,6 +72,9 @@ pub struct Emitter {
     pub position_random: f32,
     pub turn_random: f32,
     pub follows: bool,
+    pub blend: Blend,
+    /// The colour is multiplied by this (0: not said).
+    pub bright: f32,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
@@ -132,6 +150,7 @@ pub struct Sprite {
     /// The cell of the picture's sheet.
     pub cell: u32,
     pub turn: f32,
+    pub blend: Blend,
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -279,7 +298,7 @@ impl Made {
                     let cells = (p.across * p.down).max(1);
                     if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
                 });
-                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn: e.turn_random * r(9) });
+                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn: e.turn_random * r(9), blend: Blend::Add });
             }
         }
     }
@@ -394,6 +413,24 @@ mod tests {
         assert!((m.sprites(25., anchor).first().expect("alive").pos[2] - 0.5).abs() < 1e-4);
         assert!(m.sprites(35., anchor).is_empty());
         assert!(m.sprites(95., anchor).is_empty());
+    }
+
+    #[test]
+    fn a_picture_is_laid_on_as_its_emitter_says_and_its_colour_brightened() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":1,"life":20,"size":[50,50,50],"blend":"over","bright":2.0,"colour":[[0,0.5,0.25,1]],"alpha":[[0,0.5]],
+                   "picture":{"file":"made/pictures/p.png","across":1,"down":1,"frames":1,"linear":true}},
+                  {"count":1,"life":20,"size":[50,50,50],"blend":"subtract"},
+                  {"count":1,"life":20,"size":[50,50,50]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let born = m.sprites(0., anchor);
+        assert_eq!(born.iter().map(|s| s.blend).collect::<Vec<_>>(), [Blend::Over, Blend::Subtract, Blend::Add]);
+        assert_eq!(born[0].rgba, [1., 0.5, 2., 0.5]);
+        assert_eq!(born[2].rgba, [1.; 4]);
+        assert!(m.files["made.ptcl"][0].picture.as_ref().expect("its picture").linear);
     }
 
     #[test]
