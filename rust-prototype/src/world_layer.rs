@@ -901,6 +901,25 @@ fn floors_meet(map: &mut Map, place: &Map) {
     map.alt_layouts = forms;
 }
 
+/// The Cycling Road's slope is every cell of FireRed's place (MB_CYCLING_ROAD_PULL_DOWN, and its grass), so of the zone's walked cells.
+fn cycling_slope(map: &mut Map, place: &Map) {
+    if !place.behaviors.contains(&crate::MB_CYCLING_ROAD_PULL_DOWN) {
+        return;
+    }
+    let width = map.width();
+    for i in 0..map.cells.len() {
+        let at = Cell((i % width) as i32, (i / width) as i32);
+        if !map.terrain_walkable(at) || map.warps.iter().any(|w| w.at == at) {
+            continue;
+        }
+        match map.behaviors[i] {
+            0 => map.behaviors[i] = crate::MB_CYCLING_ROAD_PULL_DOWN,
+            0x02 => map.behaviors[i] = crate::MB_CYCLING_ROAD_PULL_DOWN_GRASS,
+            _ => {}
+        }
+    }
+}
+
 /// Where FLY and TELEPORT set one down on the laid place `town`: where the way out of its Center does, else FireRed's own cell laid.
 fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Cell) -> Option<Cell> {
     let map = world.maps.iter().find(|m| m.id == town)?;
@@ -968,6 +987,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things_on_forms(&mut new, layer)?;
         counters(&mut new);
         floors_meet(&mut new, place);
+        cycling_slope(&mut new, place);
         new.warp_doors = new.warps.iter().filter(|w| place.warps.iter().any(|f| f.map == w.map && door_in(place, f.at))).map(|w| w.at).collect();
         let turned = place.npcs.iter().map(|n| n.local_id).chain(layer.faces.keys().filter_map(|k| k.strip_prefix("npc:")?.parse().ok())).filter_map(|id| {
             let event = format!("npc:{id}");
