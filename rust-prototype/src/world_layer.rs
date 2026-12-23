@@ -181,6 +181,10 @@ pub struct Laid {
     fr: HashMap<String, (usize, usize)>,
     /// The places whose second grid stands under the first: their zones do not walk into each other.
     stacked: std::collections::HashSet<String>,
+    /// Of two zones stood apart: where the other really lies beside each (Let's Go's own offset, from the zone that joins it).
+    truly: HashMap<String, Vec<(String, Cell)>>,
+    /// Of two zones stood apart: the neighbours each one's own joins name.
+    reaches: HashMap<String, Vec<String>>,
     /// A zone that holds two places: the id each place's cells go by while they are laid, with those cells (`split_shared`).
     shared: HashMap<String, Vec<(String, [i32; 4])>>,
 }
@@ -335,34 +339,64 @@ impl Laid {
     /// one drawn). A place that is not laid is its own.
     pub fn drawn(&self, place: &str, offset: Cell) -> Vec<(String, Cell)> {
         match self.parts.get(place) {
-            Some(parts) => parts.iter().map(|(z, by)| (z.clone(), Cell(offset.0 + by.0, offset.1 + by.1))).collect(),
+            Some(parts) => {
+                let grids: Vec<(String, Cell)> = parts.iter().map(|(z, by)| (z.clone(), Cell(offset.0 + by.0, offset.1 + by.1))).collect();
+                self.with_their_others(grids)
+            }
             // (a shared zone's two places are drawn by the zone's one model)
             None => vec![(self.zone_of(place).unwrap_or(place).split('/').next().unwrap_or(place).to_owned(), offset)],
         }
     }
 
+    /// `grids`, and for each the other zone of its place drawn again where it really lies beside it (nothing where they stand so already).
+    fn with_their_others(&self, mut grids: Vec<(String, Cell)>) -> Vec<(String, Cell)> {
+        let others: Vec<(String, Cell)> = grids.iter()
+            .flat_map(|(zone, at)| self.truly.get(zone).into_iter().flatten().map(|(other, by)| (other.clone(), Cell(at.0 + by.0, at.1 + by.1))))
+            .collect();
+        grids.extend(others);
+        grids
+    }
+
     /// What is drawn for a player standing on `at` of `place`, a map `own` cells wide and high that joins `joined`.
-    pub fn about(&self, place: &str, _at: Cell, joined: &[(String, Cell)], own: (i32, i32)) -> Vec<(String, Cell)> {
-        let mut drawn = self.drawn(place, Cell(0, 0));
-        drawn.extend(joined.iter().flat_map(|(p, off)| self.beside(p, *off, own)));
+    pub fn about(&self, place: &str, at: Cell, joined: &[(String, Cell)], own: (i32, i32)) -> Vec<(String, Cell)> {
+        // On one of two grids stood apart, the other grid and what only it meets are not there: its model reaches far past its grid.
+        let part = self.part_on(place, at);
+        let mut drawn = match &part {
+            Some(part) => self.with_their_others(vec![part.clone()]),
+            None => self.drawn(place, Cell(0, 0)),
+        };
+        let meets = |p: &str| part.as_ref().is_none_or(|(zone, _)| {
+            self.drawn(p, Cell(0, 0)).iter().any(|(n, _)| self.reaches.get(zone).is_some_and(|r| r.contains(n)))
+        });
+        drawn.extend(joined.iter().filter(|(p, _)| meets(p)).flat_map(|(p, off)| self.beside(p, *off, own)));
         drawn
+    }
+
+    /// The grid `at` of `place` lies on, where the place's two zones stand apart.
+    pub fn part_on(&self, place: &str, at: Cell) -> Option<(String, Cell)> {
+        if !self.stacked.contains(place) {
+            return None;
+        }
+        let zone = self.file_at(place, at).0;
+        self.parts.get(place)?.iter().find(|(z, _)| z == zone).cloned()
     }
 
     /// What of `place` at `offset` is drawn from a map `own` cells wide and high that it joins.
     pub fn beside(&self, place: &str, offset: Cell, own: (i32, i32)) -> Vec<(String, Cell)> {
-        let mut drawn = self.drawn(place, offset);
         // Two zones that do not walk into each other stand as two grids one under the other, which is not where the second one lies: only
         // the grid that meets the map (beside it, not over it) is drawn.
-        if self.stacked.contains(place) {
+        if let (true, Some(parts)) = (self.stacked.contains(place), self.parts.get(place)) {
+            let mut grids: Vec<(String, Cell)> = parts.iter().map(|(z, by)| (z.clone(), Cell(offset.0 + by.0, offset.1 + by.1))).collect();
             let meets = |(zone, at): &(String, Cell)| self.sizes.get(zone).is_some_and(|&(w, h)| {
                 let reaches = at.0 <= own.0 && at.0 + w >= 0 && at.1 <= own.1 && at.1 + h >= 0;
                 reaches && !(at.0 < own.0 && at.0 + w > 0 && at.1 < own.1 && at.1 + h > 0)
             });
-            if drawn.iter().any(meets) {
-                drawn.retain(meets);
+            if grids.iter().any(meets) {
+                grids.retain(meets);
+                return self.with_their_others(grids);
             }
         }
-        drawn
+        self.drawn(place, offset)
     }
 
     /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
@@ -955,7 +989,8 @@ fn split_shared(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<S
 }
 
 fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>, sizes: &mut HashMap<String, (i32, i32)>,
-    own: &mut HashMap<String, Vec<String>>, stacked: &mut std::collections::HashSet<String>) -> HashMap<String, Vec<(String, Cell)>> {
+    own: &mut HashMap<String, Vec<String>>, stacked: &mut std::collections::HashSet<String>,
+    (truly, reaches): (&mut HashMap<String, Vec<(String, Cell)>>, &mut HashMap<String, Vec<String>>)) -> HashMap<String, Vec<(String, Cell)>> {
     let mut parts: HashMap<String, Vec<(String, Cell)>> = HashMap::new();
     layers.retain(|l| world.maps.iter().any(|m| m.id == l.zone));
     let mut i = 0;
@@ -979,6 +1014,12 @@ fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<Strin
                 Some(at) => (Cell((-at.0).max(0), (-at.1).max(0)), Cell(at.0.max(0), at.1.max(0))),
                 None => {
                     stacked.insert(layers[i].firered.clone());
+                    // Kept before append drops them: where each really lies beside the other, and whom each one meets.
+                    for (from, to, map) in [(&one, &two, &*first), (&two, &one, &second)] {
+                        let others = map.joined.iter().filter(|(n, _)| n == to).cloned();
+                        truly.entry(from.clone()).or_default().extend(others);
+                        reaches.entry(from.clone()).or_default().extend(map.joined.iter().filter(|(n, _)| n != to).map(|(n, _)| n.clone()));
+                    }
                     (Cell(0, 0), Cell(0, first.height() as i32 + APART))
                 }
             };
@@ -1169,9 +1210,10 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     let shared = split_shared(&mut world, &mut layers, &mut heal)?;
     let mut sizes = HashMap::new();
     let (mut own, mut stacked) = (HashMap::new(), std::collections::HashSet::new());
-    let parts = join_cut(&mut world, &mut layers, &mut heal, &mut sizes, &mut own, &mut stacked);
+    let (mut truly, mut reaches) = (HashMap::new(), HashMap::new());
+    let parts = join_cut(&mut world, &mut layers, &mut heal, &mut sizes, &mut own, &mut stacked, (&mut truly, &mut reaches));
     let fr = layers.iter().filter_map(|l| present.maps.iter().find(|m| m.id == l.firered)).map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
-    let mut laid = Laid { layers, parts, sizes, own, stacked, shared, fr, ..Default::default() };
+    let mut laid = Laid { layers, parts, sizes, own, stacked, shared, fr, truly, reaches, ..Default::default() };
     for map in &mut world.maps {
         let zone = map.id.clone();
         for warp in &mut map.warps {
