@@ -29,6 +29,7 @@ from PIL import Image, ImageChops
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
+import made_gates  # noqa: E402
 import make_materials  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
@@ -38,7 +39,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 12
+MADE = 13
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -647,7 +648,7 @@ def footprint(model):
 
 
 # What stands for a gate the layers name no model for (their `make`): a Let's Go gate piece; a shutter is the hideout's or Silph's own card door.
-# Let's Go has no piece we know for a counter's flap, an electric beam, a gym's barrier or a nameless one: the Mansion-like Silph door stands in.
+# Let's Go has no piece for a counter, an electric beam, a gym's barrier or a nameless gate: made by rule (made_gates).
 GATE_PIECES = {'mansion_gate': 't009r02_door01', 'league_door': 't010champ_door01', 'rock_barrier': 'kairiki_wall'}
 
 
@@ -668,12 +669,37 @@ def runs(cells):
     return out + [([c], 0) for c in sorted(left, key=lambda c: (c[1], c[0]))]
 
 
+def made_gate(gate, zone, model, materials, pictures, world):
+    """(the pieces, their files) of a gate made by rule (made_gates), each straight run of its cells its own length."""
+    out, files = [], set()
+    for run, turn in runs(gate.get('cells', [])):
+        worn_ = made_gates.worn_of(model, gate['make'], triangles)
+        if worn_:
+            index, uv = worn_
+            blocks = [(index, block, uv) for _, block in made_gates.parts(gate['make'], len(run))]
+            shape, settings, pics = made_gates.built(gate['make'], blocks, model['textures'], model['materials']), materials, pictures
+        else:
+            shape, settings, folder = made_gates.own(gate['make'], len(run))
+            pics = Pictures(world, folder)
+        data, _ = zone_glb(shape, settings, pics, 'piece', {'piece': (0, 0, 1, 1)})
+        if not worn_:
+            shutil.rmtree(folder, ignore_errors=True)
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uri), data)
+        x = sum(c[0] for c in run) / len(run) + 0.5
+        z = sum(c[1] for c in run) / len(run) + 0.5
+        floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
+        files |= {uri, *worn(data)}
+    return out, files
+
+
 def gate_pieces(gate, zone, pieces, log):
     """(the pieces of one gate, their files): a piece for each straight run of its cells, as wide as the run, naming the cells it shuts."""
     name = GATE_PIECES.get(gate.get('make'))
     if name is None:
         shutter = gate.get('make') == 'shutter' and zone.get('zone', '').startswith('t007')
-        name = 't007r08_door02' if shutter else 't011r04_door02' if gate.get('make') == 'shutter' else 't011r04_door01'
+        name = 't007r08_door02' if shutter else 't011r04_door02'
     made = pieces.piece(name + '.gfbmdl', None, opens=True)
     if made is None:
         log('world: no model %s for the gate at %s' % (name, gate.get('cells')))
@@ -696,7 +722,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
                 continue
-            made_, used_ = gate_pieces(cell, zone, pieces, log)
+            made_, used_ = (made_gate(cell, zone, model, materials, pictures, world) if cell.get('make') in made_gates.KINDS
+                            else gate_pieces(cell, zone, pieces, log))
             out += made_
             files.update(used_)
             continue

@@ -550,3 +550,34 @@ def test_a_zone_with_a_shutter_and_the_layers_gates_is_made_to_its_end(tmp_path,
     j, _ = read((world / 'models' / 't007r0801.glb').read_bytes())
     assert [m['name'] for m in j['materials']] == ['wall']
     assert sorted(p['gate'] for p in json.loads((world / 'models' / 't007r0801.json').read_text())['pieces']) == [[[1, 1]], [[2, 2]], [[4, 4]]]
+
+
+def box_of(path):
+    """(x0, x1, y0, y1, z0, z1) and the material names of a piece's glb."""
+    j, rows = read(path.read_bytes())
+    points = [p for m in j['meshes'] for prim in m['primitives'] for p in rows(prim['attributes']['POSITION'])]
+    return [f(p[i] for p in points) for i in range(3) for f in (min, max)], [m['name'] for m in j['materials']]
+
+
+def test_a_beam_a_barrier_and_a_counter_let_s_go_lacks_are_made_by_rule_along_their_cells(tmp_path):
+    """R15: a card door is no electric beam: each is made as FireRed draws it: two bars between two posts, a low barrier, a counter."""
+    asked = [('gate', dict(cells=[[2, 3], [3, 3], [4, 3]], make='electric_beam')), ('gate', dict(cells=[[8, 7], [9, 7]], make='gym_barrier')),
+             ('gate', dict(cells=[[4, 7], [4, 8]], make='counter'))]
+    rows, files = make_zone.make_things(asked, dict(zone='z'), None, None, None, None, str(tmp_path), None)
+    assert [(r['at'], r['turn'], r['scale'], r['gate']) for r in rows] == [
+        ([3.5, 0.0, 3.5], 0, [1, 1, 1], [[2, 3], [3, 3], [4, 3]]), ([9.0, 0.0, 7.5], 0, [1, 1, 1], [[8, 7], [9, 7]]), ([4.5, 0.0, 8.0], 90, [1, 1, 1], [[4, 7], [4, 8]])]
+    (beam, beam_of), (bar, bar_of), (counter, counter_of) = (box_of(tmp_path / r['model']) for r in rows)
+    assert beam[:2] == [-1.5, 1.5] and 1.0 < beam[3] <= 1.4 and beam_of == ['gate_post', 'gate_beam']
+    assert bar[:2] == [-1.0, 1.0] and bar[3] < 1.0 and bar_of == ['gate_barrier']
+    assert counter[:2] == [-1.0, 1.0] and 0.6 < counter[3] < 0.9 and counter_of == ['gate_counter']
+    assert all(r['model'] in files for r in rows) and any(f.startswith('pictures/') for f in files)
+
+
+def test_a_counter_made_by_rule_wears_the_zone_s_own_counter(tmp_path):
+    maps = [('Texture01', 0)]
+    model = dict(textures=['wood'], materials=[dict(name='counter01_shop', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='counter01_shop', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', wood=(90, 60, 30, 255)))
+    rows, _ = make_zone.make_things([('gate', dict(cells=[[1, 1]], make='counter'))], dict(zone='z'), model, settings, pictures, None, str(tmp_path), None)
+    assert box_of(tmp_path / rows[0]['model'])[1] == ['counter01_shop']
