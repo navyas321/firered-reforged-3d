@@ -1,0 +1,85 @@
+"""R15: a gate FireRed has and Let's Go has no piece for is made by rule along its cells, as FireRed draws it: Surge's electric beam (two bright
+bars between two posts), Cinnabar's quiz gate (a low barrier of two rails) and the Mart's counter. It wears Let's Go's own material where the
+zone's model has one for it (its counter's, its rope poles'), else one flat colour of ours."""
+import os
+import struct
+import tempfile
+
+from PIL import Image
+
+UNITS = 100.0
+BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
+OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_rim': (110, 94, 76, 255), 'hole_dark': (16, 12, 14, 255)}
+WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter'}      # a word in the zone's own material's name
+KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
+
+
+def parts(kind, length):
+    """[(own material, (x0, x1, y0, y1, z0, z1))] of a gate `length` cells long, along x about its middle, on the floor; `dress_floor` and
+    `dress_wall`: an added place's floor tile (its top at the floor) and wall block of one cell."""
+    a, b = -length / 2, length / 2
+    if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
+        return [('phone_body', (-0.16, 0.16, 0.55, 0.95, 0.0, 0.08)), ('phone_hand', (-0.14, 0.14, 0.82, 0.9, 0.08, 0.14))]
+    if kind == 'floor_switch':      # a pressure plate in its rim, low enough to walk on
+        return [('switch_rim', (-0.36, 0.36, 0.0, 0.03, -0.36, 0.36)), ('switch_plate', (-0.26, 0.26, 0.03, 0.06, -0.26, 0.26))]
+    if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
+        return [('hole_rim', (-0.44, 0.44, 0.0, 0.012, -0.44, 0.44)), ('hole_dark', (-0.34, 0.34, 0.012, 0.016, -0.34, 0.34))]
+    if kind == 'dress_floor':
+        return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
+    if kind == 'dress_wall':
+        return [(kind, (a, b, 0.0, 1.2, -0.5, 0.5))]
+    if kind == 'electric_beam':
+        posts = [('gate_post', (x, x + 0.25, 0.0, 1.2, -0.125, 0.125)) for x in (a, b - 0.25)]
+        return posts + [('gate_beam', (a + 0.25, b - 0.25, y, y + 0.1, -0.05, 0.05)) for y in (0.45, 0.85)]
+    if kind == 'counter':
+        return [('gate_counter', (a, b, 0.0, 0.66, -0.35, 0.35)), ('gate_counter', (a, b, 0.66, 0.74, -0.42, 0.42))]
+    posts = [('gate_barrier', (x, x + 0.18, 0.0, 0.85, -0.09, 0.09)) for x in (a, b - 0.18)]
+    return posts + [('gate_barrier', (a + 0.18, b - 0.18, y, y + 0.1, -0.05, 0.05)) for y in (0.35, 0.65)]
+
+
+def faces(x0, x1, y0, y1, z0, z1):
+    """The faces (all but the bottom) of an upright block: (normal, four corners)."""
+    return [((0, 1, 0), [(x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)]),
+            ((0, 0, 1), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
+            ((0, 0, -1), [(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)]),
+            ((1, 0, 0), [(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)]),
+            ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)])]
+
+
+def built(kind, blocks, textures, materials):
+    """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]."""
+    data, by = bytearray(), {}
+    for material, block, (u0, v0, u1, v1) in blocks:
+        for normal, corners in faces(*block):
+            at = len(data) // 32
+            for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
+                data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
+            by.setdefault(material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    polys = [dict(material=m, faces=f) for m, f in by.items()]
+    return dict(textures=textures, materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
+
+
+def worn_of(model, kind, triangles):
+    """(the zone's own material for `kind`, the patch of picture it covers), or None."""
+    word = WORN.get(kind)
+    if not (model and word):
+        return None
+    for index, material in enumerate(model['materials']):
+        if word in material['name'].lower():
+            uv = [p for m, _, three in triangles(model, (0, 0)) if m == index for p in three]
+            if uv:
+                return index, (min(p[0] for p in uv), min(p[1] for p in uv), max(p[0] for p in uv), max(p[1] for p in uv))
+    return None
+
+
+def own(kind, length):
+    """(model, materials, texture folder) of the gate in our own flat colours."""
+    names = list(dict.fromkeys(n for n, _ in parts(kind, length)))
+    folder = tempfile.mkdtemp()
+    for name in names:
+        Image.new('RGBA', (8, 8), OWN[name]).save(os.path.join(folder, name + '.png'))
+    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={}) for i, n in enumerate(names)]
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
+    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials)
+    return model, settings, folder

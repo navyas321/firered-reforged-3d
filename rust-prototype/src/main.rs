@@ -44,6 +44,8 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_material;
+mod made_play;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -588,6 +590,8 @@ fn main() {
     } else {
         PathBuf::from("assets")
     };
+    // D-1522: the moves Setup made as their own games made them (letsgo_effects/made).
+    firered_native_prototype::made_move::install(&asset_root);
     // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
     // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
     if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
@@ -733,9 +737,10 @@ fn main() {
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
     // With the zones on, a game that names no map starts where the made world says (its index).
-    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
+    // Where the old places stand instead of the made world (no zone has heights), it starts nowhere of its own.
+    let zone_start = zones.as_deref().filter(|_| world.maps.iter().any(|m| !m.heights.is_empty())).and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
         let (zone, cell) = made.start;
-        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_of(&zone).to_owned()), cell)
+        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_at(&zone, cell).to_owned()), cell)
     });
     let mut game = Game::new(
         &world,
@@ -1420,6 +1425,8 @@ fn main() {
         .add_systems(Startup, models::setup)
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::open_doors.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)
@@ -1427,6 +1434,9 @@ fn main() {
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .add_plugins(material_moves::MaterialMovesPlugin)
         .add_systems(Startup, letsgo_material::lowered_shader)
+        // A made move's two-colour particles.
+        .add_plugins(made_material::plugin())
+        .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
         .add_systems(Startup, mosaic::setup)
@@ -1601,6 +1611,9 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
+        .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
+        .init_resource::<zone_scene::ZoneSun>()
+        .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
@@ -1626,6 +1639,8 @@ fn main() {
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
+        .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .add_systems(Update, made_play::pose.after(made_play::draw))
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
@@ -2377,7 +2392,7 @@ fn input(
         }
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
-            p.pitch = 0.42;
+            p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.

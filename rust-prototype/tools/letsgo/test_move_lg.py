@@ -69,3 +69,8 @@ def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
     to, bound, light = move['steps']
     assert to['model'] == 19 and (bound['on_pos'], bound['on_turn'], bound['on_scale'], bound['offset']) == (1, 0, 1, [1.0, 2.0, 3.0])
     assert light['dir'] == [-0.25, -0.5, -0.2] and move['counts']['likely'] == 3
+
+
+def test_a_record_without_words_on_a_particles_track_stops_it():
+    made = lg.step(lg.timeline.Record(0, 58, 58, 3, 0x37, b''))
+    assert made == {'at': 58, 'to': 58, 'do': 'particle_stop', 'handle': 3, 'likely': True}

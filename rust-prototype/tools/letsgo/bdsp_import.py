@@ -276,6 +276,8 @@ def needed_paths(game):
         if t not in game.files:
             raise InPlaceError('the game holds no file ' + t.rsplit('/', 1)[1])
     want.update(tables)
+    from moves import made                            # the moves played as this game made them
+    want.update(made.needed_bd(game))
     import bdsp_people
     want.update(bdsp_people.needed_paths(game))      # bd-trainer-classes: the people of the trainer classes Let's Go has no person of
     want.update(p for s in bb.SEQUENCES for p in game.list(_ASSISTANT + 'Battle/btlv/waza/sequence/' + s) if p.endswith(s))
@@ -284,7 +286,7 @@ def needed_paths(game):
     return sorted(want)
 
 
-def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None):
+def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None, moves_only=False):
     """Opens the player's game file (and update) in place with bdsp_nsp and writes just the files the stages read into <work>/romfs; returns that
     folder. Nothing is copied or unpacked; the keys stay in memory. Raises InPlaceError."""
     if opener is None or error is None:
@@ -293,8 +295,17 @@ def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, erro
     dest = os.path.join(work, 'romfs')
     try:
         game = opener(nsp_path, keys_path, update_nsp=update_path)
-        paths = needed_paths(game)
+        if moves_only:
+            from moves import made
+            paths = made.needed_bd(game)
+        else:
+            paths = needed_paths(game)
         written = game.materialize(paths, dest)
+        from moves import made                        # the moves' own waves: the banks just read say which
+        waves = made.needed_bd_waves(game, dest)
+        if waves:
+            written += game.materialize(waves, dest)
+            paths = list(paths) + waves
     except InPlaceError:
         raise
     except error as e:
@@ -339,7 +350,7 @@ def main(argv):
             print(__doc__)
             return 2
         try:
-            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'))
+            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), moves_only='--moves' in flags)
         except InPlaceError as e:
             print('bdsp: ' + str(e))
             return 1
@@ -362,6 +373,10 @@ def main(argv):
         print(__doc__)
         return 2
     romfs, out = args
+    if '--moves' in flags:       # only the moves played as this game made them: no Pokemon is read or made
+        from moves import made
+        print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
+        return 0
     kinds = parse_kinds(kinds_text)
     import bdsp_unity as bu
     catalog = bu.read_catalog(romfs)
@@ -374,7 +389,10 @@ def main(argv):
         return 0
     if '--plain' not in flags:
         import bdsp_balls
-        return finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        result = finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        from moves import made
+        print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
+        return result
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

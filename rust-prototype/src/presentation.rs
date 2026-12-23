@@ -6334,6 +6334,33 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The camera's own angle is one number, riding::CAMERA_PITCH: a new game's camera and the R key take it from there, so a measured
+/// angle is a change of that one line.
+#[cfg(test)]
+#[test]
+fn the_cameras_own_angle_is_written_once() {
+    for (name, source) in [("main.rs", include_str!("main.rs")), ("app-base/src/lib.rs", include_str!("../app-base/src/lib.rs"))] {
+        for line in source.lines().map(str::trim) {
+            assert!(!line.starts_with("pitch: 0.") && !line.starts_with("p.pitch = 0."), "{name}: {line}");
+        }
+    }
+}
+
+/// design-fade: a made zone's camera looks 33 degrees down, and the player's own turn is kept; the old maps keep their angle.
+#[cfg(test)]
+#[test]
+fn a_made_zone_s_camera_looks_33_degrees_down() {
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_BOOM_MADE, CAMERA_FOV, CAMERA_FOV_MADE, CAMERA_PITCH, CAMERA_PITCH_MADE, camera_boom, camera_fov, camera_pitch};
+    // The three numbers of a made zone's camera (Let's Go's, as measured; until then ours but for the pitch).
+    assert_eq!((CAMERA_PITCH_MADE, CAMERA_BOOM_MADE, CAMERA_FOV_MADE), (0.576, 4.6, CAMERA_FOV));
+    assert_eq!((camera_boom(CAMERA_BOOM, true), camera_fov(true)), (CAMERA_BOOM_MADE, CAMERA_FOV_MADE));
+    assert_eq!((camera_boom(CAMERA_BOOM, false), camera_fov(false)), (CAMERA_BOOM, CAMERA_FOV), "the old maps keep ours");
+    for turn in [0., 0.1] {
+        assert!((camera_pitch(CAMERA_PITCH + turn, true) - (0.576 + turn)).abs() < 1e-5);
+        assert!((camera_pitch(CAMERA_PITCH + turn, false) - (0.42 + turn)).abs() < 1e-5);
+    }
+}
+
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -6918,6 +6945,13 @@ pub(super) fn rebuild(
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }); }
+    if zone {
+        for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
+            ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
+            spawn_pond_sheets(&mut c, &a, &mut meshes, &super::zone_scene::water(s.world.map(&id)), &id, "zone");
+        }
+        ORIGIN.with(|v| v.set(Vec3::ZERO));
+    }
     if let (true, Some(zones)) = (zone, &zones) {
         super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref());
     }
@@ -6988,8 +7022,22 @@ pub(super) fn rebuild(
             let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
-            let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            let mut shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+            // D-1539: on a made zone a thing whose cell holds furniture stands on the model's top there; a layer's `shown` point says
+            // where that rule cannot place it.
+            let mut rest = rest;
+            if zone {
+                let laid = s.world.laid.as_deref();
+                if let Some([x, y, z]) = laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                    (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
+                } else if !m.terrain_walkable(n.at) {
+                    let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
+                    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell));
+                    rest = top.map_or(rest, |t| t - ground);
+                }
+            }
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -7067,7 +7115,9 @@ pub(super) fn animate(
     // further down (flight.rs, FL-7).
     let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
-    let pitch = p.pitch + sky_pitch;
+    let made = !s.world.map(&s.game.map).heights.is_empty();
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, made) + sky_pitch;
+    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, made);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -7231,7 +7281,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: 60_f32.to_radians(),
+            fov: firered_native_prototype::riding::camera_fov(made),
             near: 0.05,
             ..default()
         });
@@ -7239,7 +7289,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            60_f32.to_radians(),
+            firered_native_prototype::riding::camera_fov(made),
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));

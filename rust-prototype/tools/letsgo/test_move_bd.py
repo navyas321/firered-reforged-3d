@@ -49,3 +49,17 @@ def test_the_two_commands_that_say_their_meaning_are_read():
     assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'visible_others', 'who': 1, 'visible': 0},
                              {'at': 9, 'to': 9, 'do': 'camera_reset', 'ease': 0, 'all': 1}]
     assert move['unread'] == []
+
+
+def test_one_trainers_place_hidden_hides_the_trainers():
+    command = {'Macro': {'Name': 'TrainerDisp', 'Values': [{'Name': 'trg', 'Values': ['2']}, {'Name': 'isDisp', 'Values': ['0']}]},
+               'IsActive': True, 'StartFrame': 3, 'EndFrame': 3, 'group': 0}
+    made = bd.convert([command], 1)
+    assert made['steps'] == [{'at': 3, 'to': 3, 'do': 'trainers', 'visible': 0, 'who': 2}] and not made['unread']
+
+
+def test_a_chain_attacks_windows_are_each_hits_own_part():
+    define = command(0, 'SpecialChainAttakDefine', start1='0', end1='39', start2='40', end2='69', start3='0', end3='0')
+    move = bd.convert([define, command(5, 'HitBack', trg='1'), command(43, 'HitBack', trg='1', end=90)], 7)
+    assert move['hits'] == [[0, 39], [40, 69]] and move['unread'] == []
+    assert 'hits' not in bd.convert([command(5, 'HitBack', trg='1')], 7)

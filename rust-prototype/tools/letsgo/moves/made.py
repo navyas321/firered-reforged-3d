@@ -1,0 +1,297 @@
+"""What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json =
+{format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
+(src/made_move.rs); a move without the file keeps our look."""
+import json
+import os
+
+import lg_particle
+
+from . import bd, lg, lg_particles, wwise
+
+MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
+FORMAT = 1
+SHARED = ('effect_common', 'fxparticle')      # Brilliant Diamond's bundles of pictures many moves wear
+BD_MOVES = (172,)           # FLAME WHEEL, the third test move: Brilliant Diamond alone has it
+SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
+LG_BANKS = 'bin/sound/NX64/wwise/bank'                              # where each game's sound banks and loose waves lie
+BD_BANKS = 'Data/StreamingAssets/Audio/GeneratedSoundBanks/Switch'
+
+
+def merge(move, records, manifest):
+    """`records` {file name: emitter records}, `manifest` effects.json's `particles` (by path under the particle folder)."""
+    by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
+    files = {}
+    for name, emitters in records.items():
+        told = by_name.get(name, [])
+        out = []
+        for i, e in enumerate(emitters):
+            e = dict(e)
+            slots = told[i]['slots'] if i < len(told) and told[i]['name'] == e['name'] else []
+            first = next((s for s in slots if s.get('file')), None)
+            if first:
+                # the manifest holds a picture's stem
+                e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
+                                'frames': first.get('frames') or 1}
+            out.append(e)
+        files[name] = out
+    return {'format': FORMAT, 'move': move, 'files': files}
+
+
+def models_of(move, held):
+    """{name a `model` step gives: the model's .glb} for the move's models that are whole; `held` is effects.json's `models`
+    (by stem), made from the game's model and the pictures beside it. One that lacks a picture is left out."""
+    out = {}
+    for step in move['steps']:
+        if step['do'] != 'model':
+            continue
+        model = held.get(step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0])
+        if model and model['complete']:
+            out[step['file']] = model['file']
+    return out
+
+
+def animated_of(models, held):
+    """The .glb files of `models` (models_of's) that carry an animation of their own."""
+    moving = {m['file'] for m in held.values() if m.get('animation')}
+    return sorted(set(models.values()) & moving)
+
+
+def mapped(img, channels):
+    """The picture as the game samples it: each of red, green, blue and alpha from where the picture's header says (0 nothing,
+    1 full, 2 to 5 the stored red, green, blue, alpha)."""
+    from PIL import Image
+    stored = img.convert('RGBA').split()
+    return Image.merge('RGBA', [Image.new('L', img.size, 255 * c) if c < 2 else stored[c - 2] for c in channels])
+
+
+def lay(files, infos, out_dir):
+    """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
+    alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
+    from PIL import Image
+    for name, emitters in files.items():
+        for e in emitters:
+            picture = e.get('picture')
+            if not picture:
+                continue
+            stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+            info = infos.get(name, {}).get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
+            if not info or info['map'] == SAME:
+                continue
+            os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+            with Image.open(os.path.join(out_dir, picture['file'])) as img:
+                mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
+            picture['file'] = 'made/pictures/%s.png' % stem
+            if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
+                picture['linear'] = True
+
+
+def split(numbers, lets_go_has, diamond_has):
+    """(Let's Go's, Brilliant Diamond's, ours) of the game's move `numbers`: a move Let's Go made is Let's Go's, any other that
+    Brilliant Diamond made is its, the rest keep our look (the owner's rule)."""
+    lg_list, bd_list, ours = [], [], []
+    for n in numbers:
+        (lg_list if lets_go_has(n) else bd_list if diamond_has(n) else ours).append(n)
+    return lg_list, bd_list, ours
+
+
+# What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
+PLAYED = frozenset('camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
+                   'particle_turn_to particle_follow particle_shake particle_stop model model_place model_move model_scale model_turn '
+                   'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others turn scale tint move_to move_pos '
+                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to'.split())
+STOOD_IN = frozenset(('damage',))
+# Records with nothing to show.
+NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+
+
+def lacks(move, files, models):
+    """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
+    out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
+    for step in move['steps']:
+        do = step['do']
+        if do == 'sound':
+            if not step.get('waves'):
+                out.add('a sound not made')
+        elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)):
+            out.add('step ' + do)
+        if do == 'model' and step['file'] not in models:
+            out.add('a model not made')
+        if do != 'particle':
+            continue
+        if step['file'] not in files:
+            out.add('a particle system does not read')
+        for e in files.get(step['file'], ()):
+            if e.get('travels') and not e.get('per_unit'):
+                out.add('fires as it travels, spacing unknown')
+            if e.get('shape') in ('mesh', 'donut'):
+                out.add('born on a ' + e['shape'])
+    return sorted(out)
+
+
+def whole_list(numbers, lets_go_has, diamond_has, read):
+    """(Let's Go's, Brilliant Diamond's) moves Setup's list takes once it is widened: each game's own (`split`) that are whole.
+    `read(number, game)` gives (move, files, models), game 'lgpe' or 'bdsp'; one that does not read keeps our look."""
+    lists = split(numbers, lets_go_has, diamond_has)
+    out = []
+    for game, own in zip(('lgpe', 'bdsp'), lists):
+        whole = []
+        for n in own:
+            try:
+                if not lacks(*read(n, game)):
+                    whole.append(n)
+            except Exception as e:
+                print('  move not read:', n, type(e).__name__, e)
+        out.append(whole)
+    return tuple(out)
+
+
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
+    """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
+    `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
+    move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
+    None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
+    done = []
+    for number in moves:
+        try:
+            move = bd.convert(sequence(number), number)
+            files, images = {}, {}
+            models, animated = {}, []
+            for step in move['steps']:
+                if step['do'] != 'model' or not model or step['file'] in models:
+                    continue
+                stem = step['file'].rsplit('.', 1)[0]
+                try:
+                    made = model(stem)
+                except Exception as e:                  # the move is made without this model
+                    print('  model not made:', stem, type(e).__name__, e)
+                    continue
+                if not made:
+                    continue
+                rel = 'made/models/bd-%s.glb' % stem
+                os.makedirs(os.path.join(out_dir, 'made', 'models'), exist_ok=True)
+                with open(os.path.join(out_dir, rel), 'wb') as f:
+                    f.write(made[0])
+                models[step['file']] = rel
+                if made[1]:
+                    animated.append(rel)
+            if sounds:
+                wwise.give_waves(move, *sounds, out_dir, 'bd')
+            for step in move['steps']:
+                if step['do'] == 'particle' and step['file'] not in files:
+                    files[step['file']] = system(step['file'].rsplit('.', 1)[0], images)
+            os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+            for emitters in files.values():
+                for i, e in enumerate(emitters):
+                    e = emitters[i] = dict(e)
+                    name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+                    linear = e.pop('linear', False)
+                    if name:
+                        rel = 'made/pictures/bd-%s.png' % name
+                        images[name].save(os.path.join(out_dir, rel))
+                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down}
+                        if linear:
+                            e['picture']['linear'] = True
+        except Exception as e:                          # the move keeps our look; Setup goes on
+            print('  move not made:', number, type(e).__name__, e)
+            continue
+        with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated}, f, separators=(',', ':'))
+        done.append(number)
+    return done
+
+
+def make_bd_from(romfs, out_dir, moves=BD_MOVES):
+    """make_bd on Brilliant Diamond's own files under `romfs`."""
+    from . import bd_particles
+    assets = os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant')
+
+    def held(*parts):
+        with open(os.path.join(assets, *parts), 'rb') as f:
+            return f.read()
+
+    def sequence(number):
+        with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
+            return bd.load(f.read())
+
+    def system(stem, images):
+        shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
+        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images)
+
+    def model(stem):
+        from . import bd_model
+        if not os.path.exists(os.path.join(assets, 'Effects', 'effmodel', stem)):
+            return None
+        shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
+        return bd_model.read(held('Effects', 'effmodel', stem), shared)
+
+    return make_bd(sequence, system, out_dir, moves, model=model,   # `moves`: others, to look at by hand
+                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
+
+
+def needed_bd(game):
+    """The RomFS files make_bd_from opens, of a game listed by `game.list` and `game.files`."""
+    assets = 'Data/StreamingAssets/AssetAssistant/'
+    want = [assets + 'Effects/' + name for name in SHARED if assets + 'Effects/' + name in game.files]
+    for number in BD_MOVES:
+        stem = 'ew%03d' % number
+        want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
+        want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+    want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
+    if wwise.program():                                 # the sound banks; their waves follow once the banks say which
+        want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
+    return want
+
+
+def needed_bd_waves(game, romfs, commands=None):
+    """The wave files the moves' sound events play, to be read once `needed_bd`'s files lie under `romfs`; none without the
+    decoder. `commands(number)` gives a move's sequence (default: read from `romfs`)."""
+    sounds = wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')))
+    if not sounds:
+        return []
+    if commands is None:
+        def commands(number):
+            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
+                return bd.load(f.read())
+    there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
+    want = set()
+    for number in BD_MOVES:
+        try:
+            steps = bd.convert(commands(number), number)['steps']
+        except Exception:                               # the move is said and left when it is made
+            continue
+        for step in steps:
+            if step['do'] == 'sound':
+                want.update(there.get('%d.wem' % wid) for wid in sounds[0].waves(step['cue']) or ())
+    return sorted(want - {None})
+
+
+def make(waza, out_dir, manifest, moves=MOVES, sounds=None):     # `moves`: others, to look at by hand
+    """Writes made/<number>.json for the MOVES from the game's files under `waza`; returns the numbers made. A move whose files do
+    not read is left out (it keeps our look) and said."""
+    done = []
+    for number in moves:
+        try:
+            with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
+                move = lg.read(f.read(), number)
+            records, infos = {}, {}
+            for step in move['steps']:
+                if step['do'] == 'particle' and step['file'] not in records:
+                    rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
+                    with open(os.path.join(waza, 'particle', rel), 'rb') as f:
+                        data = f.read()
+                    records[step['file']] = lg_particles.read(data)
+                    infos[step['file']] = lg_particle.read(data)['pictures']
+            made = merge(move, records, manifest['particles'])
+            made['models'] = models_of(move, manifest.get('models', {}))
+            made['animated'] = animated_of(made['models'], manifest.get('models', {}))
+            lay(made['files'], infos, out_dir)
+            if sounds:
+                wwise.give_waves(move, *sounds, out_dir, 'lg')
+        except Exception as e:                          # the move keeps our look; Setup goes on
+            print('  move not made:', number, type(e).__name__, e)
+            continue
+        os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
+        with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(made, f, separators=(',', ':'))
+        done.append(number)
+    return done
