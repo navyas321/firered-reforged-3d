@@ -1,0 +1,9 @@
+{
+ "id": "the-placard-in-fuchsias-pen-fence-stands",
+ "areas": [
+  "fuchsia"
+ ],
+ "changes": "The placard in the fence of a pen in Fuchsia could not be seen: a sliver stood in its place",
+ "gains": "Every sign of the pens has its board",
+ "at": "1.4.0"
+}

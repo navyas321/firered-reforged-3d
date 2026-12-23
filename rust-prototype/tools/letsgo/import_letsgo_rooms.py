@@ -3823,15 +3823,15 @@ def outside_below(model, faces):
     return scenery_kinds.is_ground(most) and high[most] < FLOOR_Y - 100
 
 
-def floor_texture(model, texdir):
+def floor_texture(model, texdir, at=None):
     """The floor picture when the room has no floor part by name: the material with the most area among its level
     faces at the floor's height, and how many cells one repeat covers. BUG-0ebaef92: where those faces are the world outside below
     the room (`outside_below`), the floor is read at Let's Go's floor level (FLOOR_Y) instead. A roof's model holds the city below it,
     whose lawn (17.5 and 31 metres down) holds the most upward area: the Celadon Condominiums' and Department Store's roofs and the
     Trainer Tower's took it for their floor and had grass. The census over every room model with no floor or wall part: those two
     models alone (the Saffron Gym's backdrop under its rooms is no field ground, and keeps its floor)."""
-    faces = level_faces(model)
-    if outside_below(model, faces):
+    faces = level_faces(model, at)
+    if at is None and outside_below(model, faces):
         faces = level_faces(model, FLOOR_Y)
     area, span = {}, {}
     for mi, f, cols, a in faces:
@@ -6591,6 +6591,25 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             shell["floor"] = {"path": written(laid, "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
             if bare:
                 shell["floor"]["bare"] = [list(c) for c in bare]
+    if not shell.get("floor") and mdl.key.startswith(room_shell.COURT_MODELS) and room_shell.shell_floor_allowed(name, cell_kinds):
+        # the court is the model's own (every level face at the floor's height, on whatever part), at true size from the door's axis
+        walked = {(mi, tuple(f)) for mi, f, _, _ in level_faces(mdl, FLOOR_Y) if not see_through(mdl.m["materials"][mi], mdl, texdir)}
+        (x0, _), (z0, _) = own_room.from_door(((0.0, 0.0), (0.0, 0.0)), box, fr_box, warps, UNIT)
+        gate = [extents[i] for i, b in enumerate(bones) if i in extents and "gate" in mdl.name(i)]
+        if gate and warps and fz1 - fz0 > (mz1 - mz0) / UNIT + 4:
+            # FireRed's room runs on far past the court (Lance's, with its long hall in): the court goes under the way on, not under the middle of the ways
+            way_x, way_z = min(warps, key=lambda w: w[1])
+            x0 = way_x + 0.5 - (mx0 + mx1) / 2 / UNIT
+            z0 = way_z - room_shell.COURT_WAY_IN - min(e[2][0] for e in gate) / UNIT
+        laid = laid_tris([t for t in mdl.triangles([i for i, b in enumerate(bones) if b["parent"] < 0]) if (t[0], tuple(t[1])) in walked],
+                         lambda p: ((x0 + p[0] / UNIT) * UNIT, p[1], (z0 + p[2] / UNIT) * UNIT))
+        flat_tris = [tuple((cols[0][i][0] / UNIT, cols[0][i][2] / UNIT) for i in f[:3]) for _, f, cols, _ in laid]
+        inside = [(x, z) for x, z in walkable if fx0 <= x < fx1 and fz0 <= z < fz1]
+        bare = room_shell.bare_cells(flat_tris, inside)
+        if len(bare) < len(inside):
+            shell["floor"] = {"path": written(laid, "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
+            if bare:
+                shell["floor"]["bare"] = [list(c) for c in bare]
     spans = {}
     taken_under = set()      # review-1700 M5: what a taken part holds is drawn with its piece, never again in a side or beside it
     for i in taken:
@@ -7152,7 +7171,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         ftop = own.extent([bone])[1][1] if bone is not None else FLOOR_Y
         t, cells = ground_texture(own, texdir, ftop - 1.0)
         if not t:
-            t, cells = base_texture(own, texdir, bone, level=True) if bone is not None else floor_texture(own, texdir)
+            t, cells = base_texture(own, texdir, bone, level=True) if bone is not None else floor_texture(own, texdir, FLOOR_Y if own.key.startswith(room_shell.COURT_MODELS) else None)
         if t:
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
@@ -8493,7 +8512,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms')
 
         def make(row):
             with par.pool(1, _start_worker, (romfs, out, proto, work)) as ex:

@@ -62,10 +62,11 @@ def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=No
         os.makedirs(d)
     script = os.path.join(root, 'part.py')
     open(script, 'w').write(PART)
-    lines = []
+    lines, launched = [], []      # (the parts in the order run_parts launched them: the order it chose, whenever each child got going)
     e = dict(os.environ, FAKE_LOG=log, FAKE_SIGNAL='1' if signal else '0', **(env or {}))
 
     def launch(index, part, part_out, part_work, base):
+        launched.append(part[0])
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out, part[0]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=e)
     err = None
     try:
@@ -80,12 +81,12 @@ def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=No
     def stamp(m, what):
         p = os.path.join(log, m + '.' + what)
         return float(open(p).read()) if os.path.exists(p) else None
-    return dict(out=out, work=work, lines=lines, err=err, began=lambda m: stamp(m, 'began'), ended=lambda m: stamp(m, 'ended'),
+    return dict(launched=launched, out=out, work=work, lines=lines, err=err, began=lambda m: stamp(m, 'began'), ended=lambda m: stamp(m, 'ended'),
                 seeded=lambda m: json.load(open(os.path.join(log, m + '.seeded'))))
 
 
 def _first_made(r, maps):
-    return min((m for m in maps if r['began'](m) is not None), key=lambda m: r['began'](m))
+    return next(m for m in r['launched'] if m in maps)
 
 
 def test_in_an_update_the_part_that_runs_first_is_a_quick_one_that_reads_no_made_map():

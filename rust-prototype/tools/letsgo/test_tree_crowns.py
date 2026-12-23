@@ -1,10 +1,11 @@
 """tree_crowns: which trunk each crown part hangs from (design/TREE-CROWN-SEAT.md). Batched meshes are built here as Let's Go stores them:
 copies of one tree, each turned and moved, every coordinate rounded once to 32 bits. The real-model checks (road015_1 meshes 22 and 23, road013
-meshes 16 and 21, a convert with a seam, a fill's seat read back) need your own Let's Go files (FIRERED_LETSGO_ROMFS) and are skipped without them.
+meshes 16 and 21, a fill's seat read back) need your own Let's Go files (FIRERED_LETSGO_ROMFS) and are skipped without them.
 """
 import math
 from collections import Counter
 import os
+import struct
 import sys
 import tempfile
 
@@ -459,38 +460,45 @@ def test_the_importer_s_parts_of_a_real_mesh_carry_their_trees_and_each_tree_is_
     assert len(things) == 20 and all(len({p['tree'] for p in t['parts']}) == 1 for t in things)
 
 
-@needs_romfs
-def test_a_convert_with_a_seam_and_a_shift_writes_the_files_owners_and_the_glb_reads_them_back():
-    import import_letsgo_field as imp
-    work = tempfile.mkdtemp()
-    rec = imp.Models(ROMFS, work).get('area08', 'road015_1_00', (0.0, 0.0, 0.01))
-    m = rec['m']
-    want = {}
-    for mi, mesh in enumerate(m['meshes']):
-        tris = [x[:3] for x in gf2glb.standing_tris(m, mesh, lambda pi, t: True)]
-        if tris:
-            want[mi] = tree_crowns.owners(tris, gf2glb.decode_vertices(mesh)[1])
-    gi = next(i for i, g in enumerate(m['groups']) if g['mesh'] == 22)
-    xs = sorted(c[0] for c in gf2glb.decode_vertices(m['meshes'][22])[1][0])
+def forest_model():
+    """The four made-up trees as one batched mesh of a model, the way gfbmdl.load gives one: trunks under the trunk's material, crowns under the crown's."""
+    tris, cols, truth = batch([place_tree(tree_shape(), yaw, at) for yaw, at in FOREST])
+    fmt = next(k for k, v in gf2glb.FS.items() if v[0] == 'f')
+    data = b''.join(struct.pack('<11f', *cols[0][v][:3], *cols[3][v], *cols[4][v], *cols[7][v]) for v in range(len(cols[0])))
+    attrs = [dict(type=0, fmt=fmt, count=3), dict(type=3, fmt=fmt, count=2), dict(type=4, fmt=fmt, count=2), dict(type=7, fmt=fmt, count=4)]
+    names = [(TRUNK, TRUNK_SHADER), (CROWN, CROWN_SHADER)]
+    polys = [dict(material=i, faces=[v for mt, _, tri in tris if mt == name for v in tri]) for i, (name, _) in enumerate(names)]
+    mats = [dict(name=n, shader=s, switches={}, values=dict(BlendMode=0, UVSet01=1), textures=[], samplers=[], colors={}, maps=[]) for n, s in names]
+    model = dict(groups=[dict(mesh=0, bone=0)], meshes=[dict(attrs=attrs, data=data, polys=polys)], materials=mats,
+                 bones=[dict(name='x', parent=-1, trans=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))], textures=[], shaders=[])
+    return model, truth
+
+
+def test_a_convert_with_a_seam_and_a_shift_writes_the_files_owners_and_the_glb_reads_them_back(tmp_path, monkeypatch):
+    model, truth = forest_model()
+    monkeypatch.setattr(gf2glb.gfbmdl, 'load', lambda *_: model)
+    gf2glb.clear_caches()
+    (tmp_path / 'm.gfbmdl').write_bytes(b'x')
+    out = str(tmp_path / 'west.glb')
+    xs = sorted(c[0] for c in gf2glb.decode_vertices(model['meshes'][0])[1][0])
     mid = xs[len(xs) // 2]
-    out = os.path.join(work, 'west.glb')
-    # A seam through the middle of mesh 22 (each tree drawn whole by its foot's side), the first part of it moved, every foot stood at 0.
-    gf2glb.convert(rec['tmp'], rec['texdir'], out, drop=lambda name, info: info[4] is not None and info[4][0] > mid,
-                   shift={(gi, 0): (3.0, 0.0)}, lift=lambda x, z: 0.0, stand=lambda x, z: 0.0, authored=lambda x, z: 0.0)
+    # A seam through the middle of the mesh (each tree drawn whole by its foot's side), the first part of it moved, every foot stood at 0.
+    gf2glb.convert(str(tmp_path / 'm.gfbmdl'), str(tmp_path), out, drop=lambda name, info: info[4] is not None and info[4][0] > mid,
+                   shift={(0, 0): (3.0, 0.0)}, lift=lambda x, z: 0.0, stand=lambda x, z: 0.0, authored=lambda x, z: 0.0)
     g = standing_glb.Glb(out)
     got = {}
     for mesh_j in g.j['meshes']:
         ex = mesh_j.get('extras') or {}
         if 'lg_crowns' in ex:
-            got[ex['lg_mesh']] = {v: t for first, n, t in ex['lg_crowns'] for v in range(first, first + n)}
-    assert all(got[mi] == want[mi] for mi in got), 'every mesh drawn keeps the owners read from the file, before the seam and the shift'
-    assert 22 in got
+            got[ex['lg_mesh']] = {v: tree for first, n, tree in ex['lg_crowns'] for v in range(first, first + n)}
+    assert got == {0: truth}, 'every mesh drawn keeps the owners read from the file, before the seam and the shift'
     drawn = 0
     for path, _, mtx in g.mesh_nodes():
         pieces, _, _ = g.pieces(path[-1], mtx)
         assert all(p['foot'] is not None or p['follows'] is not None for p in pieces)
         drawn += sum(p['follows'] is not None for p in pieces)
     assert drawn > 0
+    gf2glb.clear_caches()
 
 
 def test_a_model_read_only_for_its_doors_never_pays_for_its_trees(monkeypatch):
