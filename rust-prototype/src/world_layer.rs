@@ -933,6 +933,28 @@ mod tests {
         assert_eq!(first.gates.iter().map(|g| (g.cells.clone(), g.at)).collect::<Vec<_>>(), [(vec![Cell(1, 6)], [1.5, 0., 6.5])]);
     }
 
+    /// D-1540: a cell the layer names in `acts` answers A as FireRed's cell of that behaviour does (a Mart's shelf, a television), by the
+    /// same table and the same facing rule; in a cut place's second grid too.
+    #[test]
+    fn a_cell_that_acts_answers_as_firereds_cell_of_that_behaviour() {
+        let (zones, mut layers, present) = made();
+        let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "acts": [{"cell": [4, 0], "behavior": 130}, {"cell": [1, 1], "behavior": 134}]})).unwrap();
+        layers[0].acts = row.acts.clone();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let pressed = |at: Cell, facing: Cell| {
+            let mut game = crate::Game::new(&world, "town");
+            (game.position, game.facing, game.field_scripts) = (at, facing, true);
+            game.interact(&world);
+            game.pending_script.map(|s| s.0)
+        };
+        assert_eq!(pressed(Cell(4, 1), NORTH).as_deref(), Some("EventScript_PokeMartShelf"));
+        assert_eq!(pressed(Cell(1, 2), NORTH).as_deref(), Some("EventScript_PlayerFacingTVScreen"));
+        assert_eq!(pressed(Cell(0, 1), EAST), None, "the television from its side says nothing, as FireRed's");
+        let mut first = Layer::default();
+        absorb(&mut first, row, Cell(0, 5));
+        assert_eq!(first.acts.iter().map(|a| (a.cell, a.behavior)).collect::<Vec<_>>(), [(Cell(4, 5), 130), (Cell(1, 6), 134)]);
+    }
+
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
     #[test]
     fn a_zone_that_holds_two_places_is_a_map_for_each() {
