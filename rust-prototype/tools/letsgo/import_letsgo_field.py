@@ -5540,6 +5540,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     bridge_cells = set()
     for md in md_list:
         bridge_cells |= bridge_footprint(models.aparts(md['bridge_rec']), md['bridge_skip'])
+    if fm.get('cells'):
+        bridge_cells |= deck.cells(fm)      # design 3i: CE-3 asks deck.py too: the sea stays under a deck no model's bridge covers
     dry = set(W_cells) if not firered or stand or laid_sea else set()
     model_wet = set()
     for md in md_list:

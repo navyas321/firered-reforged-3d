@@ -611,6 +611,9 @@ def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(),
     layers, rates = classes(files, w, h, res)
     if decks is not None:
         decks.update(deck_samples(layers))
+        if fm.get('cells'):      # design 3i: the walk surface lays nothing on a cell deck.py calls deck, drawn yet or not (the made deck comes after)
+            import deck
+            decks.update((j, i) for x, z in deck.cells(fm) for j in range(z * res, z * res + res) for i in range(x * res, x * res + res))
     if bed is not None:
         layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
     fill = dry_cells(fm) if dry else None
