@@ -26,8 +26,8 @@ def _parted(walked, ledges, shut, start, cells):
     """Which of `cells` (by name) `shut` cuts off from `start`."""
     open_, closed = anchors.distances(walked, start, ledges), anchors.distances(walked - shut, start, ledges)
 
-    def met(far, c):  # a set of cells (a join's border) is met where any of them is
-        return min(anchors._met(far, x) for x in c) if isinstance(c, frozenset) else anchors._met(far, c)
+    def met(far, c):  # a join is met by standing on one of its border cells, not beside it
+        return min(far.get(x, anchors.FAR) for x in c) if isinstance(c, frozenset) else anchors._met(far, c)
 
     return {name for name, c in cells.items() if met(open_, c) < anchors.FAR and met(closed, c) >= anchors.FAR}
 
@@ -35,7 +35,7 @@ def _parted(walked, ledges, shut, start, cells):
 def _meets(walked, ledges, start, cells):
     """Whether any of `cells` (a name to a cell, or to a join's cells) is met from `start`."""
     far = anchors.distances(walked, start, ledges)
-    return any(anchors._met(far, x) < anchors.FAR for c in cells.values() for x in (c if isinstance(c, frozenset) else [c]))
+    return any(any(x in far for x in c) if isinstance(c, frozenset) else anchors._met(far, c) < anchors.FAR for c in cells.values())
 
 
 def _ways(spots):
@@ -146,6 +146,7 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
             cells = sorted({plan.cells[e["id"]] for e in line}, key=lambda c: (c[1], c[0]))
         else:
             for i, e in enumerate(line):
-                plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+                first = -(-i * len(cells) // len(line)) if len(cells) > len(line) else i * len(cells) // len(line)  # the first cell the game gives it
+                plan.cells[e["id"]] = cells[first]
         out.append({"events": [e["id"] for e in line], "cells": cells})
     return out

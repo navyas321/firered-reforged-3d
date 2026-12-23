@@ -107,6 +107,7 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `unplaced` | event ids nothing placed |
 | `triggers` | `[{"events": [ids of one line of trigger cells], "cells": [[x, z], ...]}]`: the line fires on any of these cells |
 | `walks` | `[{"actor": local id or 255 (the player), "movement": the movement list's offset in field.json, "kind", "steps": ["up", ...], "ends": [{"from": [x, z], "to": [x, z]}]}]` |
+| `walks[].beside` | `[dx, dz]`, on a walk of somebody who comes to the player: end it on the player's cell plus this, whatever cell of the line he stands on (the written `ends` are for the line's first cells) |
 | `named` | `[[FireRed x, y, zone x, z], ...]`: the other cells the place's scripts name (set an object's place, a door to open, a tile to change) |
 | `stands` | `[[x, z], ...]`: a small stand the maker makes there by rule, under what the layer puts on it; the cell is blocked |
 | `faces` | `{"npc:N": "north" / "south" / "west" / "east"}`: a trainer who is turned this way whatever his spot's `facing` says (Let's Go's own would meet a wall where FireRed's sees); the loader applies it over the spot |

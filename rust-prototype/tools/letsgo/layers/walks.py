@@ -294,6 +294,15 @@ def lay(found, place, zone, plan, rows=()):
                 faults.append("%s: %s cannot be reached from %s" % (label, b, a))
             if {"from": list(a), "to": list(b)} not in ends:
                 ends.append({"from": list(a), "to": list(b)})
-        out.append(dict(walk, ends=ends))
+        laid = dict(walk, ends=ends)
+        lines_of = {}  # the trigger cells by what they run on: one line's
+        for c in place.get("coords", []):
+            lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
+        for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
+            sides = {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in triggers if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
+            if walk["actor"] != PLAYER and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
+                laid["beside"] = list(sides.pop())  # he comes to the player: his end from the player's cell, wherever on the line that is
+                break
+        out.append(laid)
     named = [[c[0], c[1], *z] for c in found.named for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
     return Laid(out, named, sorted(set(faults)))

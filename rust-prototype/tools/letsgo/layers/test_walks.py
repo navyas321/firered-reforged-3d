@@ -184,3 +184,14 @@ def test_a_start_the_trainers_own_approach_left_him_at_is_followed():
     parts = {"Made_EventScript_Beaten": [move(1, "Made_Movement_Two"), ("end",)], "Made_Movement_Two": [RIGHT, RIGHT, 0xFE]}
     admin = {"local_id": 1, "at": [15, 6], "script": "Made_EventScript_Beaten", "trainer_sight": "3", "movement": "MOVEMENT_TYPE_FACE_LEFT"}
     assert ends_of(wide(npcs=[admin]), parts, 1) == {"Made_Movement_Two": [((13, 6), (15, 6)), ((14, 6), (16, 6))]}, "seen two or three cells off, he stands one or two on"
+
+
+def test_a_walk_that_ends_at_the_players_side_says_so_for_wherever_on_the_line_he_stands():
+    """Oak: his approach ends next to the trigger cell. The line on the zone may be wider than FireRed's, so the layer says where he
+    stands from the player, not only one cell."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 2], "script": "0x0"}], coords=[{"at": [4, 6], "var": "OAK", "script": "Made_EventScript_Trigger"}, {"at": [5, 6], "var": "OAK", "script": "Made_EventScript_Trigger"},
+                                                               {"at": [5, 5], "var": "LADY", "script": "0x0"}])
+    made = anchors.Anchored({"npc:1": (4, 2), "trigger:4,6": (9, 9), "trigger:5,6": (10, 9), "trigger:5,5": (10, 8)}, {}, [])
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, made)
+    assert [(w["ends"], w.get("beside")) for w in laid.walks] == [([{"from": [4, 2], "to": [9, 8]}], [0, -1])]

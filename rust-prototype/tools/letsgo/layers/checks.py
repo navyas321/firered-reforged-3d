@@ -7,11 +7,11 @@ FACES = {"MOVEMENT_TYPE_FACE_UP": (0, -1), "MOVEMENT_TYPE_FACE_DOWN": (0, 1), "M
 
 
 def _lines(found):
-    """What can shut a way: each cut tree and boulder alone, and trigger cells side by side as one line."""
+    """What can shut a way: each cut tree and boulder alone, and trigger cells side by side that run on the same thing as one line."""
     lines = [[e] for e in found if e["kind"] in BLOCKS]
     triggers = []
     for e in (e for e in found if e["kind"] == "trigger"):
-        near = [t for t in triggers if any(abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]) == 1 for o in t)]
+        near = [t for t in triggers if any(abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]) == 1 and o.get("on") == e.get("on") for o in t)]
         triggers = [t for t in triggers if t not in near] + [[e] + [o for t in near for o in t]]
     return lines + triggers
 

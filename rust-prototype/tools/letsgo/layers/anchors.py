@@ -37,7 +37,8 @@ def events(place):
             if key == "warps" and str(e.get("map")).endswith("_center_2f"):  # the upper floors are left out of the game (the owner, 12-23)
                 continue
             if key != "coords" or e.get("type", "trigger") == "trigger":
-                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"))
+                more = {"on": (e.get("var"), e.get("var_value"))} if key == "coords" else {}  # what a trigger runs on
+                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"), **more)
     # FireRed takes a player only from a warp tile (lib.rs warp_tile): a warp with no such tile at its door is only arrived at.
     if "behaviors" in place and "tiles" in place:
         width = len(place["tiles"][0])

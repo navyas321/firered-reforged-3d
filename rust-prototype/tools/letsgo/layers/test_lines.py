@@ -116,3 +116,23 @@ def test_an_actor_nobody_talks_to_is_not_what_a_line_stands_before():
     plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6), "trigger:3,3": (1, 5)}, {}, [])
     got = lines.lay(fr, zone([], walked=wall({5})), plan, wall({3}), (0, 7), (0, 7))
     assert got[0]["cells"] == [(5, 3)]
+
+
+def test_two_triggers_whose_cells_touch_but_run_on_other_things_stay_two():
+    """Pallet: the sign lady's trigger lies beside Oak's line and is none of it."""
+    fr = place(coords=[{"at": [2, 3], "type": "trigger", "var": "OAK", "var_value": "0"}, {"at": [3, 3], "type": "trigger", "var": "OAK", "var_value": "0"},
+                       {"at": [3, 4], "type": "trigger", "var": "LADY", "var_value": "1"}])
+    plan = anchors.Anchored({"trigger:2,3": (1, 1), "trigger:3,3": (2, 1), "trigger:3,4": (2, 2)}, {}, [])
+    got = lines.lay(fr, zone([], walked=room()), plan, room(), (0, 7), (0, 7))
+    assert sorted(g["events"] for g in got) == [["trigger:2,3", "trigger:3,3"], ["trigger:3,4"]]
+
+
+def test_a_join_is_shut_by_its_own_border_cells_so_a_narrow_way_out_takes_a_narrow_line():
+    """Pallet's north way: two cells wide at the border; the line is those, not a row across the town."""
+    fr = place(coords=[{"at": [x, 1], "type": "trigger"} for x in (3, 4)], connections=[{"direction": "up", "offset": 0, "map": "made_next"}])
+    fr_walked = {c for c in room() if c[1] > 1 or c[0] in (3, 4)}
+    walked = {c for c in room() if c[1] > 0 or c[0] in (5, 6)}
+    z = zone([], walked=walked, width=8, height=8, joins=[{"to": "a", "side": "north", "offset": [0, -8]}])
+    plan = anchors.Anchored({"trigger:3,1": (5, 2), "trigger:4,1": (6, 2)}, {}, [])
+    assert lines.lay(fr, z, plan, fr_walked, (0, 7), (0, 7))[0]["cells"] == [(5, 0), (6, 0)]
+    assert plan.cells["trigger:3,1"] == (5, 0) and plan.cells["trigger:4,1"] == (6, 0)
