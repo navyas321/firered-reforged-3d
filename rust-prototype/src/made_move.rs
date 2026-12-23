@@ -1699,6 +1699,25 @@ mod tests {
         assert!((at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
     }
 
+    /// A particle that follows a named point of a model stands where the point does: a place a frame from its step, as large as
+    /// the model is made.
+    #[test]
+    fn a_particle_follows_the_point_of_the_model_it_names() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":0,"do":"model_scale","handle":19,"scale":[2,2,2]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"offset":[0,0,0],
+                 "point":[[0,100,0],[0,200,0]]}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let up = |f: f32| m.sprites(f, anchor)[0].pos[1] - anchor(1, 0).pos[1];
+        assert!((up(0.) - 2.).abs() < 1e-4 && (up(30.) - 4.).abs() < 1e-4, "{} {}", up(0.), up(30.));
+    }
+
     /// A shake with no shot of the move's own still holds the camera, so that it is seen.
     #[test]
     fn a_shake_with_no_shot_of_the_moves_own_still_holds_the_camera() {
