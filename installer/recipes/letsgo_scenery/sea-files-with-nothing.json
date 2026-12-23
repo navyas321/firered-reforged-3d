@@ -1,0 +1,25 @@
+{
+  "id": "sea-files-with-nothing",
+  "areas": [
+    "route11",
+    "route18",
+    "route19",
+    "ssanne_exterior",
+    "bond_bridge",
+    "navel_rock_exterior",
+    "one_island",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "five_island",
+    "five_isle_meadow",
+    "memorial_pillar",
+    "birth_island_exterior",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "six_island"
+  ],
+  "changes": "A scene file that held only sea, now drawn by the game's one sheet, is no longer listed",
+  "gains": "no wait for scenery that has nothing to draw, at Vermilion's coast, the S.S. ANNE and the island shores",
+  "at": "1.4.2"
+}
