@@ -1,0 +1,43 @@
+"""R15: FireRed's furniture that answers, where the zone's model names no piece of its kind (the layers' `acts`): the named part of a Let's Go room
+that is one (fixer3-runs' acts_kinds named them from the files) stands on the cell. A sign is Pallet's signboard; a telephone,
+which no part is named, is made by rule."""
+import os
+import sys
+
+from . import furniture
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'layers'))
+import acts  # noqa: E402  (the layers' own rule of which piece is of a kind)
+
+# FireRed's behaviour -> (the Let's Go zone, a word of its part's name)
+FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 0x83: ('r003pc01', 'com_pc'), 0x85: ('r003pc01', 'com_pc_map_01'),
+        0x93: ('t001r0301', 'whiteboard'), 0x94: ('t001r0201', 'bm_picture01'), 0x95: ('r005r0101', 'machine05_01'), 0x97: ('s001r0101', 'wall_moniter4'),
+        0x98: ('t001r0301', 'poster'), 0x99: ('r012r0101', 'teaset01_01'), 0x9A: ('r002g0101', 'dustbox01'), 0x9B: ('r002r0101', 'cup01_01'),
+        0x9E: ('r005r0101', 'machine05_01'), 0x9F: ('r025r0101', 'toolbox_bottom'), 0x90: ('r012r0101', 'cutting_board'),
+        # signs (Center, Mart, Indigo Plateau's two): Pallet's signboard
+        **{behavior: ('town001', 'signboard') for behavior in (0x87, 0x88, 0x91, 0x92)}}
+MADE_BY_RULE = {0x96: 'wall_phone'}      # no Let's Go part is named a telephone
+SIDES = (((0, 1), 0), ((1, 0), 90), ((-1, 0), 270), ((0, -1), 180))      # the open side looked for, and the turn that faces it
+
+
+def lacking(asked, zone):
+    """Of the layers' answers `asked` (dict(cell, behavior)), those with no piece of their kind in the zone on their cell, one a cell."""
+    out = {}
+    for a in asked:
+        cell = tuple(a['cell'])
+        if cell not in acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ())):
+            out.setdefault(cell, a['behavior'])
+    return sorted(out.items(), key=lambda i: (i[0][1], i[0][0]))
+
+
+def open_side(cells, x, z):
+    """((dx, dz), turn) of the first open cell beside (x, z); to the south where none is."""
+    for (dx, dz), turn in SIDES:
+        if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] == '.':
+            return (dx, dz), turn
+    return SIDES[0]
+
+
+def part_of(model, word):
+    """The model's groups whose part is named so (the hashes left out)."""
+    return dict(model, groups=[g for g in model['groups'] if word in furniture.name_of(model['bones'], g['bone'])])

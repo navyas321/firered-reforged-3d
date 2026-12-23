@@ -1160,6 +1160,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if is_hedge(shader) { flags |= F_HEDGE; }
+        flags |= own_water(lg);
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
@@ -1173,6 +1174,7 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
+        std.depth_bias += priority_bias(lg);
         if eye {
             std.reflectance = 0.;
         }
@@ -1529,6 +1531,19 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
         },
         other => Err(format!("extras.lg.blend {other} is not a blend name")),
     }
+}
+
+/// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
+/// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
+const F_OWN_WATER: u32 = 128;
+fn own_water(lg: &serde_json::Value) -> u32 {
+    if lg["water_own"].as_u64() == Some(1) { F_OWN_WATER } else { 0 }
+}
+
+/// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
+/// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
+fn priority_bias(lg: &serde_json::Value) -> f32 {
+    lg["priority"].as_u64().unwrap_or(0) as f32
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
@@ -4567,5 +4582,35 @@ mod made_water_look_tests {
         app.update();
         assert!(app.world().get::<LgSeen>(sheet).is_some(), "recorded and loaded: dressed");
         assert_eq!(app.world().get::<MeshMaterial3d<FieldMaterial>>(sheet).map(|m| m.0.clone()), Some(handle));
+    }
+}
+
+#[cfg(test)]
+mod own_water_tests {
+    #[test]
+    fn a_made_world_s_water_asks_for_its_own_colours_by_a_bit_the_shader_reads() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(super::own_water(&lg(r#"{"water_own":1}"#)), super::F_OWN_WATER);
+        assert_eq!(super::own_water(&lg(r#"{"kind":5}"#)), 0, "the scenery's water stays as it is");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains(&format!("const F_OWN_WATER: u32 = {}u;", super::F_OWN_WATER)));
+        assert!(shader.contains("deep = lg.deep.rgb;") && shader.contains("shallow = lg.base.rgb;"));
+    }
+
+    #[test]
+    fn a_made_world_s_water_shows_its_flecks_from_the_third_slot() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("(lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u"), "the made world's water alone, and only with a picture");
+        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t)"));
+    }
+}
+
+#[cfg(test)]
+mod priority_tests {
+    #[test]
+    fn a_made_world_s_higher_priority_is_drawn_over_a_lower_one() {
+        let bias = |text: &str| super::priority_bias(&serde_json::from_str::<serde_json::Value>(text).unwrap());
+        assert_eq!((bias(r#"{"priority":1}"#), bias(r#"{"priority":3}"#)), (1., 3.));
+        assert_eq!(bias(r#"{"kind":1}"#), 0., "the scenery's materials stay as they are");
     }
 }

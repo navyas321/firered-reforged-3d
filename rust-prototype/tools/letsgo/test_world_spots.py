@@ -55,9 +55,9 @@ def house(x0, z0, x1, z1):
     return [('col_sky', out)]
 
 
-def made(tmp_path):
+def made(tmp_path, strings=()):
     town = dict(folder='area01', box=(1000, 0, 1600, 600), floor=square(1000, 0, 1600, 600), walls=house(1100, 100, 1400, 270),
-                lists={4: [madeup.warp(1250, 270, 'indoor', (250, 350), size=(100, 50), face=180)],
+                lists={4: [madeup.warp(1250, 270, 'indoor', (250, 350), size=(100, 50), face=180, strings=strings)],
                        1: [madeup.row(1550, 550, yaw=180)],
                        5: [madeup.row(1100, 400, ['made_enc01.gfbcol', 'enc.gfbmdl'])]})
     indoor = dict(folder='h01', room=True, box=(0, 0, 500, 500), floor=square(0, 0, 500, 400), walls=house(0, 0, 500, 400),
@@ -89,7 +89,9 @@ def test_a_made_up_folder_is_read_to_the_files_of_the_form(tmp_path):
     assert indoor['cells'][4] == '     ' and indoor['light'] == 'room' and indoor['source'] == {'room': 'h01/indoor_00'}
     assert index['start']['zone'] == 'indoor' and indoor['cells'][index['start']['cell'][1]][index['start']['cell'][0]] == '.'
     assert load('lights.json')['sets']['room']['shadow'] == {'color': [1.0, 1.0, 1.0], 'toward': [0.0, -1.0, 0.0]}
-    for zone in (town, indoor):
+    for zone in (town, indoor):   # each zone says its light set's directions as numbers, for the game's one sun
+        of_set = load('lights.json')['sets'][zone['light']]
+        assert zone['toward'] == {'directed': [d['toward'] for d in of_set['directed']], 'shadow': of_set['shadow']['toward']}
         assert len(zone['cells']) == zone['height'] and all(len(r) == zone['width'] for r in zone['cells'] + zone['floor'])
 
 
@@ -155,3 +157,25 @@ def test_a_record_whose_own_numbers_look_like_scales_is_not_taken_for_the_transf
     out = source.rows(b, rec, 1)
     assert out[0]['at'] == (250.0, 52.0, 150.0)
     assert out[1] is None, 'a row at the very zero of the files stands nowhere'
+
+
+def test_the_spot_of_a_patch_of_tall_grass_names_every_cell_its_grass_covers(tmp_path):
+    out = str(tmp_path / 'out')
+    read.make(made(tmp_path), out, ['town', 'indoor'], say=lambda m: None, start='indoor')
+    with open(os.path.join(out, 'zones', 'town.json'), encoding='utf-8') as f:
+        town = json.load(f)
+    plant, = [s for s in town['spots'] if s['kind'] == 'plant']
+    assert plant['model'] == 'enc.gfbmdl' and plant['cells'] == town['grass'] and len(plant['cells']) == 4
+
+
+def test_a_door_names_the_leaf_its_warp_s_row_names(tmp_path):
+    root = made(tmp_path, strings=['made_door01.gfbmdl', 'made_door01.gfbanmcfg'])
+    out = str(tmp_path / 'out')
+    read.make(root, out, ['town', 'indoor'], say=lambda m: None, start='indoor')
+
+    def doors(name):
+        with open(os.path.join(out, 'zones', name + '.json'), encoding='utf-8') as f:
+            return json.load(f)['doors']
+
+    assert doors('town')[0]['leaf'] == {'model': 'made_door01.gfbmdl', 'at': [2.5, 0.0, 2.7], 'turn': 0.0}      # in this zone's cells
+    assert 'leaf' not in doors('indoor')[0]
