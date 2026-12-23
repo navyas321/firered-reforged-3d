@@ -265,6 +265,8 @@ pub struct Emitter {
     pub colour_low: Vec<[f32; 4]>,
     pub colour_2_low: Vec<[f32; 4]>,
     pub alpha_low: Vec<[f32; 2]>,
+    /// The second colour's alpha over a life, and below, its other end.
+    pub alpha_2: Vec<[f32; 2]>,
     pub alpha_2_low: Vec<[f32; 2]>,
     pub colour_pick: bool,
     /// Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression`).
