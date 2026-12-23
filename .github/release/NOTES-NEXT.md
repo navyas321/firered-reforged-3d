@@ -65,6 +65,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Maps: caves**
 
+- Fifty caves have their rocks and boulders again, among them Mt. Moon, Rock Tunnel, the Seafoam Islands, Victory Road and Cerulean Cave: the game could not read those files.
 - Where a cave's way in has no stone gate, there is now a black doorway in the rock.
 - A cave's stone gate no longer stands on the path beside it, as in the Tanoby Ruins.
 - The waterfall at Two Island's Cape Brink is water, not grass, and the two streams in the Ember Spa run down the rock.
