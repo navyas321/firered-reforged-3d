@@ -50,7 +50,7 @@ pub(super) fn pose(
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
             if !worn {
-                c.entity(part).insert(AnimationGraphHandle(graph.clone()));
+                c.entity(part).try_insert(AnimationGraphHandle(graph.clone()));
             }
             // Past its end it holds its last pose.
             let active = player.play(*node);
