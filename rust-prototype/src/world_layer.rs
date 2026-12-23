@@ -132,6 +132,9 @@ pub struct Layer {
     /// FORM.md's `currents`: the water cells FireRed forces a surfer on, `[x, z, way]`. The zone's first form only.
     #[serde(default)]
     pub currents: Vec<(i32, i32, Current)>,
+    /// The currents the stopped form keeps (FireRed's `current_stopped` layout), as `currents`.
+    #[serde(default)]
+    pub currents_stopped: Vec<(i32, i32, Current)>,
     #[serde(default)]
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
@@ -249,6 +252,11 @@ impl World {
     /// FireRed's cell `at` of `place` as a cell of this world: on a laid zone the zone's, by the layer's anchors.
     pub fn zone_cell(&self, place: &str, at: Cell) -> Cell {
         self.laid.as_ref().map_or(at, |laid| laid.exact(place, at))
+    }
+
+    /// The cell a script's `setmetatile` sets: on a laid place only a cell the layer names.
+    pub fn script_cell(&self, place: &str, at: Cell) -> Option<Cell> {
+        Some(self.zone_cell(place, at))
     }
 
     /// The cell a fall from `place` takes with it: FireRed's for the player's own, which the floor below lays on its zone (warphole lands
@@ -1322,6 +1330,39 @@ mod tests {
         assert_eq!(map.encounter_type(Cell(5, 0)), 2, "the water's own Pokemon, also where the zone had it shut");
         map.set_layout_named(Some("doubles"));
         assert!(pushed(&map).iter().all(|c| crate::surf::current_direction(c.0).is_none()), "{:?}", pushed(&map));
+    }
+
+    /// Seafoam's boulders: the script sets the stopped layout, which keeps only FireRed's own remaining currents; with no form of the
+    /// zone's own the game makes it.
+    #[test]
+    fn the_stopped_current_s_layout_is_made_where_the_zone_has_none() {
+        let floor = zone("mt", &["~~", ".."]);
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower",
+            "currents": [[0, 0, "north"], [1, 0, "north"]], "currents_stopped": [[1, 0, "north"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "current_stopped", "id": 279, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut map = world.map("tower").clone();
+        let pushed = |m: &Map| [0, 1].map(|x| crate::surf::current_direction(m.behavior(Cell(x, 0))).is_some());
+        assert_eq!(pushed(&map), [true, true]);
+        assert!(map.set_layout(279), "the script's layout is there");
+        assert_eq!(pushed(&map), [false, true]);
+        assert_eq!((map.elevation(Cell(0, 0)), map.encounter_type(Cell(0, 0))), (1, 2), "still water");
+    }
+
+    /// A script's cell that the layer does not name is not set: its place is not known.
+    #[test]
+    fn a_script_s_cell_with_no_name_is_nowhere() {
+        let (zones, layers, present) = made();
+        let mut layers = layers;
+        layers[0].named = vec![[8, 0, 3, 3]];
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.script_cell("town", Cell(8, 0)), Some(Cell(3, 3)));
+        assert_eq!(world.script_cell("town", Cell(9, 0)), None);
+        assert_eq!(world.script_cell("elsewhere", Cell(9, 0)), Some(Cell(9, 0)), "a place that is not laid keeps FireRed's own");
     }
 
     #[test]

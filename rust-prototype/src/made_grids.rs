@@ -70,11 +70,17 @@ fn zone(m: &Map, by: Cell) -> Zone {
 fn layer(m: &Map, by: Cell) -> Layer {
     let acts = (0..m.height()).flat_map(|y| (0..m.width()).map(move |x| Cell(x as i32, y as i32)))
         .filter(|c| matches!(m.behavior(*c), 0x20 | 0x66 | 0x83)).map(|c| Act { cell: c.offset(by), behavior: m.behavior(c) }).collect();
-    Layer { zone: m.id.clone(), firered: m.id.clone(), named: vec![[0, 0, by.0, by.1]], acts, ..Default::default() }
+    let named = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| [x, y, x + by.0, y + by.1])).collect();
+    Layer { zone: m.id.clone(), firered: m.id.clone(), named, acts, ..Default::default() }
 }
 
 /// `present` with `places` laid on zones of their own grids; every other place stands as it is (D-1543).
 pub fn laid(present: &World, places: &[&str], by: Cell) -> World {
+    laid_with(present, places, by, &|_| ())
+}
+
+/// `laid`, each layer changed by `edit` before it is laid.
+pub fn laid_with(present: &World, places: &[&str], by: Cell, edit: &dyn Fn(&mut Layer)) -> World {
     let of = |id: &&str| present.maps.iter().find(|m| m.id == *id).unwrap_or_else(|| panic!("no map {id}"));
     // A door to a place that is not laid is that way's own (world_layer's old ways), so the zone holds none.
     let zones: Vec<Zone> = places.iter().map(|id| {
@@ -82,7 +88,11 @@ pub fn laid(present: &World, places: &[&str], by: Cell) -> World {
         z.doors.retain(|d| places.contains(&d.to.as_str()));
         z
     }).collect();
-    let layers = places.iter().map(|id| layer(of(id), by)).collect();
+    let layers = places.iter().map(|id| {
+        let mut l = layer(of(id), by);
+        edit(&mut l);
+        l
+    }).collect();
     let zones = ZonePlaces(zones).world(&|_, _| true).expect("the zones hold together");
     world_layer::lay(zones, layers, present, &HashMap::new(), &HashMap::new()).expect("the layers lay")
 }
