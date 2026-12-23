@@ -252,11 +252,11 @@ fn a_gate_a_script_opens_on_a_made_up_zone_is_shut_again_on_entering() {
 #[test]
 fn a_barrier_on_a_made_zone_is_shut_until_its_trainer_is_beaten() {
     let (mut app, id) = rig_on("rocket_hideout_b1f");
-    made_world(&mut app, firered_native_prototype::made_grids::laid(world(), &[&id], Cell(0, 0)));
+    made_world(&mut app, firered_native_prototype::made_grids::laid(world(), &[&id], Cell(1, 1)));
     enter_again(&mut app);
     let walked = |app: &App| {
         let m = app.world().resource::<Simulation>().world.map(&id);
-        [(20, 19), (21, 19), (20, 20), (21, 20)].map(|(x, y)| m.terrain_walkable(Cell(x, y)))
+        [(20, 19), (21, 19), (20, 20), (21, 20)].map(|(x, y)| m.terrain_walkable(Cell(x + 1, y + 1)))
     };
     assert_eq!(walked(&app), [false; 4], "shut while the grunt stands");
     set_flag(&mut app, 0x500 + 362);
