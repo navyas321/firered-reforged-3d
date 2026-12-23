@@ -111,5 +111,26 @@ def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
 def test_the_cameras_walk_wants_no_start():
     """Wave 2's real Sea Cottage: actor 127 is the camera, which pans from where it is."""
     fr = place()
-    found = walks.Found([{"label": "Made_Movement_Pan", "actor": 127, "steps": [RIGHT], "kind": "short", "ends": []}], [])
+    found = walks.Found([{"label": "Made_Movement_Pan", "actor": 127, "steps": ["right"], "kind": "short", "ends": []}], [])
     assert walks.lay(found, fr, {"walked": {(0, 0)}, "spots": []}, anchors.Anchored({}, {}, [])).faults == []
+
+
+def test_a_start_whose_steps_cross_firereds_walls_is_not_one_the_script_plays_from():
+    """Wave 2's real Pewter: the guide's walks were laid from every trigger, also those they cannot be walked from."""
+    fr = place(cells=[0x3400 if i == 8 * 2 + 3 else 0x3000 for i in range(64)])
+    walk = {"label": "Made_Movement_Lead", "actor": 1, "steps": ["right", "right"], "kind": "straight",
+            "ends": [((2, 2), (4, 2)), ((2, 5), (4, 5))]}
+    z = {"walked": {(x, y) for x in range(8) for y in range(8)}, "spots": []}
+    plan = anchors.Anchored({"npc:9": (2, 5)}, {}, [])
+    fr["npcs"] = [{"local_id": 9, "at": [2, 5]}]
+    got = walks.lay(walks.Found([walk], []), fr, z, plan)
+    assert got.walks[0]["ends"] == [{"from": [2, 5], "to": [4, 5]}] and got.faults == []
+
+
+def test_a_straight_walk_that_ends_away_from_everything_keeps_its_steps():
+    """Wave 2's real Cerulean: the rival walks off down the street, past the last thing anchored."""
+    fr = place(cells=[0x3000] * 64, npcs=[{"local_id": 9, "at": [0, 0]}])
+    walk = {"label": "Made_Movement_Leave", "actor": 1, "steps": ["down"] * 7, "kind": "straight", "ends": [((0, 0), (0, 7))]}
+    z = {"walked": {(x, y) for x in range(12) for y in range(12)}, "spots": []}
+    got = walks.lay(walks.Found([walk], []), fr, z, anchors.Anchored({"npc:9": (3, 2)}, {}, []))
+    assert got.walks[0]["ends"] == [{"from": [3, 2], "to": [3, 9]}] and got.faults == []
