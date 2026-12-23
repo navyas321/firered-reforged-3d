@@ -394,6 +394,23 @@ fn rock_near(eye: vec3<f32>, head: vec3<f32>, p: vec3<f32>) -> f32 {
     return 1.0 - smoothstep(0.8 * r, r, length(vec2<f32>(aside, gap)));
 }
 
+// cutaway::window: how far the point `p` of a made zone is thinned, a round window about RED as the camera at `eye` sees him.
+const WINDOW_RADIUS: f32 = 1.5;
+fn window(eye: vec3<f32>, head: vec3<f32>, p: vec3<f32>) -> f32 {
+    if (p.y <= head.y - 1.0) {
+        return 0.0;
+    }
+    let line = head - eye;
+    let rel = p - eye;
+    let long = max(length(line), 1e-4);
+    let along = dot(rel, line) / long;
+    if (along <= 0.0 || along >= long - 0.4) {
+        return 0.0;
+    }
+    let aside = sqrt(max(dot(rel, rel) - along * along, 0.0)) * long / along;
+    return 1.0 - smoothstep(0.85 * WINDOW_RADIUS, WINDOW_RADIUS, aside);
+}
+
 fn eye_rim(flags: u32) -> f32 {
     return select(1.0, 0.0, (flags & F_EYE) != 0u);
 }
@@ -752,6 +769,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(flat_len);
             if (along > 0.0 && along < 0.9 && aside <= 2.0) {
                 amount = max(amount, fade_data.a.w);
+            }
+        }
+        // A made zone (f.w) is one model with no pieces to thin: the window alone, and what stands in the lens.
+        if (fade_data.f.w > 0.5) {
+            var open = window(eye, head, in.world_position.xyz);
+            for (var i = 0u; i < 12u; i++) {
+                let other = fade_data.others[i];
+                if (other.w > 0.0) {
+                    open = max(open, window(eye, other.xyz, in.world_position.xyz));
+                }
+            }
+            amount = fade_data.a.w * fade_data.f.x * open;
+            if (in.world_position.y > eye.y - 0.5 || leaves) {
+                amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, length(in.world_position.xyz - eye))));
             }
         }
         let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));

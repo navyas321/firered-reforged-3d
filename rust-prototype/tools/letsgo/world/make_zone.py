@@ -41,7 +41,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 23
+MADE = 24
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -742,7 +742,7 @@ def buildings(zone, zones, pieces, log=print):
         table = json.load(f).get('buildings', {})
     heights = zone.get('heights')
     for door in zone.get('doors', []):
-        kind = door.get('dir', 'north') == 'north' and door.get('cells') and made_buildings.kind_of(door.get('to', ''), zones.get(door.get('to')))
+        kind = door.get('dir') in (None, 'north') and door.get('cells') and made_buildings.kind_of(door.get('to', ''), zones.get(door.get('to')))
         if not kind or kind not in table:
             continue
         found = pieces.building(table[kind]['from'], table[kind]['door'])
@@ -752,14 +752,15 @@ def buildings(zone, zones, pieces, log=print):
         uri, pictures, covers, lift, leaf = found
         x, z = door['cells'][0]
         height = heights[z][x] / UNITS if heights else 0.0
-        south = round(-0.5 - leaf[1][2], 4) if leaf else 0      # its door at the door cell's north edge: one stands in the cell before it
-        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift, 4), round(z + 0.5 + south, 4)], turn=0, scale=[1, 1, 1]))
+        ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
+        size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
+        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size]))
         files |= {uri, *pictures}
-        cells |= made_buildings.covered((x, z + south), covers)
+        cells |= made_buildings.covered((x, z + south), [v * size for v in covers])
         made = leaf and pieces.piece(leaf[0], opens=True)
         if made:
-            at = [round(x + 0.5 + leaf[1][0], 4), round(height + leaf[1][1], 4), round(z + 0.5 + south + leaf[1][2], 4)]
-            rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[1, 1, 1], door=door['id']))
+            at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
+            rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
     return rows, files, cells
 

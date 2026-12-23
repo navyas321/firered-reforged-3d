@@ -84,6 +84,14 @@ pub struct Spot {
     pub id: String,
     pub kind: String,
     pub cell: Cell,
+    #[serde(default)]
+    pub facing: Option<Side>,
+    /// A mover's way: 0 north, 1 south, 2 west, 3 east, 4 stops.
+    #[serde(default)]
+    pub way: u8,
+    /// A mover's kind: 0 a floor's arrow, 1 a water current, 2 ice.
+    #[serde(default, rename = "type")]
+    pub floor: u8,
 }
 
 /// One zone as `zones/<zone>.json` holds it (what the game reads of it).
@@ -104,6 +112,15 @@ pub struct Zone {
     pub joins: Vec<Join>,
     #[serde(default)]
     pub spots: Vec<Spot>,
+    /// FireRed's other layouts of the place, by FireRed's name for each (the Trainer Tower's `doubles` and `knockout`): the same size.
+    #[serde(default)]
+    pub forms: std::collections::BTreeMap<String, Form>,
+}
+
+/// One other layout of a zone: its cells, written as the zone's own.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Form {
+    pub cells: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -119,11 +136,29 @@ struct Index {
     start: Start,
 }
 
+/// The zones the game can take, and a line for each it cannot (D-1543: one zone never refuses the world). One is left out at a time:
+/// a join or a door to it goes with it, so what stays is judged again.
+fn taken(mut zones: Vec<Zone>) -> (Vec<Zone>, Vec<String>) {
+    let mut left = Vec::new();
+    loop {
+        let mut seen = std::collections::HashSet::new();
+        let fault = zones.iter().enumerate().find_map(|(i, zone)| {
+            let fault = if seen.insert(zone.zone.clone()) { zone.map(&zones).err() } else { Some(format!("Zone {}: listed twice", zone.zone)) };
+            fault.map(|e| (i, format!("zone {} left out: {e}", zone.zone)))
+        });
+        let Some((i, line)) = fault else { return (zones, left) };
+        zones.remove(i);
+        left.push(line);
+    }
+}
+
 /// The made world: its zones and where a walk of the world alone begins.
 #[derive(Debug)]
 pub struct Made {
     pub zones: Vec<Zone>,
     pub start: (String, Cell),
+    /// A line for each zone the game could not take, with its cause.
+    pub left: Vec<String>,
 }
 
 fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -137,14 +172,24 @@ pub fn read(folder: &Path) -> Result<Made, String> {
     if index.format != 1 {
         return Err(format!("The world's form {} is not one the game reads", index.format));
     }
-    let zones = index.zones.iter().map(|z| {
-        let zone: Zone = parsed(&folder.join("zones").join(format!("{z}.json")))?;
-        if zone.zone != *z {
-            return Err(format!("Zone {z}: its file names {}", zone.zone));
+    let (mut zones, mut left) = (Vec::new(), Vec::new());
+    for z in &index.zones {
+        match parsed::<Zone>(&folder.join("zones").join(format!("{z}.json"))) {
+            Err(e) => left.push(format!("zone {z} left out: {e}")),
+            Ok(zone) if zone.zone != *z => left.push(format!("zone {z} left out: its file names {}", zone.zone)),
+            Ok(zone) => zones.push(zone),
         }
-        Ok(zone)
-    }).collect::<Result<_, String>>()?;
-    Ok(Made { zones, start: (index.start.zone, index.start.cell) })
+    }
+    let (zones, more) = taken(zones);
+    left.extend(more);
+    let start = match zones.iter().find(|z| z.zone == index.start.zone) {
+        Some(_) => (index.start.zone, index.start.cell),
+        None => {
+            let first = zones.first().ok_or_else(|| format!("{}: the world holds no zone the game can take: {}", folder.display(), left.join("; ")))?;
+            (first.zone.clone(), first.map(&zones)?.spawn)
+        }
+    };
+    Ok(Made { zones, start, left })
 }
 
 /// MB_* of the cells a zone's files name (metatile_behaviors.h), so the present rules of movement read them. A door without a way is a
@@ -152,6 +197,11 @@ pub fn read(folder: &Path) -> Result<Made, String> {
 const TALL_GRASS: u16 = 0x02;
 const DEEP_WATER: u16 = 0x12;
 const DOOR_ANY_STEP: u16 = 0x60;
+/// The other spinner tiles beside `MB_SPIN_RIGHT` (metatile_behaviors.h).
+use crate::MB_SPIN_RIGHT;
+const MB_SPIN_LEFT: u16 = 0x55;
+const MB_SPIN_UP: u16 = 0x56;
+const MB_SPIN_DOWN: u16 = 0x57;
 /// A cell's word: blocked is collision 1 (bits 10 and 11); the top four bits are FireRed's elevation, kept only for its one use left in a zone,
 /// land and water: a zone has one height a cell and its walls say where one cannot go.
 const BLOCKED: u16 = 0x0400;
@@ -208,11 +258,30 @@ impl Zone {
             let i = index(*c).ok_or_else(|| format!("Zone {}: grass outside it at {c:?}", self.zone))?;
             (behaviors[i], encounters[i]) = (TALL_GRASS, 1);
         }
+        // The moving floors, as FireRed's own (the spinner floor and the ice), so the present rules ride them. A current (type 1) is left:
+        // which way its numbers mean is not yet known.
+        for spot in self.spots.iter().filter(|s| s.kind == "mover") {
+            let Some(i) = index(spot.cell).filter(|i| walked(*i)) else { continue };
+            behaviors[i] = match (spot.floor, spot.way) {
+                (0, 0) => MB_SPIN_UP,
+                (0, 1) => MB_SPIN_DOWN,
+                (0, 2) => MB_SPIN_LEFT,
+                (0, 3) => MB_SPIN_RIGHT,
+                (0, 4) => crate::MB_STOP_SPINNING,
+                (2, _) => crate::MB_ICE,
+                _ => continue,
+            };
+        }
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
         for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
             for &at in &door.cells {
-                let i = index(at).filter(|i| walked(*i)).ok_or_else(|| format!("Zone {}: a door on a cell that is not walked, {at:?}", self.zone))?;
+                // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot.
+                let i = index(at).filter(|i| walked(*i) || cells[*i] == WATER).ok_or_else(|| format!("Zone {}: a door on a cell that is neither walked nor water, {at:?}", self.zone))?;
                 behaviors[i] = door.dir.map_or(DOOR_ANY_STEP, arrow);
+                // Past the other grid, the whole world would be refused (`World::validate`): it is this zone's fault.
+                if named(&door.to).is_some_and(|z| door.arrive.0 < 0 || door.arrive.1 < 0 || door.arrive.1 as usize >= z.cells.len() || z.cells.first().is_none_or(|r| door.arrive.0 as usize >= r.len())) {
+                    return Err(format!("Zone {}: a door arrives past {}, at {:?}", self.zone, door.to, door.arrive));
+                }
                 warps.push(Warp { at, map: door.to.clone(), to: door.arrive, source_index: warps.len(), to_indoor: None });
                 faces.push(door.face.step());
             }
@@ -255,6 +324,14 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        for (name, form) in &self.forms {
+            let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
+            if (shaped.width(), shaped.height()) != (map.width(), map.height()) {
+                return Err(format!("Zone {}: the form {name} is not of its size", self.zone));
+            }
+            map.alt_layouts.push(crate::AltLayout { name: name.clone(), id: 0, tiles: shaped.tiles, cells: shaped.cells, behaviors: shaped.behaviors,
+                terrains: shaped.terrains, encounter_types: shaped.encounter_types });
+        }
         Ok(map)
     }
 }
@@ -280,15 +357,36 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
     match on {
         None => PresentPlaces(present.to_owned()).world(keep),
         Some(folder) => {
-            let made = read(folder)?;
+            // A folder the game cannot read (no index, no zone it can take: Setup stopped half way) leaves the old places (D-1543).
+            let made = match read(folder) {
+                Ok(made) => made,
+                Err(e) => {
+                    eprintln!("the made world is not read, the old places stand: {e}");
+                    return PresentPlaces(present.to_owned()).world(keep);
+                }
+            };
+            made.left.iter().for_each(|line| eprintln!("{line}"));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
-            let layers = if off { Vec::new() } else { world_layer::read(folder)? };
+            // With the layer on, a world with no rows to lay (no folder, none readable) has nobody in it: the old places stand.
+            let old = || PresentPlaces(present.to_owned()).world(keep);
+            if !off && !folder.join("layers").is_dir() {
+                eprintln!("{}: no layers folder, the old places stand", folder.display());
+                return old();
+            }
+            let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
+            left.iter().for_each(|line| eprintln!("{line}"));
+            let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
             let zones = ZonePlaces(made.zones).world(keep)?;
             if layers.is_empty() {
-                return Ok(zones);
+                return if left.is_empty() { Ok(zones) } else { old() };
             }
-            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal)
+            let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
+            left.iter().for_each(|line| eprintln!("{line}"));
+            match world {
+                Ok(world) if world.laid.is_none() => old(),
+                world => world,
+            }
         }
     }
 }
@@ -300,6 +398,70 @@ pub struct Placed {
     pub at: [f32; 3],
     pub turn: f32,
     pub scale: [f32; 3],
+}
+
+/// Where each door's leaf stands among what `drawing` stands, with the cells of its door (FORM.md "A door"): the maker's piece that
+/// names its door in `models/<zone>.json`, the door's cells from `zones/<zone>.json`.
+pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+    #[derive(Deserialize)]
+    struct Leaf {
+        at: [f32; 3],
+        #[serde(default)]
+        door: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Leaf>,
+    }
+    #[derive(Deserialize)]
+    struct Named {
+        #[serde(default)]
+        id: String,
+        cells: Vec<Cell>,
+    }
+    #[derive(Deserialize)]
+    struct Doors {
+        #[serde(default)]
+        doors: Vec<Named>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Listed = parsed(&list)?;
+    if pieces.pieces.iter().all(|p| p.door.is_none()) {
+        return Ok(Vec::new());
+    }
+    let doors: Doors = parsed(&folder.join("zones").join(format!("{zone}.json")))?;
+    Ok(pieces.pieces.into_iter().filter_map(|p| {
+        let door = doors.doors.iter().find(|d| Some(&d.id) == p.door.as_ref())?;
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        Some((at, door.cells.iter().map(|c| c.offset(offset)).collect()))
+    }).collect())
+}
+
+/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): where each stands among what
+/// `drawing` stands, with the cells it shuts.
+pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+    #[derive(Deserialize)]
+    struct Barred {
+        at: [f32; 3],
+        #[serde(default)]
+        gate: Vec<Cell>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Barred>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Listed = parsed(&list)?;
+    Ok(pieces.pieces.into_iter().filter(|p| !p.gate.is_empty()).map(|p| {
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        (at, p.gate.iter().map(|c| c.offset(offset)).collect())
+    }).collect())
 }
 
 #[derive(Deserialize)]
@@ -343,6 +505,51 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
 pub fn target(zones: &[Zone], id: &str) -> Option<(String, Cell)> {
     zones.iter().find_map(|z| z.spots.iter().find(|s| s.id == id).map(|s| (z.zone.clone(), s.cell)))
 }
+
+/// The top of what stands in the shut cell `cell`, in tiles: `tops` of `models/<zone>.json`, the one the maker writes. None where the
+/// zone says none for it.
+pub fn top(folder: &Path, zone: &str, cell: Cell) -> Option<f32> {
+    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let said = json["tops"].as_array()?.iter().find(|t| t[0].as_i64() == Some(cell.0.into()) && t[1].as_i64() == Some(cell.1.into()))?;
+    Some(said[2].as_f64()? as f32 / 100.)
+}
+
+/// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
+pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    serde_json::from_value(json["toward"]["shadow"].clone()).ok()
+}
+
+/// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
+pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
+    let json = || -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?).ok() };
+    let spots = json().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
+    spots.iter().filter(|s| s["model"] == "pc_machine.gfbmdl").filter_map(|s| serde_json::from_value::<[f32; 3]>(s["at"].clone()).ok())
+        .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
+}
+
+/// The names of a GLB's motions, in the file's order.
+pub fn motions(file: &Path) -> Vec<String> {
+    let json = || -> Option<serde_json::Value> {
+        let glb = std::fs::read(file).ok()?;
+        let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+        serde_json::from_slice(glb.get(20..20 + long)?).ok()
+    };
+    json().and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
+}
+
+/// Whether a GLB holds a motion of its own.
+pub fn animated(file: &Path) -> bool {
+    let json = || -> Option<serde_json::Value> {
+        let glb = std::fs::read(file).ok()?;
+        let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+        serde_json::from_slice(glb.get(20..20 + long)?).ok()
+    };
+    json().is_some_and(|j| j["animations"].as_array().is_some_and(|a| !a.is_empty()))
+}
+
 
 /// The floor under the point `x`, `z` of a zone, in tiles: the heights stand at the cells' centres (the game's whole numbers), straight
 /// between them, and past the edge the edge's own. None for a place with no heights of its own (world.json's).
@@ -477,6 +684,33 @@ mod tests {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
     }
 
+    /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one
+    /// who steps on it its way until a stop tile, ice carries him on the way he stepped, and a current's numbers are not yet known.
+    #[test]
+    fn a_zone_s_moving_floors_carry_the_player() {
+        let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, facing: None, way, floor };
+        let after = |spots: Vec<Spot>, from: Cell, step: Cell| {
+            let mut floor = zone("floor", &["......."; 7]);
+            floor.spots = spots;
+            let world = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+            let mut game = Game::new(&world, "floor");
+            (game.position, game.previous) = (from, ("floor".into(), from));
+            walk(&mut game, &world, step);
+            game.position
+        };
+        let middle = Cell(3, 3);
+        for (way, carried) in [(0, NORTH), (1, SOUTH), (2, WEST), (3, EAST)] {
+            // Stepped onto from the side, across the way the arrow points.
+            let step = if carried.0 == 0 { EAST } else { SOUTH };
+            let from = Cell(middle.0 - step.0, middle.1 - step.1);
+            let stop = middle.offset(carried).offset(carried);
+            assert_eq!(after(vec![mover(middle, way, 0), mover(stop, 4, 0)], from, step), stop, "way {way}");
+        }
+        let ice = [2, 3, 4].map(|x| mover(Cell(x, 3), 0, 2)).to_vec();
+        assert_eq!(after(ice, Cell(1, 3), EAST), Cell(5, 3), "put down on the first cell past the ice");
+        assert_eq!(after(vec![mover(middle, 0, 1)], Cell(2, 3), EAST), middle, "a current is no floor to be carried by");
+    }
+
     #[test]
     fn a_join_is_walked_over_and_water_is_not() {
         let mut town = zone("town", &["..#..", "....."]);
@@ -515,6 +749,108 @@ mod tests {
         assert_eq!(world.destination("east", Cell(1, 1)), Some(("west".into(), Cell(3, 1))));
         let there = walk_to(&world, ("west", Cell(0, 0)), "east", Cell(3, 2));
         assert_eq!((there.map.as_str(), there.position), ("east", Cell(3, 2)));
+    }
+
+    /// D-1543: a door may lie on water (the way out of the Seafoam Islands' lowest floor): a surfer takes it, one on foot is stopped.
+    #[test]
+    fn a_door_on_water_is_taken_surfing_and_not_on_foot() {
+        let mut cave = zone("cave", &[".~~", "..."]);
+        let far = zone("far", &["..."]);
+        cave.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "far".into(), arrive: Cell(1, 0), face: Side::East }];
+        let world = ZonePlaces(vec![cave, far]).world(&|_, _| true).unwrap();
+        assert_eq!(collision(&world, "cave", Cell(2, 1), 3, crate::NORTH), Collision::Elevation, "not walked onto");
+        assert!(world.map("cave").water_door(Cell(2, 0)) && !world.map("cave").water_door(Cell(1, 0)));
+        let mut game = Game::new(&world, "cave");
+        (game.position, game.previous, game.elevation) = (Cell(1, 0), ("cave".into(), Cell(1, 0)), 1);
+        walk(&mut game, &world, EAST);
+        assert_eq!(game.map, "far");
+    }
+
+    /// A made world's folder of `zones` (`index.json` lists them all, and starts in the first) and `layers`, each a file's name and text.
+    fn folder(name: &str, zones: &[(&str, String)], layers: &[(&str, String)]) -> crate::TestPath {
+        let dir = crate::TestPath::new(format!("world-{name}-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        let index = serde_json::json!({"format": 1, "zones": zones.iter().map(|z| z.0).collect::<Vec<_>>(), "start": {"zone": zones[0].0, "cell": [0, 0]}});
+        std::fs::write(dir.join("index.json"), index.to_string()).unwrap();
+        for (id, text) in zones.iter().filter(|z| !z.1.is_empty()) {
+            std::fs::write(dir.join("zones").join(format!("{id}.json")), text).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("layers")).unwrap();
+        for (id, text) in layers {
+            std::fs::write(dir.join("layers").join(format!("{id}.json")), text).unwrap();
+        }
+        dir
+    }
+
+    /// D-1543: one zone the game cannot take never refuses the world: it is named with its cause and left out, and the rest loads.
+    /// Each way a zone's file can be refused, one zone each.
+    #[test]
+    fn a_zone_the_game_cannot_take_is_named_and_left_out() {
+        let file = |id: &str, kind: &str, cells: &str, rest: &str| format!(r#"{{"zone": "{id}", "kind": "{kind}", "cells": [{cells}], "heights": [[0, 0]]{rest}}}"#);
+        let room = |id: &str, rest: &str| file(id, "room", r#""..""#, rest);
+        let bad: Vec<(&str, String, &str)> = vec![
+            ("lost", String::new(), "lost.json"),
+            ("torn", "{".into(), "torn.json"),
+            ("misnamed", room("another", ""), "its file names"),
+            ("ragged", file("ragged", "room", r#"".", "..""#, ""), "rows of one width"),
+            ("flat", file("flat", "room", r#""..", "..""#, ""), "a height for every cell"),
+            ("odd", file("odd", "room", r#"".?""#, ""), "no cell is written"),
+            ("sunk", file("sunk", "room", r###""##""###, ""), "no cell of it is walked"),
+            ("weedy", room("weedy", r#", "grass": [[5, 0]]"#), "grass outside"),
+            ("walled", file("walled", "room", r##"".#""##, r#", "doors": [{"id": "walled:door:0", "cells": [[1, 0]], "to": "good", "arrive": [0, 0], "face": "north"}]"#), "neither walked nor water"),
+            ("thrown", room("thrown", r#", "doors": [{"id": "thrown:door:0", "cells": [[1, 0]], "to": "good", "arrive": [9, 9], "face": "north"}]"#), "arrives past"),
+            ("lonely", room("lonely", r#", "joins": [{"to": "good", "side": "east", "offset": [2, 0]}]"#), "both ways"),
+            ("strange", file("strange", "moon", r#""..""#, ""), "no kind of zone"),
+        ];
+        let mut bad = bad;
+        // Another layout of another size is its zone's fault too (the Trainer Tower's `forms`).
+        bad.push(("shifted", room("shifted", r#", "forms": {"doubles": {"cells": ["."]}}"#), "a height for every cell"));
+        // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
+        let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
+        zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
+        let again = zones[zones.len() - 1].1.clone();
+        zones.push(("good", again));
+        // Two grids joined over one another that both hold a cell: the first listed goes, and the other's join to it with it.
+        let joined = |id: &str, to: &str, side: &str, x: i32| room(id, &format!(r#", "joins": [{{"to": "{to}", "side": "{side}", "offset": [{x}, 0]}}]"#));
+        zones.push(("over", joined("over", "under", "east", 1)));
+        zones.push(("under", joined("under", "over", "west", -1)));
+        let dir = folder("bad-zones", &zones, &[]);
+        let made = read(&dir).unwrap();
+        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good", "under"]);
+        for (id, cause) in [("good", "listed twice"), ("over", "both hold")] {
+            assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
+        }
+        for (id, _, cause) in &bad {
+            assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
+        }
+        assert_eq!(made.start, ("good".to_string(), Cell(0, 0)), "the start moves to a zone that is there");
+        let world = places(Some(&dir), Path::new("never-opened/world.json"), &|_, _| true).unwrap();
+        assert!(world.map("good").warps.is_empty(), "a door to a zone left out is left out");
+    }
+
+    /// The layer is on unless FR3D_WORLD_LAYER=0 says so: with it on and no layers folder, or none of its rows readable, the old places
+    /// stand whole, and nobody lands in the bare world with no one in it.
+    #[test]
+    fn a_world_with_no_layers_leaves_the_old_places() {
+        let room = |id: &str| format!(r#"{{"zone": "{id}", "kind": "room", "cells": [".."], "heights": [[0, 0]]}}"#);
+        let present = crate::game_data("world.json");
+        let ids = |world: &World| world.maps.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let old = ids(&places(None, &present, &|_, n| n.always_there()).unwrap());
+        let bare = folder("no-layers", &[("a", room("a"))], &[]);
+        std::fs::remove_dir(bare.join("layers")).unwrap();
+        let torn = folder("torn-layers", &[("a", room("a"))], &[("a", "{".into())]);
+        for dir in [&bare, &torn] {
+            assert_eq!(ids(&places(Some(dir), &present, &|_, n| n.always_there()).unwrap()), old, "{}", dir.display());
+        }
+    }
+
+    /// No zone of the folder can be read (no index: Setup stopped before it): the old places stand, whole.
+    #[test]
+    fn a_world_folder_with_nothing_in_it_leaves_the_old_places() {
+        let present = crate::game_data("world.json");
+        let old = places(None, &present, &|_, n| n.always_there()).unwrap();
+        let through = places(Some(Path::new("no-such-world")), &present, &|_, n| n.always_there()).unwrap();
+        assert_eq!(through.maps.iter().map(|m| &m.id).collect::<Vec<_>>(), old.maps.iter().map(|m| &m.id).collect::<Vec<_>>());
     }
 
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.

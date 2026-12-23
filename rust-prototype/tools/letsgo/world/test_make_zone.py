@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 import make_materials
+import made_buildings
 import make_zone
 from test_door_leaves import clip as door_clip, fixed_trans, rot_track
 from test_material_anim import build, clip, track
@@ -718,7 +719,7 @@ def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_s
     write('road001', width=20, height=12, source=dict(pack='made/up'))
     cells = ['#' * 12] * 7 + ['#..........#', '#' * 12]
     cells[6] = '######.#####'
-    write('isle', kind='town', width=12, height=9, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 6]], to='isle_house', dir='north')])
+    write('isle', kind='town', width=12, height=9, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 6]], to='isle_house', dir=None)])      # (a door warp has no arrow: what the layers write)
     write('isle_house', kind='room', width=1, height=1, cells=['.'])
     assert 'isle' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
@@ -752,6 +753,17 @@ def test_a_sign_is_pallet_s_signboard_and_a_telephone_is_made_by_rule(tmp_path, 
     assert [(p['at'], p['turn']) for p in phone] == [([1.0, 0.0, 1.5], 90)], said      # at its wall's face, facing the floor
     box, _ = box_of(tmp_path / phone[0]['model'])
     assert box[1] - box[0] < 0.5 and not any('nothing made' in line for line in said)
+
+
+def test_a_building_stands_on_no_walked_cell_and_an_island_s_center_is_a_center():
+    """Let's Go's houses are deeper than FireRed's: the facade goes back to the door cell's far edge, then the house shrinks."""
+    walked_behind = ['.' * 9, '#' * 9, '#' * 9, '####.####', '.' * 9]      # the door cell is (4, 3); two rows of house behind it
+    covers, leaf_z = (-2.5, -3.2, 3.5, 0.3), -0.55
+    scale, south = made_buildings.fit(walked_behind, (4, 3), covers, leaf_z, taken=set())
+    stands = made_buildings.covered((4, 3 + south), [v * scale for v in covers])
+    assert stands and all(walked_behind[z][x] == '#' or (x, z) == (4, 3) for x, z in stands) and scale >= 0.8
+    assert made_buildings.fit(['#' * 9] * 5, (4, 3), covers, leaf_z, taken=set()) == (1, round(-0.5 - leaf_z, 4))      # room enough: as Let's Go has it
+    assert [made_buildings.kind_of(to, dict(kind='room')) for to in ('one_island_center', 'two_island_mart', 'safari_zone_center_rest_house')] == ['center', 'mart', 'house']
 
 
 def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordinates(tmp_path):

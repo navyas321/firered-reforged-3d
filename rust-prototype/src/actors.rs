@@ -55,7 +55,7 @@ pub struct Coord {
     pub value: u16,
     pub script: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Map {
     pub number: [u8; 2],
     pub script: String,
@@ -956,6 +956,11 @@ impl Actors {
             a.task = None;
             a.walk = Default::default();
             removed(&a.object, state);
+        }
+        // A tree the layer stood beside another shares its hide flag (world_layer.rs `more_trees`): CUT on one takes them all.
+        let Some(flag) = self.actors.iter().find(|a| a.object.local_id == id && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE").map(|a| a.object.flag).filter(|f| *f != 0) else { return };
+        for a in self.actors.iter_mut().filter(|a| a.object.flag == flag && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
+            (a.present, a.task, a.walk) = (false, None, Default::default());
         }
     }
     /// The object commands of a script on this map's people (scrcmd.c), as FireRed does each. `removeobject` takes the

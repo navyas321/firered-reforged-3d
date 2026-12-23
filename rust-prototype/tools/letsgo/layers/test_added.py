@@ -160,6 +160,18 @@ def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
     assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
 
 
+def test_a_way_a_script_opens_later_has_its_door_shut_by_a_gate():
+    """The Dotted Hole, Mt. Ember's Ruby Path: the cell is rock until a script sets the door's tile."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 0)), ("end",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_hole", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert z["cells"][2][3] == "." and [d["to"] for d in z["doors"]] == ["made_town", "made_hole"]
+    assert [g["cells"] for g in make.layer(fr, z, field)["gates"]] == [[[3, 2]]]
+
+
 def test_a_made_place_s_furniture_answers_on_its_own_cells():
     behaviors = list(BEHAVIORS)
     behaviors[3] = 0x81
