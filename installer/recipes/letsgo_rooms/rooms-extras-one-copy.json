@@ -1,0 +1,7 @@
+{
+  "id": "rooms-extras-one-copy",
+  "areas": "all",
+  "changes": "Things in a room that draw exactly the same are one file placed many times, not one file and one copy of its picture each",
+  "gains": "fewer files, and less for the game to read and hold in rooms full of equal things",
+  "at": "1.4.2"
+}
