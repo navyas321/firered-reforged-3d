@@ -56,7 +56,9 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 41
 UNITS = 100.0                                   # Let's Go units in one cell
-SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
+# pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
+# floor: drawn as it stands it is a pale sheet over the whole forest
+SKIPPED = gf2glb.SKIP_SHADERS | {'FieldForestShadowShader'}
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
 OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
 # A vertex attribute's kind in the source, and its name and width in the made file.
