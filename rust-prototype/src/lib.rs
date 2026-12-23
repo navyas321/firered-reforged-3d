@@ -5816,7 +5816,7 @@ mod door_moving_tests {
     #[test]
     fn a_door_moves_only_while_he_walks_in_or_out() {
         let world = World::load(&game_data("world.json")).unwrap();
-        let mut g = Game::new(&world);
+        let mut g = Game::new(&world, "pallet");
         let door = Cell(3, 4);
         let has = |c: Cell| c == door;
         assert_eq!(g.door_moving(&has), door_anim::Door::Closed, "nothing under way");
