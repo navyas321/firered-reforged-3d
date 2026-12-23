@@ -1,5 +1,6 @@
 """The layers' step over the aliased places: read each zone and its FireRed place, anchor, check, count. Run:
 python plan.py <the made world's folder (assets/letsgo/world)> <world.json> <field.json>"""
+import collections
 import json
 import os
 import sys
@@ -267,15 +268,47 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  acts.currents_stopped(place, data[zone_id]["cells"], part))
 
 
+def needed(laid, zone):
+    """The fewest of the zone's `shut` cells that bring every person, trigger, warp and door of a lay within walking of the zone's doors."""
+    shut = {tuple(c) for c in zone.get("shut", ())}
+    floor = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c == "."} - shut
+    around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS]
+    doors = [tuple(c) for d in zone.get("doors", []) for c in d["cells"]]
+    cost, back = {}, {}
+    queue = collections.deque()
+    for c in [n for d in doors for n in [d] + around(d) if n in floor]:
+        cost[c] = 0
+        queue.append(c)
+    while queue:  # 0-1: a shut cell costs one, floor none
+        at = queue.popleft()
+        for c in around(at):
+            step = 1 if c in shut else 0
+            if (c in floor or c in shut) and cost[at] + step < cost.get(c, len(shut) + 1):
+                cost[c], back[c] = cost[at] + step, at
+                queue.append(c) if step else queue.appendleft(c)
+    things = [tuple(c) for i, c in getattr(laid.anchored, "cells", {}).items() if i.startswith(("npc:", "trigger:", "warp:"))]
+    out = set()
+    for thing in things + doors + [tuple(d["cell"]) for d in laid.doors_made]:
+        ends = [c for c in ([thing] if thing in shut or thing in floor else around(thing)) if c in cost]
+        at = min(ends, key=lambda c: (cost[c], c[1], c[0]), default=None)
+        while at is not None:
+            if at in shut:
+                out.add(at)
+            at = back.get(at)
+    return sorted(out)
+
+
 def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=None):
-    """A zone's `shut` cells (a gym's free collision nobody comes to: Cerulean's is its pool) are walked only where without them the place has
-    a fault: Cinnabar's quiz walls, and no other gym's today."""
+    """A zone's `shut` cells (a gym's free collision nobody comes to: Cerulean's is its pool) stay shut, but for the fewest that lead to a
+    FireRed person, trigger, warp or door standing on or behind them (Cinnabar's quiz walls); never the whole room."""
     lay = lay or _lay
-    if data[zone_id].get("shut"):
-        got = lay(key, place, table, zone_id, dict(data, **{zone_id: {k: v for k, v in data[zone_id].items() if k != "shut"}}), firered, field)
-        if not isinstance(got, tuple) and not got.faults:
-            return got
-    return lay(key, place, table, zone_id, data, firered, field)
+    zone = data[zone_id]
+    got = lay(key, place, table, zone_id, data, firered, field)
+    if not zone.get("shut") or not isinstance(got, Place):
+        return got
+    opened = [list(c) for c in needed(got, zone)]
+    rest = {k: v for k, v in zone.items() if k != "shut"}
+    return lay(key, place, table, zone_id, dict(data, **{zone_id: dict(rest, shut=opened) if opened else rest}), firered, field)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):

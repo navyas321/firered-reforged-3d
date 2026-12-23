@@ -234,7 +234,7 @@ def test_the_cells_lets_gos_story_opens_are_ground_in_the_layer(tmp_path):
     got = world(tmp_path, extra=[fr])
     plan.write(got, str(tmp_path / "lg"))
     out = json.loads((tmp_path / "lg" / "layers" / "made009.json").read_text(encoding="utf-8"))
-    assert out["open"] == [[1, 1], [2, 1], [3, 1]] and out["cells"]["npc:1"] == [1, 1]
+    assert out["open"] == [[1, 1]] and out["cells"]["npc:1"] == [1, 1], "only the cell its person stands on, never the room"
     assert got.places["made_gym"].faults == []
 
 
@@ -314,20 +314,23 @@ def test_a_trainer_s_row_is_walked_as_far_as_fire_red_s_trainer_sees():
     assert got == [(5, 1)], "two cells, FireRed's reach; the cell walked already is left"
 
 
-def test_a_gym_s_shut_cells_are_walked_only_where_something_is_not_reached_without():
-    """Cerulean: every cell free in Let's Go's collision was walked, the pool under the diving board too; Cinnabar's quiz walls do open."""
+def test_a_gym_s_shut_cells_are_opened_only_as_far_as_a_thing_needs():
+    """Every gym's free cells were walked (the player went through its walls). A person behind them: the fewest cells to him; none needed: none."""
+    import anchors
     import plan
-    data = {"g": {"zone": "g", "shut": [[1, 1]]}}
-    asked = []
+    cells = ["#####", "#####", "#####", "#...#", "##.##"]
+    shut = [[x, z] for x in (1, 2, 3) for z in (1, 2)]
+    data = {"g": {"zone": "g", "cells": cells, "shut": shut, "doors": [{"cells": [[2, 4]]}]}}
 
-    def lay(faults):
+    def lay(at):
         def one(key, place, table, zone_id, data, firered, field):
-            asked.append("shut" in data["g"])
-            return type("Laid", (), {"faults": [] if "shut" in data["g"] else faults})()
+            empty = {name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}
+            made = anchors.Anchored({"npc:1": at}, {}, [])
+            return plan.Place(**dict(empty, anchored=made, opened=data["g"].get("shut", [])))
         return one
 
-    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay([])).faults == [] and asked == [False]
-    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay(["x cannot be reached"])).faults == [] and asked[1:] == [False, True]
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay((2, 1))).opened == [[2, 1], [2, 2]]
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay((1, 3))).opened == []
 
 
 def test_a_gym_s_lay_that_reaches_everything_is_taken_though_a_place_is_a_tuple():
