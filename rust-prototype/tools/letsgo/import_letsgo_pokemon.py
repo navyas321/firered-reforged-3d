@@ -231,11 +231,17 @@ def make_kind(job):
         dst = os.path.join(models, key, key + '.glb')
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
+        sdst = os.path.join(models, key, key + '_shiny.glb')
+        stmp = sdst + '.new'
+        # SH-3: one conversion writes the model and the shiny one (the pack's _rare textures) beside it.
         info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files)
+                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files,
+                                shiny_out=stmp)
         height = info['height']
         if 'Idle' not in info['clips']:
             os.remove(tmp)
+            if os.path.exists(stmp):
+                os.remove(stmp)
             raise ValueError('no idle animation')
         moves = 'walk' if 'Walk' in info['clips'] and key not in HOP else 'hop'
         os.replace(tmp, dst)
@@ -274,10 +280,8 @@ def make_kind(job):
         # SH-3: every kind's shiny model (the pack's _rare textures on the same mesh and clips), a file beside the model: a
         # Pokemon whose personality passes FireRed's shiny test is drawn with it. A pack with no _rare textures makes a file
         # equal to the normal one: it is dropped, and that kind has no shiny look to draw.
-        sdst = os.path.join(models, key, key + '_shiny.glb')
-        stmp = sdst + '.new'
-        char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
-                      max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files)
+        if info.get('shiny_error'):
+            raise info['shiny_error']
         sha = hashlib.sha256(open(stmp, 'rb').read()).hexdigest()
         if sha == sha256:
             os.remove(stmp)

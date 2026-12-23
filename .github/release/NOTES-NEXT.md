@@ -131,6 +131,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's harbor a piece of the pier stands out in the water on its own, and white and orange tile bars lie over the planks.
+- Maps: At Vermilion City's harbor the sides and edges of the pier wear a picture of leaves.
 - Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
 - Maps: In Cerulean City a tan block juts from the west end of the north-east house.
 - Maps: In Saffron City the house beside the Copycat's is partly an open roof on posts, with grassy mounds under it.
