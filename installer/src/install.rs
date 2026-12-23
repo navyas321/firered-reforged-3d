@@ -1563,7 +1563,7 @@ fn is_bdsp_progress(line: &str) -> bool {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || line.starts_with("field clock: ") || line.starts_with("rooms slowest: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -2133,10 +2133,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
+            let clear_scenery = clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts);
+            let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
             for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
                 if needed && have.is_dir() && !(went_on && folder == "letsgo") {
-                    system::copy_dir(&have, &assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                    // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
+                    let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
+                    let copied = if scenery || rooms { copy_what_stays(&have, &assets.join(folder), scenery, rooms) } else { system::copy_dir(&have, &assets.join(folder)).map(|_| ()) };
+                    copied.map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
             }
             // What a group makes starts empty, as in a whole import: a piece its new recipe no longer makes must
@@ -2144,7 +2149,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
             if !went_on {
-                clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
+                clear_made(&assets.join("letsgo"), clear_scenery, clear_rooms)
                     .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
             }
         }
@@ -2220,14 +2225,36 @@ fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &
     scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
+/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
+fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
+    if name == "rooms" { rooms } else { scenery }
+}
+
+/// The copy of the game's `assets/letsgo` the scripts run over, without what `clear_made` would empty again.
+fn copy_what_stays(from: &Path, to: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        if made_anew(&entry.file_name(), scenery, rooms) {
+            continue;
+        }
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            system::copy_dir(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
 /// `rooms` folder, the scenery everything else in it. (The people and the Pokémon share `assets/models` and its list
 /// by key; their scripts replace each model they make.)
 fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
     let Ok(entries) = std::fs::read_dir(letsgo) else { return Ok(()) };
     for entry in entries.flatten() {
-        let is_rooms = entry.file_name() == "rooms";
-        if (is_rooms && rooms) || (!is_rooms && scenery) {
+        if made_anew(&entry.file_name(), scenery, rooms) {
             let path = entry.path();
             if path.is_dir() { std::fs::remove_dir_all(&path)? } else { std::fs::remove_file(&path)? }
         }
@@ -4251,6 +4278,35 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(out.fresh, ["bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)"]);
+    }
+
+    #[test]
+    fn the_step_clocks_lines_and_the_slowest_rooms_reach_the_setup_log_as_they_come() {
+        let mut out = ToolOutput::default();
+        let want = ["field clock: water: borders began 11:25:12.1", "field clock: walls ended 11:57:35.0, 230.3 s", "rooms slowest:  1. CeladonCity_Gym 842.9 s, peak 1.38 GB, 4 piece(s)"];
+        for l in want.iter().chain(&["rooms: PalletTown_PlayersHouse_1F (1 of 252)", "field clocks"]) {
+            out.push(l.to_string());
+        }
+        assert_eq!(out.fresh, want);
+    }
+
+    #[test]
+    fn what_a_remake_empties_is_not_copied_first() {
+        let root = std::env::temp_dir().join(format!("fr3d-copy-what-stays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        std::fs::create_dir_all(from.join("rooms")).unwrap();
+        std::fs::create_dir_all(from.join("parts")).unwrap();
+        for f in ["rooms/a.glb", "parts/b.glb", "pallet_ground.glb"] {
+            std::fs::write(from.join(f), b"x").unwrap();
+        }
+        let have = |to: &std::path::Path| ["rooms/a.glb", "parts/b.glb", "pallet_ground.glb"].map(|f| to.join(f).is_file());
+        for (n, (scenery, rooms, left)) in [(true, false, [true, false, false]), (false, true, [false, true, true]), (true, true, [false; 3])].into_iter().enumerate() {
+            let to = root.join(format!("to{n}"));
+            super::copy_what_stays(&from, &to, scenery, rooms).unwrap();
+            assert_eq!(have(&to), left, "scenery {scenery}, rooms {rooms}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
