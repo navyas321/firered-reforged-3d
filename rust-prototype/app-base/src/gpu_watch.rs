@@ -186,13 +186,31 @@ pub fn mark_instance() {
 #[cfg(not(windows))]
 pub fn mark_instance() {}
 
+/// Whether process `pid` holds the mark `mark_instance` makes. A process with no mark (ERROR_FILE_NOT_FOUND) is no game; any other error is said.
+#[cfg(windows)]
+fn marked(pid: u32) -> Result<bool, String> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND};
+    use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
+    use windows::core::HSTRING;
+    // SAFETY: a mapping handle opened and closed here.
+    unsafe {
+        match OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(pid))) {
+            Ok(h) => {
+                CloseHandle(h).map_err(|e| format!("CloseHandle: {e}"))?;
+                Ok(true)
+            }
+            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(false),
+            Err(e) => Err(format!("OpenFileMappingW({pid}): {e}")),
+        }
+    }
+}
+
 /// How many game instances run now, this one included: the processes holding the name `mark_instance` gives.
 #[cfg(windows)]
 fn instances() -> Result<usize, String> {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES};
+    use windows::Win32::Foundation::ERROR_NO_MORE_FILES;
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
-    use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
-    use windows::core::{HSTRING, Owned};
+    use windows::core::Owned;
     if let Some(Err(e)) = MARK.get() {
         return Err(format!("this game's own mark failed ({e})"));
     }
@@ -210,15 +228,7 @@ fn instances() -> Result<usize, String> {
         };
         let mut more = step(Process32FirstW(*snap, &mut entry))?;
         while more {
-            // A process with no mark (ERROR_FILE_NOT_FOUND) is no game; any other error is said.
-            match OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(entry.th32ProcessID))) {
-                Ok(h) => {
-                    n += 1;
-                    CloseHandle(h).map_err(|e| format!("CloseHandle: {e}"))?;
-                }
-                Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {}
-                Err(e) => return Err(format!("OpenFileMappingW({}): {e}", entry.th32ProcessID)),
-            }
+            n += usize::from(marked(entry.th32ProcessID)?);
             more = step(Process32NextW(*snap, &mut entry))?;
         }
         Ok(n)
@@ -407,19 +417,13 @@ mod tests {
     #[cfg(windows)]
     fn a_running_game_is_counted_and_the_memory_line_names_the_instances() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        // Only this test marks the test process, so its mark is new here: the count grows by exactly this process.
+        // Only this test marks the test process, so its mark is new here. The PC's other games start and end as they like, so the
+        // count of all of them says nothing about this one: this process is asked about by its own id.
         assert!(MARK.get().is_none(), "the test process was marked before the test");
-        let before = instances().unwrap();
+        assert!(!marked(std::process::id()).unwrap(), "no mark before the game makes one");
         mark_instance();
-        let after = instances().unwrap();
-        assert_eq!(after, before + 1, "instances {before} then {after}");
-        // This very process is among them: its own mark opens.
-        // SAFETY: a mapping handle opened and closed here.
-        unsafe {
-            use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
-            let h = OpenFileMappingW(FILE_MAP_READ.0, false, &windows::core::HSTRING::from(instance_name(std::process::id()))).expect("this game's own mark");
-            windows::Win32::Foundation::CloseHandle(h).unwrap();
-        }
+        assert!(marked(std::process::id()).unwrap(), "this game's own mark");
+        assert!(instances().unwrap() >= 1, "the walk over the processes finds at least this one");
         let line = memory_line();
         assert!(line.contains("game instances running "), "{line}");
     }
@@ -448,13 +452,23 @@ mod tests {
         let unread = memory_line();
         assert!(unread.starts_with("not read (no adapter yet)"), "{unread}");
         ADAPTER.set((desc.VendorId, desc.DeviceId)).expect("only this test sets the adapter");
-        let line = memory_line();
+        // The line's figure is held to the count only when no game started or ended around it.
+        let (mut before, mut line, mut after) = (0, String::new(), 1);
+        for _ in 0..50 {
+            before = instances().unwrap();
+            line = memory_line();
+            after = instances().unwrap();
+            if before == after {
+                break;
+            }
+        }
         let shape: String = line.split(|c: char| c.is_ascii_digit()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("N");
         assert_eq!(
             shape,
             "own N MiB of a budget of N MiB (the adapter's memory), own N MiB of N MiB (shared system memory); game instances running ",
             "{line}"
         );
-        assert!(line.ends_with(&format!("game instances running {}", instances().unwrap())), "{line}");
+        assert_eq!(before, after, "games started or ended through 50 reads");
+        assert!(line.ends_with(&format!("game instances running {before}")), "{line}");
     }
 }
