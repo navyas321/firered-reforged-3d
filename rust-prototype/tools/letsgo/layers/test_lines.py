@@ -177,3 +177,15 @@ def test_a_boulder_that_no_cell_can_place_as_firered_did_shuts_nothing_more_than
     lines.lay(fr, z, plan, fr_walked, (0, 7), (0, 7))
     cut = lines._parted(z["walked"], None, {plan.cells["npc:3"]}, (0, 7), {"npc:1": (6, 1), "npc:2": (1, 6)})
     assert "npc:1" not in cut and plan.cells["npc:3"] not in (plan.cells["npc:1"], plan.cells["npc:2"], (0, 7))
+
+
+def test_a_boulder_that_cannot_shut_all_his_did_shuts_as_much_of_it_as_one_cell_does():
+    """The Warden's house again: moved where it shut nothing, the ball came free of STRENGTH."""
+    balls = [npc(i, (x, 0), graphics="OBJ_EVENT_GFX_ITEM_BALL") for i, x in ((1, 7), (2, 9))]
+    balls.append(npc(4, (2, 0)))  # before FireRed's boulder, beyond Let's Go's spot for it
+    fr = place(npcs=balls + [npc(3, (5, 0), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")])
+    z = zone([], walked={(x, 0) for x in range(10)} | {(5, 1)})  # a dead end: shutting it shuts nothing
+    plan = anchors.Anchored({"npc:1": (0, 0), "npc:2": (9, 0), "npc:3": (4, 0), "npc:4": (6, 0)}, {}, [])
+    lines.lay(fr, z, plan, {(x, 0) for x in range(10)}, (0, 0), (3, 0))
+    cut = lines._parted(z["walked"], None, {plan.cells["npc:3"]}, (3, 0), {"npc:1": (0, 0), "npc:2": (9, 0), "npc:4": (6, 0)})
+    assert len(cut) == 1 and "npc:4" not in cut

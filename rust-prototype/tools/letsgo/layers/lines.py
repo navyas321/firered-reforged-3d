@@ -89,7 +89,7 @@ def _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entra
             return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) - parted
 
         if not (cells and cells[0]) and beyond(here):  # no cell does what his did: then none may do more
-            cells = [next((c for c in near if not beyond(c)), None)]
+            cells = [max((c for c in near if not beyond(c)), default=None, key=lambda c: len(_parted(zone["walked"], zone.get("ledges"), {c}, tuple(zone_entrance), there)))]  # of those, the one that shuts most of his
         if cells and cells[0]:
             first = min(cells, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
             plan.cells[block["id"]] = first
