@@ -582,6 +582,12 @@ pub fn motions(file: &Path) -> Vec<String> {
     json().and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
 }
 
+/// The cells of a zone over which its model holds water of its own (a material of Let's Go's water or wave kind): the middle of the cell
+/// lies under one of its triangles.
+pub fn wet_cells(_file: &Path) -> std::collections::HashSet<Cell> {
+    Default::default()
+}
+
 /// Whether a GLB holds a motion of its own.
 pub fn animated(file: &Path) -> bool {
     let json = || -> Option<serde_json::Value> {
@@ -612,6 +618,39 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-14ec6ab9: where the made model has its own water, FireRed's sheet is not drawn over it.
+    #[test]
+    fn a_model_s_own_water_says_which_cells_are_wet() {
+        // Two quads a cell each: Let's Go's water on (1, 0), plain ground on (0, 0).
+        let points: [[f32; 3]; 8] = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]];
+        let order: [u16; 6] = [0, 1, 2, 0, 2, 3];
+        let mut bin: Vec<u8> = points.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        bin.extend(order.iter().flat_map(|v| v.to_le_bytes()));
+        let prim = |from: usize, material: usize| serde_json::json!({"attributes": {"POSITION": from}, "indices": 2, "material": material});
+        let json = serde_json::json!({"meshes": [{"primitives": [prim(0, 0), prim(1, 1)]}], "nodes": [{"mesh": 0}],
+            "materials": [{"extras": {"lg": {"kind": 5}}}, {"extras": {"lg": {"kind": 0}}}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"}, {"bufferView": 0, "byteOffset": 48, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5123, "count": 6, "type": "SCALAR"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 96}, {"buffer": 0, "byteOffset": 96, "byteLength": 12}]});
+        let mut text = serde_json::to_vec(&json).unwrap();
+        while text.len() % 4 != 0 {
+            text.push(b' ');
+        }
+        let mut glb = b"glTF".to_vec();
+        for word in [2, (28 + text.len() + bin.len()) as u32, text.len() as u32, 0x4E4F_534A] {
+            glb.extend(u32::to_le_bytes(word));
+        }
+        glb.extend(&text);
+        glb.extend(u32::to_le_bytes(bin.len() as u32));
+        glb.extend(u32::to_le_bytes(0x004E_4942));
+        glb.extend(&bin);
+        let file = std::env::temp_dir().join(format!("fr3d-wet-{}.glb", std::process::id()));
+        std::fs::write(&file, glb).unwrap();
+        let wet = wet_cells(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(wet, [Cell(1, 0)].into());
+    }
     use crate::{Collision, Game, Input, collision, place_reads, route};
 
     /// The made-up world beside the form (tools/letsgo/world/example): a town and the room behind its door.
