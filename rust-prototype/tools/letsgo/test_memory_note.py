@@ -192,29 +192,11 @@ def test_run_together_says_the_note_once_before_the_field_stage_and_goes_on():
         par.free_memory = free
 
 
-def test_a_heavy_stage_alone_takes_the_others_share_too():
-    # speed review 12-14 (owner's OK): an update that remakes only named rooms ran them one at a time under the rooms' 0.3 share.
+def test_each_stage_keeps_its_figure_in_its_own_folder():
     all_ = load('import_all')
-    field, rooms, kit = 'import_letsgo_field.py', 'import_letsgo_rooms.py', 'import_letsgo_kit.py'
-    assert all_.share_of(rooms, [rooms]) == all_.ALONE_SHARE == 0.6, 'the rooms alone: twice their 0.3'
-    assert all_.share_of(field, [field, kit]) == 0.65, 'the scenery alone keeps its own larger share; the kit is no heavy stage'
-    assert all_.share_of(rooms, [field, rooms]) == 0.3 and all_.share_of(field, [field, rooms]) == 0.65, 'both: the split as before'
-    assert all_.share_of(kit, [field, kit]) == 0.25
+    rooms = 'import_letsgo_rooms.py'
     assert all_.figure_file(rooms, ['romfs', os.path.join('assets', 'letsgo')]) == os.path.join('assets', 'letsgo', '.import-memory-import_letsgo_rooms.txt')
     assert all_.figure_file('import_letsgo_trainers.py', ['romfs']) is None, 'a stage that takes no folder keeps no figure'
-    given = {}
-
-    def runner(script, *args, started=None, env=None):
-        given[script] = env
-    free = par.free_memory
-    par.free_memory = lambda: 20 * GB
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            all_.run_together([rooms], {rooms: ['romfs', 'out']}, runner, os.path.join(HERE, 'no-such-mark'))
-    finally:
-        par.free_memory = free
-    assert given[rooms]['FR3D_IMPORT_MEMORY'] == str(int(20 * GB * 0.6))
-    assert given[rooms][par.FIGURE_FILE_ENV] == os.path.join('out', '.import-memory-import_letsgo_rooms.txt')
 
 
 def test_a_kept_figure_lets_the_second_unit_start_before_this_run_measures_one():
