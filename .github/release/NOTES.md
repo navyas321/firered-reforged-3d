@@ -282,6 +282,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's harbor a piece of the pier stands out in the water on its own, and white and orange tile bars lie over the planks.
+- Maps: At Vermilion City's harbor the sides and edges of the pier wear a picture of leaves.
 - Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
 - Maps: In Cerulean City a tan block juts from the west end of the north-east house.
 - Maps: In Saffron City the house beside the Copycat's is partly an open roof on posts, with grassy mounds under it.
@@ -384,7 +385,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: OAK's lab does not look like the lab in Let's Go: the starters' table, the floor and the machines are other things, much of the furniture is missing, the bookcase is a blank grey slab and a picture hangs clear of the wall.
 - Maps: In one of Fuchsia City's zoo pens a square blocky head sits in the pond.
 - Maps: Seen from Route 5, the tall building far off in Saffron City is a blank grey block.
-- Maps: The Pokémon Centers do not look like the ones in Let's Go: the walls, floor, nurse's screen, table and seats are other pieces, and the lamps, posters and flowers are missing.
+- Maps: The Pokémon Centers do not look like the ones in Let's Go: red boards hide the orange wall, the nurse's big screen is an empty frame, a ball lamp is missing and the other hangs off the counter, the healing machine sits in the counter top, and the room is darker.
 - Maps: Many rooms lack furniture and wall details that Let's Go has, or show plainer ones, and some things in rooms are plain blocks (the Celadon Hotel's screen, the S.S. ANNE's kitchen counters).
 - Maps: Many signs outdoors are a plain board or another town's sign.
 - Maps: Some mountainsides are rows of single rocks with gaps, and some routes lie in flat steps.

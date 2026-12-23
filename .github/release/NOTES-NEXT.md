@@ -20,7 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. Your saves and settings are kept. Setup remakes only the maps and rooms this version changes, the ones under What's new.
+Open the new setup and click **Update**. Your saves and settings are kept. Setup makes again the maps and rooms that changed. In this version that is nearly all of them, so this update is a long one.
 
 ### Report a problem
 
@@ -31,6 +31,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Setup**
 
 - When a piece of the water, border or wall steps runs out of memory, Setup makes it again on its own.
+- When memory runs out while Setup makes something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
 - After a long time without updating, Setup says so in one short line instead of listing every change.
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
@@ -89,7 +90,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
 - **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
-- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
+- **One file to install.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update keeps your saves and settings.
 - **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
 
 ### Known problems
@@ -131,6 +132,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's harbor a piece of the pier stands out in the water on its own, and white and orange tile bars lie over the planks.
+- Maps: At Vermilion City's harbor the sides and edges of the pier wear a picture of leaves.
 - Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
 - Maps: In Cerulean City a tan block juts from the west end of the north-east house.
 - Maps: In Saffron City the house beside the Copycat's is partly an open roof on posts, with grassy mounds under it.
@@ -233,7 +235,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: OAK's lab does not look like the lab in Let's Go: the starters' table, the floor and the machines are other things, much of the furniture is missing, the bookcase is a blank grey slab and a picture hangs clear of the wall.
 - Maps: In one of Fuchsia City's zoo pens a square blocky head sits in the pond.
 - Maps: Seen from Route 5, the tall building far off in Saffron City is a blank grey block.
-- Maps: The Pokémon Centers do not look like the ones in Let's Go: the walls, floor, nurse's screen, table and seats are other pieces, and the lamps, posters and flowers are missing.
+- Maps: The Pokémon Centers do not look like the ones in Let's Go: red boards hide the orange wall, the nurse's big screen is an empty frame, a ball lamp is missing and the other hangs off the counter, the healing machine sits in the counter top, and the room is darker.
 - Maps: Many rooms lack furniture and wall details that Let's Go has, or show plainer ones, and some things in rooms are plain blocks (the Celadon Hotel's screen, the S.S. ANNE's kitchen counters).
 - Maps: Many signs outdoors are a plain board or another town's sign.
 - Maps: Some mountainsides are rows of single rocks with gaps, and some routes lie in flat steps.

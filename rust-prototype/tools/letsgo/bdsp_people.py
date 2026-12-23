@@ -376,10 +376,9 @@ def make_people(romfs, out, bu, log=print):
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     entries, failed = [], {}
-    code = st.code_stamp()
     for cls in CLASSES:
         try:
-            of = st.stamp_of(code, list(cls))
+            of = st.stamp_of(list(cls))
             stood = st.kept(models, cls[1], of)
             if stood:
                 entries.append(stood['entry'])
