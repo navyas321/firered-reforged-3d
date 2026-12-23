@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::drawing;
+use firered_native_prototype::world_zone::{drawing, leaves};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -45,10 +45,17 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
         match drawing(folder, made, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
+                let doors = leaves(folder, made, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its doors' leaves: {e}");
+                    Vec::new()
+                });
                 for p in placed {
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    if let Some((_, cells)) = doors.iter().find(|(stand, _)| *stand == p.at) {
+                        root.insert(ZoneLeaf(cells.clone()));
+                    }
                 }
             }
         }
@@ -57,8 +64,21 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 
 use firered_native_prototype::Cell;
 
-/// A door's leaf shuts the doorway until the player comes to it.
-pub(super) fn open_doors() {}
+/// A door's leaf as it stands in the doorway: the cells of its door, in the drawn zone's frame.
+#[derive(Component)]
+pub(super) struct ZoneLeaf(Vec<Cell>);
+
+/// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
+const AT_DOOR: f32 = 1.2;
+
+/// A door's leaf shuts the doorway until the player comes to it (the maker's piece has no bones to swing: it is taken out of the way).
+pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(&ZoneLeaf, &mut Visibility)>) {
+    let at = Vec2::new(s.displayed.x, s.displayed.z);
+    for (leaf, mut visibility) in &mut leaves {
+        let near = leaf.0.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+    }
+}
 
 #[cfg(test)]
 mod tests {
