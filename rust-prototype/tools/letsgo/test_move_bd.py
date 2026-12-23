@@ -1,0 +1,51 @@
+"""Brilliant Diamond's move sequence read into the move form, on made-up commands: nothing here is from either game."""
+from moves import bd
+
+
+def command(start, name, group=0, end=None, active=1, **values):
+    return {'StartFrame': start, 'EndFrame': start if end is None else end, 'group': group, 'IsActive': active,
+            'Macro': {'Name': name, 'Values': [{'Name': k, 'Values': v.split(',')} for k, v in values.items()]}}
+
+
+def test_an_attack_motion_is_the_same_step_as_lets_gos():
+    move = bd.convert([command(17, 'PokemonAttackMotion', motion='41', trg='0')], 7)
+    assert (move['move'], move['game'], move['rate']) == (7, 'bdsp', 30)
+    assert move['steps'] == [{'at': 17, 'to': 17, 'do': 'attack_motion', 'who': 0, 'motion': 41}]
+    assert move['end'] == 17
+
+
+def test_steps_come_in_time_order_and_a_particle_owns_its_groups_place():
+    move = bd.convert([command(42, 'ParticleCreate', group=12, end=118, file='made_hit.ptcl'),
+                       command(7, 'ParticleCreate', group=10, end=47, file='made_start.ptcl'),
+                       command(42, 'ParticleMoveRelativePoke', group=12, trg='1', node='5', pos='0,10,0', rate='100', move='0')], 7)
+    assert [(s['at'], s['do'], s.get('handle')) for s in move['steps']] == [(7, 'particle', 10), (42, 'particle', 12), (42, 'particle_place', 12)]
+    assert move['steps'][2] == {'at': 42, 'to': 42, 'do': 'particle_place', 'handle': 12, 'who': 1, 'node': 5, 'pos': [0.0, 10.0, 0.0],
+                                'rate': 100, 'ease': 0}
+    assert move['end'] == 118
+
+
+def test_a_command_of_no_kind_is_named_and_counted_and_an_inactive_one_is_nothing():
+    move = bd.convert([command(2, 'EffFeedbackEffectSet', weight='0.5'), command(9, 'EffFeedbackEffectSet', weight='0'),
+                       command(3, 'PokemonMotion', active=0, trg='1', motion='16'), command(0, 'DummyLabel'),
+                       command(0, 'SoundLoadBank', event='made')], 7)
+    assert move['steps'] == []
+    assert move['unread'] == [{'code': 'EffFeedbackEffectSet', 'count': 2, 'frames': [2, 9]}]
+    assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
+
+
+def test_a_sequence_of_a_label_alone_is_empty():
+    assert bd.empty([command(0, 'DummyLabel', end=25)]) is True
+    assert bd.empty([command(0, 'DummyLabel'), command(3, 'HitBack', trg='1')]) is False
+
+
+def test_a_tint_gives_both_its_colours():
+    move = bd.convert([command(53, 'PokemonShaderCol', end=59, trg='1', start_col='1,1,1', start_pow='0', end_col='1,0.5,0', end_pow='0.8')], 7)
+    assert move['steps'] == [{'at': 53, 'to': 59, 'do': 'tint', 'who': 1, 'colour_from': [1.0, 1.0, 1.0], 'power_from': 0.0,
+                              'colour_to': [1.0, 0.5, 0.0], 'power_to': 0.8}]
+
+
+def test_the_two_commands_that_say_their_meaning_are_read():
+    move = bd.convert([command(9, 'CameraResetFieldAll', move='0'), command(1, 'DprPokemonVisibleOther', trg='1', visible='0')], 7)
+    assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'visible_others', 'who': 1, 'visible': 0},
+                             {'at': 9, 'to': 9, 'do': 'camera_reset', 'ease': 0, 'all': 1}]
+    assert move['unread'] == []

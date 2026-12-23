@@ -1,0 +1,77 @@
+"""Let's Go's move timeline (bin/battle/waza/sequence/ew<number>.bseq) read into the move form (FORM.md). The records' names are not
+in the file: form.KINDS holds those worked out from Brilliant Diamond's twins. A record of an opcode without one is counted, never
+guessed."""
+import struct
+
+import lg_timeline as timeline
+
+from . import form
+
+TEXT = {0x36: 256, 0x4d: 256, 0x67: 256}
+
+
+def _int(w):
+    return w - 0x100000000 if w >= 0x80000000 else w
+
+
+def _num(w):
+    return round(struct.unpack('<f', struct.pack('<I', w))[0], 4)
+
+
+def _values(kind, words):
+    out = {}
+    for name, sort, at, _ in kind.fields:
+        if at is None or at + (3 if sort == '3' else 1) > len(words):
+            continue
+        out[name] = _int(words[at]) if sort == 'i' else _num(words[at]) if sort == 'f' else [_num(w) for w in words[at:at + 3]]
+    return out
+
+
+def _name(record, size=256):
+    text = timeline.text_at(record.params, size=size)
+    return text.rsplit('/', 1)[-1] if text else None
+
+
+def step(record):
+    """The step of one record, or None when it has no name."""
+    base = {'at': record.start, 'to': record.end}
+    if record.op == timeline.SOUND:
+        cue = _name(record, 64)
+        return dict(base, do='sound', cue=cue) if cue else None
+    camera = timeline.text_at(record.params)
+    if camera and camera.startswith(timeline.CAMERA_DIR):
+        return dict(base, do='camera_file', file=camera[len(timeline.CAMERA_DIR):])
+    kind = form.BY_OP.get(record.op)
+    if kind is None:
+        return None
+    if form.handle_of(kind.do):
+        base.update(do=kind.do, handle=record.track & 0xFFFF)
+    else:
+        base.update(do=kind.do)
+    if record.op in TEXT:
+        name = _name(record)
+        if name is None:
+            return None
+        base['file'] = name
+    else:
+        base.update(_values(kind, timeline.words(record.params)))
+    if record.track >> 16:                              # two records of one frame for two settings: which is which is not known
+        base['variant'] = record.track >> 16
+    if kind.likely:
+        base['likely'] = True
+    return base
+
+
+def read(data, number):
+    """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read."""
+    _, last, records = timeline.parse(data)
+    steps, unread = [], []
+    for record in records:
+        if record.op in (timeline.LABEL, 0x00):
+            continue
+        made = step(record)
+        if made is None:
+            unread.append(('0x%02x' % record.op, record.start))
+        else:
+            steps.append(made)
+    return form.move(number, 'letsgo', last, steps, unread)
