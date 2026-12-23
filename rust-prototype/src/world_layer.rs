@@ -299,6 +299,19 @@ mod tests {
     }
 
     #[test]
+    fn each_cell_of_a_trigger_line_fires_its_own_event_s_script() {
+        let coord = |x: i32, script: &str| json!({"at": [x, 1], "elevation": 3, "variable": 0, "value": 0, "script": script});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {
+            "number": [0, 0], "script": "", "objects": [], "coords": [coord(2, "Left"), coord(3, "Right")], "hidden": []}}})).unwrap();
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "triggers": [{"events": ["trigger:2,1", "trigger:3,1"], "cells": [[1, 0], [2, 0], [3, 0]]}]}])).unwrap();
+        laid.lay_actors(&mut data);
+        let mut cells: Vec<(i32, &str)> = data.maps["town"].coords.iter().map(|c| (c.at.0, c.script.as_str())).collect();
+        cells.sort();
+        assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
+    }
+
+    #[test]
     fn the_actor_data_moves_by_the_same_table() {
         let object = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 0, "graphics": "", "script": "", "trainer_type": 0, "trainer_sight": 0});
         let coord = |x: i32, y: i32| json!({"at": [x, y], "elevation": 3, "variable": 0, "value": 0, "script": "Line"});
