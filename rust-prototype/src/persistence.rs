@@ -464,7 +464,11 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     if from_the_old_world {
         rehome(&mut saved, world)?;
     }
-    let actor_data = firered_native_prototype::actors::Data::source();
+    let mut actor_data = firered_native_prototype::actors::Data::source();
+    // A place of the game's own has an actor map only on the laid world.
+    if let Some(laid) = &world.laid {
+        laid.lay_actors(&mut actor_data);
+    }
     // A save from before 0.7.4: the starter choice it never recorded is worked out, and its lab put right (BL-3113).
     // It can never refuse the save: on any failure the save loads as it was read, with one line in the log.
     if let Some(line) = settle_starter(data, &actor_data, &mut saved.state) {
