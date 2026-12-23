@@ -2661,6 +2661,68 @@ mod tests {
         }
     }
 
+    /// D-1550 (the owner: "Remove it completely. Everything stays solid"): on a made zone nothing is faded, thinned or cut for the player's
+    /// sake, whatever he stands behind: a room's walls and furniture (the lab's cells by the balls, the bedroom's south row), a roof (behind
+    /// Pallet's lab), or a person between him and the camera. The old maps fade as before.
+    #[test]
+    fn a_made_zone_is_never_faded_whatever_the_player_stands_behind() {
+        use super::*;
+        let present = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let line_of = |map: &str, zone: bool, at: (f32, f32)| {
+            let mut world = present.clone();
+            if zone {
+                let m = world.maps.iter_mut().find(|m| m.id == map).unwrap();
+                m.heights = vec![0.; m.width() * m.height()];
+            }
+            let game = firered_native_prototype::Game::new(&world, map);
+            let mut prefs = crate::Preferences::load(Default::default());
+            prefs.letsgo_scenery = true;
+            prefs.third_person = true;
+            let red = Vec3::new(at.0, 0., at.1);
+            let mut app = App::new();
+            app.insert_resource(crate::Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world,
+                game,
+                displayed: red,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            })
+            .insert_resource(prefs)
+            .insert_resource(crate::battle_screen::Screen::new(false))
+            .init_resource::<Time<Real>>()
+            .init_resource::<super::FadeLine>()
+            .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+            .init_resource::<super::FadeBuffer>()
+            .init_resource::<crate::models::Scenery>()
+            .add_systems(Update, super::fade);
+            let eye = red + Vec3::Y * 1.15 + Vec3::new(0., 0.576_f32.sin(), 0.576_f32.cos()) * 4.6;
+            app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(eye)));
+            for _ in 0..3 {
+                app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
+                app.update();
+            }
+            app.world().resource::<super::FadeLine>().0
+        };
+        for (map, at) in [("lab", (8., 4.)), ("lab", (10., 4.)), ("bedroom", (6., 7.)), ("pallet", (16., 9.))] {
+            let line = line_of(map, true, at);
+            assert_eq!((line.a.w, line.c.w, line.d.w, line.f.w), (0., 0., 0., 0.), "{map} {at:?}: nothing is thinned");
+            assert!(line.others.iter().all(|o| o.w == 0.), "{map} {at:?}: nor before anyone else");
+        }
+        assert_eq!(line_of("pallet", false, (16., 9.)).a.w, 1., "an old map out of doors fades as before");
+        assert_eq!(line_of("bedroom", false, (6., 7.)).a.w, 0., "and its rooms do not, as before");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("fade_data.f.w") && !shader.contains("fn window("), "no rule of a made zone's own is left in the shader");
+    }
+
     /// D-1539: a made zone's room is one model with its walls, so the camera's line thins what stands between it and RED there too. The
     /// bedroom's south wall lies 0.46 past its last walked row's middle and stands up to 3.0.
     #[test]

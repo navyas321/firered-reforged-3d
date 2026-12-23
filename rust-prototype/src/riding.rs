@@ -176,6 +176,19 @@ pub const CAMERA_FOV: f32 = 60. * std::f32::consts::PI / 180.;
 /// The one angle the camera looks down at, outdoors and in rooms, until the player turns it (radians; 0.42 is 24 degrees). Ours: Let's
 /// Go's files give no camera angle. An angle measured from footage goes here and nowhere else.
 pub const CAMERA_PITCH: f32 = 0.42;
+/// A made zone's own angle, boom and lens: the player's turn from CAMERA_PITCH is kept on top of the angle.
+pub const CAMERA_PITCH_MADE: f32 = 0.576;
+pub const CAMERA_BOOM_MADE: f32 = 4.6;
+pub const CAMERA_FOV_MADE: f32 = CAMERA_FOV;
+pub fn camera_pitch(pitch: f32, _made: bool) -> f32 {
+    pitch
+}
+pub fn camera_boom(boom: f32, _made: bool) -> f32 {
+    boom
+}
+pub fn camera_fov(_made: bool) -> f32 {
+    CAMERA_FOV
+}
 pub const CAMERA_BOOM: f32 = 4.6;
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
