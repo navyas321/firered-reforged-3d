@@ -1,12 +1,18 @@
 {
-  "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`; the others are named, not yet made.",
-  "made": ["cave"],
+  "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`. `tree`: in place of a wall block, one tree of that zone: a trunk and the crown about it.",
+  "made": ["cave", "room", "route", "town", "safari"],
   "kinds": {
     "cave": {"from": "r010d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004"},
     "room": {"from": "t001r0101", "floor": "floor01_t001r01", "wall": "wall01_t001r01"},
-    "route": {"from": "road001", "floor": "grass01_com_soil01_com", "wall": "tree001_newsha1"},
-    "town": {"from": "road001", "floor": "grass01_com_soil01_com", "wall": "tree001_newsha1"},
-    "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "wall": "cliff03_com_grass01"}
+    "route": {"from": "road001", "floor": "grass01_com_soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
+    "town": {"from": "road001", "floor": "grass01_com_soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
+    "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}}
+  },
+  "buildings": {
+    "house": {"from": "town001", "door": "t001r0101"},
+    "center": {"from": "town002", "door": "t002pc01"},
+    "mart": {"from": "town002", "door": "t002fs01"},
+    "hall": {"from": "town002", "door": "t002gym01"}
   },
   "door": "town008_door03.gfbmdl",
   "props": {"cut_tree": "iaigiri_tree01.gfbmdl", "boulder": "kairiki_rock.gfbmdl"},
