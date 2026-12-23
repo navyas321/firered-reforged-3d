@@ -42,6 +42,9 @@ def read(romfs, where, origin, width, height):
     """The furniture of a room's own model; nothing for a zone whose model lies in a pack."""
     if 'room' not in where:
         return []
+    path = os.path.join(romfs, 'bin', 'field', 'model', *where['room'].split('/')) + '.gfbmdl'
+    if not os.path.isfile(path):       # a room with its collision alone names nothing
+        return []
     for folder in (os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
         if folder not in sys.path:
             sys.path.append(folder)     # the maker's modules are met by their own names
@@ -49,7 +52,7 @@ def read(romfs, where, origin, width, height):
     import gfbmdl
 
     from .make_zone import placed
-    with open(os.path.join(romfs, 'bin', 'field', 'model', *where['room'].split('/')) + '.gfbmdl', 'rb') as f:
+    with open(path, 'rb') as f:
         model = gfbmdl.load(f.read())
     parts = []
     for group in model['groups']:
