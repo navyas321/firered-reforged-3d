@@ -4536,18 +4536,19 @@ mod picture_turn_tests {
         assert!(rest.split("\n    }\n").next().unwrap().contains("mix(pbr_input.material.base_color.rgb, over.rgb, over.a)"), "by its alpha");
     }
 
-    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
-    /// half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is shaded by its material's own table, read by
+    /// the half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// (Changed for the dark bush: the table is the ShadowToonTable alone. A lightToonTable is a highlight, black but at its lit end, and read
+    /// as the shade it drew a fir all in shade, near black.)
     #[test]
-    fn a_crown_is_lit_by_its_materials_own_light_table_and_shaded_by_its_shadow_colour() {
+    fn a_crown_is_shaded_by_its_materials_shadow_table_never_its_light_table() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
-        let (head, rest) = body.split_once("(F_T3 | F_T4)").expect("a branch for a crown with a light table");
+        let (head, rest) = body.split_once("(lg.flags & F_T3) != 0u").expect("a branch for a crown with a shadow table");
         assert!(head.rsplit('\n').next().unwrap().contains("KIND_TREE"), "a tree only, not the grass or the hedge");
         let crown = rest.split("\n    }\n").next().unwrap();
         assert!(crown.contains("1.0 - l.turn"), "read by the half-lambert, a cast shadow included: {crown}");
-        let (first, second) = (crown.find("t4_tex").expect("the light table"), crown.find("t3_tex").expect("the shadow table"));
-        assert!(first < second, "the material's light table where it has one, else its shadow table: {crown}");
+        assert!(crown.contains("t3_tex") && !crown.contains("t4_tex"), "the shadow table alone: {crown}");
         assert!(crown.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), high)"), "shade is the file's Shadow_Color times the leaf: {crown}");
         assert!(crown.contains("level"), "in the scene's light: {crown}");
     }
