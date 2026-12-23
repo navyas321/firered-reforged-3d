@@ -237,6 +237,8 @@ pub mod visitors;
 pub mod vs_seeker;
 pub mod riding;
 pub mod route;
+#[cfg(test)]
+mod story_walk_made;
 pub mod show;
 pub mod sound;
 pub mod sound_hooks;
