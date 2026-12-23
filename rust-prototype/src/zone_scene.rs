@@ -112,6 +112,11 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), SceneRoot(scene), at));
                     if let Some((_, cells)) = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
                         root.insert(ZoneGate(cells.clone()));
+                        // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
+                        if let Some(i) = firered_native_prototype::world_zone::motions(&folder.join(&p.file)).iter().position(|m| m == "start") {
+                            let clip = server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)));
+                            root.insert(GateMotion(clip)).observe(gate_ready);
+                        }
                     }
                     if p.file != model && healers.iter().any(|at| Vec3::from(*at).distance(Vec3::from(p.at)) < 0.01) {
                         let steps = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
@@ -139,11 +144,35 @@ use firered_native_prototype::Cell;
 pub(super) struct ZoneGate(Vec<Cell>);
 
 /// A gate stands while a cell of it is shut: a script's setmetatile shuts and opens them.
-pub(super) fn show_gates(s: Res<Simulation>, mut gates: Query<(&ZoneGate, &mut Visibility)>) {
+pub(super) fn show_gates(s: Res<Simulation>, mut gates: Query<(Entity, &ZoneGate, Option<&GateMotion>, &mut Visibility)>, children: Query<&Children>,
+    mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
     let map = s.world.map(&s.game.map);
-    for (gate, mut visibility) in &mut gates {
+    for (e, gate, motion, mut visibility) in &mut gates {
         let shut = gate.0.iter().any(|c| !map.terrain_walkable(*c));
-        visibility.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+        let Some(GateMotion(motion)) = motion else {
+            visibility.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+            continue;
+        };
+        // Its clip opens it, and backwards shuts it: it is in the picture either way.
+        visibility.set_if_neq(Visibility::Inherited);
+        let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
+        for part in children.iter_descendants(e) {
+            if let Ok((mut player, node)) = players.get_mut(part) {
+                swing(&mut player, node.0, !shut, end);
+            }
+        }
+    }
+}
+
+#[derive(Component)]
+pub(super) struct GateMotion(Handle<AnimationClip>);
+
+fn gate_ready(event: On<bevy::scene::SceneInstanceReady>, gates: Query<&GateMotion>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>,
+    graphs: Option<ResMut<Assets<AnimationGraph>>>, mut c: Commands) {
+    let (Ok(GateMotion(clip)), Some(mut graphs)) = (gates.get(event.entity), graphs) else { return };
+    for part in children.iter_descendants(event.entity).filter(|e| players.contains(*e)) {
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        c.entity(part).try_insert((AnimationGraphHandle(graphs.add(graph)), LeafNode(node)));
     }
 }
 
