@@ -254,6 +254,19 @@ def undressed(world, name, door=None, facade=None):
             if door and p.get('door') == door['id']:
                 p['at'] = [p['at'][0], p['at'][1], facade]
         make_zone.write(os.path.join(models, file), json.dumps(listed).encode())
+        _recorded(world, name, 'models/' + file)
+
+
+def _recorded(world, name, file):
+    """The maker's record of the zone (goes_on) takes the size of the list the dress wrote: it is the finished place's own file."""
+    record = os.path.join(world, '.made', name + '.json')
+    if not os.path.isfile(record):
+        return
+    with open(record, encoding='utf-8') as f:
+        kept = json.load(f)
+    if file in kept.get('sizes', {}):
+        kept['sizes'][file] = os.path.getsize(os.path.join(world, file))
+        make_zone.write(record, json.dumps(kept).encode())
 
 
 def make(world, name, scene, log=print):
