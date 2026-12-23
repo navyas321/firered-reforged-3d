@@ -129,7 +129,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha')
+         'primitive alpha', 'alpha expression')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
@@ -143,6 +143,11 @@ def unknown_keywords(words):
     """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
     return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
             for w in words if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+
+
+def combiner_of(floats):
+    """The name of the combiner a material's keywords ask for (`_COMBINER_...`), or None."""
+    return next((w[len('_COMBINER_'):].lower() for w in sorted(floats.get('_keywords', ())) if w.startswith('_COMBINER_')), None)
 
 
 def holds(name):
@@ -342,8 +347,26 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     if expression == 2 and 'colour_2' in e:
         e['mix'] = True
     elif expression in (0, 1):                          # the second colour is not used
-        for k in ('colour_2', 'alpha_2', 'colour_2_low', 'alpha_2_low'):
+        for k in ('colour_2', 'colour_2_low'):
             e.pop(k, None)
+    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
+    said = int((material or {}).get('_AlphaExpression', 0))
+    if said == 1:
+        e['alpha_gain'] = True
+    elif said:
+        e['unread'].add('alpha expression')
+    if expression in (0, 1) and said != 1:
+        for k in ('alpha_2', 'alpha_2_low'):
+            e.pop(k, None)
+    # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
+    combiner = combiner_of(material or {})
+    if combiner:
+        e['combiner'] = combiner
+        if combiner.startswith('dissolve'):
+            e['combine'] = 'picture'
+            e.pop('mix', None)
+            for k in ('colour_2', 'colour_2_low'):
+                e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
@@ -418,7 +441,10 @@ def picture_of(image, floats, k=0):
 
 def multiplied(floats):
     """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
-    13, three). One bound past the count is left over from the effect tool and is not drawn."""
+    13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
+    force: its pictures are not layers."""
+    if combiner_of(floats):
+        return []
     mode = int(floats.get('_MultiTextureMode', 0))
     return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)]
 

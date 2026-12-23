@@ -267,6 +267,9 @@ pub struct Emitter {
     pub alpha_low: Vec<[f32; 2]>,
     pub alpha_2_low: Vec<[f32; 2]>,
     pub colour_pick: bool,
+    /// Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression`).
+    #[serde(default)]
+    pub alpha_gain: bool,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
     pub tint: Vec<[f32; 4]>,
     pub tint_low: Vec<[f32; 4]>,
@@ -1398,9 +1401,10 @@ impl Made {
                 let high = at_keys(keys, t, 1, 1.);
                 if low.is_empty() { high } else { between(at_keys(low, t, 1, 1.), high) }
             };
+            let gain = || if e.alpha_gain { alpha(&e.alpha_2, &e.alpha_2_low) } else { 1. };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
-            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) } * over[3]];
+            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 // A quarter-turned sheet's cells count from the far end (a reading).
