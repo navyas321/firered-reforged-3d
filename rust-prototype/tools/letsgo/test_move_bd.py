@@ -68,4 +68,4 @@ def test_a_chain_attacks_windows_are_each_hits_own_part():
 def test_a_special_turns_values_are_who_and_the_spot():
     command = {'Macro': {'Name': 'PokemonRotateSpecialPos', 'Values': [{'Name': 'pos', 'Values': ['1']}, {'Name': 'trgPoke', 'Values': ['0']}]},
                'IsActive': True, 'StartFrame': 5, 'EndFrame': 16, 'group': 1}
-    assert bd.convert([command], 178)['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_special', 'who': 0, 'spot': 1, 'likely': True}]
+    assert bd.convert([command], 178)['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_special', 'who': 0, 'spot': 1}]
