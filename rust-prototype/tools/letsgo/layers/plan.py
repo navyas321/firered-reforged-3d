@@ -41,6 +41,7 @@ class Place(NamedTuple):
     acts_left: list = []  # pieces no cell was found for
     gates: list = []  # what a script opens or shuts: [{"cells", "model", "spot", "at", "turn"}]
     shown: dict = {}  # things drawn on a point of their furniture: {event: [x, y, z]}
+    grass: list = []  # FireRed's tall grass laid by cell where the zone has none: [[x, z]]
 
 
 class Plan(NamedTuple):
@@ -205,7 +206,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes, answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown)
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes], answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown,
+                 acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held}, [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
+                            + [((n[0], n[1]), (n[2], n[3])) for n in laid.named]))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -254,6 +257,8 @@ def write(got, folder):
             made["gates"] = p.gates
         if p.shown:
             made["shown"] = p.shown
+        if p.grass:
+            made["grass"] = p.grass
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

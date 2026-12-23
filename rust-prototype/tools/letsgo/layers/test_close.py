@@ -181,3 +181,11 @@ def test_a_door_cell_no_one_stands_on_is_parted_by_the_cells_before_it():
     assert close.widen([one]) == []
     shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
     assert not close._flood(room - shut, {(0, 1)}) & {(6, 1)}
+
+
+def test_where_no_cells_near_the_gate_part_the_ways_they_are_parted_farther_off():
+    """Route 12: a second way round runs farther from FireRed's tree than a widened gate may reach."""
+    road = {(x, y) for x in range(80) for y in (0, 30)} | {(x, y) for x in (0, 79) for y in range(31)}
+    one = case("cut", road, {"trees": [[40, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:79,0": (79, 0)}, {})
+    assert close.widen([one]) == []
+    assert not close._flood(road - {tuple(c) for c in one["layer"]["trees"]}, {(0, 0)}) & {(79, 0)}
