@@ -142,7 +142,8 @@ def char_extras(g, m, mat, texdir, base_tex):
 def fx_colour(m, mat, texdir):
     """Let's Go's effect shaders (FxDefault01, FxMulti01 ...) keep a piece's colour where the character reader does not look, so the effect
     models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
-    egg); else the picture in the Tex01 slot where it is not plain white (the coins, the shells), times Tex01_Multiply_Color; else
+    egg); else the picture in the Tex01 slot where it is not plain white (the coins, the shells), times Tex01_Multiply_Color; else that colour alone where
+    the picture is plain white (the scissors, the bone); else
     ConstantColor02 (the beams). Returns (picture name or None, colour or None)."""
     if not (mat['shader'] or '').startswith('Fx'):
         return None, None
@@ -161,6 +162,9 @@ def fx_colour(m, mat, texdir):
             with Image.open(path) as img:
                 if min(low for low, _ in img.convert('RGB').getextrema()) < 250:
                     return name, mat['colors'].get('Tex01_Multiply_Color')
+            # A plain white picture: what multiplies it is the colour (the scissors, the bone).
+            if constant('Tex01_Multiply_Color'):
+                return None, constant('Tex01_Multiply_Color')
     return None, constant('ConstantColor02')
 
 

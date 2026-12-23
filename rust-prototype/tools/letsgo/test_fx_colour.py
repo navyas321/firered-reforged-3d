@@ -37,3 +37,18 @@ def test_a_white_picture_gives_way_to_the_constant_and_nothing_gives_nothing(tmp
     assert char2glb.fx_colour(m, egg, str(tmp_path)) == (None, (1.0, 0.98, 0.89))
     assert char2glb.fx_colour(m, material(colours={'ConstantColor01': (1.0, 1.0, 1.0)}), str(tmp_path)) == (None, None)
     assert char2glb.fx_colour(m, material(colours={'ConstantColor01': GREEN}, shader='PokeDefault'), str(tmp_path)) == (None, None)
+
+
+def test_a_plain_white_picture_takes_the_colour_that_multiplies_it(tmp_path):
+    m = model(tmp_path, {'white_a': (255, 255, 255, 255)})
+    scissors = material([('Tex01WRAP', 0)], {'Tex01_Multiply_Color': (1.0, 0.29, 0.07)}, tex01=True)
+    assert char2glb.fx_colour(m, scissors, str(tmp_path)) == (None, (1.0, 0.29, 0.07))
+
+
+def test_the_two_pieces_white_in_the_source_stay_white(tmp_path):
+    """cmn_locator (a marker: dummy_Shader, ConstantColor01 white, no picture) and ew252_hand (ConstantColor01 and FresnelColor white, no
+    picture): no field of theirs holds a colour. The other two that came out white do: ew011_hasami01 (the scissors) and ew155_bone01 keep it
+    in Tex01_Multiply_Color over a plain white picture."""
+    m = model(tmp_path, {})
+    for colours in ({'ConstantColor01': (1.0, 1.0, 1.0)}, {'ConstantColor01': (1.0, 1.0, 1.0), 'FresnelColor': (1.0, 1.0, 1.0), 'Shadow_Color': (0.21, 0.21, 0.21)}):
+        assert char2glb.fx_colour(m, material(colours=colours), str(tmp_path)) == (None, None)
