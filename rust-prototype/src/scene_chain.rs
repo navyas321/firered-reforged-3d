@@ -202,6 +202,7 @@ pub(super) fn drive(
         busy: field.entering() || s.game.script_locked || s.game.dialogue.is_some(),
         next: keys.just_pressed(KeyCode::PageDown),
         at: &at,
+        stands: &at,
         battle: battle.active,
         mark,
     });
