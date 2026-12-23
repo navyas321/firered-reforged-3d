@@ -604,3 +604,20 @@ def test_a_floor_of_several_forms_has_the_pieces_of_each(tmp_path):
     assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['tower']
     floors = lambda name: sum(1 for p in json.loads((tmp_path / 'models' / name).read_text())['pieces'] if p['at'][1] == 0 and box_of(tmp_path / p['model'])[0][3] <= 0)
     assert (floors('tower.json'), floors('tower@knockout.json')) == (1, 2)
+
+
+def test_an_added_cave_wears_the_floor_and_wall_of_a_let_s_go_cave(tmp_path, monkeypatch):
+    names = ('greenblend01_com', 'cliff002_01_r020d01_grd004')
+    maps = [('Texture01', 0)]
+    model = dict(textures=['rock'], materials=[dict(name=n, shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={}) for n in names],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)], bones=[part()],
+                 meshes=[mesh(((100, 100), (200, 100), (100, 200))), mesh(((100, 100), (200, 100), (100, 200)))])
+    model['meshes'][1]['polys'][0]['material'] = 1
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})]) for n in names]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', rock=(90, 80, 70, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r010d0101.json').write_text(json.dumps(dict(zone='r010d0101', origin=[0, 0], width=4, height=4, source=dict(pack='made/up'))))
+    (tmp_path / 'zones' / 'cavern.json').write_text(json.dumps(dict(zone='cavern', kind='cave', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'])))
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['cavern', 'r010d0101']
+    worn_by = {tuple(box_of(tmp_path / p['model'])[1]) for p in json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']}
+    assert worn_by == {('greenblend01_com',), ('cliff002_01_r020d01_grd004',)}
