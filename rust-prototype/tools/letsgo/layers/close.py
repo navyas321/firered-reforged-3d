@@ -158,7 +158,8 @@ def widen_one(case):
             if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
                 continue
             own_side = mine | ({tuple(layer["cells"][ident])} & floor)
-            kept = cut(floor - more, own_side, others, weight)
+            x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
+            kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1})
             if kept is not None:
                 mine, got = own_side, kept
         for ident, reaching in sorted(case["things"].items()):  # what FireRed keeps from this side and Let's Go already has beyond the gap
@@ -166,7 +167,7 @@ def widen_one(case):
                 continue
             x, y = layer["cells"][ident]
             beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
-            wider = cut(floor - more, mine, beyond, weight)
+            wider = cut(floor - more, mine, beyond, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1})
             if wider is not None:
                 others, got = beyond, wider
         more |= got
