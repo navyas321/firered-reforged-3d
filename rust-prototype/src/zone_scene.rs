@@ -223,7 +223,14 @@ mod tests {
         pallet.heights = vec![0.; pallet.width() * pallet.height()];
         pallet.connections.clear();
         shape(pallet, &dir.join("world"));
-        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        five_frames_of(world, "pallet", scenery, dir)
+    }
+
+    /// The game's own drawing systems on `place` of `world`, its made world in `dir`'s "world".
+    fn five_frames_of(world: firered_native_prototype::World, place: &str, scenery: super::super::models::Scenery, dir: firered_native_prototype::TestPath) -> (App, firered_native_prototype::TestPath) {
+        use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
+        use bevy::scene::ScenePlugin;
+        let mut game = firered_native_prototype::Game::new(&world, place);
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let mut prefs = Preferences::load(Default::default());
         prefs.letsgo_scenery = true;
@@ -368,6 +375,37 @@ mod tests {
         assert!(down.distance(Vec3::NEG_Y) < 0.01, "a room's is straight down: {down}");
         let silent = travels("{}");
         assert!(silent.distance(says) > 0.05 && silent.distance(down) > 0.05 && silent.y < 0., "none said: the hour's: {silent}");
+    }
+
+    /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table
+    /// stands at the zone file's top there.
+    #[test]
+    fn a_room_of_a_zone_that_holds_two_places_is_drawn() {
+        use crate::presentation;
+        use firered_native_prototype::{World, world_layer, world_zone::{PlaceSource, Zone, ZonePlaces}};
+        let dir = firered_native_prototype::TestPath::new(format!("zone-two-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        std::fs::write(dir.join("world").join("models").join("mr.glb"), b"fixture").unwrap();
+        std::fs::write(dir.join("world").join("models").join("mr.json"), r#"{"pieces": [], "tops": [[1, 2, 49]]}"#).unwrap();
+        let rows = ["....", "....", ".#..", "...."];
+        let zone = Zone { zone: "mr".into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
+        let zones = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
+        let layers: Vec<world_layer::Layer> = serde_json::from_str(r#"[{"zone": "mr", "firered": "north", "part": [0, 0, 4, 2],
+            "also": [{"zone": "mr", "firered": "south", "part": [0, 2, 4, 4], "cells": {"npc:1": [1, 2]}}]}]"#).unwrap();
+        let place = |id: &str, npcs: serde_json::Value| serde_json::json!({"id": id, "name": id, "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0],
+            "behaviors": [0,0,0,0,0,0,0,0,0,0], "encounter_types": [0,0,0,0,0,0,0,0,0,0], "indoor": true, "allow_running": false, "music": 7, "props": [], "npcs": npcs, "signs": [],
+            "warps": [], "connections": [], "source": format!("MAP_{id}"), "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []});
+        let ball = serde_json::json!({"local_id": 1, "at": [3, 0], "name": "", "lines": [], "script": "S", "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_ITEM_BALL"});
+        let present: World = serde_json::from_value(serde_json::json!({"maps": [place("north", serde_json::json!([])), place("south", serde_json::json!([ball]))],
+            "respawns": [{"map": "south", "x": 0, "y": 0}]})).unwrap();
+        let world = world_layer::lay(zones, layers, &present, &std::collections::HashMap::from([("mr".to_owned(), Cell(2, 3))]), &Default::default()).unwrap();
+        let (mut app, _dir) = five_frames_of(world, "south", Default::default(), dir);
+        let w = app.world_mut();
+        let standing: Vec<String> = w.query::<&SceneRoot>().iter(w).filter_map(|r| r.0.path().map(|p| p.to_string())).filter(|p| p.starts_with("world/")).collect();
+        assert_eq!(standing, ["world/models/mr.glb#Scene0"]);
+        let heights: Vec<f32> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation.y).collect();
+        assert_eq!(heights.len(), 1, "the ball is drawn once");
+        assert!((heights[0] - (0.49 + 0.25)).abs() < 0.01, "on the table: {}", heights[0]);
     }
 
     /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.
