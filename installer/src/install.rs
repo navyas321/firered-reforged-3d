@@ -2742,6 +2742,31 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lets_gos_effects_made_again_keep_brilliant_diamonds_made_moves() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bdmoves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        let put = |root: &std::path::Path, name: &str, text: &str| {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), text).unwrap();
+        };
+        put(&old, "made/172.json", r#"{"move":{"game":"bdsp"}}"#);
+        put(&old, "made/26.json", r#"{"move":{"game":"lgpe"}}"#);
+        put(&old, "made/pictures/bd-flame.png", "p");
+        put(&old, "made/pictures/smoke.png", "old");
+        put(&old, "made/models/bd-wheel.glb", "m");
+        put(&new, "made/53.json", "new");
+        assert_eq!(super::keep_bdsp_moves(&old, &new), Ok(1));
+        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/53.json"] {
+            assert!(new.join(kept).is_file(), "{kept}");
+        }
+        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists(), "what Let's Go made is made again, not carried");
+        // No folder yet (the first effects import): nothing to keep.
+        assert_eq!(super::keep_bdsp_moves(&dir.join("none"), &new), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 0.4.0 release review, finding 8: the importer prints its count as its very last line and
     /// exits; the count must still reach the result and the import note. A real helper process prints
     /// a stage line, then the count, then ends at once.
