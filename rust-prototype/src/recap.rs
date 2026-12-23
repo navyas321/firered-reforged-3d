@@ -242,6 +242,19 @@ fn section_name(id: u8) -> String {
     firered_native_prototype::quest_log_mapsec::name_of(id).unwrap_or_default()
 }
 
+/// One dark strip of the recap's screen: where it starts and how tall it is (hundredths of the screen's height) and what it says.
+#[derive(Debug, PartialEq)]
+struct Strip {
+    top: f32,
+    height: f32,
+    text: Option<String>,
+}
+
+/// The recap's strips (quest_log.c sWindowTemplates, on the GBA's 20 rows of tiles).
+fn strips(_header: &str, _say: &str) -> Vec<Strip> {
+    Vec::new()
+}
+
 /// The game's names for the quest log's sentences (FireRed's own spellings where the game has them).
 struct GameNames<'a> {
     data: &'a Data,
@@ -346,6 +359,17 @@ mod tests {
         assert_eq!(badges_of(&events), [false; 8]);
         events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
         assert_eq!(badges_of(&events), [false, false, true, false, false, false, false, false]);
+    }
+
+    /// FireRed's three windows: a bar across the top with "Previously on your quest", a bar across the bottom (2 of 20 rows each), and while a sentence
+    /// is up its window over the lower 6 rows. Nothing once the recap is over.
+    #[test]
+    fn the_recap_is_framed_by_fireds_bars_with_the_sentence_in_its_window() {
+        let strip = |top, height, text: Option<&str>| Strip { top, height, text: text.map(str::to_string) };
+        assert_eq!(strips("Previously on your quest", ""), [strip(0., 10., Some("Previously on your quest")), strip(90., 10., None)]);
+        assert_eq!(strips("H", "RED used the\nPOTION."), [strip(0., 10., Some("H")), strip(90., 10., None), strip(70., 30., Some("RED used the\nPOTION."))]);
+        assert_eq!(strips("", "saved"), [strip(0., 10., None), strip(90., 10., None), strip(70., 30., Some("saved"))], "the final scene's line");
+        assert!(strips("", "").is_empty());
     }
 
     #[test]
