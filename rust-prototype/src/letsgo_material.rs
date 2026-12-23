@@ -1566,6 +1566,24 @@ fn water_fields(kind: u32, lg: &serde_json::Value, fields: [Vec4; 3]) -> [Vec4; 
     [Vec4::new(l[0], l[1], l[2], 1.), Vec4::new(f[0], f[1], f[2], fields[1].w), scroll_b]
 }
 
+/// Where the cloud picture is read for a place on the ground: the shader's `cloud_factor`.
+#[allow(dead_code)]
+pub(super) fn cloud_uv(_at: [f32; 3], _travel: [f32; 3]) -> [f32; 2] {
+    [0.; 2]
+}
+
+/// How much of its lit colour a place keeps under the cloud: the shader's `cloud_factor`.
+#[allow(dead_code)]
+pub(super) fn cloud_shade(_cloud: f32, _open: f32, _ambient: f32) -> f32 {
+    1.
+}
+
+/// Whether the model `scene` (as the asset server names it) lies under the open sky of the made world `world`.
+#[allow(dead_code)]
+pub(super) fn clouds_fall(_folder: &std::path::Path, _world: &str, _scene: &str) -> bool {
+    false
+}
+
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
 #[allow(dead_code)]
 pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
@@ -2554,6 +2572,45 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    #[test]
+    fn the_cloud_picture_lies_along_the_light_s_way() {
+        // The light travels down and north: right is (-0.8, 0, 0), up is (0, 0.64, -0.48).
+        let [u, v] = super::cloud_uv([20., 1., 10.], [0., -0.6, -0.8]);
+        assert!((u - 0.2).abs() < 1e-5 && (v - 1.17536).abs() < 1e-5, "{u} {v}");
+        // Nothing but the place and the light moves it: the same place reads the same texel.
+        assert_eq!(super::cloud_uv([20., 1., 10.], [0., -0.6, -0.8]), [u, v]);
+    }
+
+    #[test]
+    fn a_cloud_takes_the_sun_as_a_cast_shadow_does() {
+        // Four tenths of the light is the sky's.
+        for (cloud, open, kept) in [(1., 1., 1.), (0., 1., 0.4), (0.5, 1., 0.7), (0.5, 0., 1.), (0.5, 0.3, 1.), (0., 0.5, 0.4 / 0.7)] {
+            let got = super::cloud_shade(cloud, open, 0.4);
+            assert!((got - kept).abs() < 1e-5, "cloud {cloud} open {open}: {got}");
+        }
+    }
+
+    #[test]
+    fn clouds_fall_only_under_the_open_sky() {
+        let folder = std::env::temp_dir().join(format!("fr3d-clouds-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("zones")).unwrap();
+        for (zone, light) in [("field", "default"), ("cave", "dungeon"), ("house", "room")] {
+            std::fs::write(folder.join("zones").join(format!("{zone}.json")), format!("{{\"light\": \"{light}\"}}")).unwrap();
+        }
+        let fall = |scene: &str| super::clouds_fall(&folder, "world", scene);
+        assert_eq!([fall("world/models/field.glb"), fall("world/models/field@open.glb")], [true, true]);
+        assert_eq!([fall("world/models/cave.glb"), fall("world/models/house.glb"), fall("world/models/none.glb")], [false; 3]);
+        assert_eq!([fall("world/pieces/field.glb"), fall("letsgo/models/field.glb")], [false; 2]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_shader_reads_the_cloud_picture_it_is_given() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("@binding(113) var cloud_tex") && shader.contains("textureSample(cloud_tex, cloud_smp,"));
+        assert!(shader.contains("out.color.rgb * cloud_factor(in, pbr_input)"));
+    }
 
     #[test]
     fn a_water_material_s_own_numbers_reach_the_shader() {
