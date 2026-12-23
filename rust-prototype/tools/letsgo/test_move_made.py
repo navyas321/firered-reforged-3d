@@ -493,3 +493,40 @@ def test_a_move_held_after_it_was_made_leaves_no_made_file_naming_a_sound_that_i
     named = [w for p in (tmp_path / 'made').glob('*.json') for s in json.loads(p.read_text(encoding='utf-8'))['move']['steps'] for w in s['waves']]
     assert named == ['made/sounds/lg-shared.wav'] and all((tmp_path / w).is_file() for w in named)
     assert not (sounds / 'lg-held.wav').exists()
+
+
+def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path):
+    """Seen at full size on five of ten moves (numbers 92, 93, 94, 167, 354): the flat card a particle is painted on showed its
+    straight edges. A picture that is not clear at the border of its cell says the shape is another picture's, not read."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    def save(name, alpha, rgb=255, size=(8, 8), inner=255):
+        img = Image.new('RGBA', size, (rgb, rgb, rgb, alpha))
+        img.paste((255, 255, 255, inner), (2, 2, size[0] - 2, size[1] - 2))
+        img.save(tmp_path / 'pictures' / name)
+        return {'file': 'pictures/' + name, 'across': 1, 'down': 1}
+    pale, clear, black = save('pale.png', 60), save('clear.png', 0), save('black.png', 255, rgb=0)
+    cells = save('cells.png', 0, size=(16, 8))
+    cells['across'] = 2                                                             # the first paste spans the cells' border
+    cut = save('cut.png', 60)
+    emitters = [{'picture': pale}, {'picture': clear}, {'picture': black, 'blend': 'add'}, {'picture': black}, {'picture': cells},
+                {'picture': pale, 'mesh': {}}, {'picture': pale, 'trail': {}}, {'picture': cut, 'alpha_cut': True}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert [bool(e.get('open_card')) for e in emitters] == [True, False, False, True, True, False, False, False]
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a'}]}
+    assert 'a card open at its edge' in made.lacks(move, {'a': emitters[:1]}, {})
+    assert 'a card open at its edge' not in made.lacks(move, {'a': emitters[1:3]}, {})
+
+
+def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
+    """Seen as grey sheets up to the sky and a faceted dome (numbers 93, 94): the mesh's first picture repeats both ways, so what
+    shapes and fades it is in the further pictures, which are not read."""
+    wraps = lambda *ws: [{'slot': i, 'file': 'p%d' % i, 'wrap': [w, w]} for i, w in enumerate(ws)]
+    manifest = {'f': {'emitters': [{'name': 'a', 'slots': wraps('repeat', 'repeat')}, {'name': 'b', 'slots': wraps('clamp', 'repeat')},
+                                   {'name': 'c', 'slots': wraps('repeat')}]}}
+    files = made.merge({}, {'f': [{'name': 'a', 'mesh': {}}, {'name': 'b', 'mesh': {}}, {'name': 'c', 'mesh': {}}]}, manifest)['files']['f']
+    assert [bool(e['picture'].get('tiles')) for e in files] == [True, False, False]
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}
+    assert 'a mesh whose picture tiles' in made.lacks(move, {'f': files[:1]}, {})
+    assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[1:]}, {})
+    assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': [{'picture': {'file': 'x', 'tiles': True}}]}, {})
