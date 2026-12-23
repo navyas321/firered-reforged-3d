@@ -1,6 +1,7 @@
 """One zone's model on a made-up area of two zones: no Let's Go data."""
 import io
 import os
+import re
 import json
 import math
 import struct
@@ -1691,3 +1692,25 @@ def test_a_sheet_s_long_triangle_is_cut_at_the_zone_s_box_and_not_taken_or_left_
         assert all(cols[0][i][2] / u <= 4 + 1e-4 for i in faces[t:t + 3])
     assert abs(area - 6) < 1e-3, area      # the whole 2 x 3 of the quad inside the box
     assert {cols[3][i][3] for i in faces if abs(cols[0][i][2] / u - 4) < 1e-4} == {120}
+
+
+def test_an_added_place_s_cut_tree_and_boulder_are_asked_by_their_files_names(tmp_path):
+    """Berry Forest's cut trees and Victory Road's boulders: the added places name the kind (`iaigiri_tree`), the files hold `..01.gfbmdl`."""
+    asked = []
+    pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
+    pieces.source = asked.append, None
+    assert pieces.piece('iaigiri_tree', opens=True) is None and pieces.piece('kairiki_rock') is None
+    assert asked == ['iaigiri_tree01.gfbmdl', 'kairiki_rock.gfbmdl']
+
+
+def test_a_placed_thing_whose_model_is_not_found_refuses_its_zone():
+    """It was a line nothing read: a tree a player must cut stood unseen and the run said no refusal."""
+    class Pieces:
+        def piece(self, name, parts=None, opens=False):
+            return None
+    for zone in (dict(zone='z', spots=[dict(id='z:object:0', model='nothing', at=[0, 0, 0], cell=[0, 0])]),
+                 dict(zone='z', spots=[], doors=[dict(id='z:door:0', leaf=dict(model='nothing'))])):
+        said = []
+        make_zone.place(zone, Pieces(), said.append)
+        hit = re.match(r'^world: (\S+) refused: (.*)$', said[0])      # the stage's own rule of a refusal (import_letsgo_world.REFUSED)
+        assert hit and hit.group(1) == 'z' and 'nothing' in hit.group(2), said
