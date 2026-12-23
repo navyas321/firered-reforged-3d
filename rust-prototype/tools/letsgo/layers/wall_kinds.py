@@ -1,6 +1,6 @@
 """What FireRed draws on each blocked cell of a place Let's Go lacks, for the maker (the zone's `walls`, world/FORM.md), from FireRed's own lists
 of its metatiles by kind (world.json): 't' tree, 'b' round bush or hedge, 'f' fence, 's' sign, 'r' stone (rock, cliff, wall), 'h' a building's
-front, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
+front, 'm' a market stall's goods, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
 
 LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
 METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
@@ -49,7 +49,9 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_45', m): 'h' for m in (0x284, 0x30b, 0x2c3, 0x2a8, 0x2a9, 0x2aa, 0x2ab, 0x2b0, 0x2b3, 0x2b8, 0x2ba, 0x2bb, 0x2f0, 0x2f2, 0x28b, 0x28c, 0x2fd, 0x2ff, 0x310, 0x313, 0x30d, 0x30e, 0x30f)},
              **{('secondary/sevii_islands_45', m): 'r' for m in (0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9)},
              **{('secondary/sevii_islands_45', m): 'w' for m in (0x30a,)},
-             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)}}
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)},
+             # a market stall's goods: crates, pots, flower tubs, its poles
+             **{('secondary/sevii_islands_123', m): 'm' for m in (0x2a0, 0x2ab, 0x2b3, 0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc)}}
 
 
 def of(place, cells):

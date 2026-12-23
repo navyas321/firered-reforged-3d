@@ -288,6 +288,8 @@ def leaks(maps, zones, layers, gates, cases=None):
             rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if kind in ("cut", "smash", "strength") and needs(n) == kind}
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
             connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
+            opened = fr_world({name: place}, gates, everything)[0][name]  # FireRed's own with everything held: what it never joins
+            never = set()
 
             def got(far, cells):
                 return any(x in far for x in cells) if isinstance(cells, list) else anchors._met(far, cells) < anchors.FAR
@@ -299,6 +301,10 @@ def leaks(maps, zones, layers, gates, cases=None):
                 for cell in ours:
                     far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
+                whole = {}
+                for cell in theirs:
+                    whole.update(reach({name: opened}, {}, [(name, cell)]).get(name, {}))
+                never |= {(a, b) for b, (t, _) in ways.items() if b != a and not got(whole, t)}
                 for ident in reaching:
                     if got(fr_far, targets[ident][0]):
                         reaching[ident].add(a)
@@ -313,7 +319,7 @@ def leaks(maps, zones, layers, gates, cases=None):
             if cases is not None and found_any:
                 rows = zones[zone]["cells"]
                 cases.append({
-                    "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected,
+                    "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"]},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
