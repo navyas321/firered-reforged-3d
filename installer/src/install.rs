@@ -961,14 +961,14 @@ fn letsgo_space_message(kept: bool, need: u64) -> String {
     if kept {
         return format!("There isn't enough free disk space. Let's Go needs about {gb} GB while its models are made; free up some space and try again.");
     }
-    format!("There isn't enough free disk space. Unpacking Let's Go needs about {gb} GB while it unpacks; free up some space and try again.")
+    format!("There isn't enough free disk space. Let's Go needs about {gb} GB while it unpacks and is made; free up some space and try again.")
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
     letsgo_peak(letsgo_program(lg), false)
 }
 
-fn letsgo_program(lg: &LetsGo) -> u64 {
+pub(crate) fn letsgo_program(lg: &LetsGo) -> u64 {
     lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size)
 }
 
@@ -981,7 +981,9 @@ fn letsgo_made(scripts: &[&str]) -> u64 {
 /// What Setup says of Let's Go once its files are chosen, `program` their program files' size.
 pub(crate) fn letsgo_note(program: u64) -> String {
     let gb = letsgo_peak(program, false).div_ceil(1 << 30);
-    format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 9 GB.")
+    // (what stays: the unpacked game, kept in the install, and what is made of it)
+    let kept = (program + letsgo_made(&LETSGO_SCRIPTS)).div_ceil(1 << 30);
+    format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks and is made. Afterwards it uses about {kept} GB.")
 }
 
 /// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
