@@ -115,14 +115,16 @@ STAGES = [
 
 # What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
 # scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
-# the kit's pieces, and the people and the Pokemon both read and write assets/models/slice-models.json (so one after the other, in
-# the order they always had: its entries come out in that order). The rooms, the battle arenas, the spawns and the move effects
+# the kit's pieces. The people and the Pokemon both read and write assets/models/slice-models.json: the Pokemon are made beside the
+# people and only their part of the list waits for the people's (PEOPLE_DONE_ENV), so its entries come out in the order they always had.
+# The rooms, the battle arenas, the spawns and the move effects
 # read the RomFS alone and write files of their own.
 AFTER = {
     'import_letsgo_kit.py': 'import_letsgo_field.py',
     'import_letsgo_trainers.py': 'import_letsgo_kit.py',
-    'import_letsgo_pokemon.py': 'import_letsgo_trainers.py',
 }
+# Set for the Pokemon stage when the people's runs too: the file that is made when the people stage has written its list.
+PEOPLE_DONE_ENV = 'FR3D_IMPORT_PEOPLE_DONE'
 RELEASED_MARK = os.path.join(HERE, 'work', 'field-released.done')    # made by import_letsgo_field.py in its work folder
 # The share of the memory free at the start each stage's workers may hold (the scenery's parts are the biggest; par.workers reads it).
 MEMORY_SHARE = {'import_letsgo_field.py': 0.65, 'import_letsgo_rooms.py': 0.3}
@@ -288,6 +290,8 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     share_lock = threading.Lock()
     alive = set(scripts)
     share_files = write_shares(share_dir, free, alive) if share_dir else {}
+    both = 'import_letsgo_pokemon.py' in scripts and 'import_letsgo_trainers.py' in scripts
+    people_dir = tempfile.mkdtemp(prefix='fr3d-people-') if both else None
 
     def work(script):
         env = dict(os.environ)
@@ -297,6 +301,8 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         kept = figure_file(script, arguments[script])
         if kept:
             env[par.FIGURE_FILE_ENV] = kept
+        if people_dir and script == 'import_letsgo_pokemon.py':
+            env[PEOPLE_DONE_ENV] = os.path.join(people_dir, 'done')
         need = AFTER.get(script)
         if need in finished:
             # the kit needs only what the scenery importer makes first: wait for that, or for the whole stage
@@ -310,6 +316,8 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
             failures.append(e)
             for proc in list(processes):
                 end_tree(proc)
+        if people_dir and script == 'import_letsgo_trainers.py' and not failures:
+            open(os.path.join(people_dir, 'done'), 'w').close()
         finished[script].set()
         if share_dir:
             with share_lock:      # its share is let go: the stages still running take it (rec 3)
@@ -322,6 +330,8 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         t.start()
     for t in threads:
         t.join()
+    if people_dir:
+        shutil.rmtree(people_dir, ignore_errors=True)
     if share_dir:
         shutil.rmtree(share_dir, ignore_errors=True)      # every stage has ended, passed or failed: nothing reads its share now
     if failures:

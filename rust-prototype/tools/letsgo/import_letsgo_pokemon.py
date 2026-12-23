@@ -354,6 +354,16 @@ def sleep_z(romfs, models):
     return True
 
 
+def people_written():
+    """Waits until the people stage running beside this one has written its list (import_all.PEOPLE_DONE_ENV names the file it makes
+    then); at once when this stage runs alone. A people stage that fails ends this one (import_all.py ends every stage)."""
+    done = os.environ.get('FR3D_IMPORT_PEOPLE_DONE')
+    if done and not os.path.exists(done):
+        print('pokemon: the models are made; their list waits for the people\'s', flush=True)
+        while not os.path.exists(done):
+            time.sleep(0.5)
+
+
 def main(romfs, only=None):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     models = os.path.join(root, 'assets', 'models')
@@ -365,9 +375,6 @@ def main(romfs, only=None):
         print('pokemon: sleep Z failed (%s: %s)' % (type(e).__name__, e), flush=True)
         made_z = False
     print('pokemon: sleep Z %s' % ('made' if made_z else 'not made (no es001_nemuri.ptcl)'), flush=True)
-    path = os.path.join(models, 'slice-models.json')
-    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
-    by_key = {e['key']: e for e in manifest}
     try:
         player_key = json.load(open(os.path.join(root, 'people-models.json'), encoding='utf-8'))['player']['key']
     except (OSError, KeyError, ValueError):
@@ -390,6 +397,11 @@ def main(romfs, only=None):
     # single core makes.
     # A kind a stopped Setup finished (one record for the model and its shiny one) is taken as it is.
     results = model_records.run(make_kind, [(romfs, models, k) for k in todo], ['lg-' + k['key'] for k in todo], models, progress, memory=True)
+    # the list is read only now, after the people's stage has written its part of it (import_all.py runs the two at once)
+    people_written()
+    path = os.path.join(models, 'slice-models.json')
+    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    by_key = {e['key']: e for e in manifest}
     for made in results:
         apply_made(manifest, by_key, made)
         sizes += made['size']
