@@ -80,7 +80,7 @@ pub(super) fn drive(
         if battle.active {
             return;
         }
-        let seen = rules::gather(&field.actors, &field.data);
+        let seen = rules::on_ground(rules::gather(&field.actors, &field.data), &s.world, &s.game.map, s.game.position);
         let state = &session.state;
         let fought = |t: u16| state.events.flag_get(rules::TRAINER_FLAGS_START + t);
         match rules::begin(&session.data.rematches, &state.vs_seeker, &seen, s.game.position, &fought) {
@@ -115,7 +115,7 @@ pub(super) fn drive(
                 }
                 if a.frame >= rules::EFFECT_FRAMES {
                     // The end of the effect: the battery is emptied and the trainers answer.
-                    let seen = rules::gather(&field.actors, &field.data);
+                    let seen = rules::on_ground(rules::gather(&field.actors, &field.data), &s.world, &s.game.map, s.game.position);
                     let persistence::Session { data, state, .. } = &mut *session;
                     let flags = state.events.clone();
                     let fought = |t: u16| flags.flag_get(rules::TRAINER_FLAGS_START + t);

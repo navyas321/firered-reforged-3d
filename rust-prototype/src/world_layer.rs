@@ -173,6 +173,14 @@ pub struct Laid {
     turned: HashMap<String, HashMap<u16, (Side, bool)>>,
     /// A place Let's Go cuts in two: its zones and where each grid lies in the place's map (`join_cut`).
     parts: HashMap<String, Vec<(String, Cell)>>,
+    /// Each of those zones' own width and height.
+    sizes: HashMap<String, (i32, i32)>,
+    /// Each of those zones' own cells (its grid's rows, ' ' not its own).
+    own: HashMap<String, Vec<String>>,
+    /// By FireRed place: its own map's width and height.
+    fr: HashMap<String, (usize, usize)>,
+    /// The places whose second grid stands under the first: their zones do not walk into each other.
+    stacked: std::collections::HashSet<String>,
     /// A zone that holds two places: the id each place's cells go by while they are laid, with those cells (`split_shared`).
     shared: HashMap<String, Vec<(String, [i32; 4])>>,
 }
@@ -299,12 +307,23 @@ impl Laid {
 
     /// The zone whose files draw `cell` of `place`, and the cell there.
     pub fn file_at<'a>(&'a self, place: &'a str, cell: Cell) -> (&'a str, Cell) {
-        // A cut place's second grid lies below its first; a zone that holds two places keeps one set of files.
-        let part = self.parts.get(place).and_then(|parts| parts.iter().rev().find(|(_, by)| cell.1 >= by.1));
+        // A cut place's cell is drawn by the zone that owns it (off both grids: the lower one's); a zone that holds two places keeps one set of files.
+        let part = self.parts.get(place).and_then(|parts| {
+            let owns = |(zone, by): &&(String, Cell)| {
+                let row = self.own.get(zone).and_then(|rows| rows.get(usize::try_from(cell.1 - by.1).ok()?));
+                row.and_then(|r| r.as_bytes().get(usize::try_from(cell.0 - by.0).ok()?)).is_some_and(|c| *c != b' ')
+            };
+            parts.iter().find(owns).or_else(|| parts.iter().rev().find(|(_, by)| cell.1 >= by.1))
+        });
         match part {
             Some((zone, by)) => (zone, Cell(cell.0 - by.0, cell.1 - by.1)),
             None => (self.zone_of(place).unwrap_or(place).split('/').next().unwrap_or(place), cell),
         }
+    }
+
+    /// Whether two cells of `place` lie on one ground: not so across two grids that stand apart (`join_cut`).
+    pub fn one_ground(&self, place: &str, a: Cell, b: Cell) -> bool {
+        !self.stacked.contains(place) || self.file_at(place, a).0 == self.file_at(place, b).0
     }
 
     /// The zone a laid place stands on: what its model and pieces are named by.
@@ -320,6 +339,23 @@ impl Laid {
             // (a shared zone's two places are drawn by the zone's one model)
             None => vec![(self.zone_of(place).unwrap_or(place).split('/').next().unwrap_or(place).to_owned(), offset)],
         }
+    }
+
+    /// What of `place` at `offset` is drawn from a map `own` cells wide and high that it joins.
+    pub fn beside(&self, place: &str, offset: Cell, own: (i32, i32)) -> Vec<(String, Cell)> {
+        let mut drawn = self.drawn(place, offset);
+        // Two zones that do not walk into each other stand as two grids one under the other, which is not where the second one lies: only
+        // the grid that meets the map (beside it, not over it) is drawn.
+        if self.stacked.contains(place) {
+            let meets = |(zone, at): &(String, Cell)| self.sizes.get(zone).is_some_and(|&(w, h)| {
+                let reaches = at.0 <= own.0 && at.0 + w >= 0 && at.1 <= own.1 && at.1 + h >= 0;
+                reaches && !(at.0 < own.0 && at.0 + w > 0 && at.1 < own.1 && at.1 + h > 0)
+            });
+            if drawn.iter().any(meets) {
+                drawn.retain(meets);
+            }
+        }
+        drawn
     }
 
     /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
@@ -347,6 +383,13 @@ impl Laid {
     pub fn firered_cell(&self, place: &str, at: Cell) -> Cell {
         let back: Option<Vec<(Cell, Cell)>> = self.known.get(place).map(|k| k.iter().map(|(from, to)| (*to, *from)).collect());
         back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
+    }
+
+    /// The cell `at` of a laid `place` as FireRed's own cell, inside FireRed's map, with that map's size; None for a place not laid.
+    pub fn firered_at(&self, place: &str, at: Cell) -> Option<(Cell, usize, usize)> {
+        let &(w, h) = self.fr.get(place)?;
+        let c = self.firered_cell(place, at);
+        Some((Cell(c.0.clamp(0, w as i32 - 1), c.1.clamp(0, h as i32 - 1)), w, h))
     }
 
     /// Where FireRed's cell `at` of `place` lies on its zone; `at` itself for a place that is not laid.
@@ -548,9 +591,10 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         map.tiles[z as usize].replace_range(x as usize..=x as usize, "W");
     }
     // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
+    // A door in the grass keeps its own behaviour: that is what makes it fire.
     for &at in &layer.grass {
         let i = index(map, at)?;
-        if map.cells[i] & BLOCKED == 0 {
+        if map.cells[i] & BLOCKED == 0 && !map.warps.iter().any(|w| w.at == at) {
             (map.behaviors[i], map.encounter_types[i]) = (MB_TALL_GRASS, 1);
         }
     }
@@ -675,39 +719,44 @@ fn moved(c: &mut Cell, by: Cell) {
     *c = Cell(c.0 + by.0, c.1 + by.1);
 }
 
-/// `second`'s grid under `first`'s, `by` cells down, blank between and beside: one map.
-fn append(first: &mut Map, second: Map, by: Cell) {
-    let (w1, w2) = (first.width(), second.width());
-    let width = w1.max(w2);
-    let height = by.1 as usize + second.height();
+/// `first` and `second` as one map, their grids at `at1` and `at2`, blank where neither has a cell of its own.
+fn append(first: &mut Map, second: Map, at1: Cell, at2: Cell) {
+    let width = (at1.0 as usize + first.width()).max(at2.0 as usize + second.width());
+    let height = (at1.1 as usize + first.height()).max(at2.1 as usize + second.height());
     let mut tiles = vec![" ".repeat(width); height];
     let mut cells = vec![BLANK; width * height];
     let (mut behaviors, mut encounters, mut heights) = (vec![0; width * height], vec![0; width * height], vec![0.; width * height]);
     let mut arenas = crate::Arenas { names: vec![String::new()], cells: vec![0; width * height], water: first.arenas.water.clone().or_else(|| second.arenas.water.clone()), other: first.arenas.other.clone().or_else(|| second.arenas.other.clone()) };
-    for (map, down) in [(&*first, 0), (&second, by.1 as usize)] {
+    for (map, by) in [(&*first, at1), (&second, at2)] {
         let w = map.width();
         for y in 0..map.height() {
-            tiles[down + y].replace_range(0..w, &map.tiles[y]);
-            let (to, from) = ((down + y) * width, y * w);
-            cells[to..to + w].copy_from_slice(&map.cells[from..from + w]);
-            behaviors[to..to + w].copy_from_slice(&map.behaviors[from..from + w]);
-            encounters[to..to + w].copy_from_slice(&map.encounter_types[from..from + w]);
-            heights[to..to + w].copy_from_slice(&map.heights[from..from + w]);
             for x in 0..w {
-                let Some(name) = map.arenas.cells.get(from + x).and_then(|i| map.arenas.names.get(usize::from(*i))).filter(|n| !n.is_empty()) else { continue };
+                if map.tiles[y].as_bytes()[x] == b' ' {
+                    continue;
+                }
+                let (tx, ty, from) = (by.0 as usize + x, by.1 as usize + y, y * w + x);
+                let to = ty * width + tx;
+                tiles[ty].replace_range(tx..=tx, &map.tiles[y][x..=x]);
+                cells[to] = map.cells[from];
+                behaviors[to] = map.behaviors[from];
+                encounters[to] = map.encounter_types[from];
+                heights[to] = map.heights[from];
+                let Some(name) = map.arenas.cells.get(from).and_then(|i| map.arenas.names.get(usize::from(*i))).filter(|n| !n.is_empty()) else { continue };
                 let at = arenas.names.iter().position(|n| n == name).unwrap_or_else(|| {
                     arenas.names.push(name.clone());
                     arenas.names.len() - 1
                 });
-                arenas.cells[to + x] = u8::try_from(at).unwrap_or(0);
+                arenas.cells[to] = u8::try_from(at).unwrap_or(0);
             }
         }
     }
     (first.tiles, first.cells, first.behaviors, first.encounter_types, first.heights) = (tiles, cells, behaviors, encounters, heights);
     first.arenas = arenas;
     let (one, two) = (first.id.clone(), second.id);
+    moved(&mut first.spawn, at1);
+    first.warps.iter_mut().for_each(|w| moved(&mut w.at, at1));
     first.warps.extend(second.warps.into_iter().map(|mut w| {
-        moved(&mut w.at, by);
+        moved(&mut w.at, at2);
         w
     }));
     for (i, warp) in first.warps.iter_mut().enumerate() {
@@ -715,37 +764,47 @@ fn append(first: &mut Map, second: Map, by: Cell) {
     }
     first.door_faces.extend(second.door_faces);
     first.joined.retain(|(to, _)| *to != two);
+    first.joined.iter_mut().for_each(|(_, offset)| moved(offset, at1));
     first.joined.extend(second.joined.into_iter().filter(|(to, _)| *to != one).map(|(to, mut offset)| {
-        moved(&mut offset, by);
+        moved(&mut offset, at2);
         (to, offset)
     }));
     first.connections.retain(|c| c.map != two);
     first.connections.extend(second.connections.into_iter().filter(|c| c.map != one));
 }
 
-/// The layer of a second zone onto the first's: its cells stand `by` cells further.
-fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
-    other.cells.values_mut().for_each(|c| moved(c, by));
-    other.named.iter_mut().for_each(|n| (n[2], n[3]) = (n[2] + by.0, n[3] + by.1));
-    other.walks.iter_mut().flat_map(|w| w.ends.iter_mut()).for_each(|e| {
+/// Every cell and point a layer names, `by` cells further.
+fn shift(layer: &mut Layer, by: Cell) {
+    layer.cells.values_mut().for_each(|c| moved(c, by));
+    layer.named.iter_mut().for_each(|n| (n[2], n[3]) = (n[2] + by.0, n[3] + by.1));
+    layer.walks.iter_mut().flat_map(|w| w.ends.iter_mut()).for_each(|e| {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).chain(&mut other.land).for_each(|c| moved(c, by));
-    other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
-    if let Some(pc) = &mut other.pc {
+    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
+    layer.currents.iter_mut().chain(&mut layer.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
+    layer.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
+    layer.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
+    layer.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
+    if let Some(pc) = &mut layer.pc {
         moved(&mut pc.cell, by);
         if let Some(from) = &mut pc.from {
             moved(from, by);
         }
     }
-    for gate in &mut other.gates {
+    for gate in &mut layer.gates {
         gate.cells.iter_mut().for_each(|c| moved(c, by));
         (gate.at[0], gate.at[2]) = (gate.at[0] + by.0 as f32, gate.at[2] + by.1 as f32);
     }
+    layer.shown.values_mut().for_each(|at| (at[0], at[2]) = (at[0] + by.0 as f32, at[2] + by.1 as f32));
+}
+
+/// The layer of a second zone onto the first's: its cells stand `by` cells further.
+fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
+    shift(&mut other, by);
     layer.gates.extend(other.gates);
     for (id, at) in other.shown {
-        layer.shown.entry(id).or_insert([at[0] + by.0 as f32, at[1], at[2] + by.1 as f32]);
+        layer.shown.entry(id).or_insert(at);
     }
     for (id, cell) in other.cells {
         layer.cells.entry(id).or_insert(cell);
@@ -764,12 +823,10 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.trees.extend(other.trees);
     layer.grass.extend(other.grass);
     layer.land.extend(other.land);
-    other.currents.iter_mut().chain(&mut other.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
+    layer.open.extend(other.open);
     layer.currents.extend(other.currents);
     layer.currents_stopped.extend(other.currents_stopped);
-    other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
-    other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
     layer.acts.extend(other.acts);
     layer.doors_made.extend(other.doors_made);
     layer.pc = layer.pc.take().or(other.pc);
@@ -890,7 +947,8 @@ fn split_shared(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<S
     Ok(shared)
 }
 
-fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>) -> HashMap<String, Vec<(String, Cell)>> {
+fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>, sizes: &mut HashMap<String, (i32, i32)>,
+    own: &mut HashMap<String, Vec<String>>, stacked: &mut std::collections::HashSet<String>) -> HashMap<String, Vec<(String, Cell)>> {
     let mut parts: HashMap<String, Vec<(String, Cell)>> = HashMap::new();
     layers.retain(|l| world.maps.iter().any(|m| m.id == l.zone));
     let mut i = 0;
@@ -901,27 +959,54 @@ fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<Strin
             let Some(at) = world.maps.iter().position(|m| m.id == two) else { continue };
             let second = world.maps.remove(at);
             let Some(first) = world.maps.iter_mut().find(|m| m.id == one) else { continue };
-            let by = Cell(0, first.height() as i32 + APART);
-            append(first, second, by);
+            // Where the zones walk into each other the second lies where the join says, and the two are one ground; else under the first.
+            let joined = first.joined.iter().find(|(to, _)| *to == two).map(|&(_, at)| at).filter(|at| {
+                let both = |p: Cell| first.holds(p) && second.holds(Cell(p.0 - at.0, p.1 - at.1));
+                let shared = (0..first.height() as i32).any(|y| (0..first.width() as i32).any(|x| both(Cell(x, y))));
+                if shared {
+                    eprintln!("{two} is not laid where it joins {one}: both own a cell there");
+                }
+                !shared
+            });
+            let (at1, at2) = match joined {
+                Some(at) => (Cell((-at.0).max(0), (-at.1).max(0)), Cell(at.0.max(0), at.1.max(0))),
+                None => {
+                    stacked.insert(layers[i].firered.clone());
+                    (Cell(0, 0), Cell(0, first.height() as i32 + APART))
+                }
+            };
+            sizes.entry(one.clone()).or_insert((first.width() as i32, first.height() as i32));
+            sizes.insert(two.clone(), (second.width() as i32, second.height() as i32));
+            own.entry(one.clone()).or_insert_with(|| first.tiles.clone());
+            own.insert(two.clone(), second.tiles.clone());
+            append(first, second, at1, at2);
             for map in &mut world.maps {
-                for warp in map.warps.iter_mut().filter(|w| w.map == two) {
-                    warp.map = one.clone();
-                    moved(&mut warp.to, by);
+                for (from, by) in [(&one, at1), (&two, at2)] {
+                    for warp in map.warps.iter_mut().filter(|w| w.map == *from) {
+                        moved(&mut warp.to, by);
+                    }
+                    for (_, offset) in map.joined.iter_mut().filter(|(to, _)| to == from) {
+                        moved(offset, Cell(-by.0, -by.1));
+                    }
                 }
-                for (to, offset) in map.joined.iter_mut().filter(|(to, _)| *to == two) {
-                    *to = one.clone();
-                    moved(offset, Cell(-by.0, -by.1));
-                }
+                map.warps.iter_mut().filter(|w| w.map == two).for_each(|w| w.map = one.clone());
+                map.joined.iter_mut().filter(|(to, _)| *to == two).for_each(|(to, _)| *to = one.clone());
                 for c in map.connections.iter_mut().filter(|c| c.map == two) {
                     c.map = one.clone();
                 }
             }
+            if let Some(cell) = heal.get_mut(&one) {
+                moved(cell, at1);
+            }
             if let Some(mut cell) = heal.get(&two).copied() {
-                moved(&mut cell, by);
+                moved(&mut cell, at2);
                 heal.entry(one.clone()).or_insert(cell);
             }
-            parts.entry(layers[i].firered.clone()).or_insert_with(|| vec![(one.clone(), Cell(0, 0))]).push((two, by));
-            absorb(&mut layers[i], other, by);
+            let those = parts.entry(layers[i].firered.clone()).or_insert_with(|| vec![(one.clone(), Cell(0, 0))]);
+            those.iter_mut().for_each(|(_, by)| moved(by, at1));
+            those.push((two, at2));
+            shift(&mut layers[i], at1);
+            absorb(&mut layers[i], other, at2);
         }
         i += 1;
     }
@@ -1073,8 +1158,11 @@ fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Ce
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
     let shared = split_shared(&mut world, &mut layers, &mut heal)?;
-    let parts = join_cut(&mut world, &mut layers, &mut heal);
-    let mut laid = Laid { layers, parts, shared, ..Default::default() };
+    let mut sizes = HashMap::new();
+    let (mut own, mut stacked) = (HashMap::new(), std::collections::HashSet::new());
+    let parts = join_cut(&mut world, &mut layers, &mut heal, &mut sizes, &mut own, &mut stacked);
+    let fr = layers.iter().filter_map(|l| present.maps.iter().find(|m| m.id == l.firered)).map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
+    let mut laid = Laid { layers, parts, sizes, own, stacked, shared, fr, ..Default::default() };
     for map in &mut world.maps {
         let zone = map.id.clone();
         for warp in &mut map.warps {
@@ -1122,7 +1210,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         for alt in &mut new.alt_layouts {
             alt.id = place.alt_layouts.iter().find(|a| a.name == alt.name).map_or(0, |a| a.id);
         }
-        (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
+        (new.tree_metatiles, new.shipped, new.on_layout, new.first_layout) = Default::default();
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
         if !layer.currents.is_empty() {
             for a in place.alt_layouts.iter().filter(|a| a.name == STOPPED) {
@@ -1239,7 +1327,7 @@ mod tests {
             map
         };
         let mut whole = half("btl_N_grass");
-        append(&mut whole, half("btl_N_cave"), Cell(0, 3));
+        append(&mut whole, half("btl_N_cave"), Cell(0, 0), Cell(0, 3));
         assert_eq!((whole.arenas.at(0, false), whole.arenas.at(3, false), whole.arenas.at(1, false)), (Some("btl_N_grass"), Some("btl_N_cave"), None));
     }
     use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
@@ -1483,6 +1571,19 @@ mod tests {
     }
 
     #[test]
+    fn a_door_in_the_layer_s_grass_stays_a_door() {
+        // Six caves' mouths stand in FireRed's tall grass (Rock Tunnel's from Route 10 among them): the grass took the door's own
+        // behaviour, and no way led in.
+        let mut map = laid_world().map("town").clone();
+        let at = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y))).find(|c| map.terrain_walkable(*c)).unwrap();
+        let i = at.1 as usize * map.width() + at.0 as usize;
+        map.behaviors[i] = MB_NORTH_ARROW_WARP;
+        map.warps.push(crate::Warp { at, map: "town".into(), to: at, source_index: 0, to_indoor: None });
+        stand_things(&mut map, &Layer { grass: vec![at], ..Default::default() }).unwrap();
+        assert_eq!(map.behaviors[i], MB_NORTH_ARROW_WARP);
+    }
+
+    #[test]
     fn people_and_signs_stand_on_the_layer_s_cells() {
         let world = laid_world();
         let town = world.map("town");
@@ -1577,6 +1678,92 @@ mod tests {
         assert_eq!(laid.drawn("house", Cell(0, 0)), [("mh".to_owned(), Cell(0, 0))]);
         // What a cell of the place is drawn by: the zone it lies in, and the cell there.
         assert_eq!((laid.file_at("town", Cell(3, 2)), laid.file_at("town", Cell(1, 6))), (("mt", Cell(3, 2)), ("mr", Cell(1, 0))));
+    }
+
+    #[test]
+    fn the_two_zones_of_a_place_that_walk_into_each_other_are_one_ground() {
+        // Route 23 and Route 20: the walk joins between a place's two zones were dropped, and nobody could cross.
+        for (at, first, second) in [(Cell(5, 1), Cell(0, 0), Cell(5, 1)), (Cell(-2, 1), Cell(2, 0), Cell(0, 1))] {
+            let (mut zones, mut layers, mut present) = made();
+            zones.maps.iter_mut().find(|m| m.id == "mt").unwrap().joined.push(("mr".into(), at));
+            zones.maps.iter_mut().find(|m| m.id == "mr").unwrap().joined.push(("mt".into(), Cell(-at.0, -at.1)));
+            layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town", "cells": {"npc:2": [0, 0]}})).unwrap());
+            present.maps[0].npcs[1].at = Cell(3, 0);
+            let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+            let town = world.map("town");
+            assert_eq!((town.width(), town.height()), (7, 4));
+            assert!(town.joined.is_empty(), "nothing is left to cross to: {:?}", town.joined);
+            // The step across the seam, both ways.
+            let (near, far) = if at.0 > 0 { (Cell(4, 1), Cell(5, 1)) } else { (Cell(2, 1), Cell(1, 1)) };
+            assert_eq!(world.destination("town", far), Some(("town".into(), far)));
+            assert!(town.terrain_walkable(near) && town.terrain_walkable(far));
+            assert_eq!(town.npcs.iter().map(|n| (n.local_id, n.at)).collect::<Vec<_>>(), [(1, Cell(4 + first.0, 2)), (2, second)]);
+            assert_eq!(world.map("house").warps[0].to, Cell(2 + first.0, 1));
+            let laid = world.laid.as_deref().unwrap();
+            assert_eq!(laid.drawn("town", Cell(10, 0)), [("mt".to_owned(), Cell(10 + first.0, first.1)), ("mr".to_owned(), Cell(10 + second.0, second.1))]);
+            assert_eq!(laid.file_at("town", second), ("mr", Cell(0, 0)));
+            assert_eq!(laid.file_at("town", near), ("mt", Cell(near.0 - first.0, near.1)));
+            assert_eq!(laid.beside("town", Cell(0, 20), (5, 3)), laid.drawn("town", Cell(0, 20)), "a neighbour draws both: they lie where they are");
+        }
+    }
+
+    #[test]
+    fn a_neighbour_of_a_place_cut_in_two_draws_the_zone_it_meets() {
+        // From Pewter, Route 2's other zone (the one by Viridian) was drawn over the city and hid RED.
+        let (zones, mut layers, present) = made();
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let laid = world.laid.as_deref().unwrap();
+        // A map three rows high above the second zone (the place's own row 6 is its row 3), and one below the first.
+        assert_eq!(laid.beside("town", Cell(0, -3), (5, 3)), [("mr".to_owned(), Cell(0, 3))]);
+        assert_eq!(laid.beside("town", Cell(0, 3), (5, 3)), [("mt".to_owned(), Cell(0, 3))]);
+        assert_eq!(laid.beside("house", Cell(9, 9), (5, 3)), laid.drawn("house", Cell(9, 9)), "a place of one zone, wherever it is");
+    }
+
+    #[test]
+    fn the_itemfinder_does_not_point_across_two_grids_that_stand_apart() {
+        // Two zones that do not walk into each other stand a few rows apart in one map: an item in the other one is nowhere near.
+        let (zones, mut layers, present) = made();
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut actors = crate::actors::Data::source();
+        let forest = actors.maps["viridian_forest"].clone();
+        let hidden = |at: Cell| {
+            let mut item = forest.hidden.iter().find(|h| !h.underfoot).cloned().unwrap();
+            item.at = at;
+            item
+        };
+        let (near, apart) = (hidden(Cell(1, 2)), hidden(Cell(0, 6)));
+        let town = actors.maps.entry("town".into()).or_insert_with(|| forest.clone());
+        town.hidden = vec![apart];
+        assert_eq!(crate::itemfinder::search(&world, &actors, "town", Cell(0, 3), &|_| false), crate::itemfinder::Response::None);
+        actors.maps.get_mut("town").unwrap().hidden.push(near);
+        assert_eq!(crate::itemfinder::search(&world, &actors, "town", Cell(0, 2), &|_| false), crate::itemfinder::Response::Near { dx: 1, dy: 0, dings: 4 });
+    }
+
+    #[test]
+    fn the_vs_seeker_does_not_reach_across_two_grids_that_stand_apart() {
+        let (zones, mut layers, present) = made();
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let at = |local_id, x, y| crate::vs_seeker::Seen { local_id, trainer: 1, at: Cell(x, y), active: true, wave: crate::vs_seeker::wave_of("OBJ_EVENT_GFX_BOY") };
+        let near = crate::vs_seeker::on_ground(vec![at(1, 1, 2), at(2, 0, 6)], &world, "town", Cell(0, 3));
+        assert_eq!(near.iter().map(|s| s.local_id).collect::<Vec<_>>(), [1]);
+        // A place in one piece keeps them all.
+        assert_eq!(crate::vs_seeker::on_ground(vec![at(1, 1, 2)], &world, "house", Cell(0, 0)).len(), 1);
+    }
+
+    #[test]
+    fn a_script_turns_an_arrow_on_a_made_zone() {
+        // The Rocket Warehouse's two arrows are turned by its own script once the admin is beaten; a zone only took the blocking.
+        let (zones, layers, mut present) = made();
+        present.maps[0].metatile_attributes = Some([std::sync::Arc::from(vec![0u32, 0x56, 0x69]), std::sync::Arc::from(Vec::new())]);
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut town = world.map("town").clone();
+        town.set_metatile(Cell(3, 2), 1, false);
+        assert_eq!(town.behavior(Cell(3, 2)), 0x56, "the arrow is the new one");
+        town.set_metatile(Cell(3, 2), 2, false);
+        assert_eq!(town.behavior(Cell(3, 2)), 0x56, "any other behaviour of FireRed's tiles stays off a zone");
     }
 
     /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.

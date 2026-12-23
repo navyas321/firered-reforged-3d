@@ -4,7 +4,7 @@ use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{Heard, drawing, gate_pieces, leaves, removable, Side};
+use firered_native_prototype::world_zone::{Heard, appearing, drawing, gate_pieces, leaves, removable, Side, When};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -146,7 +146,11 @@ pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_nat
     places.extend(m.joined.iter().cloned());
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
     match laid {
-        Some(laid) => places.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
+        // (a neighbour of a place cut in two draws only the zone it meets)
+        Some(laid) => places.iter().flat_map(|(place, offset)| match *place == m.id {
+            true => laid.drawn(place, *offset),
+            false => laid.beside(place, *offset, (m.width() as i32, m.height() as i32)),
+        }).collect(),
         None => places,
     }
 }
@@ -186,6 +190,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its removable things: {e}");
                     Vec::new()
                 });
+                let later = appearing(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: the pieces that appear: {e}");
+                    Vec::new()
+                });
                 let sky = firered_native_prototype::world_zone::light(folder, &zone).as_deref() == Some("default");
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
@@ -200,6 +208,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
+                    let appears = later.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
+                        .map(|(_, when)| ZoneAppears(when.clone()));
                     if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
                         // It stands already: only where it lies from the player's place, and the cells named from there, are new.
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
@@ -207,6 +217,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
                         if let Some(thing) = thing {
                             root.insert(thing);
+                        }
+                        if let Some(appears) = appears {
+                            root.insert(appears);
                         }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
@@ -223,6 +236,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
                     if let Some(thing) = thing {
                         root.insert(thing);
+                    }
+                    if let Some(appears) = appears {
+                        // (hidden until `show_appearing` reads its conditions)
+                        root.insert((appears, Visibility::Hidden));
                     }
                     if sky {
                         root.insert(UnderSky);
@@ -294,6 +311,18 @@ pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Fi
     }
 }
 
+/// A piece a script makes appear: what must hold for it to be shown.
+#[derive(Component)]
+pub(super) struct ZoneAppears(Vec<When>);
+
+pub(super) fn show_appearing(session: Res<super::persistence::Session>, mut pieces: Query<(&ZoneAppears, &mut Visibility)>) {
+    let events = &session.state.events;
+    for (appears, mut visible) in &mut pieces {
+        let on = appears.0.iter().all(|w| w.holds(&|flag| events.flag_get(flag), &|var| events.var_get(var).ok()));
+        visible.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
 /// A model or piece of a zone under the open sky: Let's Go's cloud shadows fall on it (letsgo_material::swap).
 #[derive(Component)]
 pub(super) struct UnderSky;
@@ -361,7 +390,23 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
+    /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
+    pub room: Option<f32>,
     read: Option<(String, Option<String>)>,
+}
+
+/// The one angle of the made room `map`, from what is drawn in it and the cells he can stand on (presentation::room_pitch).
+/// -> (pitch, the cells still hidden at it, how many cells he can stand on).
+pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototype::World, map: &firered_native_prototype::Map) -> (f32, Vec<Cell>, usize) {
+    let drawn = world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+    let cells: Vec<(Cell, f32)> = (0..map.height() as i32)
+        .flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)))
+        .filter(|c| map.terrain_walkable(*c))
+        .map(|c| (c, map.heights[c.1 as usize * map.width() + c.0 as usize]))
+        .collect();
+    let (west, east) = cells.iter().fold((i32::MAX, i32::MIN), |(w, e), (c, _)| (w.min(c.0), e.max(c.0)));
+    let (pitch, hidden) = super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, west, east, firered_native_prototype::riding::view_of(&map.id, Some(true)).expect("a room has a view"));
+    (pitch, hidden, cells.len())
 }
 
 pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
@@ -375,6 +420,7 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
+    solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
     solid.read = place;
 }
 
@@ -919,6 +965,26 @@ mod tests {
         set(&mut app, [false, false]);
         assert_eq!(stood(&mut app, "bars"), [false], "open: it is gone");
         assert_eq!(stood(&mut app, "post"), [true], "a gate that names no cell is an ordinary piece");
+    }
+
+    /// The arrows, stones and screens a script makes appear: not there before their flag, there after it.
+    #[test]
+    fn a_piece_a_script_makes_appear_is_shown_once_its_flag_is_set() {
+        use crate::{persistence, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "shown": [{"model": "pieces/arrow.glb", "at": [3.5, 0, 4.5], "shown_when": [{"flag": 1823, "set": true}]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_appearing);
+        let shown = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains("arrow")))
+                .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&mut app), [false]);
+        app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
+        assert_eq!(shown(&mut app), [true]);
     }
 
     /// A floor showing another of its layouts is drawn by that layout's model.
