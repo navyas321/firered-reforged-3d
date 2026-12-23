@@ -179,3 +179,39 @@ def test_an_actor_nobody_talks_to_needs_no_way_up():
     two = {c for c in room() if c[0] != 3}
     fr = place(npcs=[dict(npc(1, (6, 1)), script="0x0")])
     assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)}), fr_walked=two) == []
+
+
+def test_a_line_that_shut_a_way_to_the_next_map_must_shut_the_join():
+    fr = place(coords=[{"at": [3, 3], "type": "trigger"}], connections=[{"direction": "right", "offset": 0, "map": "made_next"}])
+    fr_walked = {c for c in room() if c[0] != 3 or c[1] == 3}
+    z = zone([], walked=fr_walked, width=8, height=8, joins=[{"to": "made002", "side": "east", "offset": [8, 0]}])
+    assert checks.check(fr, z, made({"trigger:3,3": (0, 0)}), fr_walked, (0, 7), (0, 7)) == ["trigger:3,3 does not shut the way to the east join"]
+    assert checks.check(fr, z, made({"trigger:3,3": (3, 3)}), fr_walked, (0, 7), (0, 7)) == []
+
+
+def test_a_person_standing_at_a_lines_end_closes_it():
+    """Pewter's guide stands in the fourth cell of the way east; the trigger cells are the other three."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 0))], coords=[{"at": [3, y], "type": "trigger"} for y in (1, 2)])
+    fr_walked = {c for c in room() if c[0] != 3 or c[1] in (0, 1, 2)}
+    z = zone([], walked=fr_walked)
+    plan = made({"npc:1": (6, 1), "npc:2": (0, 0), "trigger:3,1": (0, 1), "trigger:3,2": (0, 2)})
+    assert checks.check(fr, z, plan, fr_walked, (0, 7), (0, 7)) == ["trigger:3,1 does not shut the way to npc:1"]
+
+
+def test_a_line_must_shut_from_every_way_in_on_the_near_side():
+    """Pewter again: parting the entrance from the east join is nothing if the south join still walks there."""
+    fr_walked = {c for c in room() if c[0] != 5 or c[1] == 1}
+    fr = place(coords=[{"at": [5, 1], "type": "trigger"}], connections=[{"direction": "right", "offset": 0, "map": "made_next"}, {"direction": "down", "offset": 0, "map": "made_south"}])
+    z = zone([], walked=room() - {(7, 0), (7, 1)}, width=8, height=8, joins=[{"to": "a", "side": "east", "offset": [8, 0]}, {"to": "b", "side": "south", "offset": [0, 8]}])
+    box = [(x, 2) for x in range(8)]  # parts the north from the south, so it parts (0, 0) from the south join's part only
+    laid = [{"events": ["trigger:5,1"], "cells": box}]
+    got = checks.check(fr, z, made({"trigger:5,1": (0, 2)}), fr_walked, (0, 0), (0, 0), triggers=laid)
+    assert got == ["trigger:5,1 does not shut the way to the east join"]
+
+
+def test_a_person_who_stands_at_the_zones_line_too_closes_it_there():
+    """The Rocket Warehouse: the ADMIN beside the switch's line stands there on the zone as well."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 0))], coords=[{"at": [3, y], "type": "trigger"} for y in (1, 2)])
+    fr_walked = {c for c in room() if c[0] != 3 or c[1] in (0, 1, 2)}
+    plan = made({"npc:1": (6, 1), "npc:2": (3, 0), "trigger:3,1": (3, 1), "trigger:3,2": (3, 2)})
+    assert checks.check(fr, zone([], walked=fr_walked), plan, fr_walked, (0, 7), (0, 7)) == []
