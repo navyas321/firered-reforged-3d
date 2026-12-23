@@ -677,13 +677,12 @@ def triangles(model, origin):
 # A thing FireRed has in a cell and Let's Go lacks there (R15, the layers' keys): ONE RULE. It is made of Let's Go's own: its model of that
 # thing when it has one (THINGS: the model, and which of its parts), stood on the middle of the cell's floor, its own size unless that is wider
 # than the cell, then shrunk evenly to fit; when it has none (the stand), built by rule in the material of what stands beside it (stand.py).
-THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cut tree (`trees`)
-          'pc': ('pc_machine.gfbmdl', ('com_pc', 'b2dc425fa7c75d1e')),    # the computer and its desk (`pc`), not the healing balls or the wall
+THINGS = {'pc': ('pc_machine.gfbmdl', ('com_pc', 'b2dc425fa7c75d1e')),    # the computer and its desk (`pc`), not the healing balls or the wall
           'door': ('town008_door03.gfbmdl', None)}                       # a door one cell wide (`doors_made`), its back to the wall north
 
 
 def asked_of(world, zone):
-    """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
+    """[(what, cell)] that layers/<zone>.json asks to be made: `stands` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
     or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
@@ -699,7 +698,7 @@ def asked_of(world, zone):
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
     grass += [('land', c) for each in [layer] + layer.get('also', []) for c in each.get('land', [])]
-    return grass + [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers + lain + shut
+    return grass + [('stand', c) for c in layer.get('stands', [])] + doors + pc + gates + answers + lain + shut
 
 
 # Let's Go's own gates built into an area's model (the hideout's, the Mansion's, Silph's shutters, the League's gate): their floor strips are floor.
@@ -892,20 +891,29 @@ def dressed(zone, dress, taken=()):
     return out
 
 
+# A market stall's goods (`walls`): the letter -> Let's Go's own thing that looks like FireRed's tile (a room zone, its part), one object on the
+# floor about a cell wide; Let's Go has no thin post, so the awning's pole is made by rule (made_gates).
+GOODS = {'m': ('t005r0101', 'box01_1'), 'o': ('t004r0101', 'pot_01'), 'n': ('r005r0101', 'plant01_bowl01'), 'i': ('by rule', 'stall_pole')}
+
+
 def goods(zone, pieces, log):
-    """(pieces, files, cells taken) for a market stall's goods (`walls` 'm'): Let's Go's own Mart display case on each cell (R15). Without the
+    """(pieces, files, cells taken) for a market stall's goods: GOODS' thing on each cell, shrunk to the cell where wider (R15). Without the
     part the cells stay to dressed()'s wall block."""
-    cells = [(x, z) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == 'm']
-    made = cells and pieces.part(*made_furniture.FROM[0x82])
-    if not made:
-        if cells:
-            log('world: %s: no display case for the stall\'s goods' % zone.get('zone'))
-        return [], set(), set()
-    uri, used, wide, _ = made
-    scale = min(1, round(1 / wide, 4)) if wide else 1
+    out, files, taken = [], set(), set()
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-    out = [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
-    return out, {uri, *used}, set(cells)
+    for letter, asked in GOODS.items():
+        cells = [(x, z) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == letter]
+        made = cells and (pieces.by_rule(asked[1]) if asked[0] == 'by rule' else pieces.part(*asked))
+        if not made:
+            if cells:
+                log('world: %s: no %s of %s for the stall\'s goods' % (zone.get('zone'), asked[1], asked[0]))
+            continue
+        uri, used, wide, _ = made
+        scale = min(1, round(1 / wide, 4)) if wide else 1
+        out += [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
+        files |= {uri, *used}
+        taken |= set(cells)
+    return out, files, taken
 
 
 def plain_dress(world):
