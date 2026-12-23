@@ -427,3 +427,11 @@ def test_a_room_s_own_moving_part_turns_about_its_joint_in_the_zone_s_cells(tmp_
     assert node['name'] == 'fan' and node['translation'] == [1.0, 0.0, 1.0]      # the joint, in the zone's own cells
     assert rows(j['meshes'][0]['primitives'][0]['attributes']['POSITION'])[0] == (0.0, 0.0, 0.0)
     assert [a['name'] for a in j['animations']] == ['loop'] and not [line for line in said if 'not written' in line]
+
+
+@pytest.mark.xfail(strict=True, reason='the dress of added places (FORM.md, "Added zones") is not written')
+def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_where_it_ends():
+    zone = dict(zone='house', width=3, height=3, cells=['###', '#.#', '###'], floor_kinds={'f': 'ground'}, floor=['...', '.f.', '...'])
+    rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
+    assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
+    assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
