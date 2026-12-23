@@ -1526,7 +1526,8 @@ def test_a_place_the_design_names_a_set_for_wears_it_on_floor_and_shut_cells():
     design's rows name Victory Road, Seafoam and the Rocket Hideout."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
-    rows = (('mt_ember_exterior', 'route', 'r023d0101'), ('icefall_cave_back', 'cave', 'r020d0101'), ('rocket_warehouse', 'room', 't007r0801'))
+    rows = (('mt_ember_exterior', 'route', 'r023d0101'), ('icefall_cave_back', 'cave', 'r020d0101'), ('icefall_cave_entrance', 'cave', 'r020d0101'),
+            ('icefall_cave_1f', 'cave', 'r020d0101'), ('icefall_cave_b1f', 'cave', 'r020d0101'), ('rocket_warehouse', 'room', 't007r0801'))
     for name, kind, own in rows:
         worn = make_zone.dress_kind(dict(zone=name, kind=kind, tileset='x'))
         entry = table['kinds'].get(worn, {})
