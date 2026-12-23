@@ -1853,8 +1853,7 @@ pub(super) fn fade(
     }
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    // (The battle's strip is cleared of encounter grass on a made zone too: that presses the ground under the fighters, not a view of RED.)
-    let clearing = battle.active && super::battle_stage::world_battle();
+    let clearing = !made && battle.active && super::battle_stage::world_battle();
     if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
