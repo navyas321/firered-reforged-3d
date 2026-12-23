@@ -1,4 +1,5 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import json
 import os
 
 from moves import made
@@ -37,3 +38,26 @@ def test_a_picture_is_made_as_the_game_samples_it_and_a_colour_one_stays_the_sha
     assert a['picture'] == dict(two, file='made/pictures/two-mm.png', linear=True)
     assert Image.open(tmp_path / 'made' / 'pictures' / 'two-mm.png').getpixel((1, 0)) == (200, 200, 200, 90)
     assert b['picture'] == colour and 'picture' not in c
+
+
+def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_that_does_not_read_is_left_out(tmp_path):
+    from PIL import Image
+    command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/made.ptcl']}]},
+               'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+
+    def system(stem, images):
+        assert stem == 'made'
+        images['flame'] = Image.new('RGBA', (4, 2), (1, 2, 3, 4))
+        return [{'name': 'a', 'texture': 'flame', 'sheet': [2, 1]}, {'name': 'b'}]
+
+    assert made.make_bd(lambda number: [command], system, str(tmp_path), moves=(5,)) == [5]
+    out = json.load(open(tmp_path / 'made' / '5.json'))
+    assert out['move']['game'] == 'bdsp'
+    a, b = out['files']['made.ptcl']
+    assert a == {'name': 'a', 'picture': {'file': 'made/pictures/bd-flame.png', 'across': 2, 'down': 1, 'frames': 2}}
+    assert b == {'name': 'b'} and Image.open(tmp_path / 'made' / 'pictures' / 'bd-flame.png').getpixel((0, 0)) == (1, 2, 3, 4)
+
+    def broken(number):
+        raise OSError('no such file')
+
+    assert made.make_bd(broken, system, str(tmp_path), moves=(6,)) == []

@@ -6,10 +6,12 @@ import os
 
 import lg_particle
 
-from . import lg, lg_particles
+from . import bd, lg, lg_particles
 
 MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
 FORMAT = 1
+SHARED = ('effect_common', 'fxparticle')      # Brilliant Diamond's bundles of pictures many moves wear
+BD_MOVES = (172,)           # FLAME WHEEL, the third test move: Brilliant Diamond alone has it
 SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
 
 
@@ -60,6 +62,67 @@ def lay(files, infos, out_dir):
             picture['file'] = 'made/pictures/%s.png' % stem
             if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
                 picture['linear'] = True
+
+
+def make_bd(sequence, system, out_dir, moves=BD_MOVES):
+    """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
+    `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
+    move that does not read keeps our look and is said."""
+    done = []
+    for number in moves:
+        try:
+            move = bd.convert(sequence(number), number)
+            files, images = {}, {}
+            for step in move['steps']:
+                if step['do'] == 'particle' and step['file'] not in files:
+                    files[step['file']] = system(step['file'].rsplit('.', 1)[0], images)
+            os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+            for emitters in files.values():
+                for i, e in enumerate(emitters):
+                    e = emitters[i] = dict(e)
+                    name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+                    if name:
+                        rel = 'made/pictures/bd-%s.png' % name
+                        images[name].save(os.path.join(out_dir, rel))
+                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down}
+        except Exception as e:                          # the move keeps our look; Setup goes on
+            print('  move not made:', number, type(e).__name__, e)
+            continue
+        with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump({'format': FORMAT, 'move': move, 'files': files}, f, separators=(',', ':'))
+        done.append(number)
+    return done
+
+
+def make_bd_from(romfs, out_dir):
+    """make_bd on Brilliant Diamond's own files under `romfs`."""
+    from . import bd_particles
+    assets = os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant')
+
+    def held(*parts):
+        with open(os.path.join(assets, *parts), 'rb') as f:
+            return f.read()
+
+    def sequence(number):
+        with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
+            return bd.load(f.read())
+
+    def system(stem, images):
+        shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
+        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images)
+
+    return make_bd(sequence, system, out_dir)
+
+
+def needed_bd(game):
+    """The RomFS files make_bd_from opens, of a game listed by `game.list` and `game.files`."""
+    assets = 'Data/StreamingAssets/AssetAssistant/'
+    want = [assets + 'Effects/' + name for name in SHARED if assets + 'Effects/' + name in game.files]
+    for number in BD_MOVES:
+        stem = 'ew%03d' % number
+        want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
+        want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+    return want
 
 
 def make(waza, out_dir, manifest):

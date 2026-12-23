@@ -148,3 +148,12 @@ def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_writ
     keyed = floats + [(0x3c0 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0, 0.5))] + [(0x440 + 4 * i, v) for i, v in enumerate((0.2, 0.0, 0.0, 0.0))]
     e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)]))
     assert e['colour'] == [[0.5, 0.0, 1.0, 0.0]] and e['alpha'] == [[0.0, 0.2]]
+
+
+def test_a_brilliant_diamond_systems_sheet_and_main_picture_are_found():
+    assert bd_particles.emitter('made', system(UVModule={'enabled': True, 'tilesX': 4, 'tilesY': 2}))['sheet'] == [4, 2]
+    assert 'sheet' not in bd_particles.emitter('made', system())
+    none, flame = {'m_FileID': 0, 'm_PathID': 0}, {'m_FileID': 1, 'm_PathID': 7}
+    envs = [['_MaskTex', {'m_Texture': {'m_FileID': 0, 'm_PathID': 3}}], ['_MainTex', {'m_Texture': flame}]]
+    assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': envs}}) == flame
+    assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': [['_MainTex', {'m_Texture': none}]]}}) is None

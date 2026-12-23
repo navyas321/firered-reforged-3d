@@ -276,6 +276,8 @@ def needed_paths(game):
         if t not in game.files:
             raise InPlaceError('the game holds no file ' + t.rsplit('/', 1)[1])
     want.update(tables)
+    from moves import made                            # the moves played as this game made them
+    want.update(made.needed_bd(game))
     import bdsp_people
     want.update(bdsp_people.needed_paths(game))      # bd-trainer-classes: the people of the trainer classes Let's Go has no person of
     want.update(p for s in bb.SEQUENCES for p in game.list(_ASSISTANT + 'Battle/btlv/waza/sequence/' + s) if p.endswith(s))
@@ -374,7 +376,10 @@ def main(argv):
         return 0
     if '--plain' not in flags:
         import bdsp_balls
-        return finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        result = finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        from moves import made
+        print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
+        return result
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

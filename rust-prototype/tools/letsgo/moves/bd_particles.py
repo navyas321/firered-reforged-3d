@@ -85,6 +85,9 @@ def emitter(name, t, material=None):
                               ('_2', custom.get('enabled'), custom.get('color1'))):
         if on and gradient and 'colour' + key not in e:
             e['colour' + key], e['alpha' + key] = _gradient(gradient)
+    sheet = t.get('UVModule') or {}
+    if sheet.get('enabled'):
+        e['sheet'] = [sheet['tilesX'], sheet['tilesY']]
     shape = t.get('ShapeModule') or {}
     if shape.get('enabled'):
         e['shape'] = SHAPES.get(shape.get('type', 0), 'point')
@@ -97,32 +100,48 @@ def emitter(name, t, material=None):
     return e
 
 
+def main_texture(material):
+    """The pointer of a material's main picture, or None."""
+    for name, env in material['m_SavedProperties']['m_TexEnvs']:
+        if name == '_MainTex' and env['m_Texture']['m_PathID']:
+            return env['m_Texture']
+    return None
+
+
 def fires(e):
     """Whether a read emitter gives any particle at all."""
     return any(k in e for k in ('count', 'rate', 'per_unit'))
 
 
-def read(data):
-    """The emitters of a particle bundle's bytes (the root object that only holds the others is left out)."""
+def read(data, shared=(), images=None):
+    """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
+    each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
+    materials and pictures may lie in (effect_common, fxparticle)."""
     import bdsp_unity
-    UnityPy, _ = bdsp_unity._unitypy()
-    objects = UnityPy.load(data).objects
-    names = {o.path_id: o for o in objects if o.type.name == 'GameObject'}
-    materials = {o.path_id: o for o in objects if o.type.name == 'Material'}
-    worn = {}                                           # a game object's first material's numbers
-    for o in objects:
-        if o.type.name == 'ParticleSystemRenderer':
-            t = o.read_typetree()
-            first = next((materials.get(m['m_PathID']) for m in t['m_Materials']), None)
-            if first:
-                worn[t['m_GameObject']['m_PathID']] = dict(first.read_typetree()['m_SavedProperties']['m_Floats'])
+    bundles = bdsp_unity.Bundles([data, *shared])
+    names = {o.path_id: o for o in bundles.of_type('GameObject')}
+    worn = {}                                           # a game object's first material: its numbers and its picture's name
+    for o in bundles.of_type('ParticleSystemRenderer'):
+        t = bundles.typetree(o)
+        material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
+        if not material:
+            continue
+        tree, picture = bundles.typetree(material), None
+        pointer = main_texture(tree)
+        texture = bundles.ref(material, pointer) if pointer and images is not None else None
+        if texture:
+            held = texture.read()
+            picture = held.m_Name
+            images.setdefault(picture, held.image)
+        worn[t['m_GameObject']['m_PathID']] = dict(tree['m_SavedProperties']['m_Floats']), picture
     out = []
-    for o in objects:
-        if o.type.name == 'ParticleSystem':
-            t = o.read_typetree()
-            go = names.get(t['m_GameObject']['m_PathID'])
-            made = emitter(go.read_typetree()['m_Name'] if go else str(o.path_id), t,
-                           worn.get(t['m_GameObject']['m_PathID']))
-            if fires(made):
-                out.append(made)
+    for o in bundles.of_type('ParticleSystem'):
+        t = bundles.typetree(o)
+        go = names.get(t['m_GameObject']['m_PathID'])
+        floats, picture = worn.get(t['m_GameObject']['m_PathID'], (None, None))
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats)
+        if fires(made):
+            if picture:
+                made['texture'] = picture
+            out.append(made)
     return out
