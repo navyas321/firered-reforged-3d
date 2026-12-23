@@ -398,3 +398,9 @@ def test_a_gate_cell_that_shuts_nothing_is_no_door():
     one = case("cardkey", room, {"cells": {}, "gates": [{"cells": [[5, 1]], "make": "shutter"}]}, {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}, {}, gate="cardkey")
     close.prune(one, {(5, 1)})
     assert one["layer"]["gates"] == []
+
+
+def test_a_door_takes_a_narrow_place_over_a_wide_one_of_fewer_cells():
+    """Silph Co: a CARD KEY leaf in open floor beside a stood wall. A door is laid where the plan has walls beside it."""
+    assert close.in_a_gap((2, 1), floor("#.#", "#.#", "#.#")) and close.in_a_gap((1, 1), floor("....", "#..#", "...."))
+    assert not close.in_a_gap((3, 2), floor(*["........"] * 5))
