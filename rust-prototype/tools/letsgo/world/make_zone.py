@@ -248,6 +248,55 @@ class Textures:
         return at
 
 
+SHEET = 2.1      # model units: a ground this little above another lies on it
+
+
+def laid_on(model):
+    """{ground material: the ground it lies on}: a sheet of ground just over another one wherever it goes (Mt. Moon's paths, Rock Tunnel's),
+    where that one is soil (its vertex weight, red)."""
+    tris = {}      # ground material -> [(corners, the corners' soil weights)]
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        if not any((model['materials'][p['material']]['shader'] or '').startswith('FieldGroundShader') for p in mesh['polys']):
+            continue
+        _, cols = gf2glb.decode_vertices(mesh)
+        area = stood_all(model['bones'], group['bone'], cols[0])
+        for poly in mesh['polys']:
+            if (model['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader') and 7 in cols:
+                f = poly['faces']
+                tris.setdefault(poly['material'], []).extend(([area[v] for v in f[t:t + 3]], [cols[7][v][0] / 255.0 for v in f[t:t + 3]])
+                                                             for t in range(0, len(f) - 2, 3))
+    if len(tris) < 2:
+        return {}
+    grid = {}      # (cell x, cell z) -> [(material, corners, weights)]
+    for index, of_it in tris.items():
+        for c, w in of_it:
+            for x in range(int(min(p[0] for p in c) // UNITS), int(max(p[0] for p in c) // UNITS) + 1):
+                for z in range(int(min(p[2] for p in c) // UNITS), int(max(p[2] for p in c) // UNITS) + 1):
+                    grid.setdefault((x, z), []).append((index, c, w))
+
+    def within(x, z, c):
+        side = [(c[(i + 1) % 3][0] - c[i][0]) * (z - c[i][2]) - (c[(i + 1) % 3][2] - c[i][2]) * (x - c[i][0]) for i in range(3)]
+        return min(side) >= -1e-6 or max(side) <= 1e-6
+
+    out = {}
+    for index, of_it in tris.items():
+        sample = of_it[::max(1, len(of_it) // 60)]
+        under = {}      # the other material -> [samples lying on it, their soil weights' sum]
+        for c, _ in sample:
+            x, y, z = (sum(p[i] for p in c) / 3 for i in range(3))
+            found = {other: sum(w) / 3 for other, o, w in grid.get((int(x // UNITS), int(z // UNITS)), ())
+                     if other != index and 0.05 <= y - max(p[1] for p in o) <= SHEET and within(x, z, o)}
+            for other, weight in found.items():
+                got = under.setdefault(other, [0, 0.0])
+                got[0] += 1
+                got[1] += weight
+        best = max(under, key=lambda k: under[k][0], default=None)
+        if best is not None and under[best][0] > 0.9 * len(sample) and under[best][1] > 0.5 * under[best][0]:
+            out[index] = best
+    return out
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -413,6 +462,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         return (model['materials'][index]['shader'] or '').startswith(('FieldCliffShader', 'FieldRockShader')) and any(
             m_['slot'] == 'BorderTex' and m_['picture'] for m_ in materials[index]['maps'])
 
+    def paving(index):
+        """A rock ground whose BorderTex is its Rock_tex picture's own mask (flagstonesmask01 beside flagstones01): stones under a masked ground."""
+        named = {m_['slot']: m_['picture'] for m_ in materials[index]['maps']}
+        return fringed(index) and bool(named.get('Rock_tex')) and named['BorderTex'].replace('mask', '') == named['Rock_tex']
+
     cards = {}      # source material -> (the baked picture of its shape, the mask's reader for a soft edge) or None
 
     def card(index):
@@ -427,6 +481,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             cards[index] = bake and (bake, gf2glb.mask_alpha_at(os.path.join(pictures.texdir, bake + '.png')) if soft else None)
         return cards[index]
 
+    on = laid_on(model)
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -466,7 +521,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
                     first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
                 joint = leaf_bone(cols, tri) if jointed else None
-                prims.setdefault((poly['material'], first, False, joint), []).extend(tri)
+                # BUG-69834ce4: paving's stones lie on the flat where the third coordinates lay their mask; the ground is the layer over them
+                paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
+                if paved:
+                    first = 'Rock_tex'
+                prims.setdefault((poly['material'], first, 'paved' if paved else False, joint), []).extend(tri)
                 if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
@@ -476,7 +535,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             off = (0.0, 0.0, 0.0) if joint is None else stands(joint)
             order = sorted(set(corners))      # this primitive's own vertices alone
             at = {v: i for i, v in enumerate(order)}
-            edge = soil == 'edge'
+            edge, paved = soil == 'edge', soil == 'paved'
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
@@ -496,6 +555,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     and source['values'].get('Tex01_UV', 0) == 1 and 4 in cols):
                 # BUG-b9977181: a wall's picture is laid by the side set at every corner (turned over, as the game reads it), never by the ground's
                 attributes['TEXCOORD_0'] = acc([(cols[4][v][0], 1.0 - cols[4][v][1]) for v in order], 2, target=34962)
+            if paved:      # the stones by their mask's own coordinates
+                attributes['TEXCOORD_0'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             mid_ = material(index, first)
             if edge:
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
@@ -508,6 +569,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     made[mid_, 'edge'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'edge']
+            if soil is False and not edge and index in on:      # BUG-1d1559bc: under a sheet's cut soil is the floor's soil, as round it
+                low = model['materials'][on[index]]
+                mid_ = material(on[index], gf2glb.choose(low['shader'], low, model, 1.0, 1.0)[0])
+                if (mid_, 'under') not in made:
+                    lg = {k: v for k, v in j['materials'][mid_]['extras']['lg'].items() if k != 'mix'}
+                    if lg['tex'][3] >= 0 and lg['tex'][4] >= 0:
+                        lg['mix'] = 2
+                    made[mid_, 'under'] = len(j['materials'])
+                    j['materials'].append(dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_under',
+                                               extras=dict(j['materials'][mid_]['extras'], lg=lg)))
+                mid_ = made[mid_, 'under']
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             if soil:
@@ -1956,7 +2028,21 @@ def wall_material(world, name):
     return max(sorted(faces), key=faces.get) if faces else None
 
 
-def made_blocked(rows, zone, pieces, log):
+HOPS = {0x3B: ((0, 1), 0), 0x38: ((1, 0), 90), 0x3A: ((0, -1), 180), 0x39: ((-1, 0), 270)}      # MB_JUMP_*: (the way hopped, a piece's turn)
+STEP = 25      # hundredths of a cell: ground this much lower across a hop is a step one sees
+
+
+def steps_down(zone, cell, way):
+    """Whether Let's Go's own ground is lower beyond `cell` than before it, going `way` (the zone's `heights`, two cells either side)."""
+    heights = zone.get('heights')
+    if not heights:
+        return False
+    sides = [[heights[z][x] for k in (1, 2) for x, z in [(cell[0] + side * k * way[0], cell[1] + side * k * way[1])]
+              if 0 <= z < len(heights) and 0 <= x < len(heights[z]) and heights[z][x] is not None] for side in (-1, 1)]
+    return bool(sides[0] and sides[1]) and max(sides[0]) - min(sides[1]) >= STEP
+
+
+def made_blocked(rows, zone, pieces, log, hops=None):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
     Another `what` is that model; what cannot be had is a wall block, never nothing."""
@@ -1976,6 +2062,15 @@ def made_blocked(rows, zone, pieces, log):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        hop = what == 'fence' and HOPS.get((hops or {}).get((x, z)))
+        if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
+            way, turn = hop
+            if steps_down(zone, (x, z), way):
+                continue
+            lip = outdoor and dress('town').get('edges', {}).get('l', {})
+            if lip and lip.get('model'):
+                out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                continue
         letter = SHUT_EDGES.get(what)
         if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
             lines.setdefault(letter, []).append((x, z))
@@ -2029,7 +2124,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
-    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
+    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log,
+                                   {tuple(row['cell']): row['behavior'] for what, row in asked if what == 'act'})
     out += blocked
     files.update(theirs)
     land = [tuple(cell) for what, cell in asked if what == 'land']

@@ -414,6 +414,7 @@
     "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
     "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true},
     "f": {"from": "town001", "material": "fence01", "length": 2, "top": 0, "line": true},
+    "l": {"from": "road001", "material": "cliff01", "length": 1, "top": 0},
     "s": {"from": "town001", "material": "signboard", "length": 1, "top": 0, "line": true},
     "h": {"top": 0},
     "g": {"top": 0}
