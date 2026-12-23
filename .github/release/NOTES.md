@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 1.4.0 for Windows
+## FireRed Reforged 3D 1.4.1 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 1.x is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
@@ -20,212 +20,77 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. Your saves and settings are kept. This version changes nearly every place, so Setup makes all the Let's Go maps, rooms and people again from your own game files; the Pokémon and item pictures are kept. With Let's Go added, this is most of its import again.
+Open the new setup and click **Update**. Your saves and settings are kept. Setup makes again the maps and rooms that changed. In this version that is nearly all of them, so this update is a long one.
 
 ### Report a problem
 
-Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 1.4.0
+### What's new in 1.4.1
 
 **Setup**
 
-- Closing Setup in the middle of a run leaves no half-written file behind.
-- When one part of a map cannot be made, an update keeps that map's earlier files.
-- Setup makes the maps faster.
+- When a piece of the water, border or wall steps runs out of memory, Setup makes it again on its own.
+- When memory runs out while Setup makes a Pokémon or a person from Let's Go or Brilliant Diamond, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
+- After a long time without updating, Setup says so in one short line instead of listing every change.
+- When memory or a full disk stops Setup, it says that and what to do.
+- Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
+- Setup no longer leaves its working folder in Windows' Temp folder.
+- Setup stopped part way keeps the maps, rooms and models it had finished.
 
 **Game**
 
-- A slow game no longer lets a trainer miss you, or you pass the Cycling Road gates without a BICYCLE.
-- When you choose Continue, the game shows what you did last.
-- In battle, 134 moves that looked alike each play a FireRed animation in their own colour.
-- The game no longer stops with an error when a map is left.
-- The Dotted Hole's stone door stays shut until CUT opens it.
-- Leaving the PC storage and using the Town Map make FireRed's sounds.
-- In battle, 17 more moves that looked like another have a look of their own.
-- The HELP screen greets you in FireRed's own words.
+- The game needs far less memory to start: rooms, pictures and move effects are loaded only when needed, and each file is read into no more than it needs.
+- SEND IT opens the report page with everything already filled in: you only press Submit. If no browser opens, it says so, and says where the report is saved and where to find the page's address.
+- Outdoors, small things far from you cast no shadow until you come near.
+- PREVIOUSLY ON YOUR QUEST also tells of a new party order, Pokémon moved at a PC, story items, first arrivals and field moves.
+- The HELP system opens over the BAG, a team member's menu and pages, the Pokédex, the TRAINER CARD, SAVE, the PC and a battle's choice; F1 (LT) also on your team's list, the OPTION panel and the naming screen.
 
-**Maps: ground and paths**
+**Battles**
 
-- Paths lie flat and clear: no squares of grass, wedges, torn patches or hanging sheets of lawn on them.
-- Routes 1, 2, 5, 8 and 19 have Let's Go's ground, and each town's trees and boulders are its own.
-- Nothing is drawn with another thing's picture, as a calendar or a shop front under the sea.
-- No torn slabs or floating planks lie where Route 7 and the road into Saffron City meet.
-- No wide flat sheet hangs in the air west of the road into Saffron City, at Route 22 or at Water Path.
-- No brown planks lie on the flat tops of rocks and cliffs.
-- Route 7's small house no longer stands over a pit.
-- Lawn is lawn, and paving, sand and earth are bare, where FireRed draws them so.
-- Icefall Cave's ice floors are the color of ice.
-- The stone slabs stay on the roads of Routes 2, 5, 7 and 8.
-- No hole shows the sky in Route 24's path.
-- No loose stone lid stands on Route 3, and no thin blue line runs over the land.
+- Moves show in their own colour, such as VINE WHIP's whips and PAY DAY's coins; Setup makes the move effects again for this.
+- Moves with two cuts, such as CROSS POISON, draw them crossing.
+- A move's hit stays on screen longer, so you can see it.
+- When a move darkens the scene, the ground darkens with it, with no straight edge.
 
 **Maps: ledges and banks**
 
-- Ledges and lawn edges no longer hide your legs.
-- Ledge ends are whole.
-- Viridian City's west exit has whole cliff edges.
-- Mountains and cliffs, as on Route 22, stand as cliffs, not as a boulder on every square.
+- A row of ledges ends square where you cannot walk on, with no thin wedge.
+- Where a cliff face runs into a bank over water it ends on the bank, with no flap or slit, as beside Route 12's boardwalk.
 
-**Maps: where two maps meet**
+**Maps: ground**
 
-- Past a map's edge the land goes on to the horizon, and sea lies where FireRed has sea.
-- No pale band or dark strip lies across Vermilion City, Celadon City, Fuchsia City or their rooms.
-- The road between Routes 17 and 18 has no raised kerb, and ledges on paved roads wear no strip of grass.
-
-**Maps: fences, props and trees**
-
-- Fences stand in whole runs and end on their corner posts, Pewter City has its own fence, and FireRed's wooden posts stand.
-- Bushes, hedges and white pillars are round and whole, not flat blocks.
-- No loose leaves hang in the air, and no loose stones, lamps or benches lie where FireRed has nothing.
-- Fewer roofs, leaves and pieces of building hang over the way you walk.
-- Signs are Let's Go's own, and lamps, benches and flower beds stand beside the path.
-- No tree, bush or rock stands on a sign.
-- Forest trees, as in Viridian Forest, end in leaves.
-- Houses and trees hide the people near you less often.
-- More flower beds have their flowers.
-- Fuchsia City's zoo pens stand whole.
-- Celadon City's fountain holds water.
-- Saffron City's mailbox stands before its house.
-- No yellow beam crosses the view in Saffron City.
-- The Safari Zone's big trees stand as big trees.
-- FireRed's red street lamps stand along the Cycling Road.
-
-**Maps: buildings, doors and gates**
-
-- Houses fill FireRed's ground plan, with their doors where you walk in, and missing houses are built.
-- Route 10's two power pylons stand, with no black block beside the Power Plant.
-- In Saffron City no loose wall slab stands where trees are, and no wall runs across the passage between two houses.
-- No tan block stands at Route 16's gate.
-- Each town's houses are its own, and the Sevii Islands' have their roof colours.
-- No stones stand before the gates.
-- Cave mouths are drawn, gate arches are open, and no black slab stands before you at a gate's door.
-- The doorway of a cave gate is black, not a grey slab.
-- The front wall of the Pewter Museum reaches the ground, with no gap under its wing.
-- No rock mounds stand on buildings, far buildings have their windows and the Indigo Plateau's pillars end cleanly.
-- The Viridian City Mart's roof sits on its walls.
-- The ways into Bond Bridge and Kindle Road are open paths, not cave gates.
-- The Underground Path's end on Route 5 has a clean arch.
-- In Saffron City, west of Silph Co., the two big houses show their backs, not a row of tan blocks.
-- Cave gates set back in a cliff fit their doorway.
-- Two Island's Game Corner is its own building.
-- The awning on Vermilion City's pier fades so that you stay in view.
-- The Safari Zone's gate house no longer covers you or shows black blocks in its doorways.
-- The Safari Zone's rest house has no pale glare, and no door slab stands out of a wall.
-- You are not knee-deep in green at the Safari Zone's exits.
-- Route 16 has its rows of trees, not long hedges.
-- Celadon City's Gym roof no longer lies over the view south of the fountain.
-
-**Maps: water, sea and shores**
-
-- The sea lies in one even sheet, and shores have foam.
-- Pallet Town and Route 1 stand at one height along the rock edge between them.
-- No sea rocks stand where you walk or surf.
-- No loose black pieces float on the water.
-- Berry Forest's pond lies level in its bank.
-- Berry Forest's yellow-leaved trees are yellow, and its flower clumps are drawn.
-- No black slits cut the cliffs by the water.
-- The white foam line shows where water meets the islands' shores.
-- Your following Pokémon no longer shows as a blue shape under the water.
-
-**Maps: piers, bridges and harbours**
-
-- Piers, quays, jetties and plank bridges are whole decks with the water under them.
-- Under the Cycling Road the water is water, not lawn.
-- On Vermilion City's quay the strip of lime grass no longer stands over the sea.
-- The S.S. ANNE's deck has a whole rail, planks and cabin, with its chairs, cargo and pier.
-- The Sevii Islands' harbours are quays with their rails and ferry.
+- Rock and road edges laid on the ground are drawn over it, never level with it.
+- Map files are written whole, so the game no longer refuses one and leaves its scenery out, as could happen in Cerulean City and Saffron City.
 
 **Maps: caves**
 
-- Cave floors are whole where you walk, and rock between you and the camera is low.
-- Cave ladders stand where you can pass them, and no pole stands across Mt. Moon.
-- Rock Tunnel's walls are whole, and Cerulean Cave's floor has fewer flat grey sheets.
-- Cerulean Cave's lights are soft light, and the ways into caves are flat and whole.
-- Victory Road's walls are rock, and boulders in caves lie on the floor as rocks.
-- Rocks in caves have no grass on them.
-- The Sevii Islands' caves have floors and walls in FireRed's own colors, and the Tanoby chambers have cut stone walls.
-- The Sevii caves show FireRed's floor marks, as braille signs, ringed floors and yellow sand.
-- The floor before a cave gate ends straight, with no stair-shaped hole beside the posts.
-- Icefall Cave's waterfall is drawn, with foam at its foot.
+- Fifty caves have their rocks and boulders again, among them Mt. Moon, Rock Tunnel, the Seafoam Islands, Victory Road and Cerulean Cave: the game could not read those files.
+- Where a cave's way in has no stone gate, there is now a black doorway in the rock.
+- A cave's stone gate no longer stands on the path beside it, as in the Tanoby Ruins.
+- The waterfall at Two Island's Cape Brink is water, not grass, and the two streams in the Ember Spa run down the rock.
 
-**Maps: Sevii Islands**
+**Maps: trees**
 
-- FireRed's rock steps are stairs, as on the way up to Mt. Ember.
-- No brown plank stripes lie on rock floors and banks, and the lawns by the water have no square holes.
-- The Rocket Warehouse stands as FireRed draws it.
-- The tops of the islands' rock mounds are rock, not dark pits.
-- No torn black sheet stands through Sevault Canyon's cave gate.
-- No dark slit stands in the rock wall outside Navel Rock.
+- On Route 17, no bare tree trunk is left where a tree's top was taken away.
+- Trees planted to fill a gap stay in their own place and no longer reach into the row beside them.
+
+**Maps: piers and bridges**
+
+- Piers, quays and jetties are built by one rule: the deck is as wide as FireRed draws it, meets the land at its height, and has no lawn, paving or loose crates on its boards. Wooden ones stand on posts over the water.
+- Nugget Bridge stands where FireRed's bridge is, so no arch is in your way beside it.
 
 **Rooms**
 
-- The Pokémon Centers' ground floor is Let's Go's own Center, with a ball lamp at each end of the counter.
-- Professor Oak's Lab is Let's Go's own, with its chairs, framed sheets, sign and the things on its desks.
-- The Poké Marts have Let's Go's till, counter signs and the clerk's desk.
-- Counters, tables and shelves are whole.
-- Pokémon Center couches, reception counters and shutters look right, and roof railings are low.
-- Rooms have their own floors and furniture, and large machines stand whole.
-- Back walls come down to the floor, and doorways in them show.
-- Posters and windows hang on walls, not in the middle of the floor.
-- Each room's walls wear their own picture.
-- Walls meet cleanly and have their lamps and panels.
-- Stairs in rooms and gate houses are real flights that do not block your view.
-- Pokémon Tower's and the Pewter Museum's outside steps are whole, with no dark slits.
-- Stairwells show their steps between walls.
-- Potted plants are a plant each, and no brown block stands in Lavender Town's volunteer house.
-- The Pewter Museum has no floating pieces and no plain block beside the stairs.
-- Silph Co.'s lobby has its two fountains.
-- In the Pokémon Mansion the big table is a table.
-- People and Pokémon on chairs and benches sit on them.
-- No dark frame stands behind the Pokémon Center's nurse.
-- Nobody stands on a back wall.
-- No dark strip lies on the S.S. ANNE's third floor, and no loose post stands in Two Island's Game Corner.
-- Game machines and statues are drawn, not plain blocks.
-- Bill's machines have low lamps, not flat green cards.
-- On Trainer Tower's roof no grey blocks hang, and the posts are thin.
-- No long white block stands in the Safari Zone's office.
-- A room's own things keep their size, face into the room and stand only once.
-- Rooms have the skirting FireRed draws at the foot of their walls.
-- The four lifts wear FireRed's floor and wall colours.
-- Rooms of another size than Let's Go's, or that Let's Go does not have, stand in Let's Go's walls.
-- Escalators have glass sides, steps and a dark handrail.
-- Things made by rule wear the room's own colours and have rounded edges; the Pokémon Tower's walls are purple.
-- The counters of the Underground Path and of the Route 7 and Route 8 gates are cream, as FireRed draws them.
-- The restaurant in Celadon City has its menu slips, a sink where two fridges stood and a whole counter.
-- Small things are back: the bins in Vermilion City's houses, the open book in the Condominiums' roof room and the statues' creatures.
-- A doorway in a gate or house shows its dark opening, not a mat in a gap.
-- The houses and gate houses have their rugs, as FireRed draws them.
-- One Island's network machine is one tall blue machine.
-- The houses' town map is one framed map, long windows are one window, and no tall door frame stands behind the Pokémon Tower's stairs.
-- Escalators stand where FireRed has them, with no house staircase on them.
-- A bookcase you can walk behind has books on both sides.
-- No black hole is left in the Indigo Plateau Center's floor.
-- Silph Co.'s third-floor telephones stand on their stands.
-- The gold gravestones at the top of the Pokémon Tower are gold.
-- Each gym's crest on its back wall carries that gym's own badge.
-- On Silph Co. 9F one chair stands where one chair is.
-- The Pokémon Mansion's diaries are open books on stands.
-- Before a flight of stairs going up, the first step wears the stair's planks.
-- About twenty houses have plants, cupboards and shelves again, not kitchen jars.
-- Tables and cases lie along FireRed's squares.
-- A row of potted plants has a pot on each square.
-- The Trainer Tower's posts are low white drums.
-- The Power Plant's rocks stand as heaps.
-- The Pokémon Centers' tables and other things in 41 rooms are full size, not specks.
-- In rooms, no counter top, cloth or shelf board floats over the floor you walk on.
-- Nothing is drawn outside a room's walls.
-- No counter, shelf or machine that FireRed's room does not have stands where you walk.
-- The windows of the Celadon City and Fuchsia City Gyms end under the top of the wall.
-- Viridian City's Pokémon Center has the same escalator as the others.
-- Professor Oak's ball machine is a white drum with a red lid, and no computer stands inside the lab's machine.
-- Wide computers are one computer on each square, and the stacks of papers in Silph Co. and the Rocket Hideout lie as papers.
-- Silph Co.'s CARD KEY doors are drawn until you open them.
-- Shutters that a switch opens in the Pokémon Mansion are gone once opened.
-- No shelf or bed reaches into the person standing beside it.
-- Rooms keep the floor art FireRed paints: the Cinnabar rug, the Department Store's carpet and Saffron's floors.
-- The League's courts lie under your feet.
-- The sign in Fuchsia City's pen stands in the fence, not in the water.
+- The Pokémon Mansion's ten columns are whole columns.
+- The posts that a switch opens in the Pokémon Mansion are a rail, not wall blocks.
+- The barred shutters are drawn whole, down to the floor.
+- The post at the Trainer Tower lobby's counter is a post, not part of the elevator's door.
+- The chairs at the table in Red's and the Rival's houses, and in three more, have backs and face the table.
+- Upstairs in the Copycat's house the computer and desk face the room, with no shelf over them.
+- The cushion seats in the Cinnabar Lab's entrance are blue and yellow stools.
+- The side armchairs in the two Fan Clubs are long enough to seat both sitters.
+- A microscope stands on the table in the Cinnabar Lab's research room and in a house on Three Island.
 
 ### What you get
 
@@ -240,7 +105,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
 - **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
-- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
+- **One file to install.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update keeps your saves and settings.
 - **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
 
 ### Known problems
