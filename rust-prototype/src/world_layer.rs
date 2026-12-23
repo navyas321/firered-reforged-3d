@@ -341,6 +341,13 @@ impl Laid {
         }
     }
 
+    /// What is drawn for a player standing on `at` of `place`, a map `own` cells wide and high that joins `joined`.
+    pub fn about(&self, place: &str, _at: Cell, joined: &[(String, Cell)], own: (i32, i32)) -> Vec<(String, Cell)> {
+        let mut drawn = self.drawn(place, Cell(0, 0));
+        drawn.extend(joined.iter().flat_map(|(p, off)| self.beside(p, *off, own)));
+        drawn
+    }
+
     /// What of `place` at `offset` is drawn from a map `own` cells wide and high that it joins.
     pub fn beside(&self, place: &str, offset: Cell, own: (i32, i32)) -> Vec<(String, Cell)> {
         let mut drawn = self.drawn(place, offset);
@@ -1727,6 +1734,22 @@ mod tests {
         assert_eq!(laid.beside("town", Cell(0, -3), (5, 3)), [("mr".to_owned(), Cell(0, 3))]);
         assert_eq!(laid.beside("town", Cell(0, 3), (5, 3)), [("mt".to_owned(), Cell(0, 3))]);
         assert_eq!(laid.beside("house", Cell(9, 9), (5, 3)), laid.drawn("house", Cell(9, 9)), "a place of one zone, wherever it is");
+    }
+
+    #[test]
+    fn on_one_of_two_grids_that_stand_apart_the_other_is_not_drawn() {
+        // Route 16 and Route 4: two zones that do not walk into each other stand as two grids a few rows apart, and each model reaches
+        // far past its own grid: the other one's lawn, or that of a route only the other one meets, lay over RED to his knees.
+        let (mut zones, mut layers, present) = made();
+        zones.maps.iter_mut().find(|m| m.id == "mt").unwrap().joined.push(("mh".into(), Cell(0, -3)));
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let (laid, town) = (world.laid.as_deref().unwrap(), world.map("town"));
+        let zones = |at: Cell| laid.about("town", at, &town.joined, (town.width() as i32, town.height() as i32)).into_iter().map(|(z, _)| z).collect::<Vec<_>>();
+        assert_eq!(zones(Cell(3, 2)), ["mt", "mh"], "the first grid and what it meets");
+        assert_eq!(zones(Cell(1, 6)), ["mr"], "the second grid alone: the first's neighbour is not its own");
+        let house = world.map("house");
+        assert_eq!(laid.about("house", Cell(1, 1), &house.joined, (house.width() as i32, house.height() as i32))[0].0, "mh", "a place of one zone, as ever");
     }
 
     #[test]
