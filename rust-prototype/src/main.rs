@@ -1788,7 +1788,7 @@ fn main() {
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(
             Update,
