@@ -1215,3 +1215,19 @@ def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     assert made_furniture.lift(0x9B, (5, 2), zone, 0.8) == -0.8   # nothing under it: down to the floor
     assert made_furniture.lift(0x85, (5, 2), zone, 1.4) == 0      # a hung thing stays on its wall
     assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
+
+
+def test_firered_s_computer_is_let_s_go_s_computer_not_the_room_s_whole_object_set():
+    """BUG-af651ff9: a word that begins every part of a room cut the whole set, shrunk to a black square in the floor."""
+    class Fake:
+        wide, low = {make_zone.THINGS['pc']: 2.0}, {}
+
+        def piece(self, name, parts=None):
+            return 'pieces/pc.glb', [], 0
+
+        def part(self, zone, word):
+            raise AssertionError('cut from a room: %s %s' % (zone, word))
+
+    zone = {'zone': 'made', 'cells': ['###', '#.#', '...']}
+    out, _ = make_zone.make_things([('act', {'cell': [1, 0], 'behavior': 0x83})], zone, None, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['scale'][0], p['at'][2]) for p in out] == [('pieces/pc.glb', 0.5, 0.5)]

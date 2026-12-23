@@ -1308,7 +1308,12 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
-            made = behavior in made_furniture.FROM and pieces.part(*made_furniture.FROM[behavior])
+            source = made_furniture.FROM.get(behavior)
+            if source in THINGS:
+                stood = pieces.piece(*THINGS[source])
+                made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
+            else:
+                made = source and pieces.part(*source)
         if not made:
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
