@@ -1133,6 +1133,22 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     Ok(world)
 }
 
+/// FORM.md's `gates`: a gate's cell that FireRed's own layout draws shut is shut until its script opens it, whatever the zone's grid
+/// says there (a script that only opens would else find the way open already).
+fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
+    let width = map.width();
+    for &cell in layer.gates.iter().flat_map(|g| &g.cells) {
+        let drawn_shut = layer.named.iter().find(|n| (n[2], n[3]) == (cell.0, cell.1)).is_some_and(|n| !firered.terrain_walkable(Cell(n[0], n[1])));
+        if drawn_shut && map.in_bounds(cell) {
+            let i = cell.1 as usize * width + cell.0 as usize;
+            map.cells[i] |= BLOCKED;
+            for alt in &mut map.alt_layouts {
+                alt.cells[i] |= BLOCKED;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
