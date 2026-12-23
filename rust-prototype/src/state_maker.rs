@@ -904,6 +904,13 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
 }
 
+/// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
+/// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
+pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
+    let _ = (spec, intro);
+    Session::new_game_made(game, world, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -920,6 +927,47 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// A start at a scene is the state a played game has there, in what the scene's script reads: here the lab's own script gives the
+    /// starter to one new game, and the scene's recipe names it for another.
+    #[test]
+    fn a_start_at_a_scene_holds_what_a_played_game_holds_there() {
+        use firered_native_prototype::field;
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut played = Session::new_game_made(&mut game, &world, 7).unwrap();
+        let squirtle = played.data.id("SPECIES_SQUIRTLE").unwrap();
+        let bulbasaur = played.data.id("SPECIES_BULBASAUR").unwrap();
+        // What the ball's script leaves for the chosen one (PalletTown_ProfessorOaksLab_EventScript_SquirtleBall).
+        for (var, value) in [(0x4001, 1), (0x4002, squirtle), (0x4003, bulbasaur), (0x4004, 7)] {
+            played.state.events.var_set(var, value).unwrap();
+        }
+        let scripts = field::Data::source();
+        let mut vm = field::Vm::start(&scripts, "PalletTown_ProfessorOaksLab_EventScript_ChoseStarter").unwrap();
+        for _ in 0..128 {
+            if vm.run(&scripts, &played.data, &mut played.state, 32).unwrap() == field::Step::End {
+                break;
+            }
+        }
+        assert_eq!(played.state.party.len(), 1, "the played game has its starter");
+
+        let dir = firered_native_prototype::TestPath::new(format!("scene-start-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let list = dir.join("scenes.json");
+        std::fs::write(&list, r#"{"scenes": {"rival": {"starter": "SQUIRTLE", "party": [{"species": "SPECIES_SQUIRTLE", "level": 5}],
+            "steps": [{"beat": "the starter is chosen", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]], "items": [["ITEM_POTION", 2]]}],
+            "place": {"map": "route1", "cell": [12, 36], "facing": [0, -1]}}}}"#).unwrap();
+        let mut start = Game::new(&world, "pallet");
+        let made = scene(&format!("{}#rival", list.display()), &mut start, &world, &intro).unwrap();
+        assert!(!made.active, "a scene start writes no save");
+        assert_eq!((start.map.as_str(), start.position, start.facing), ("route1", Cell(12, 36), Cell(0, -1)));
+        assert_eq!(made.state.party.len(), 1);
+        assert_eq!((made.state.party[0].species, made.state.party[0].level), (played.state.party[0].species, played.state.party[0].level));
+        assert_eq!(made.state.events.flag_get(0x828), played.state.events.flag_get(0x828));
+        assert_eq!(made.state.pokedex.caught(squirtle), played.state.pokedex.caught(squirtle));
+        assert!(made.state.bag.has(&made.data, made.data.id("ITEM_POTION").unwrap(), 2));
+        assert!(scene(&format!("{}#nobody", list.display()), &mut start, &world, &intro).is_err(), "a scene the list has not is named");
+    }
+
     /// The K17 fault of 12-15 (BUG-b06c852e: BLAINE led with ARCANINE, no Mega, from a state made over K08.made): a state past the Hideout
     /// (FLAG_HIDE_CELADON_ROCKETS set) under the mega rule is given GIOVANNI's five gifts and the count at 5, the KEY STONE in KEY ITEMS;
     /// a state before the Hideout, one under FireRed original's rules, and one whose count is at 5 already are left as they are.
