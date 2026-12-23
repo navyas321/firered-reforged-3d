@@ -4385,6 +4385,17 @@ mod picture_turn_tests {
         assert!(!body.contains("l.turn") && !body.contains("l.facing"), "nothing of the face's direction: {body}");
     }
 
+    /// material-parts, the light ramp: a rock or a cliff with a flat shadow ramp that names a light ramp has it in slot 2 (make_zone), read
+    /// clamped, and adds its light colour (`deep`) where the ramp says: on faces turned almost straight at the light.
+    #[test]
+    fn a_rock_s_light_ramp_adds_its_light_colour_where_it_says() {
+        assert_eq!(glint_slot(&serde_json::json!({"flat": 1, "kind": 2})), Some(2));
+        assert_eq!((glint_slot(&serde_json::json!({"kind": 2})), glint_slot(&serde_json::json!({"flat": 1, "kind": 0}))), (None, None));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn flat_shading(").nth(1).expect("flat_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("textureSampleLevel(t2_tex, t2_smp") && body.contains("1.0 - l.turn") && body.contains("col * lg.deep.rgb * high * l.open"), "{body}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
