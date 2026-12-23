@@ -582,26 +582,6 @@ pub fn motions(file: &Path) -> Vec<String> {
     json().and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
 }
 
-/// The cells of a zone over which its model holds water of its own (a material of Let's Go's water or wave kind): the middle of the cell
-/// lies under one of its triangles.
-pub fn wet_cells(file: &Path) -> std::collections::HashSet<Cell> {
-    // A model is read once: every rebuild of the scenery asks.
-    static READ: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::collections::HashSet<Cell>>>> = std::sync::OnceLock::new();
-    let mut read = READ.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    read.entry(file.to_path_buf()).or_insert_with(|| {
-        // A model's points are its zone's cells (FORM.md): a cell's middle is half past its number.
-        let mut wet = std::collections::HashSet::new();
-        for (kind, t) in std::fs::read(file).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default() {
-            if matches!(kind, 5 | 6) {
-                under(&t, 0.5, |cell, _| {
-                    wet.insert(cell);
-                });
-            }
-        }
-        wet
-    }).clone()
-}
-
 /// The triangles of a GLB's bytes, each with its material's Let's Go kind, where its nodes stand them; None where it is not one.
 fn model_triangles(glb: &[u8]) -> Option<Vec<(u64, [[f32; 3]; 3])>> {
     let word = |at: usize| Some(u32::from_le_bytes(glb.get(at..at + 4)?.try_into().ok()?) as usize);
@@ -729,6 +709,12 @@ pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap
     tops
 }
 
+/// FORM.md's `water` of `models/<zone>.json`: the zone's model holds a sheet over every one of its water cells.
+pub fn holds_water(folder: &Path, zone: &str) -> bool {
+    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
+    text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|json| json["water"].as_u64() == Some(1))
+}
+
 /// Whether a GLB holds a motion of its own.
 pub fn animated(file: &Path) -> bool {
     let json = || -> Option<serde_json::Value> {
@@ -814,24 +800,6 @@ mod tests {
         let (plain, open) = (solid(&folder, &drawn, None), solid(&folder, &drawn, Some("open")));
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!((plain, open), ([(Cell(12, 3), 4.5)].into(), [(Cell(12, 3), 0.8)].into()));
-    }
-
-    /// BUG-14ec6ab9: where the made model has its own water, FireRed's sheet is not drawn over it.
-    #[test]
-    fn a_model_s_own_water_says_which_cells_are_wet() {
-        // Two quads a cell each: Let's Go's water on (1, 0), plain ground on (0, 0).
-        let points: [[f32; 3]; 8] = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]];
-        let order: [u16; 6] = [0, 1, 2, 0, 2, 3];
-        let file = made_glb(&points, [5, 0], serde_json::json!({}));
-        let wet = wet_cells(&file);
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(wet, [Cell(1, 0)].into());
-    }
-    use crate::{Collision, Game, Input, collision, place_reads, route};
-
-    /// The made-up world beside the form (tools/letsgo/world/example): a town and the room behind its door.
-    fn example() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/letsgo/world/example")
     }
 
     fn walk(game: &mut Game, world: &World, d: Cell) {

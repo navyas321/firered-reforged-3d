@@ -1404,6 +1404,7 @@ pub(super) fn record_made_water(
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     mut made: ResMut<MadeWater>,
+    materials: Option<Res<Assets<FieldMaterial>>>,
 ) {
     for (entity, field, standard) in &new {
         let mut at = entity;
@@ -1425,10 +1426,22 @@ pub(super) fn record_made_water(
             c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
+        if let Some((h, m)) = field.and_then(|h| Some((&h.0, materials.as_ref()?.get(&h.0)?))) {
+            note_zone_water(&mut made, &path, h, m.extension.p.kind);
+        }
     }
 }
 /// The water of a made zone's own model (`<world>/models/<zone>.glb`), for the sea carried past its `sea` sides.
-pub(super) fn note_zone_water(_made: &mut MadeWater, _path: &str, _field: &Handle<FieldMaterial>, _kind: u32) {}
+pub(super) fn note_zone_water(made: &mut MadeWater, path: &str, field: &Handle<FieldMaterial>, kind: u32) {
+    let file = Path::new(path);
+    if kind != KIND_WATER || file.parent().and_then(|p| p.file_name()) != Some("models".as_ref()) {
+        return;
+    }
+    // (a layout's own model, `<zone>@<form>.glb`, is the same zone's water)
+    if let Some(zone) = file.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split('@').next()) {
+        made.sea.entry(zone.to_string()).or_insert_with(|| field.clone());
+    }
+}
 
 /// berry-pond-again: notes the material of a made water file's mesh: a sheet's field material, a bed's own material (a made bed has no Let's Go extras, so `swap` never
 /// marks it and it keeps the glTF's standard material: it is noted when it is spawned, not only when `swap` marks it). First one of a map wins.

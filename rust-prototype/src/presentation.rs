@@ -7014,23 +7014,24 @@ pub(super) fn rebuild(
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
             let mut ponds = super::zone_scene::water(s.world.map(&id));
-            // Where the made model holds water of its own, FireRed's sheet is not drawn over it (BUG-14ec6ab9).
-            if let Some((folder, _)) = zones.as_ref().and_then(|zones| zones.0.as_ref()) {
-                let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
-                let wet: std::collections::HashSet<Cell> = drawn.iter().flat_map(|(zone, by)| {
-                    firered_native_prototype::world_zone::wet_cells(&folder.join("models").join(format!("{zone}.glb"))).into_iter().map(|c| c.offset(*by))
-                }).collect();
-                ponds.iter_mut().for_each(|(_, cells)| cells.retain(|&(x, z)| !wet.contains(&Cell(x, z))));
+            // FORM.md's `water`: a zone whose model holds its water gets no sheet and no shore ring from the game.
+            let folder = zones.as_ref().and_then(|zones| zones.0.as_ref()).map(|(folder, _)| folder);
+            let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
+            let holding: Vec<&String> = drawn.iter().map(|(zone, _)| zone).filter(|zone| folder.is_some_and(|f| firered_native_prototype::world_zone::holds_water(f, zone))).collect();
+            if !holding.is_empty() {
+                let zone_of = |x: i32, z: i32| s.world.laid.as_deref().map_or(id.as_str(), |laid| laid.file_at(&id, Cell(x, z)).0);
+                ponds.iter_mut().for_each(|(_, cells)| cells.retain(|&(x, z)| !holding.iter().any(|held| held.as_str() == zone_of(x, z))));
                 ponds.retain(|(_, cells)| !cells.is_empty());
             }
             let donor = zone_water_donor(&id, &scenery.scenes);
             spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
             // FORM.md's `sea`: the sides that end in water with nothing past them.
-            if let Some((folder, _)) = zones.as_ref().and_then(|zones| zones.0.as_ref()) {
-                let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
+            if let Some(folder) = folder {
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
                 if let Some(out) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
-                    spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], donor, "zone");
+                    // The sea carried past a zone's side wears that zone's own water, where its model holds it.
+                    let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
+                    spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
                 }
             }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn

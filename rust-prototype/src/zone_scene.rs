@@ -33,7 +33,8 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
-/// A zone's water cells by their height (`height_at` is what a surfer stands on): the made models hold no water surface.
+/// A zone's water cells by their height (`height_at` is what a surfer stands on): the game lays a sheet over those of a zone whose model
+/// does not hold its water (FORM.md's `water`).
 pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i32)>)> {
     let mut sheets: Vec<(f32, Vec<(i32, i32)>)> = Vec::new();
     for (z, row) in m.tiles.iter().enumerate() {
