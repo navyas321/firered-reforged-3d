@@ -1421,4 +1421,38 @@ mod tests {
         }
         assert!(faults.is_empty(), "{} fault(s):\n{}", faults.len(), faults.join("\n"));
     }
+
+    /// `faces` turns the person it names; a standing trainer takes its spot's facing; one who looks about keeps his own way.
+    #[test]
+    fn faces_and_a_trainers_spot_turn_the_people_they_name() {
+        let object = |id: u16, trainer: u8, movement: u8| json!({"local_id": id, "at": [id, 0], "elevation": 3, "flag": 0, "movement": movement, "graphics": "", "script": "", "trainer_type": trainer, "trainer_sight": 3});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {
+            "number": [0, 0], "script": "", "objects": [object(1, 0, 0x08), object(2, 1, 0x08), object(3, 1, 0x01)], "coords": [], "hidden": []}}})).unwrap();
+        let turned = HashMap::from([(1, (Side::North, true)), (2, (Side::West, false)), (3, (Side::East, false))]);
+        turn(data.maps.get_mut("town").unwrap(), Some(&turned));
+        assert_eq!(data.maps["town"].objects.iter().map(|o| o.movement).collect::<Vec<_>>(), [0x07, 0x09, 0x01]);
+    }
+
+    /// A standing trainer of a made map sees at least the cell before him: one who faces a shut cell never challenges. Names every one.
+    #[test]
+    fn the_made_worlds_standing_trainers_face_a_walked_cell() {
+        let Some((_, world, actors)) = made_laid() else { return };
+        let mut faults = Vec::new();
+        for place in laid_places(&world) {
+            let (Some(map), Some(people)) = (world.maps.iter().find(|m| m.id == place), actors.maps.get(place)) else { continue };
+            for o in people.objects.iter().filter(|o| o.trainer_type != 0 && o.trainer_sight > 0) {
+                let side = match o.movement {
+                    0x07 => NORTH,
+                    0x08 => SOUTH,
+                    0x09 => WEST,
+                    0x0a => EAST,
+                    _ => continue,
+                };
+                if !map.terrain_walkable(o.at.offset(side)) {
+                    faults.push(format!("{place}: trainer {} at {:?} faces the shut cell {:?}", o.local_id, o.at, o.at.offset(side)));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
 }

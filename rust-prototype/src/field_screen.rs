@@ -8780,6 +8780,29 @@ pub(crate) mod trainer_battle_tests {
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
     /// player, facing it, and only then its own script starts. A player out of its line, or past its sight, is not seen.
+    /// A trainer's line is cut at the first shut cell, on a made zone's cells as on FireRed's: seen before it, not on it or past it.
+    #[test]
+    fn a_shut_cell_cuts_a_trainers_line() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (i, sight) = field.actors.actors.iter().enumerate()
+            .filter(|(_, a)| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 3)
+            .map(|(i, a)| (i, a.object.trainer_sight as i32))
+            .next()
+            .expect("a trainer with sight 3 or more in the forest");
+        let (at, facing) = (field.actors.actors[i].at, field.actors.actors[i].facing);
+        let ahead = |d: i32| firered_native_prototype::Cell(at.0 + facing.0 * d, at.1 + facing.1 * d);
+        let shut = ahead(2);
+        let map = world.maps.iter_mut().find(|m| m.id == "viridian_forest").unwrap();
+        let k = shut.1 as usize * map.width() + shut.0 as usize;
+        map.cells[k] |= 0x0400; // the grid's blocked bits
+        let seen = |d: i32| first_seeing(&field.actors, &field.data, &world, "viridian_forest", ahead(d), &session.state).map(|x| x.0) == Some(i);
+        assert_eq!((seen(1), seen(3), seen(sight)), (true, false, false));
+    }
+
     #[test]
     fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
