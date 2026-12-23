@@ -1309,7 +1309,7 @@ impl Made {
             grown(1)
         };
         let turn3 = e.turn3.map(|three| {
-            let [x, y, _] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
+            let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
         out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3 });
