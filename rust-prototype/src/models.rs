@@ -413,8 +413,11 @@ impl Catalog {
         }
     }
     /// A mount's `lift` is made with RED's own raise (mount_in): the one who rides sits by their own.
-    pub(super) fn lift_of(&self, lift: f32, _rider: &str) -> f32 {
-        lift
+    pub(super) fn lift_of(&self, lift: f32, rider: &str) -> f32 {
+        match (self.entry(PLAYER), self.entry(rider)) {
+            (Some(red), Some(own)) => lift + red.lift_m - own.lift_m,
+            _ => lift,
+        }
     }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
@@ -4006,7 +4009,7 @@ pub(super) fn update(
         if matches!(root.role, Role::Player) {
             match firered_native_prototype::riding::rider_shown(true, battle.active).then(|| catalog.carrier(&s.game)).flatten() {
                 Some((species, r)) => {
-                    let (lift, native) = (r.lift, r.speed);
+                    let (lift, native) = (catalog.lift_of(r.lift, &root.key), r.speed);
                     let walking = root.motion != 0;
                     root.ride = Some((format!("Ride{:04}{}", species, if walking { "Walk" } else { "Idle" }), None));
                     root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
