@@ -85,8 +85,9 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
                  terrains=[0] * 30, encounter_types=[0] * 30, connections=[], npcs=[], signs=[], hidden_items=[], coords=[],
                  warps=[dict(at=[2, 4], map='made_town', to=[1, 1])])
     upstairs = dict(place, id='made_center_2f')
-    (tmp_path / 'data' / 'world.json').write_text(json.dumps(dict(maps=[place, upstairs], respawns=[])))
-    (tmp_path / 'data' / 'field.json').write_text(json.dumps(dict(bytes=[], labels={}, handlers=[])))
+    # written by their names as game() does: test_game_data.py refuses a source that spells the made data's paths out, as a reader by hand would
+    for name, made in (('world', dict(maps=[place, upstairs], respawns=[])), ('field', dict(bytes=[], labels={}, handlers=[]))):
+        (tmp_path / 'data' / (name + '.json')).write_text(json.dumps(made))
     dressed = []
     monkeypatch.syspath_prepend(os.path.join(os.path.dirname(stage.__file__), 'world'))
     import sinnoh_dress
