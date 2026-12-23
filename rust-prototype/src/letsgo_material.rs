@@ -4692,6 +4692,26 @@ mod soil_edge_tests {
         let hc = app.world().entity(c).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         assert_eq!(ha, hc, "one edged material for both lawn layers");
     }
+
+    /// lawn-band (BUG-352e0dbe): a zone of the made world (its materials carry `lg_world`) holds Let's Go's own blend weights in its vertex
+    /// colours: our edge rule, which cuts a weight between SOIL_LO and SOIL_HI, turned Pallet's 0.72 to 0.91 into the whole second ground, a
+    /// hard yellow band along the path.
+    #[test]
+    fn a_made_worlds_ground_keeps_lets_gos_own_blend_weights() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<FieldMaterial>()
+            .init_resource::<super::cpu_copies::MeshBounds>().init_resource::<LgOwners>()
+            .add_systems(Update, (soil_lawns, soil_edge_material).chain());
+        let lawn = app.world_mut().resource_mut::<Assets<Mesh>>().add(layer([0.18, 0.72, 0.91]));
+        let shared = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(ground(1, true));
+        let extras = GltfMaterialExtras { value: serde_json::json!({"lg": {"kind": 1}, "lg_world": {"colors": {}}}).to_string() };
+        let name = bevy::gltf::GltfMaterialName("grass01_com_grass04_com_soil".to_string());
+        let made = app.world_mut().spawn((Mesh3d(lawn), MeshMaterial3d(shared.clone()), extras, name)).id();
+        app.update();
+        app.update();
+        let h = app.world().entity(made).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.clone();
+        assert_eq!(app.world().resource::<Assets<FieldMaterial>>().get(&h).unwrap().extension.p.flags & F_SOIL, 0, "its weights are drawn as they are");
+    }
 }
 
 #[cfg(test)]
