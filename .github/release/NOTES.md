@@ -316,7 +316,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
-- Game: The HELP system does not open on your team's list, the OPTION panel or the naming screen.
 - Game: Outdoor places with many trees run slower.
 - Game: Breeding and Egg hatching may still have faults.
 - Game: The game may still close by itself at a Gym battle or as you walk into Route 1.

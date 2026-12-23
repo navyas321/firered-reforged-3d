@@ -4,6 +4,7 @@
 use super::help_flow::{self as flow, Flow, Key, Know, Level, Step};
 use super::persistence;
 use super::ui_tokens::{Fonts, Type, MENU_Z};
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 
 const BLUE: Color = Color::srgb(0.16, 0.30, 0.62);
@@ -122,8 +123,10 @@ pub(super) const HELP_KEY: KeyCode = KeyCode::F1;
 
 /// The help's button over a screen: opens the help in that screen's context and takes the press. Returns whether it opened.
 pub(super) fn open_over(screen: &mut HelpScreen, keys: &mut ButtonInput<KeyCode>, up: &super::help_system::Screens) -> bool {
-    let button = super::team_screen::NICKNAME_KEY;
-    if screen.is_open() || !keys.just_pressed(button) {
+    // on the team's list, the OPTION panel and a naming screen F and RT are the screen's own: the HELP key alone there
+    let theirs = up.team_list || up.options || up.naming;
+    let button = if keys.just_pressed(HELP_KEY) { HELP_KEY } else { super::team_screen::NICKNAME_KEY };
+    if screen.is_open() || !keys.just_pressed(button) || (theirs && button != HELP_KEY) {
         return false;
     }
     let Some(context) = super::help_system::screen_context(up) else { return false };
@@ -142,13 +145,15 @@ pub(super) fn hold(screen: &HelpScreen, keys: &mut ButtonInput<KeyCode>) {
 }
 
 /// Feeds the open help the keys pressed this frame.
-pub(super) fn input(mut screen: ResMut<HelpScreen>, mut keys: ResMut<ButtonInput<KeyCode>>, session: Res<persistence::Session>) {
+pub(super) fn input(mut screen: ResMut<HelpScreen>, mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: ResMut<Messages<KeyboardInput>>, session: Res<persistence::Session>) {
     let know = SaveKnows(&session);
     // (the press that closes it is held too: the screen under it never sees it)
     let held = screen.over && screen.is_open();
     take_keys(&mut screen.flow, &mut keys, &know);
     if held {
         keys.reset_all();
+        // a naming screen reads the typed letters themselves, not the keys held
+        typed.clear();
     }
 }
 
@@ -157,6 +162,8 @@ pub(super) fn input(mut screen: ResMut<HelpScreen>, mut keys: ResMut<ButtonInput
 pub(super) fn over_screens(
     mut screen: ResMut<HelpScreen>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut typed: ResMut<Messages<KeyboardInput>>,
+    p: Res<super::Preferences>,
     mut menu: ResMut<super::start_menu::StartMenu>,
     s: Res<super::Simulation>,
     session: Res<persistence::Session>,
@@ -195,13 +202,14 @@ pub(super) fn over_screens(
         // "Which PC should be accessed?": the list up is the PC's own (pc_menu::menu), by its rows
         pc_menu: field.choice().is_some_and(|list| list.rows == firered_native_prototype::pc_menu::menu(&session.state).rows),
         home: s.world.map(&s.game.map).source.starts_with("PalletTown_PlayersHouse"),
-        team_list: false,
-        options: false,
-        naming: false,
+        team_list: team.open && matches!(team.mode, super::team_screen::Mode::List),
+        options: p.menu,
+        naming: team.naming() || welcome.welcome.as_ref().is_some_and(|w| w.entry.is_some()),
         new_game: welcome.welcome.is_some(),
         battle: waiting.then(|| if battle.battle.safari.is_some() { h::SAFARI_BATTLE } else if battle.battle.double { h::TRAINER_BATTLE_DOUBLE } else if battle.battle.is_wild { h::WILD_BATTLE } else { h::TRAINER_BATTLE_SINGLE }),
     };
     if open_over(&mut screen, &mut keys, &up) {
+        typed.clear();
         menu.help_showing = true;
     }
 }

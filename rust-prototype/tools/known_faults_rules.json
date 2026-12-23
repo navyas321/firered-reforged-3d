@@ -104,7 +104,7 @@
     {"match": "^look\\|lawn-sheets-hanging-over-path$", "not_a_fault": "fixed by the hung-lawn mend (BUG-d6780992)"},
     {"match": "^check\\|C19\\|cycling-road-gate-lets-a-walker-through$", "entry": "triggers-missed-when-slow"},
     {"match": "^build\\|sevii-made-by-rule$", "entry": "sevii-made-by-rule"},
-    {"match": "^build\\|help-quest-log-teachy-tv$", "entry": "help-screens"},
+    {"match": "^build\\|help-quest-log-teachy-tv$", "not_a_fault": "built for 1.4.1: the quest log records what it did not and the HELP SYSTEM opens over the screens"},
     {"match": "^build\\|generic-move-looks$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^crash\\|reel-take-entity-despawned$", "not_a_fault": "a fault of the film take tool, mended"},
     {"match": "^playtest\\|puzzles-handed-past$", "not_a_fault": "the play test walking its puzzles (no player sees it)"},

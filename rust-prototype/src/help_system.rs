@@ -113,8 +113,12 @@ pub struct Screens {
 
 /// SetHelpContext's calls from the screens: the context of what is up, None where no screen is (the field's own context is `context_for_map`).
 pub fn screen_context(s: &Screens) -> Option<u8> {
-    let own = if s.new_game {
+    let own = if s.naming {
+        NAMING_SCREEN
+    } else if s.new_game {
         NEW_GAME
+    } else if s.options {
+        OPTIONS
     } else if s.boxes {
         BILLS_PC
     } else if s.item_pc {
@@ -128,7 +132,7 @@ pub fn screen_context(s: &Screens) -> Option<u8> {
         PC
     } else if let Some(page) = s.summary {
         [POKEMON_INFO, POKEMON_SKILLS, POKEMON_MOVES][page.min(2)]
-    } else if s.team_menu {
+    } else if s.team_menu || s.team_list {
         PARTY_MENU
     } else if s.bag {
         BAG

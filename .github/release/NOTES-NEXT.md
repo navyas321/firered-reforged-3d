@@ -44,7 +44,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Walking onto a new map pauses less.
 - Outdoors, small things far from you cast no shadow until you come near.
 - PREVIOUSLY ON YOUR QUEST also tells of a new party order, Pokémon moved at a PC, story items, first arrivals and field moves.
-- The HELP system opens over the BAG, a team member's menu and pages, the Pokédex, the TRAINER CARD, SAVE, the PC and a battle's choice.
+- The HELP system opens over the BAG, a team member's menu and pages, the Pokédex, the TRAINER CARD, SAVE, the PC and a battle's choice; F1 (LT) also on your team's list, the OPTION panel and the naming screen.
 
 **Maps: ledges and banks**
 
@@ -163,7 +163,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
-- Game: The HELP system does not open on your team's list, the OPTION panel or the naming screen.
 - Game: Outdoor places with many trees run slower.
 - Game: Breeding and Egg hatching may still have faults.
 - Game: The game may still close by itself at a Gym battle or as you walk into Route 1.
