@@ -450,7 +450,7 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // at the brightness the standard lighting gave. The soft step at the terminator is ours (the file's ramp is object shading, not used here).
 fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
     let l = char_light(pbr_input);
-    let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
+    let lit = min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open);
     let hue = lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4);
     return seen * mix(hue, vec3<f32>(1.0), lit);
 }
@@ -468,7 +468,7 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     }
 #endif
     let l = char_light(pbr_input);
-    let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
+    let lit = min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open);
     return pbr_input.material.base_color.rgb * lg.gleam.rgb * lg.gleam.w * mask * lit * (l.full / lg.light_ref);
 }
 
