@@ -282,6 +282,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         coins: None,
         safari: None,
         rules: None,
+        wild: None,
     };
     let (mut level, mut place, mut party): (Option<u8>, Option<String>, Option<Vec<Give>>) = (None, None, None);
     for l in &legs {
