@@ -12,7 +12,7 @@ THE STEPS, in the order `make` calls them when the stage is switched on, and wha
   2. layers  (layers/lay.py lay): those zones, and FireRed's world.json and field.json from the data folder beside `assets`. Writes <world>/layers.
   3. added   (layers/added/make.py write): world.json, field.json and step 1's zones. The places FireRed has and Let's Go lacks.
   4. maker   (world/make_zone.py make_world): Let's Go's files, the zones and layers. Writes models, pieces and pictures. What it takes from
-             another zone (dress.json: road001, r010d0101, t001r0101, gogo_park01, road010_1, town001, town002; made_furniture.FROM) is read
+             another zone (dress.json: road001, r010d0101, t001r0101, gogo_park01, road010_1, town001, town002, t006r0301; made_furniture.FROM) is read
              from that zone's file in <world>/zones, so step 1 reads the whole world.
   5. dress   (world/sinnoh_dress.py make): Brilliant Diamond's unpacked files (argv 3); without them the added places keep step 4's look.
 
