@@ -39,7 +39,7 @@ A reader passes over keys and kinds it does not know.
 | `move_back`, `move_back_all` | who, ease | back to its place |
 | `turn_to` | who, toward | turns to face |
 | `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
-| `turn_special` | | a turn whose numbers are not read |
+| `turn_special` | who, spot | turns to face a special spot. Spot 1 is taken for the middle of the other side (a reading: the moves that have it, GROWL, ACID, EARTHQUAKE, HEAT WAVE and the like, hit that whole side); any other spot's place is not known |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
 | `shake` | who, srate, erate, sdec, edec, axis | the body shakes: strength at start and end, how it dies down |
 | `visible`, `visible_others`, `visible_all`, `shadow_visible` | who, visible | hidden and shown |
@@ -59,6 +59,7 @@ A reader passes over keys and kinds it does not know.
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
 | `background` | visible | the battle's background hidden and shown |
 | `particle` | handle, file | a particle file starts and runs to `to` |
+| `particle_auto_turn` | handle, on | while on, the emitter faces the way it is travelling (a reading of "auto rotate"). Brilliant Diamond's `ParticleSetAutoRotate`. Let's Go's 0x47 is A READING: one word, 1, where Brilliant Diamond's same move has that command (ABSORB, FLASH) |
 | `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
 | `particle_place` | handle, who, node, pos, rate, ease | where it stands or travels to |
 | `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |

@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 /// The file's lengths are the game's units, 100 to a metre.
 const UNIT: f32 = 0.01;
+/// The games' numbers for a Pokemon's attack clips (those their attack steps name).
+const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
@@ -42,6 +44,10 @@ pub struct Step {
     pub power_from: f32,
     pub power_to: f32,
     pub toward: usize,
+    /// A special turn's spot (1: the middle of the other side).
+    pub spot: u32,
+    /// The effect model (its handle) a particle is sent to.
+    pub model: u32,
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
@@ -545,7 +551,10 @@ impl Made {
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
-        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && s.at >= from && s.at <= to).map_or(0., |s| (s.at - from) / self.rate)
+        let in_look = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
+        // Without an attack step, a clip asked by an attack's number (30 to 42, those the attack steps name) is the attack.
+        let asked = self.steps.iter().filter(in_look).find(|s| s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
+        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(asked).map_or(0., |s| (s.at - from) / self.rate)
     }
 
     fn shaking(&self, frame: f32) -> Option<&Step> {
@@ -582,6 +591,7 @@ impl Made {
                 "fade_in" => fade[3] *= 1. - k,
                 "visible" => out.visible[who] = s.visible != 0,
                 "visible_others" => out.others = s.visible != 0,
+                "visible_all" => (out.visible, out.others) = ([s.visible != 0; 2], s.visible != 0),
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
                 "trainers" => out.trainers = s.visible != 0,
                 "gauge" => out.boxes[who] = s.visible != 0,
@@ -593,8 +603,9 @@ impl Made {
                     out.turn[who] = mixed(out.turn[who], to);
                 }
                 // To face the Pokemon the step names, from where the two stand (nothing to do where they stand across from each other).
-                "turn_to" if s.toward.min(1) != who => {
-                    let other = s.toward.min(1);
+                // (A special turn to spot 1 faces the other side's middle: in a single battle, the other Pokemon.)
+                what @ ("turn_to" | "turn_special") if (what == "turn_to" && s.toward.min(1) != who) || (what == "turn_special" && s.spot == 1) => {
+                    let other = if what == "turn_to" { s.toward.min(1) } else { 1 - who };
                     let (from, to) = (anchor(who, 0), anchor(other, 0).pos);
                     // Where the two have got to by now.
                     let [x, z] = [0, 2].map(|i| to[i] + out.offset[other][i] - from.pos[i] - out.offset[who][i]);
@@ -699,6 +710,8 @@ impl Made {
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
+                // To a model: where that one stands at this frame (its node is not read).
+                Some("_to_model") => self.placed("model", s.model, s.at, anchor).0,
                 _ => continue,
             };
             let from = now.unwrap_or(to);
@@ -732,6 +745,15 @@ impl Made {
                     let k = (f - q.at) / (q.to - q.at).max(1.);
                     let size = (q.srate + (q.erate - q.srate) * k) * if (f / 2.) as u32 % 2 == 0 { 1. } else { -1. };
                     world = Anchor { pos: world, yaw }.place(swing(q.axis, size, [1., 0., 0.]));
+                }
+                // Told to turn itself, it faces the way it is travelling (a reading of what "auto rotate" means).
+                if held("particle_auto_turn").is_some_and(|p| p.on != 0) {
+                    let was = self.placed("particle", s.handle, f - 1., &anchor).0;
+                    let now = self.placed("particle", s.handle, f, &anchor).0;
+                    let [x, z] = [now[0] - was[0], now[2] - was[2]];
+                    if x * x + z * z > 1e-8 {
+                        return (world, x.atan2(z));
+                    }
                 }
                 (world, yaw)
             };
@@ -1298,6 +1320,80 @@ mod tests {
         .expect("the made-up move reads");
         let turned = past.stage(30., anchor).turn[0][1];
         assert!((turned.abs() - std::f32::consts::PI).abs() < 1e-4, "{turned}");
+    }
+
+    /// A turn to the special spot 1 is a turn to the other side, the user's and the target's alike; another spot is not known.
+    #[test]
+    fn a_special_turn_to_spot_one_faces_the_other_side() {
+        let aside = |who: usize, _: u32| {
+            if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [3., 1., -2.], yaw: 0. } }
+        };
+        let turn = |who: u32, spot: u32| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":90,"steps":[{{"at":0,"to":0,"do":"turn_special","who":{who},"spot":{spot}}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(30., aside).turn[who as usize][1]
+        };
+        assert!((turn(0, 1) + std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert!((turn(1, 1) + std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert!(turn(0, 2).abs() < 1e-5);
+    }
+
+    /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
+    #[test]
+    fn a_particle_told_to_turn_itself_faces_the_way_it_travels() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},{step}
+                  {{"at":0,"to":40,"do":"particle_move","handle":1,"pos":[400,0,0],"relative":0}}]}},
+                  "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1],"follows":true}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let plain = made("").sprites(20., anchor)[0].pos;
+        let turning = made(r#"{"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1},"#).sprites(20., anchor)[0].pos;
+        // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes out goes that way,
+        // no longer the way the user faces (-z).
+        assert!(turning[0] < plain[0] - 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+    }
+
+    /// A particle system sent to an effect model stands where that model stands at that frame, and stays there.
+    #[test]
+    fn a_particle_sent_to_a_model_stands_where_the_model_does() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+                {"at":10,"to":10,"do":"particle_to_model","handle":1,"model":19},
+                {"at":20,"to":20,"do":"model_move","handle":19,"pos":[900,0,0],"relative":0}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{"m":"m.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.sprites(f, anchor)[0].pos;
+        assert!((at(5.)[2] - 1.).abs() < 1e-4, "at the user first");
+        assert!((at(15.)[2] + 2.).abs() < 1e-4 && (at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
+    }
+
+    /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.
+    #[test]
+    fn the_users_clip_by_an_attacks_number_is_its_attack() {
+        let secs = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":90,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads").attack_secs(0);
+        assert_eq!(secs(r#"{"at":60,"to":60,"do":"motion","who":0,"motion":31}"#), 2.);
+        assert_eq!(secs(r#"{"at":30,"to":30,"do":"attack_motion","who":0,"motion":31},{"at":60,"to":60,"do":"motion","who":0,"motion":31}"#), 1.);
+        assert_eq!(secs(r#"{"at":60,"to":60,"do":"motion","who":1,"motion":31},{"at":60,"to":60,"do":"motion","who":0,"motion":8}"#), 0.);
+    }
+
+    /// Every Pokemon hidden or shown at once: the two of the move and the others.
+    #[test]
+    fn all_the_pokemon_are_hidden_and_shown_at_once() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":10,"to":10,"do":"visible_all","visible":0},{"at":20,"to":20,"do":"visible_all","visible":1}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let at = |f: f32| {
+            let stage = m.stage(f, anchor);
+            (stage.visible, stage.others)
+        };
+        assert_eq!((at(5.), at(15.), at(25.)), (([true; 2], true), ([false; 2], false), ([true; 2], true)));
     }
 
     #[test]

@@ -96,8 +96,8 @@ def split(numbers, lets_go_has, diamond_has):
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
 PLAYED = frozenset('camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
-                   'particle_turn_to particle_follow particle_shake particle_stop model model_place model_move model_scale model_turn '
-                   'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others turn scale tint move_to move_pos '
+                   'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model model model_place model_move model_scale model_turn '
+                   'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to'.split())
 STOOD_IN = frozenset(('damage',))
 # Records with nothing to show.
@@ -107,12 +107,15 @@ NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable'
 def lacks(move, files, models):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
+    attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)):
+        elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
+                do == 'turn_special' and step.get('spot') == 1) and not (
+                do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)
         if do == 'model' and step['file'] not in models:
             out.add('a model not made')

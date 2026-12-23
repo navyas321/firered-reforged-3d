@@ -53,7 +53,7 @@ KINDS = [
     K('move_back_all', 0x06, 'PokemonMoveResetAll', [ease(0)], True),
     K('turn_to', 0x09, 'PokemonRotatePoke', [who(0, 'trgPoke'), ('toward', 'i', 1, 'dirPoke')]),
     K('turn', 0x08, 'PokemonRotate', [who(), ('rot', '3', 1, 'scale'), ('relative', 'i', 4, 'relative'), ease(6)]),
-    K('turn_special', 0x0a, 'PokemonRotateSpecialPos', []),
+    K('turn_special', 0x0a, 'PokemonRotateSpecialPos', [who(0, 'trgPoke'), ('spot', 'i', 1, 'pos')], True),   # spot 1: the other side's middle (a reading)
     K('scale', 0x07, 'PokemonScale', [who(), ('scale', '3', 1, 'scale'), ('relative', 'i', 4, 'relative'), ease(5)]),
     K('shake', 0x1c, 'PokemonSpMoveShake', [who()] + shaken(1)),
     K('visible', 0x0c, 'PokemonVisible', [who(), ('visible', 'i', 1, 'visible')]),
@@ -88,6 +88,8 @@ KINDS = [
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
+    # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
+    K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),

@@ -120,6 +120,14 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A move's own sound counts only once its wave is made.
     assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
+    # The user's clip by an attack's number is its attack clip, where no other step starts that one.
+    assert made.lacks(move(('motion', {'who': 0, 'motion': 31})), {}, {}) == []
+    assert made.lacks(move(('attack_motion', {'who': 0, 'motion': 31}), ('motion', {'who': 0, 'motion': 31})), {}, {}) == ['step motion']
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == ['step motion']
+    assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
+    # A turn to a special spot is played for spot 1 alone (the other side's middle); another spot's place is not known.
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 1})), {}, {}) == []
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == ['step turn_special']
 
     # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
     def read(number, game):
