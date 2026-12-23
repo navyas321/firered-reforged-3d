@@ -1534,6 +1534,23 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-f3d4a4ba: the lab's three balls stand on three pedestals a little over half a cell apart. A thing is no body a cell wide:
+    /// drawn from its own cell (the layer's point is laid on top of that), it is never eased apart and it eases nobody.
+    #[test]
+    fn a_thing_is_never_eased_apart_and_eases_nobody() {
+        let object = |id: u16, x: i32, graphics: &str| serde_json::json!({"local_id": id, "at": [x, 11], "elevation": 3, "flag": 0,
+            "movement": 8, "graphics": graphics, "script": "", "trainer_type": 0, "trainer_sight": 0});
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "", "inanimate": [], "maps": {"lab": {"number": [0, 0], "script": "",
+            "objects": [object(5, 15, "OBJ_EVENT_GFX_ITEM_BALL"), object(6, 16, "OBJ_EVENT_GFX_ITEM_BALL"), object(7, 17, "OBJ_EVENT_GFX_ITEM_BALL"),
+                object(1, 14, "OBJ_EVENT_GFX_BOY")], "coords": [], "hidden": []}}})).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut actors = super::Actors::default();
+        actors.load(&data, "lab", &state, &[]).unwrap();
+        for (id, x) in [(5, 15.), (6, 16.), (7, 17.), (1, 14.)] {
+            assert_eq!(actors.displayed_apart(id).expect("drawn").0, [x, 11.], "object {id}");
+        }
+    }
+
     /// A shot run's people are a new game's: both sleeping SNORLAX are there, the free play load has neither, and a person the
     /// new game hides (OAK in PALLET TOWN) is in neither.
     #[test]
