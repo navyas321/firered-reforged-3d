@@ -97,6 +97,15 @@ def emitter(name, t, material=None):
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        if e['shape'] == 'cone':
+            e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
+            e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))
+            if shape.get('type') == 8:                  # born all along it, not only at its mouth
+                e['length'] = _n(shape.get('length', 5.0) * UNIT)
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
     return e
 
 

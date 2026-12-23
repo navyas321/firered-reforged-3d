@@ -98,6 +98,7 @@ not give, or the reader does not know in that game, is left out.
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
 | `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`; `arc` radians of the round ones, when not the whole way |
+| `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y) |
 | `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |

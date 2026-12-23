@@ -96,7 +96,8 @@ def test_every_key_an_emitter_can_have_stands_on_the_page():
     full['InitialModule'].update(gravityModifier=constant(1.0), startRotation=constant(1.0))
     full['ForceModule'] = {'enabled': True, 'x': constant(1.0), 'y': constant(1.0), 'z': constant(1.0)}
     full['ShapeModule'].update(type=10, arc={'value': 90.0})
-    keys = set(bd_particles.emitter('made', full, {'_DestColor': 1.0, '_ColorScale': 2.0})) | set(lg_particles.emitter('made', block(floats=[(0x718, 1.0), (0xb4, 1.0), (0xbc, 1.0), (0xc0, 0.5), (0x728, 1.0), (0x72c, 0.5), (0x3b0, 2.0), (0x840, 1.0)], bytes_=[(0x7f2, 1)], ints=[(0x60, 1), (0x64, 1), (0x68, 1), (0x6c, 1), (0x70, 1)])))
+    cone = dict(full, ShapeModule=dict(full['ShapeModule'], type=8, m_Rotation={'x': 90.0, 'y': 0.0, 'z': 0.0}))
+    keys = set(bd_particles.emitter('made', cone)) | set(bd_particles.emitter('made', full, {'_DestColor': 1.0, '_ColorScale': 2.0})) | set(lg_particles.emitter('made', block(floats=[(0x718, 1.0), (0xb4, 1.0), (0xbc, 1.0), (0xc0, 0.5), (0x728, 1.0), (0x72c, 0.5), (0x3b0, 2.0), (0x840, 1.0)], bytes_=[(0x7f2, 1)], ints=[(0x60, 1), (0x64, 1), (0x68, 1), (0x6c, 1), (0x70, 1)])))
     assert sorted(k for k in keys if '`%s`' % k not in page) == []
 
 
@@ -139,6 +140,15 @@ def test_brilliant_diamonds_falling_shape_and_blend():
     e = bd_particles.emitter('made', t, {'_DestColor': 1.0, '_ColorScale': 1.5})
     assert e['fall'] == [0.0, 1.0, 0.0] and (e['shape'], e['arc'], e['blend'], e['bright']) == ('circle', 1.5708, 'add', 1.5)
     assert bd_particles.emitter('made', system(), {'_DestColor': 10.0})['blend'] == 'over'
+
+
+def test_a_brilliant_diamond_cone_gives_its_angle_its_filling_and_how_it_is_turned():
+    shape = {'enabled': True, 'type': 8, 'angle': 90.0, 'radiusThickness': 0.25, 'length': 2.0, 'm_Rotation': {'x': -90.0, 'y': 0.0, 'z': 0.0},
+             'arc': {'value': 360.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}}
+    e = bd_particles.emitter('made', system(ShapeModule=shape))
+    assert (e['shape'], e['angle'], e['hollow'], e['length'], e['tilt']) == ('cone', 1.5708, 0.75, 200.0, [-1.5708, 0.0, 0.0])
+    e = bd_particles.emitter('made', system(ShapeModule=dict(shape, type=4, m_Rotation={'x': 0.0, 'y': 0.0, 'z': 0.0})))
+    assert 'length' not in e and 'tilt' not in e
 
 
 def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_written_beside_them():

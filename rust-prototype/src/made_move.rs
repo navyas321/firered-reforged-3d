@@ -102,6 +102,12 @@ pub struct Emitter {
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
     pub shape: String,
     pub arc: f32,
+    /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
+    /// the edge that is empty, and how the whole shape is turned (radians about x, y and z).
+    pub angle: f32,
+    pub length: f32,
+    pub hollow: f32,
+    pub tilt: [f32; 3],
     /// Radians a frame, the width of its random part, and the share of it kept each frame.
     pub spin: f32,
     pub spin_random: f32,
@@ -288,6 +294,27 @@ fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
         "line" => ([side(r[2]), 0., 0.], any),
         _ => (times(any, r[2].cbrt()), any),
     }
+}
+
+/// Where in a cone's mouth a particle is born, in shares of the radius, and the way it flies: further from the middle leans
+/// further out, the edge by the whole angle. The mouth faces +z.
+fn cone(arc: f32, angle: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let turn = r[1] * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let inner = (hollow * hollow).min(1.);
+    let out = (inner + (1. - inner) * r[2]).sqrt();
+    let (sin, cos) = turn.sin_cos();
+    let (lean_sin, lean_cos) = (angle * out).sin_cos();
+    ([cos * out, sin * out, 0.], [cos * lean_sin, sin * lean_sin, lean_cos])
+}
+
+/// `v` turned about z, then x, then y (radians), as Unity turns a shape.
+fn tilted(v: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
+    let (s, c) = z.sin_cos();
+    let v = [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+    let (s, c) = x.sin_cos();
+    let v = [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+    let (s, c) = y.sin_cos();
+    [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
 }
 
 /// The value of keys `[time, value..]` at `t`, held before the first and after the last.
@@ -554,11 +581,18 @@ impl Made {
             alive += 1;
             let t = age / life;
             // Where it is born and the way out of the emitter, the same all its life.
-            let (from, way) = birth(&e.shape, e.arc, [r(1), r(2), r(3), r(10)]);
+            let own = [r(1), r(2), r(3), r(10)];
+            let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else { birth(&e.shape, e.arc, own) };
+            // Where on the shape, and its speed out of it, turn with the shape.
+            let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
+            let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
+            if e.tilt != [0.; 3] {
+                (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
+            }
             let (run, fell) = travel(e.drag, age);
             let local: [f32; 3] = std::array::from_fn(|a| {
-                let speed = way[a] * e.speed + e.direction[a] * e.push;
-                scale[a] * (from[a] * e.radius[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
+                let speed = out_of[a] + e.direction[a] * e.push;
+                scale[a] * (start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
             });
             let (world, yaw) = origin(if follows { frame } else { born });
             let pos = Anchor { pos: world, yaw }.place(local);
@@ -750,6 +784,27 @@ mod tests {
         assert!(of(0., 3).iter().all(|p| p[1].abs() < 1e-4 && out(p) <= 0.1001) && of(0., 3).iter().any(|p| out(p) < 0.08));
         // An arc of one radian from straight ahead (the user's ahead is -z), towards its -x.
         assert!(of(0., 4).iter().all(|p| p[2] < -0.05 && p[0] <= 1e-4), "{:?}", of(0., 4));
+    }
+
+    #[test]
+    fn particles_of_a_cone_are_born_in_its_mouth_and_lean_out_of_it_as_the_shape_is_turned() {
+        let made = |emitter: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        // Target at z -2, facing +z. All from the edge of a 1 m mouth, the sides leaning 45 degrees.
+        let m = made(r#"{"count":20,"life":50,"size":[5,5,5],"shape":"cone","radius":[100,100,100],"angle":0.785398,"hollow":1,"speed":10}"#);
+        for s in m.sprites(10., anchor) {
+            let (x, y, z) = (s.pos[0], s.pos[1] - 1., s.pos[2] + 2.);
+            let out = (x * x + y * y).sqrt();
+            assert!((z - 0.707).abs() < 1e-2 && (out - 1.707).abs() < 1e-2, "{:?}", s.pos);
+        }
+        // Turned to point up.
+        let up = made(r#"{"count":3,"life":50,"size":[5,5,5],"shape":"cone","speed":10,"tilt":[-1.570796,0,0]}"#);
+        assert!(up.sprites(10., anchor).iter().all(|s| (s.pos[1] - 2.).abs() < 1e-3 && (s.pos[2] + 2.).abs() < 1e-3));
     }
 
     #[test]
