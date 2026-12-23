@@ -519,6 +519,18 @@ def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path)
     assert 'a card open at its edge' not in made.lacks(move, {'a': emitters[1:3]}, {})
 
 
+def test_a_screened_card_shows_nothing_where_its_picture_is_black(tmp_path):
+    """The player draws a screen blend as an added one, so black adds nothing: a glow that fades to black is no card with edges."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    img = Image.new('RGBA', (8, 8), (0, 0, 0, 255))
+    img.paste((255, 255, 255, 255), (2, 2, 6, 6))
+    img.save(tmp_path / 'pictures' / 'p.png')
+    emitters = [{'picture': {'file': 'pictures/p.png'}, 'blend': 'screen'}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert not emitters[0].get('open_card')
+
+
 def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
     """Seen as grey sheets up to the sky and a faceted dome (numbers 93, 94): the mesh's first picture repeats both ways, so what
     shapes and fades it is in the further pictures, which are not read."""

@@ -39,3 +39,19 @@ def test_each_moment_is_made_from_its_event_and_the_balls_clip_of_the_pokemons_s
     assert sorted(got) == ['legend', 'out_ours_2', 'out_ours_L', 'out_ours_MM', 'out_ours_SM', 'out_ours_SS', 'out_theirs', 'out_theirs_2']
     assert 'ball/ee410_ball_SS_CAM_01' in asked and (got['out_ours_SS']['throw'], got['out_ours_SS']['appear']) == (1, 3)
     assert got['legend']['anchor'] == 2 and got['out_theirs']['anchor'] == 0
+
+
+def test_a_catch_has_the_catching_screens_own_cameras():
+    asked = []
+
+    def read(stem):
+        asked.append(stem)
+        if stem.endswith('05_success'):
+            raise KeyError(stem)
+        return dict(clip(3, 1.0), fps=60, fov=[0.4, 0.45, 0.5])
+
+    got = battle_views.capture(read)
+    assert asked == ['cap_cam_01_fall', 'cap_cam_02_yure01', 'cap_cam_03_yure02', 'cap_cam_04_yure03', 'cap_cam_05_success']
+    assert [v['name'] for v in got] == ['catch_fall', 'catch_rock1', 'catch_rock2', 'catch_rock3'], 'one that does not read is left out'
+    assert got[0]['fps'] == 60 and got[0]['avoid'] == [] and got[0]['fov'] == [0.4, 0.45, 0.5]
+    assert got[0]['position'] == [[1.0, 1.0, 2.0], [2.0, 1.0, 2.0], [3.0, 1.0, 2.0]] and len(got[0]['rotation']) == 3
