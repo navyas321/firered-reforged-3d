@@ -722,6 +722,40 @@ mod tests {
         assert_eq!(left(&mut app, 7), 0, "a placed piece is not waited for");
     }
 
+    /// A gym's gate: its model has the clips `start` and `end`, and `start` moves its leaves apart. It opens with `start`, shuts with
+    /// `start` backwards, and stays in the picture.
+    #[test]
+    fn a_gate_with_a_start_clip_opens_and_shuts_by_it() {
+        use crate::Simulation;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::create_dir_all(world.join("pieces")).unwrap();
+            let json = r#"{"asset":{"version":"2.0"},"animations":[{"name":"end"},{"name":"start"}]}   "#;
+            let json = &json[..json.len() / 4 * 4];
+            let mut glb = b"glTF".to_vec();
+            for n in [2, 20 + json.len() as u32, json.len() as u32, 0x4E4F_534A] {
+                glb.extend(n.to_le_bytes());
+            }
+            glb.extend(json.as_bytes());
+            std::fs::write(world.join("pieces").join("gym.glb"), glb).unwrap();
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/gym.glb", "at": [3.5, 0, 4.5], "gate": [[3, 4]]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_gates);
+        let w = app.world_mut();
+        let gate = w.query_filtered::<Entity, With<ZoneGate>>().single(w).unwrap();
+        // The player and its motion are what the loaded model brings (no model loads in a test).
+        let node = AnimationNodeIndex::new(1);
+        let moving = w.spawn((AnimationPlayer::default(), LeafNode(node), ChildOf(gate))).id();
+        let with_it = |app: &mut App, shut: bool| {
+            app.world_mut().resource_mut::<Simulation>().world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_metatile(Cell(3, 4), 1, shut);
+            app.update();
+            let w = app.world();
+            (w.get::<AnimationPlayer>(moving).unwrap().animation(node).map(|a| a.speed()), *w.get::<Visibility>(gate).unwrap() == Visibility::Hidden)
+        };
+        assert_eq!(with_it(&mut app, true), (None, false), "shut as the clip's start: nothing moves");
+        assert_eq!(with_it(&mut app, false), (Some(1.), false), "opened: the clip plays, the gate stays");
+        assert_eq!(with_it(&mut app, true), (Some(-1.), false), "shut again: backwards");
+    }
+
     #[test]
     fn the_made_world_is_named_from_the_asset_folder() {
         let dir = firered_native_prototype::TestPath::new(format!("zone-scene-{}", firered_native_prototype::test_run_id()));
