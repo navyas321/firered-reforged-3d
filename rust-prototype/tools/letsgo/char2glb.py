@@ -1099,7 +1099,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
-    CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
+    CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith(('pm', 'tr')) else {}
     CURRENT_SLIDE = flame_mask.slide_rates(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
     CURRENT_FLIP_V = flip_v
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
@@ -1208,7 +1208,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
-            step = CURRENT_EYE_STEPS.get(mat['name']) if is_pokemon_model(m) else None
+            step = CURRENT_EYE_STEPS.get(mat['name'])      # a Pokemon's and a person's: the game blinks both
             if step and ex['kind'] == KIND_CHAR:
                 # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
                 # Go's translate runs the other way (the UVs below are written 1 - v when flipped).

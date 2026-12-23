@@ -8,6 +8,8 @@ from .zones import CELL, WorldError, facing
 KINDS = {1: 'person', 15: 'trainer', 13: 'item', 17: 'a', 14: 'step', 24: 'heal', 2: 'object', 26: 'mover', 5: 'plant'}
 FACED = ('person', 'trainer', 'heal')
 MODELLED = ('object', 'plant')
+# Let's Go puts both versions' things in one spot, each row marked (D-1542: the maker takes the Pikachu game's): the Eevee game's mark.
+EEVEE_ONLY = 0xf28734215c62915f
 
 
 def name_of(path):
@@ -42,7 +44,7 @@ def spots(zone, lists, origin, width, height, grass_of=None):
         for row in lists.get(number, []):
             n = count.get(kind, 0)
             count[kind] = n + 1
-            if row is None:
+            if row is None or row.get('mark') == EEVEE_ONLY:
                 continue
             x, y, z = (row['at'][0] / CELL - origin[0], row['at'][1] / CELL, row['at'][2] / CELL - origin[1])
             cell = [math.floor(x), math.floor(z)]
