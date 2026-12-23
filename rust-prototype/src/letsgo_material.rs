@@ -4508,15 +4508,19 @@ mod picture_turn_tests {
         assert!(shader.contains("smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv)"), "the object's rim by the file's edges");
     }
 
-    /// The standard lighting gives a fully rough face 0.45 of the even light, where the made world's own shading takes it whole: a
-    /// person in a room stood at a third of their colour (the nurse's white cap grey). People are given the rest.
+    /// BUG-3bfe5ac0: a person stood in grey shade indoors and out, lit by the standard lighting while the made world is lit its own way. A person is
+    /// drawn by Let's Go's character shading (lit: their own colour as bright as the scene's sun-lit white; turned away: their shade colour).
     #[test]
-    fn a_person_takes_the_even_light_whole_as_the_room_does() {
-        let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("const AMBIENT_ON_ROUGH: f32 = 0.45;"));
-        let add = shader.split("// A person takes the even light whole.").nth(1).expect("the added light").split('}').next().unwrap();
-        assert!(add.contains("lg.kind == KIND_CHAR") && add.contains("F_POKEMON") && add.contains("!toon"), "people alone: {add}");
-        assert!(add.contains("ambient_color.rgb / lg.light_ref * (1.0 - AMBIENT_ON_ROUGH)"), "{add}");
+    fn a_person_is_lit_lets_gos_way_and_a_pokemon_keeps_its_colour_shading() {
+        use super::{char_flags, CharShading, F_CLASSIC_COLOUR, F_LETSGO_CHAR, KIND_CHAR, KIND_TREE};
+        let by_default = CharShading::default();
+        assert_eq!(char_flags(KIND_CHAR, false, &by_default), F_LETSGO_CHAR, "a person");
+        assert_eq!(char_flags(KIND_CHAR, true, &by_default), F_CLASSIC_COLOUR, "a Pokemon");
+        assert_eq!(char_flags(KIND_TREE, false, &by_default), 0);
+        let classic = CharShading { letsgo: false, classic_colour: false, effects: true };
+        assert_eq!((char_flags(KIND_CHAR, false, &classic), char_flags(KIND_CHAR, true, &classic)), (0, 0), "--char-shading classic");
+        let letsgo = CharShading { letsgo: true, classic_colour: false, effects: true };
+        assert_eq!((char_flags(KIND_CHAR, false, &letsgo), char_flags(KIND_CHAR, true, &letsgo)), (F_LETSGO_CHAR, F_LETSGO_CHAR));
     }
 
     #[test]
