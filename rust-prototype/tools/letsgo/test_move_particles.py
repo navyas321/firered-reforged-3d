@@ -497,7 +497,8 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
     assert 'trail' not in lg_particles.read(plain)[0]
     for tag, size, at, frames, share in ((b'EP02', 44, 0x14, 10, 0.25), (b'EP03', 132, 0x18, 100, 1.0)):
         body = bytearray(size)
-        struct.pack_into('<I', body, at, frames)
+        # A float: how every trail part of the game's files holds it (it was written here as a whole number, which the reader took).
+        struct.pack_into('<f', body, at, frames)
         made = lg_particles.read(with_part(plain, tag, body))[0]
         assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
@@ -596,6 +597,16 @@ def test_the_cut_alpha_expression_is_said_for_the_player():
     read as the shader's other expressions do: Mul before Minus)."""
     e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
     assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
+
+
+def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
+    """The world's effects (a torch, a mist) stand for good: one burst every `every` frames with no end."""
+    on = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', on), on)
+    assert (e['loop'], e['every'], e['duration']) == (True, 6, 6)
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', once), once)
+    assert 'loop' not in e and e['duration'] == 30
 
 
 def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
