@@ -90,8 +90,10 @@ pub struct Wild {
 }
 
 /// The wild battle the scene `spec` begins with, if its recipe names one.
-pub fn wild_of(_spec: &str) -> Option<Wild> {
-    None
+pub fn wild_of(spec: &str) -> Option<Wild> {
+    let (file, id) = spec.rsplit_once('#')?;
+    let list = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Scenes>(&text).ok())?;
+    list.scenes.get(id)?.wild.clone()
 }
 
 /// What is left of a Safari game.
@@ -1036,6 +1038,10 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
     beside(&recipe.about, &mut session, &mut made, world);
+    if recipe.wild.as_ref().is_some_and(|w| w.surfing) {
+        let lead = session.state.party.first().ok_or("a wild battle on the water needs a party")?;
+        made.surf = Some(firered_native_prototype::surf::Surfer { species: lead.species, slot: 0, pid: lead.personality });
+    }
     session.active = false;
     *game = made;
     Ok(session)
