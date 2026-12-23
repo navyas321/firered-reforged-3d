@@ -2700,7 +2700,7 @@ mod tests {
     #[test]
     fn the_shader_reads_the_cloud_picture_it_is_given() {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("@binding(113) var cloud_tex") && shader.contains("textureSample(cloud_tex, cloud_smp,"));
+        assert!(shader.contains("@binding(113) var cloud_tex") && shader.contains("textureSampleBias(cloud_tex, cloud_smp,"));
         assert!(shader.contains("out.color.rgb * cloud_factor(in, pbr_input)"));
     }
 
@@ -4519,7 +4519,7 @@ mod picture_turn_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "the second ground on a cliff's top");
         let band = shader.split("if (lg.deep.w > 1.5) {").nth(1).expect("the edge band").split('}').next().unwrap();
-        assert!(band.contains("textureSample(t5_tex, t5_smp, in.uv_b)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
+        assert!(band.contains("textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
     }
 
     /// material-parts (e): where a material's shadow ramp is flat white (make_zone: `flat`), Let's Go shades no face by its direction:
@@ -4540,7 +4540,7 @@ mod picture_turn_tests {
         assert_eq!(super::ground_mix(&serde_json::json!({"mix": 3})), 3.);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let block = shader.split("if (lg.kind == 0u && lg.white.w > 2.5) {").nth(1).expect("the second picture").split("\n    }").next().unwrap();
-        assert!(block.contains("textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y))"), "{block}");
+        assert!(block.contains("textureSampleBias(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias)"), "{block}");
         assert!(block.contains("over.a"), "laid by its own alpha: {block}");
     }
 
@@ -4582,7 +4582,7 @@ mod picture_turn_tests {
     #[test]
     fn an_objects_second_picture_is_multiplied_over_its_first() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read");
+        let (head, rest) = shader.split_once("let over = textureSampleBias(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias);").expect("the second picture's read");
         assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
         assert!(rest.split("\n    }\n").next().unwrap().contains("pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a)"), "multiplied, by its alpha");
     }
@@ -4593,7 +4593,7 @@ mod picture_turn_tests {
     fn an_objects_second_picture_of_light_is_added_to_its_first() {
         assert_eq!(super::ground_mix(&serde_json::json!({"mix": 4})), -1., "below zero: every other reader of white.w asks above");
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let rest = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read").1;
+        let rest = shader.split_once("let over = textureSampleBias(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias);").expect("the second picture's read").1;
         let block = rest.split("\n    }\n").next().unwrap();
         let added = block.split_once("if (lg.white.w < -0.5) {").expect("a way of its own").1;
         assert!(added.contains("pbr_input.material.base_color.rgb + over.rgb * over.a"), "{block}");
@@ -5175,7 +5175,7 @@ mod own_water_tests {
         // (Changed with the water drawn by its own function: the third slot is its crests, two slides of it, read by this water alone.)
         assert!(shader.contains("if (lg.kind == KIND_WATER && !own_water)"), "the made world's water alone");
         assert!(shader.contains("if ((lg.flags & F_T2) != 0u)"), "and only with a picture");
-        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t)"));
+        assert!(shader.contains("textureSampleBias(t2_tex, t2_smp, uv + lg.scroll_b.xy * t, lg.mip_bias)"));
     }
 }
 
@@ -5208,7 +5208,7 @@ mod soil_mask_tests {
         assert!(with_soil_edge(&layer).is_none(), "Let's Go's own mask is the edge");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("if (lg.kind == 1u && lg.rim.w > 0.5) {"));
-        assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;"));
+        assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias).a;"));
     }
 }
 
@@ -5221,7 +5221,7 @@ mod ground_mix_tests {
     #[test]
     fn a_second_ground_keeps_the_vertex_shade_of_a_cliff_top_and_a_battle_floor() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let block = shader.split("second = textureSample(t1_tex, t1_smp, in.uv).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
+        let block = shader.split("second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
         assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
     }
 
@@ -5234,11 +5234,11 @@ mod ground_mix_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
-        assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, at).rgb).r"), "the blend picture's own value");
+        assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSampleBias(t4_tex, t4_smp, at, lg.mip_bias).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");
         // (5, not 4: a made world's object names its second picture of light 4.)
         assert_eq!(of(serde_json::json!({"mix": 5})), 4.);
-        assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
+        assert!(shader.contains("second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;") && shader.contains("second = textureSampleBias(t3_tex, t3_smp, in.uv, lg.mip_bias).rgb;"));
     }
 }
 
@@ -5255,5 +5255,21 @@ mod toon_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("fn object_shading("));
         assert!(shader.contains("lg.kind == 0u && lg.rim.w > 1.5"));
+    }
+}
+
+#[cfg(test)]
+mod mip_bias_tests {
+    use super::*;
+
+    /// Let's Go's ground, cliffs and many objects name MipMapBias -2: their pictures are read two levels sharper (make_zone: `mip_bias`). Read at the
+    /// game's own level the lawn's grain was lost.
+    #[test]
+    fn a_materials_own_mip_bias_is_read_with_every_picture_of_its() {
+        assert_eq!(mip_bias_of(&serde_json::json!({"mip_bias": -2})), -2.);
+        assert_eq!(mip_bias_of(&serde_json::json!({})), 0.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("textureSample(t") && !shader.contains("textureSample(cloud"), "a picture read at the game's level alone");
+        assert!(shader.contains("textureSampleBias(pbr_bindings::base_color_texture") && shader.contains("view.mip_bias + lg.mip_bias"), "the first picture");
     }
 }
