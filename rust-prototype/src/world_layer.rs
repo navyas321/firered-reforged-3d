@@ -1598,6 +1598,33 @@ mod tests {
     }
 
     #[test]
+    fn the_two_zones_of_a_place_that_walk_into_each_other_are_one_ground() {
+        // Route 23 and Route 20: the walk joins between a place's two zones were dropped, and nobody could cross.
+        for (at, first, second) in [(Cell(5, 1), Cell(0, 0), Cell(5, 1)), (Cell(-2, 1), Cell(2, 0), Cell(0, 1))] {
+            let (mut zones, mut layers, mut present) = made();
+            zones.maps.iter_mut().find(|m| m.id == "mt").unwrap().joined.push(("mr".into(), at));
+            zones.maps.iter_mut().find(|m| m.id == "mr").unwrap().joined.push(("mt".into(), Cell(-at.0, -at.1)));
+            layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town", "cells": {"npc:2": [0, 0]}})).unwrap());
+            present.maps[0].npcs[1].at = Cell(3, 0);
+            let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+            let town = world.map("town");
+            assert_eq!((town.width(), town.height()), (7, 4));
+            assert!(town.joined.is_empty(), "nothing is left to cross to: {:?}", town.joined);
+            // The step across the seam, both ways.
+            let (near, far) = if at.0 > 0 { (Cell(4, 1), Cell(5, 1)) } else { (Cell(2, 1), Cell(1, 1)) };
+            assert_eq!(world.destination("town", far), Some(("town".into(), far)));
+            assert!(town.terrain_walkable(near) && town.terrain_walkable(far));
+            assert_eq!(town.npcs.iter().map(|n| (n.local_id, n.at)).collect::<Vec<_>>(), [(1, Cell(4 + first.0, 2)), (2, second)]);
+            assert_eq!(world.map("house").warps[0].to, Cell(2 + first.0, 1));
+            let laid = world.laid.as_deref().unwrap();
+            assert_eq!(laid.drawn("town", Cell(10, 0)), [("mt".to_owned(), Cell(10 + first.0, first.1)), ("mr".to_owned(), Cell(10 + second.0, second.1))]);
+            assert_eq!(laid.file_at("town", second), ("mr", Cell(0, 0)));
+            assert_eq!(laid.file_at("town", near), ("mt", Cell(near.0 - first.0, near.1)));
+            assert_eq!(laid.beside("town", Cell(0, 20), (5, 3)), laid.drawn("town", Cell(0, 20)), "a neighbour draws both: they lie where they are");
+        }
+    }
+
+    #[test]
     fn a_neighbour_of_a_place_cut_in_two_draws_the_zone_it_meets() {
         // From Pewter, Route 2's other zone (the one by Viridian) was drawn over the city and hid RED.
         let (zones, mut layers, present) = made();
