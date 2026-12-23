@@ -237,6 +237,8 @@ pub mod visitors;
 pub mod vs_seeker;
 pub mod riding;
 pub mod route;
+#[cfg(test)]
+mod story_walk_made;
 pub mod show;
 pub mod sound;
 pub mod sound_hooks;
@@ -912,7 +914,10 @@ impl World {
         if !m.joined.is_empty() {
             // A zone: off its grid, or on a cell that is not its own, lies the neighbour that holds that cell.
             if !m.holds(p) {
-                let there = m.joined.iter().map(|(to, offset)| (to, Cell(p.0 - offset.0, p.1 - offset.1))).find(|(to, q)| self.map(to).holds(*q));
+                // (a place stood apart in two halves: each half's neighbours may lie over the other's rows)
+                let laid = self.laid.as_deref();
+                let there = m.joined.iter().filter(|(to, _)| laid.is_none_or(|l| l.leaves_toward(id, to, p))).map(|(to, offset)| (to, Cell(p.0 - offset.0, p.1 - offset.1)))
+                    .find(|(to, q)| self.map(to).holds(*q) && laid.is_none_or(|l| l.entered_from(to, id, *q)));
                 if let Some((to, q)) = there {
                     return Some((to.clone(), q));
                 }

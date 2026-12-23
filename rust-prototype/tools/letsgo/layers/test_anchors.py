@@ -401,3 +401,65 @@ def test_fire_red_s_old_amber_goes_onto_let_s_go_s_amber_piece():
     cells = {"npc:3": (7, 3), "npc:4": (0, 7)}
     assert anchors.fossils(fr, cells, spots, walked) == ["npc:4"]
     assert cells == {"npc:3": (7, 3), "npc:4": (7, 2)}
+
+
+def test_one_firered_has_on_walked_ground_never_stands_on_a_shut_cell():
+    """Eight people stood in Let's Go's parts no word names (a calendar, a glass table, a row of glasses)."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = dict(place(npcs=[npc(1, (7, 3)), npc(2, (1, 0))], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    fr["cells"][1] = 0x400  # FireRed has him on a shut cell too (a clerk in his counter): he stays
+    cells = {"npc:1": (3, 3), "npc:2": (0, 1)}
+    assert anchors.off_furniture(fr, cells, walked, grid, [], (2, 4)) == ["npc:1"]
+    assert cells["npc:1"] in walked and cells["npc:2"] == (0, 1)
+
+
+def test_a_boulder_stands_where_it_can_be_pushed_as_fire_red_s_can_and_a_tree_on_ground():
+    """D-1579: Victory Road's boulders stood on Let's Go's floor's edge (no push north or south); Celadon Gym's trees in its walls."""
+    grid = ["########", "#......#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    boulder = dict(npc(1, (3, 3)), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")
+    tree = dict(npc(2, (5, 3)), graphics="OBJ_EVENT_GFX_CUT_TREE")
+    fr = dict(place(npcs=[boulder, tree], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    cells = {"npc:1": (3, 4), "npc:2": (0, 0)}
+    anchors.workable(fr, cells, walked, (1, 4), (), ())
+    x, y = cells["npc:1"]
+    assert {(x, y), (x, y - 1), (x, y + 1), (x - 1, y), (x + 1, y)} <= walked, "every way FireRed's is pushed"
+    assert cells["npc:2"] in walked and cells["npc:2"] != cells["npc:1"]
+
+
+def test_a_boulder_that_parts_a_thing_off_goes_on_parting_it_where_it_can_be_pushed():
+    """The Safari Warden's boulder went where it could be pushed and the Rare Candy behind it was there for the taking."""
+    grid = ["#######", "##.####", "##.####", "#.....#", "#.....#", "#######"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    boulder = dict(npc(1, (3, 3)), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")  # FireRed's is pushed east and west: the passage's cells are not
+    item = dict(npc(2, (1, 1)), graphics="OBJ_EVENT_GFX_ITEM_BALL")
+    fr = dict(place(npcs=[boulder, item], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    cells = {"npc:1": (2, 2), "npc:2": (2, 1)}
+    anchors.workable(fr, cells, walked, (1, 4), (), ())
+    assert cells["npc:1"] == (2, 3), "pushed east and west at the passage's mouth, and the item still behind it"
+
+
+def test_one_whose_scene_a_step_box_starts_stands_by_that_box():
+    """Pewter's gym guide stood 50 cells from his step boxes on one of Let's Go's person spots: the voice spoke and nobody was there."""
+    grid = ["############"] + ["#..........#"] * 4 + ["############"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(5, (4, 2)), npc(6, (20, 2))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}, {"at": [4, 4]}]
+    cells = {"npc:5": (1, 1), "npc:6": (1, 2), "trigger:4,3": (9, 3), "trigger:4,4": (9, 4)}
+    moved = anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ())
+    assert moved == ["npc:5"] and cells["npc:5"] == (9, 2), "one cell north of the box, as FireRed has him"
+    assert cells["npc:6"] == (1, 2), "one with no box within four cells stays on Let's Go's spot"
+    cells["npc:5"] = (8, 2)
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ()) == [] and cells["npc:5"] == (8, 2), "one already near is left"
+
+
+def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
+    """Cerulean's rival: six cells from his boxes in FireRed, sixteen in the made world."""
+    grid = ["################"] + ["#..............#"] * 4 + ["################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (10, 3))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}]
+    cells = {"npc:8": (14, 4), "trigger:4,3": (2, 1)}
+    assert anchors.by_boxes(fr, dict(cells), walked, grid, [], (1, 4), ()) == []
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)

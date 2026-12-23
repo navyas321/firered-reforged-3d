@@ -780,13 +780,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
     // A cliff's or a rock's top is the lawn again (make_zone: `mix` on kind 2): the same rule.
     if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {
-        let n = srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r;
+        // A battle arena's floor (white.w 4) has the blend picture's place in its second coordinates; the field's ground lays it by the world's.
+        var at = in.world_position.xz * GROUND_MIX_SCALE;
+#ifdef VERTEX_UVS_B
+        if (lg.white.w > 3.5) {
+            at = in.uv_b;
+        }
+#endif
+        let n = srgb_encode(textureSample(t4_tex, t4_smp, at).rgb).r;
         var second: vec3<f32>;
-        if (lg.white.w > 1.5) {
+        if (lg.white.w > 1.5 && lg.white.w < 2.5) {
             second = textureSample(t3_tex, t3_smp, in.uv).rgb;
         } else {
             second = textureSample(t1_tex, t1_smp, in.uv).rgb;
         }
+        // The first ground is already times the vertex colours; a cliff's top and a battle floor darken by them, so the second is too.
+#ifdef VERTEX_COLORS
+        if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {
+            second = second * in.color.rgb;
+        }
+#endif
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, second, n), pbr_input.material.base_color.a);
     }
 #endif

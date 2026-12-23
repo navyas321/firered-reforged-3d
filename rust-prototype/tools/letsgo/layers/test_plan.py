@@ -234,7 +234,7 @@ def test_the_cells_lets_gos_story_opens_are_ground_in_the_layer(tmp_path):
     got = world(tmp_path, extra=[fr])
     plan.write(got, str(tmp_path / "lg"))
     out = json.loads((tmp_path / "lg" / "layers" / "made009.json").read_text(encoding="utf-8"))
-    assert out["open"] == [[1, 1], [2, 1], [3, 1]] and out["cells"]["npc:1"] == [1, 1]
+    assert out["open"] == [[1, 1]] and out["cells"]["npc:1"] == [1, 1], "only the cell its person stands on, never the room"
     assert got.places["made_gym"].faults == []
 
 
@@ -314,17 +314,90 @@ def test_a_trainer_s_row_is_walked_as_far_as_fire_red_s_trainer_sees():
     assert got == [(5, 1)], "two cells, FireRed's reach; the cell walked already is left"
 
 
-def test_a_gym_s_shut_cells_are_walked_only_where_something_is_not_reached_without():
-    """Cerulean: every cell free in Let's Go's collision was walked, the pool under the diving board too; Cinnabar's quiz walls do open."""
+def test_a_gym_s_shut_cells_are_opened_only_as_far_as_a_thing_needs():
+    """Every gym's free cells were walked (the player went through its walls). A person behind them: the fewest cells to him; none needed: none."""
+    import anchors
     import plan
-    data = {"g": {"zone": "g", "shut": [[1, 1]]}}
-    asked = []
+    cells = ["#####", "#####", "#####", "#...#", "##.##"]
+    shut = [[x, z] for x in (1, 2, 3) for z in (1, 2)]
+    data = {"g": {"zone": "g", "cells": cells, "shut": shut, "doors": [{"cells": [[2, 4]]}]}}
 
-    def lay(faults):
+    def lay(at):
         def one(key, place, table, zone_id, data, firered, field):
-            asked.append("shut" in data["g"])
-            return type("Laid", (), {"faults": [] if "shut" in data["g"] else faults})()
+            empty = {name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}
+            made = anchors.Anchored({"npc:1": at}, {}, [])
+            return plan.Place(**dict(empty, anchored=made, opened=data["g"].get("shut", [])))
         return one
 
-    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay([])).faults == [] and asked == [False]
-    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay(["x cannot be reached"])).faults == [] and asked[1:] == [False, True]
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay((2, 1))).opened == [[2, 1], [2, 2]]
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay((1, 3))).opened == []
+
+
+def test_a_gym_s_lay_that_reaches_everything_is_taken_though_a_place_is_a_tuple():
+    """A laid Place is a NamedTuple: read as a refusal, every gym kept its shut cells and the player walked through its walls."""
+    import plan
+    data = {"g": {"zone": "g", "shut": [[1, 1]]}}
+    laid = plan.Place(**{field: [] for field in plan.Place._fields if field not in plan.Place._field_defaults})
+
+    def lay(key, place, table, zone_id, data, firered, field):
+        return laid._replace(opened=data["g"].get("shut", []))
+
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay).opened == []
+
+
+def test_a_gym_s_shut_cells_follow_the_person_as_the_lay_without_them_stands_him():
+    """Celadon Gym: the cells opened were for where he stood with the whole room open; laid again he stood elsewhere and was never reached."""
+    import anchors
+    import plan
+    zone = {"zone": "g", "cells": ["#####", "#.#.#", "#####", "#...#", "##.##"], "shut": [[1, 2], [3, 2]], "doors": [{"cells": [[2, 4]]}]}
+
+    def lay(spots):
+        def one(key, place, table, zone_id, data, firered, field):
+            empty = {name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}
+            made = anchors.Anchored({"npc:1": spots.pop(0) if len(spots) > 1 else spots[0]}, {}, [])
+            return plan.Place(**dict(empty, anchored=made, opened=data["g"].get("shut", [])))
+        return one
+
+    assert plan.opened_where_needed("p", {}, None, "g", {"g": zone}, {}, None, lay([(1, 1), (3, 1)])).opened == [[1, 2], [3, 2]]
+
+
+def test_a_ledge_of_a_gym_s_own_is_walked_its_one_way_only():
+    import anchors
+    import plan
+    made = plan.Place(**dict({name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}, anchored=anchors.Anchored({"npc:1": (1, 1)}, {}, [])))
+    zone = {"cells": ["#####", "#...#", "#^###", "#...#", "##.##"], "shut": [[3, 2]], "doors": [{"cells": [[2, 4]]}]}
+    assert plan.needed(made, zone) == [], "up the ledge he is reached"
+    assert plan.needed(made, dict(zone, cells=[row.replace("^", "v") for row in zone["cells"]])) == [(3, 2)], "a ledge jumped down is no way up"
+
+
+def test_nobody_of_a_gym_s_stands_on_floor_no_one_can_come_to():
+    """Celadon Gym: a trainer stood on a cell ringed by ledges leading away: never met, never beaten."""
+    import anchors
+    import plan
+    zone = {"zone": "g", "cells": ["#####", "#.###", "#####", "#...#", "##.##"], "shut": [[3, 2]], "doors": [{"cells": [[2, 4]]}], "joins": []}
+    seen = []
+
+    def lay(key, place, table, zone_id, data, firered, field):
+        seen.append(data["g"]["cells"][1])
+        empty = {name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}
+        return plan.Place(**dict(empty, anchored=anchors.Anchored({}, {}, []), opened=data["g"].get("shut", [])))
+
+    plan.opened_where_needed("p", {}, None, "g", {"g": zone}, {}, None, lay)
+    assert set(seen) == {"#####"}
+
+
+def test_a_wall_between_two_floor_levels_is_never_opened():
+    """Seafoam and Victory Road: a cell opened for a boulder's way joined the floor at 100 to the floor at 0: a step and a push went through."""
+    import plan
+    zone = {"cells": [".#.", "###", ".#."], "heights": [[0, 0, 100], [100, 0, 100], [0, 0, 75]]}
+    assert plan.level_walls(zone) == {(1, 0)}, "0 beside 100; a slope's 75 to 0 is no level apart"
+    two = {"cells": [".# .", "####"], "heights": [[0, 0, 0, 100], [0, 0, 0, 0]]}
+    assert plan.joins_levels(two, {(1, 0), (2, 0)}) and not plan.joins_levels(two, {(1, 0)}), "two opened cells side by side join them too"
+
+
+def test_no_boulder_way_is_opened_from_one_floor_level_to_another():
+    import boulders
+    ground, opened = {(0, 0), (1, 0), (3, 0)}, []
+    boulders.place_goals(ground, [(1, 0)], {"hole:3,0": (3, 0)}, {"hole:3,0"}, {"hole:3,0": (3, 0)}, [(0, 0)], shut={(2, 0)}, opened=opened,
+                         joins=lambda cells: (2, 0) in cells)
+    assert opened == [] and (2, 0) not in ground

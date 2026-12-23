@@ -46,10 +46,19 @@ def _track_at(x, frame):
 PEOPLE_STEP = {'eye': (0.0, 0.5)}
 
 
-def closed_steps(files, hashes, people=False):
+def shut_step(step, closed, scale, rest):
+    """(dU, dV) from where an eye was written to its shut cell. Along an axis its material lays the sheet more than once
+    (`scale`), the game adds the clip's translate before that scale (a reading: only so are the clip's cells one eye's open,
+    half shut and shut), so the shut place is (raw + closed) x scale and the model, written at raw x scale + `rest`, is
+    closed x scale - rest from it. Along an axis laid once, the clip's own difference `step`."""
+    return tuple(round(c * s - r, 4) if s >= 1.5 else d for d, c, s, r in zip(step, closed, scale, rest))
+
+
+def closed_steps(files, hashes, people=False, absolute=False):
     """{material name: (dU, dV)}: how far each eye material's colour translate moves from its resting step to the closed
     one, in the sheet's own units (before the importer's V flip). Only a material the clip steps (translate keyed) is
-    listed; a pack with no eye clip, or eyes painted into the body, gives {}."""
+    listed; a pack with no eye clip, or eyes painted into the body, gives {}. `absolute`: the closed step itself, the
+    translate the clip sets, not how far it is from the resting one (`shut_step`)."""
     indexes = anim_names.file_indexes(files, hashes)
     index, track, closed_frame, keyed = indexes.get(CLIP), 'ColorUVTranslate', CLOSED_FRAME, ('U', 'V')
     if index is None:
@@ -71,15 +80,16 @@ def closed_steps(files, hashes, people=False):
                 if x is None and axis not in keyed:
                     steps.append(0.0)
                     continue
-                if x is None or (axis in keyed and x.scalar(1, 'B') != 3):
+                # an axis the clip holds still (type 1) is a step of nothing; with both held, nothing is listed below
+                if x is None or (axis in keyed and x.scalar(1, 'B') not in (1, 3)):
                     steps = None
                     break
                 rest, closed = _track_at(x, REST_FRAME), _track_at(x, closed_frame)
                 if rest is None or closed is None:
                     steps = None
                     break
-                steps.append(round(closed - rest, 4))
-            if name and steps and any(steps):
+                steps.append(round(closed if absolute else closed - rest, 4))
+            if name and steps and (any(steps) or absolute):
                 out[name] = tuple(steps)
         return out
     except MemoryError:
