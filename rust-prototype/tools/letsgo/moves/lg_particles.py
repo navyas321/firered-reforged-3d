@@ -1,0 +1,65 @@
+"""A Let's Go particle file's emitters read into the move form's emitter record (FORM.md, "Particle files").
+
+An emitter's block has no field names. The offsets below were set against Brilliant Diamond's named particle systems of the same
+files and names (2,894 twin pairs); what did not follow its twin there is not read."""
+import struct
+
+import lg_particle
+
+BLOCK = 0xac0
+# (count word, table): keys of four floats, the last the time within a life (0 to 1)
+COLOUR, ALPHA, COLOUR_2, ALPHA_2, GROW = (0x60, 0x3c0), (0x64, 0x440), (0x68, 0x4c0), (0x6c, 0x540), (0x70, 0x600)
+
+
+def _f(b, at):
+    return round(struct.unpack_from('<f', b, at)[0], 4)
+
+
+def _i(b, at):
+    return struct.unpack_from('<i', b, at)[0]
+
+
+def _three(b, at):
+    return [_f(b, at + 4 * i) for i in range(3)]
+
+
+def _keys(b, where, wide):
+    """[[time, value x wide]] of a table, as many keys as its count word says."""
+    count, table = where
+    n = _i(b, count)
+    if not 0 < n <= 8:
+        return []
+    return [[_f(b, table + 16 * k + 12)] + [_f(b, table + 16 * k + 4 * i) for i in range(wide)] for k in range(n)]
+
+
+def emitter(name, block):
+    e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
+         'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
+         'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
+         'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
+         'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': bool(block[0x753])}
+    if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
+        e['turn_random'] = abs(_f(block, 0x718))
+    if block[0x7f2]:                                    # it fires by the distance it goes; the spacing is not read
+        e['travels'] = True
+    for key, where, wide in (('colour', COLOUR, 3), ('alpha', ALPHA, 1), ('colour_2', COLOUR_2, 3), ('alpha_2', ALPHA_2, 1), ('grow', GROW, 3)):
+        keys = _keys(block, where, wide)
+        if keys:
+            e[key] = keys
+    return e
+
+
+def read(data):
+    """The emitters of a particle file's bytes, in the file's order, each with its set's name."""
+    if data[:4] != b'VFXB':
+        raise lg_particle.ParticleError('not VFXB')
+    flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
+    out = []
+    for es in (s for s in flat if s['tag'] == 'ESET'):
+        for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
+            cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
+            block = data[e['data']:min(cuts + [e['at'] + e['size']])]
+            if len(block) != BLOCK:
+                raise lg_particle.ParticleError('an emitter block of %d bytes, not %d' % (len(block), BLOCK))
+            out.append(emitter(lg_particle.cstr(data, e['data'] + 0x10), block))
+    return out
