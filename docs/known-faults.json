@@ -68,7 +68,7 @@
     {"id": "pond-bank-smear", "area": "Pallet Town", "sees": "The pond's bank wall is two flat tones, with a flat bright green slab at its foot.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "cave-floor-slabs", "area": "Caves", "sees": "Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "map-crossing-pause", "area": "Game", "sees": "A short pause can still show as you cross between maps.", "since": "1.3.2", "kind": "fault", "in_readme": false},
-    {"id": "quest-log", "area": "Game", "sees": "The quest log is coming in a later version.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
+    {"id": "quest-log", "area": "Game", "sees": "The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
     {"id": "people-hidden-from-camera", "area": "Game", "sees": "A house or a tree can hide a person or an item near you.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "triggers-missed-when-slow", "area": "Game", "sees": "When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "audio-not-firered", "area": "Game", "sees": "Some music and sounds still differ from FireRed's.", "since": "1.3.2", "kind": "fault", "in_readme": false},

@@ -76,7 +76,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
 - **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
-- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues. With modern rules Mega Evolution is part of the story: you get the KEY STONE in Celadon's Rocket Hideout, and GIOVANNI, Gym Leaders, your rival and the Elite Four Mega Evolve too.
 - **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
 - **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
@@ -256,7 +256,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Not built yet:**
 
 - Sevii Islands: Let's Go has no Sevii Islands, so they are built from its other pieces. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, and some have a ceiling picture on top. Outdoors, ground you cannot walk on are tall cliff walls with flat tops.
-- Game: The quest log is coming in a later version.
+- Game: The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 - Maps: In Cerulean City, Pewter City, Viridian City, Saffron City and on Route 24, bare tan earth lies where grass should be.
 - Maps: Loose stone blocks, boards and boulders lie on lawns, paving and open ground, as in Cerulean City, Saffron City, Lavender Town and the Safari Zone.
 - Maps: In Celadon City a paved walk is drawn as dark lawn with a raised brown border round it.
@@ -272,9 +272,3 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Bill's sea cottage the two plan sheets that lie on the floor are missing.
 - Maps: In the Vermilion Pokémon Fan Club a row of pot plants stands where two fish tanks should be.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
-
-### What's coming
-
-- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or built from simple pieces, and Let's Go's own buildings where another place's stand in.
-- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
-
