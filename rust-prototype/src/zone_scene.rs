@@ -130,14 +130,21 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
 }
 const TRIES: u8 = 3;
 
-/// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
-/// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
-pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, _plain: &super::scenery_loaded::UnswappedMeshes, _parents: &Query<&ChildOf>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
+/// Whether `entity` is (under) a zone's model or piece drawn for the place tagged `tag`.
+pub(super) fn in_zone(entity: Entity, parents: &Query<&ChildOf>, pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, tag: u64) -> bool {
+    std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| pieces.get(e).is_ok_and(|(piece, _, given_up)| piece.0 == tag && !given_up))
+}
+
+/// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world, one where none is
+/// spawned yet, and how many of their meshes still wear the file's plain material (`letsgo_material::swap` leaves a mesh so while its
+/// pictures are on their way: a hedge without its leaves). The door's darkness waits for them (fade.rs).
+pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, plain: &super::scenery_loaded::UnswappedMeshes, parents: &Query<&ChildOf>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
     let mut mine = pieces.iter().filter(|(piece, ..)| piece.0 == tag).peekable();
     if mine.peek().is_none() {
         return 1;
     }
     mine.filter(|(_, instance, given_up)| !given_up && !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+        + plain.iter().filter(|(entity, ..)| in_zone(*entity, parents, pieces, tag)).count()
 }
 
 /// The made harbour's own ship, and where she stands along x at her berth: the departure slides her from there (ss_anne_screen).

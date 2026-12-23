@@ -596,7 +596,18 @@ pub(super) fn track(
             }
         }
     }
-    if let Some(line) = swap_waiting(owned.values().flat_map(|(plain, _)| plain.iter().map(|n| n.as_deref()))) {
+    // A made zone's model and pieces are dressed by the same swap: a mesh of theirs still plain is waited for, one whose material failed is named.
+    let zone_tag = presentation::map_tag(&map);
+    let mut zone_plain: Vec<Option<&str>> = Vec::new();
+    for (_, name, material) in unswapped_q.iter().filter(|(e, ..)| super::zone_scene::in_zone(*e, &parents, &zone_pieces, zone_tag)) {
+        let name = name.map(|n| n.0.as_str());
+        if matches!(server.load_state(&material.0), LoadState::Failed(_)) {
+            failed.push(format!("a made zone's mesh (the material {} failed to load)", name.unwrap_or("a material")));
+        } else {
+            zone_plain.push(name);
+        }
+    }
+    if let Some(line) = swap_waiting(owned.values().flat_map(|(plain, _)| plain.iter().map(|n| n.as_deref())).chain(zone_plain)) {
         waiting.push(line);
     }
     if old_scenes {
