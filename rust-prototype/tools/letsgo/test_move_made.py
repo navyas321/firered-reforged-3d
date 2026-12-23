@@ -354,3 +354,24 @@ def test_a_trail_the_player_draws_holds_no_move():
 def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled():
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
     assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}, 'trail_part': 'EP02'}]}, {}) == ["a trail's length and width are not settled"]
+
+
+def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path):
+    from PIL import Image
+    slot = lambda n, stem, wrap: {'slot': n, 'picture': stem, 'file': stem, 'across': 1, 'down': 1, 'frames': 1, 'wrap': [wrap, wrap]}
+    records = {'made.ptcl': [{'name': 'cloud'}, {'name': 'own shape'}]}
+    manifest = {'made/made.ptcl': {'emitters': [{'name': 'cloud', 'slots': [slot(0, 'noise', 'repeat'), slot(1, 'round', 'clamp')]},
+                                                {'name': 'own shape', 'slots': [slot(0, 'puff', 'clamp'), slot(1, 'round', 'clamp')]}]}}
+    files = made.merge({'steps': []}, records, manifest)['files']
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (2, 1), (200, 100, 50, 255)).save(tmp_path / 'pictures' / 'noise.png')
+    Image.new('RGBA', (2, 1), (9, 9, 9, 255)).save(tmp_path / 'pictures' / 'puff.png')
+    round_ = Image.new('RGBA', (2, 1), (255, 255, 255, 255))
+    round_.putpixel((0, 0), (255, 255, 255, 0))
+    round_.save(tmp_path / 'pictures' / 'round.png')
+    made.lay(files, {}, str(tmp_path))
+    cloud, own = (e['picture'] for e in files['made.ptcl'])
+    assert own['file'] == 'pictures/puff.png' and 'mask' not in own
+    assert cloud['file'] == 'made/pictures/noise-by-round.png' and 'mask' not in cloud
+    out = Image.open(tmp_path / cloud['file'])
+    assert [out.getpixel((x, 0)) for x in (0, 1)] == [(200, 100, 50, 0), (200, 100, 50, 255)]
