@@ -614,11 +614,15 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
         bd_remade = !nothing;
+        if !nothing {
+            crate::goes_on::bd_begin(&plan.dir, &format!("setup={}\nfiles={bd_sources:?}\nkinds={kinds:?}\n", env!("CARGO_PKG_VERSION")));
+        }
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
+            crate::goes_on::bd_end(&plan.dir);
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -780,6 +784,7 @@ type BdRunner<'a> = dyn FnMut(&mut Ctx, &mut std::process::Command) -> Result<Ve
 
 /// The arguments that name Brilliant Diamond's files and the work folder, for the reading and for the unpack alike. The keys go by path only.
 fn bd_sources(cmd: &mut std::process::Command, bd: &Bdsp, bdwork: &Path) {
+    cmd.env("FR3D_LETSGO_GOES_ON", "1");      // the importer records each kind that is whole and takes it up (goes_on.py)
     let path_arg = |cmd: &mut std::process::Command, name: &str, path: &Path| {
         let mut a = std::ffi::OsString::from(format!("--{name}="));
         a.push(path);
@@ -2132,12 +2137,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
-        // D-1426: what a stopped run of this Setup made from these files for this choice takes the place of the game's scenery.
-        let made_stamp = fingerprint.as_deref().filter(|_| writes_letsgo).map(|f| crate::goes_on::stamp(f, scripts, plan.field_maps.as_deref(), plan.rooms.as_deref()));
-        let went_on = made_stamp.as_deref().is_some_and(|s| crate::goes_on::take(dir, s, &assets.join("letsgo")));
-        if went_on {
-            cx.mark("Let's Go: going on from what the stopped run made");
-        }
+        // D-1426: what a stopped run of this Setup made from these files for this choice is taken up; its scenery takes the place of the game's.
+        let records = writes_letsgo || writes_models || made("letsgo_effects") || made("letsgo_items");
+        let made_stamp = fingerprint.as_deref().filter(|_| records).map(|f| crate::goes_on::stamp(f, scripts, plan.field_maps.as_deref(), plan.rooms.as_deref()));
+        let went_on = made_stamp.as_deref().is_some_and(|s| crate::goes_on::has_scenery(dir, s));
         if !whole {
             // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder when
             // something in it is made or read (the people's script lists the trees and props in it); the models'
@@ -2181,6 +2184,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
         if let Some(s) = &made_stamp {
+            // Over the copies of what the game has, so the pieces made since are the ones the scripts find.
+            if crate::goes_on::take(dir, s, &assets) {
+                cx.mark("Let's Go: going on from what the stopped run made");
+            }
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
@@ -2213,7 +2220,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
-        crate::goes_on::end(work, dir);
+        crate::goes_on::strip(work);
         cx.mark("Let's Go: copying what was made into the game's folder");
         if writes_letsgo {
             replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
@@ -2229,6 +2236,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if made("letsgo_items") {
             replace_dir(&assets.join("letsgo_items"), &dir.join("assets/letsgo_items"))?;
         }
+        crate::goes_on::end(work, dir);
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
@@ -2296,6 +2304,8 @@ fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> 
 /// Diamond import merges them (bdsp_stages.merge_manifest); the scripts then add Let's Go's beside them, by key. Returns how many were kept: none
 /// when the game has no models list or no Brilliant Diamond entry in it.
 fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
+    // A stopped Brilliant Diamond import's kinds are not in the list yet: its records say which they are.
+    crate::goes_on::carry_bd(game, work);
     let read = |path: &Path| -> Option<Vec<serde_json::Value>> { serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok() };
     let bd: Vec<serde_json::Value> = read(&game.join("slice-models.json")).unwrap_or_default().into_iter().filter(|e| e["source"] == "bdsp").collect();
     if bd.is_empty() {
