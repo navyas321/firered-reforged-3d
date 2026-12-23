@@ -52,3 +52,11 @@ def test_a_pokemon_s_clip_is_read_as_before(monkeypatch):
     u, v = keyed('ColorUVTranslateU', (0, 0.0), (20, 0.5)), keyed('ColorUVTranslateV', (0, 0.0), (20, -0.25))
     assert read(monkeypatch, 'eye01', [u, v]) == {'eye': (0.5, -0.25)}
     assert read(monkeypatch, 'eye01', [v]) == {}
+
+
+def test_a_person_whose_pack_holds_no_eye_clip_shuts_his_eyes_as_the_others_do(monkeypatch):
+    monkeypatch.setattr(eye_steps.anim_names, 'file_indexes', lambda files, hashes: {})
+    assert eye_steps.closed_steps([], {}, people=True) == {'eye': (0.0, 0.5)}
+    assert eye_steps.closed_steps([], {}) == {}, 'a Pokemon with no clip has no eyelid to show'
+    # A clip that moves nothing is the game's own: he does not blink there either.
+    assert read(monkeypatch, 'zz9999_eye01', [fixed('L0UVTranslateU', 0.0), fixed('L0UVTranslateV', 0.0)]) == {}

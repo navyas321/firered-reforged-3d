@@ -53,7 +53,17 @@ def wanted(table):
         if key and key not in out:
             out[key] = row
     out.setdefault(player['key'], {'pack': player['pack']})
+    her = table.get('girl')
+    if her:
+        out.setdefault(her['key'], {'pack': her['pack']})
     return out
+
+
+def player_row(table, key):
+    """The player block the model `key` is made by: the girl's for her own key, else the player's. Hers is `optional`: a failure in her
+    riding motions is said and she is made without them, never stopping the step every player's people come from."""
+    her = table.get('girl')
+    return dict(her, optional=True) if her and key == her['key'] else table['player']
 
 
 _NAMED = {}      # pack path -> its clips by name, in this process: a person's pack is asked for by the battle clips, the clips and the shared base
@@ -123,26 +133,30 @@ def make_person(job):
         battle = {} if folder == 'ob' else battle_clips(src, files)
         # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
         # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
-        sea = None
+        sea = bike = None
         if key == player['key'] and player.get('rider'):
+            motions = None
             try:
                 rider_pack = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', player['rider'] + '.gfpak')
                 motions, sea = ride_rule.rider(rider_pack, src)
             except MemoryError:
                 raise
             except Exception as e:
-                raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (player['rider'], str(e) or type(e).__name__))
-            battle.update(motions)
-            # RD-7: and RED on Let's Go's bicycle (bike_rule.py), baked into two more of his motions, Ride0000Idle and Ride0000Walk
-            # (species 0 is the bicycle). Without it the BICYCLE keeps FireRed's refusal line, and this says why.
-            bike = None
-            try:
-                bike_motions, bike = bike_rule.rider_clips(romfs, ROOT, motions, sea, src)
-                battle.update(bike_motions)
-            except MemoryError:
-                raise
-            except Exception as e:
-                lines.append("people: no bicycle look for RED (%s): the BICYCLE keeps FireRed's refusal line" % (str(e) or type(e).__name__))
+                why = str(e) or type(e).__name__
+                if not player.get('optional'):
+                    raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (player['rider'], why))
+                lines.append("people: the girl's riding motions could not be made (%s): %s" % (player['rider'], why))
+            if motions is not None:
+                battle.update(motions)
+                # RD-7: and on Let's Go's bicycle (bike_rule.py), baked into two more motions, Ride0000Idle and Ride0000Walk
+                # (species 0 is the bicycle). Without it the BICYCLE keeps FireRed's refusal line, and this says why.
+                try:
+                    bike_motions, bike = bike_rule.rider_clips(romfs, ROOT, motions, sea, src)
+                    battle.update(bike_motions)
+                except MemoryError:
+                    raise
+                except Exception as e:
+                    lines.append("people: no bicycle look for %s (%s): the BICYCLE keeps FireRed's refusal line" % (key, str(e) or type(e).__name__))
         try:
             info = char2glb.convert(src, tmp, clips=clips_for(src, row, files=files), stand=True, battle_clips=battle, files=files)
         except ValueError as e:
@@ -215,7 +229,7 @@ def main(romfs):
     # The models are made by every core but one (FR3D_IMPORT_WORKERS=1: by this one, in order): each row is its own file and its own
     # entry, and what each does to the manifest is applied after, in the rows' own order, so the manifest is the one a single core makes.
     rows = [(key, row) for key, row in wanted(table).items() if not row.get('object') and not row.get('kit')]
-    jobs = [(romfs, models, key, row, entries.get(key), table['player'], dev) for key, row in rows]
+    jobs = [(romfs, models, key, row, entries.get(key), player_row(table, key), dev) for key, row in rows]
 
     def said(i, job, result):
         for line in result['lines']:
