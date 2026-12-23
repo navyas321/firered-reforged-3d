@@ -308,6 +308,23 @@ mod tests {
         assert_eq!(g.surf, None);
     }
 
+    /// D-1543: Let's Go's doors on the Seafoam Islands' lowest floor arrive on water: one arrives surfing. FireRed's rule that he comes
+    /// in on foot there is for its own cells, where the way in ends on land.
+    #[test]
+    fn he_arrives_surfing_on_the_water_of_seafoams_lowest_made_floor() {
+        use crate::world_zone::{PlaceSource, Zone, ZonePlaces};
+        let floor = "seafoam_islands_b4f";
+        let zone = Zone { zone: floor.into(), kind: "cave".into(), cells: vec![".~".into()], heights: vec![vec![0, 0]], ..Default::default() };
+        let w = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
+        let d = Data::source();
+        let state = holding(&d, Rules::modern());
+        let mut g = Game::new(&w, floor);
+        g.position = Cell(1, 0);
+        g.elevation = w.map(floor).elevation(Cell(1, 0));
+        keep(&mut g, &w, &d, &state, &|_| true);
+        assert!(g.surf.is_some(), "on the water he surfs");
+    }
+
     /// FH-14: under FireRed original the techniques stay the HMs' (no STRENGTH, SURF not on); but FireRed's own arrival rule
     /// (GetAdjustedInitialTransitionFlags) holds there too: on the water he is surfing, on land he is not (stills-13: the tour's spawn on
     /// Route 19's sea, MB_OCEAN_WATER at elevation 1, stood him upright on the water).
