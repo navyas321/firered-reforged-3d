@@ -40,6 +40,27 @@ HACTOOL = ('https://github.com/SciresM/hactool/releases/download/1.4.0/hactool-1
            '36e9a221c8a7949c86ada9388eb703c90663aedfe9f65b6032429614c5e1abe8')
 HACTOOL_LICENSE = ('https://raw.githubusercontent.com/SciresM/hactool/1.4.0/LICENSE',
                    'bde8a8c9f1fdcecaec2dd6f4733ed939a5ff2317a72126668e61ecae049eb5ab')
+# The decoder of the games' own move sounds: vgmstream-cli and the DLLs it loads, which Setup's effects step runs (install.rs names it to
+# the helpers; moves/wwise.py). Not carried while DECODER is None: a made move then keeps our sounds. To carry it: DECODER = (the address
+# of its 64-bit Windows zip, its SHA-256), and DECODER_TEXTS = [(address, SHA-256, name in licenses), ...] for the texts the notices name.
+DECODER = None
+DECODER_TEXTS = []
+DECODER_NOTICE = """\
+vgmstream                               ISC                 vgmstream-COPYING.txt
+                                                            (vgmstream-cli.exe and its libraries,
+                                                            run by setup to read the games' sounds)
+  FFmpeg (avcodec, avformat, avutil,    LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt
+  swresample)
+  libopus (inside FFmpeg)               BSD-3-Clause        opus-COPYING.txt
+  libvorbis, libogg                     BSD-3-Clause        libvorbis-COPYING.txt, libogg-COPYING.txt
+  mpg123                                LGPL-2.1            mpg123-COPYING.txt
+  GNU getopt (inside vgmstream-cli.exe) LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt (the same text)
+  CELT 0.6.1 and 0.11.0                 see their files     celt-0.6.1-COPYING.txt, celt-0.11.0-COPYING.txt
+  Speex                                 BSD (Xiph)          speex-COPYING.txt
+The LGPL libraries are separate DLL files in importer/vgmstream; you may replace them with your
+own builds. Their source code, and vgmstream's, is offered on the release page this version
+came from.
+"""
 GBA_AUDIO = ('https://github.com/mudassarzahid/gba-audio-tools.git', '45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19')
 GCC = pathlib.Path(os.environ.get('MINGW_BIN', r'C:\msys64\mingw64\bin')) / 'gcc.exe'
 STRIP = GCC.parent / 'strip.exe'
@@ -147,6 +168,30 @@ def stage_python():
         '--platform', 'win_amd64', '--python-version', '3.12', '--implementation', 'cp',
         '--target', py / 'Lib' / 'site-packages', '-r', INST / 'requirements.txt')
     log('python staged')
+
+
+def stage_decoder(stage):
+    """importer/vgmstream: the program and its DLLs out of the pinned zip. False when none is carried."""
+    if DECODER is None:
+        return False
+    with zipfile.ZipFile(fetch(*DECODER)) as z:
+        names = [n for n in z.namelist() if '/' not in n and n.lower().endswith(('.exe', '.dll'))]
+        if 'vgmstream-cli.exe' not in names:
+            raise SystemExit('make_payload: the decoder zip holds no vgmstream-cli.exe')
+        out = stage / 'importer' / 'vgmstream'
+        out.mkdir(parents=True)
+        for name in names:
+            (out / name).write_bytes(z.read(name))
+    return True
+
+
+def decoder_notice(lic):
+    """The decoder's rows of THIRD-PARTY-NOTICES with its licence texts put beside them; nothing when none is carried."""
+    if DECODER is None:
+        return ''
+    for url, digest, name in DECODER_TEXTS:
+        shutil.copy2(fetch(url, digest), lic / name)
+    return DECODER_NOTICE
 
 
 def gba_audio_checkout():
@@ -277,6 +322,7 @@ def stage_import_tools():
     with zipfile.ZipFile(fetch(*HACTOOL)) as z:
         (hac / 'hactool.exe').write_bytes(z.read('hactool.exe'))
     shutil.copy2(fetch(*HACTOOL_LICENSE), hac / 'LICENSE')
+    stage_decoder(STAGE)
     log('import tools staged')
 
 
@@ -472,6 +518,7 @@ def write_notices():
     crates = rust_notices(lic)
     showdown = showdown_notice(lic)
     mingw_notices(lic)
+    decoder = decoder_notice(lic)
     text = f"""FireRed Reforged 3D - third-party components
 
 The game and its setup use these components. Their licence texts are in this folder.
@@ -484,7 +531,7 @@ archspec                                Apache-2.0 or MIT   archspec-*
 gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
                                                             library setup runs to record the music)
 hactool 1.4.0                           ISC                 hactool-LICENSE.txt
-{showdown}{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
+{decoder}{showdown}{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
                                         Zlib / BSD / ...    and in setup, with its licence text)
 MinGW-w64 runtime DLLs                  GPL-3.0 + GCC       mingw-runtime/ (versions and texts)
                                         Runtime Exception,
