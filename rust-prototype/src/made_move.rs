@@ -524,7 +524,7 @@ impl Made {
             if held("model_visible").is_some_and(|p| p.visible == 0) {
                 continue;
             }
-            let yaw = held("model_place").map_or(anchor(0, 0).yaw, |p| anchor(p.who, p.node).yaw);
+            let (pos, yaw) = self.placed("model", s.handle, frame, &anchor);
             // A turn that is relative adds to the one before it.
             let mut turn = [0.; 3];
             for p in self.steps.iter().filter(|p| p.what == "model_turn" && p.handle == s.handle && p.at <= frame) {
@@ -538,12 +538,37 @@ impl Made {
             out.push(Model {
                 handle: s.handle,
                 file: file.clone(),
-                pos: self.along("model_place", s.handle, frame, |p| anchor(p.who, p.node).place(p.pos), anchor(0, 0).pos),
+                pos,
                 rot: [x, yaw + y, z],
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
             });
         }
         out
+    }
+
+    /// Where a particle's or a model's handle stands at a frame: each step that places or moves it takes it from where it stood.
+    /// A place beside a Pokemon, or a position: relative, on from where it stands; else in the field, whose origin is taken for
+    /// the middle between the two and whose +z for the way the user faces (guessed: neither game's field is read).
+    fn placed(&self, kind: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> ([f32; 3], f32) {
+        let (user, target) = (anchor(0, 0), anchor(1, 0));
+        let field = Anchor { pos: std::array::from_fn(|i| (user.pos[i] + target.pos[i]) * 0.5), yaw: user.yaw };
+        let (mut now, mut yaw): (Option<[f32; 3]>, f32) = (None, user.yaw);
+        for s in self.steps.iter().filter(|s| s.handle == handle && s.at <= frame) {
+            let to = match s.what.strip_prefix(kind) {
+                Some("_place") => {
+                    let beside = anchor(s.who, s.node);
+                    yaw = beside.yaw;
+                    beside.place(s.pos)
+                }
+                Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
+                Some("_move") => field.place(s.pos),
+                _ => continue,
+            };
+            let from = now.unwrap_or(to);
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
+        }
+        (now.unwrap_or(user.pos), yaw)
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -552,11 +577,10 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let origin = |f: f32| {
-                let place = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= f);
+                let (mut world, facing) = self.placed("particle", s.handle, f, &anchor);
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
                 let turned = held("particle_turn").map_or(0., |p| p.rot[1].to_radians());
-                let yaw = place.map_or(anchor(0, 0).yaw, |p| anchor(p.who, p.node).yaw) + turned;
-                let mut world = self.along("particle_place", s.handle, f, |p| anchor(p.who, p.node).place(p.pos), anchor(0, 0).pos);
+                let yaw = facing + turned;
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
                     let k = (f - q.at) / (q.to - q.at).max(1.);
@@ -947,6 +971,24 @@ mod tests {
         assert_eq!(m.stage(0., anchor).speed, [1., 1.]);
         assert_eq!(m.stage(20., anchor).speed, [0.25, 0.]);
         assert_eq!(m.stage(30., anchor).speed, [1., 0.]);
+    }
+
+    #[test]
+    fn a_position_step_moves_a_handle_on_from_where_it_stands_or_to_a_spot_in_the_field() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":50,"do":"model","handle":1,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":10,"to":20,"do":"model_move","handle":1,"pos":[0,100,50],"relative":1},
+                {"at":30,"to":30,"do":"model_move","handle":1,"pos":[0,0,100]}]},"files":{},"models":{"m":"models/m.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |frame: f32| m.models(frame, anchor)[0].pos;
+        assert_eq!(at(0.), [0., 1., -2.]);
+        assert_eq!(at(15.), [0., 1.5, -1.75]);
+        assert_eq!(at(20.), [0., 2., -1.5]);
+        // The field's middle is z -0.5 and the user faces -z.
+        assert!(at(30.).iter().zip([0., 1., -1.5]).all(|(a, b)| (a - b).abs() < 1e-5), "{:?}", at(30.));
     }
 
     #[test]
