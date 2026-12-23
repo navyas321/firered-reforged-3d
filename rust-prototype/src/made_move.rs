@@ -927,7 +927,6 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        let tint = self.particle_tint(frame);
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let origin = |f: f32| {
@@ -1021,6 +1020,7 @@ impl Made {
             let second = (!e.colour_2.is_empty() && e.picture.as_ref().is_some_and(|p| p.linear || e.mix))
             .then(|| [1, 2, 3].map(|a| at_keys(&e.colour_2, t, a, 1.) * bright))
             .filter(|c| c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02));
+        let tint = self.particle_tint(frame);
         let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
         out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second });
