@@ -81,6 +81,7 @@ def test_a_stop_among_the_pokemon_makes_only_what_was_not_whole(tmp_path, monkey
     again = pokemon_world(monkeypatch, tmp_path)
     pokemon.main('romfs')
     assert again.made == ['bb.glb.new', 'bb_shiny.glb.new', 'cc.glb.new', 'cc_shiny.glb.new']
+    assert all(f.startswith('lg-') for f in os.listdir(os.path.join(models, '.made'))), "Setup tells Let's Go's records by their lg- (bd- is Brilliant Diamond's)"
     assert [(e['key'], e['shiny_file']) for e in manifest(models)] == [(k, 'models/%s/%s_shiny.glb' % (k, k)) for k in ('aa', 'bb', 'cc')]
 
     cut_short(os.path.join(models, 'aa', 'aa_shiny.glb'))      # a half-written file of a recorded kind: that kind is made again
@@ -342,9 +343,11 @@ def test_an_effect_picture_already_made_is_not_decoded_again(tmp_path, monkeypat
     import bntx
     conv = Converter()
     monkeypatch.setattr(bntx, 'to_image', lambda t: Picture(conv, t['name']))
-    out = str(tmp_path)
+    out = str(tmp_path / 'pictures')
+    os.makedirs(out)
     r = dict(bntx=(0, 1), pictures={'p': dict(w=1, h=1, fmt=1, size=1, mip0=0, block_h=1)})
     first = effects.export_pictures(b'x', r, {('p', '')}, out, {}, {})
     saved = {}
     assert effects.export_pictures(b'x', r, {('p', '')}, out, {}, saved) == first
     assert conv.made == ['p.png'] and saved == {'p': dict(w=1, h=1)}
+    assert os.listdir(tmp_path / '.made') == ['lg-picture-p.json'], "the folder's top .made: Setup carries and removes that one only"
