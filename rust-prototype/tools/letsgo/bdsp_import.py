@@ -22,6 +22,7 @@ in the report and the run goes on with the rest (BD-10); the run then exits 1.
 import inspect
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -125,7 +126,10 @@ def make_variant(unit):
     except Exception as ex:      # BD-10: one bad kind is listed, never fatal
         error = '%s: %s' % (type(ex).__name__, ex)
         traceback.print_exc(limit=2)
-    return dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+    result = dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+    if error is None:
+        st.keep(models, v['key'], unit['of'], result)
+    return result
 
 
 # The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
@@ -168,6 +172,47 @@ def refresh_numbers(assets):
     return len(todo)
 
 
+def take_made(made, assets, keep_records=False):
+    """The second half of an import made beside Let's Go's (bd-models-beside): what finish() wrote into the folder `made` is moved into the game's
+    `assets`, each model's folder whole, and its entries merged into the game's list (bdsp_stages.merge_manifest). No game file is opened and no
+    model is made. `keep_records` (the run that made them failed some kinds): the records of the folders moved go along, so the next run, which makes
+    into the game's assets, takes them as made. Sizes and strides are the models' own (Let's Go's rules, read from their own files), so nothing is measured again."""
+    source = os.path.join(made, 'models')
+    listed = os.path.join(source, 'slice-models.json')
+    if not os.path.exists(listed):
+        print('bdsp: nothing was made to take in')
+        return 0
+    entries = json.load(open(listed, encoding='utf-8'))
+    models = os.path.join(assets, 'models')
+    os.makedirs(models, exist_ok=True)
+    for name in sorted({e['file'].split('/')[1] for e in entries}):
+        src, dst = os.path.join(source, name), os.path.join(models, name)
+        st.restore_folder(dst)
+        if not os.path.isdir(src):
+            continue
+        new, old = dst + '.new', dst + '.old'
+        for stale in (new, old):
+            if os.path.isdir(stale):
+                shutil.rmtree(stale)
+        shutil.move(src, new)      # a rename on one drive; copied whole to another, and only then swapped in
+        if os.path.isdir(dst):
+            os.replace(dst, old)
+        os.replace(new, dst)
+        if os.path.isdir(old):
+            shutil.rmtree(old)
+        record = os.path.join(source, st.goes_on.RECORDS, 'bd-' + name + '.json')
+        if keep_records and os.path.exists(record):
+            os.makedirs(os.path.join(models, st.goes_on.RECORDS), exist_ok=True)
+            shutil.move(record, os.path.join(models, st.goes_on.RECORDS, 'bd-' + name + '.json'))
+    path = os.path.join(models, 'slice-models.json')
+    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(st.dumps(st.merge_manifest(manifest, entries)))
+    os.replace(path + '.tmp', path)
+    print('bdsp: %d models taken into the game' % len(entries), flush=True)
+    return len(entries)
+
+
 def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=False):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
@@ -198,7 +243,12 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
         units.append(dict(romfs=romfs, models=models, v=v, origin_hash=origin_hash, reader=reader, number=numbers.get(key_n), hit=hits.get(key_h),
                           female_hit=hits.get(key_f) if key_f else None))
-    done = [0]
+    code = st.code_stamp()
+    for u in units:
+        u['of'] = st.stamp_of(code, [u['v'], u['number'], u['hit'], u['female_hit']])
+    stood = {u['v']['key']: st.kept(models, u['v']['key'], u['of']) for u in units}
+    todo = [u for u in units if stood[u['v']['key']] is None]
+    done = [len(units) - len(todo)]
 
     def progress(i, unit, made):
         """One line as each variant comes back (the order they finish in is no matter), so a log shows the loop moving and its pace."""
@@ -206,7 +256,12 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], ('failed: ' + made['error']) if made['error'] else 'made', time.time() - t0), flush=True)
 
     print('bdsp: %d variants to make' % len(units), flush=True)
-    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress):
+    if done[0]:
+        print('bdsp: %d of them made whole by the run that stopped' % done[0], flush=True)
+    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress,
+                               peak_line=lambda u: 'bdsp:%s_%s_%s' % (u['v']['kind'], u['v']['form'], u['v']['normal']['Sex'])))
+    for u in units:      # in the variants' own order, made now or before
+        made = stood[u['v']['key']] or next(new)
         per_kind[made['key']] = made['looks']
         blends += made['blends']
         if made['error'] is None:
@@ -235,6 +290,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     if report:      # a 2 MB file nothing reads: written only when asked for (--report); the failures are in the log lines above and in the last line
         with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
             json.dump(summary, f, indent=1)
+    if not failed and not os.environ.get(par.BESIDE_ENV):      # made beside Let's Go: not in the game yet, a stopped Setup still needs them
+        st.forget(models)
     print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
 
@@ -306,6 +363,12 @@ def main(argv):
             print(__doc__)
             return 2
         refresh_numbers(args[0])
+        return 0
+    if '--take-made' in flags:      # python bdsp_import.py --take-made <made assets> <the game's assets>: what was made beside Let's Go goes in
+        if len(args) != 2:
+            print(__doc__)
+            return 2
+        take_made(*args, keep_records='--keep-records' in flags)
         return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)

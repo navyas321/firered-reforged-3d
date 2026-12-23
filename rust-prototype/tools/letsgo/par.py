@@ -397,8 +397,7 @@ class MemoryGate:
     def may_start(self, running, workers, free=None, figure=None, running_figures=None, paired=False):
         """_may_start, with what another importer beside this one claims (CLAIMS_ENV) taken off the free memory first and this one's claim
         written under the same lock; and, beside Let's Go's import (BESIDE_ENV), no more than beside_cap() units."""
-        beside = os.environ.get(BESIDE_ENV, '').strip()
-        beside = bool(beside) and os.path.exists(beside)
+        beside = beside_now()
         if beside and running >= beside_cap():
             return False
         self.extra = BESIDE_RESERVE if beside else 0
@@ -467,6 +466,17 @@ class MemoryGate:
         return True
 
 
+def beside_now():
+    """Whether this importer runs beside Let's Go's and that one still runs."""
+    mark = os.environ.get(BESIDE_ENV, '').strip()
+    return bool(mark) and os.path.exists(mark)
+
+
+def priority_class():
+    """A worker's priority on Windows: below normal; idle beside Let's Go's import, which then takes the cores first."""
+    return 0x40 if beside_now() else 0x4000      # IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS
+
+
 def start_worker(initializer=None, initargs=(), pids=None):
     """What every pool process runs first: it works at below-normal priority (a player's PC is in use while Setup runs; the game or a
     browser keeps its share), says its process id on `pids` (a queue: run_ordered reads each worker's memory by it), then the
@@ -476,7 +486,7 @@ def start_worker(initializer=None, initargs=(), pids=None):
     try:
         if sys.platform == 'win32':
             import ctypes
-            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), priority_class())
         else:
             os.nice(5)
     except (OSError, AttributeError):

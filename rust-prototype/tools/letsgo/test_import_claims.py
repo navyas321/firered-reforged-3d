@@ -139,3 +139,11 @@ def test_beside_lets_go_few_units_run(claims, monkeypatch, tmp_path, total, most
         assert ask(gate, running, free=640 * GB, figure=GB) == (running < most), running
     marker.unlink()      # Let's Go has ended: all that memory allows
     assert ask(gate, 4, free=640 * GB, figure=GB)
+
+
+def test_workers_beside_lets_go_run_at_idle_priority(monkeypatch, tmp_path):
+    marker = tmp_path / 'letsgo-runs'
+    monkeypatch.setenv('FR3D_IMPORT_BESIDE', str(marker))
+    assert par.priority_class() == 0x4000, "Let's Go has ended: below normal, as every importer"
+    marker.write_text('x')
+    assert par.priority_class() == 0x40
