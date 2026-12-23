@@ -375,3 +375,23 @@ def test_a_joint_under_a_turned_part_turns_about_that_part_s_axes():
     motion = dict(fps=30, bones=dict(ball_joint1=dict(rot=[(0, turn(0.0)), (6, turn(0.5))], trans=None, scale=None)))
     make_zone.opening(j, {'l': motion}, acc, bones)
     assert written[-1][-1] == pytest.approx((0.0, 0.0, -0.5, math.sqrt(0.75)), abs=1e-6)
+
+
+def test_a_shut_cell_says_the_top_of_what_stands_in_it(tmp_path, monkeypatch):
+    """A table 0.8 high over cell (1, 1); a roof 3 high over (2, 1); the floor under both; the same table over the walked cell (3, 1)."""
+    model, settings, _ = made_up()
+
+    def slab(x, height):
+        a, b, c, d = (x, 100), (x + 100, 100), (x + 100, 200), (x, 200)
+        return [[(px, height, pz) for px, pz in tri] for tri in ((a, b, c), (a, c, d))]
+
+    faces = slab(100, 0) + slab(100, 80) + slab(200, 0) + slab(200, 300) + slab(300, 80)
+    data = b''.join(struct.pack('<3f2f', *p, 0.25, 0.75) for tri in faces for p in tri)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    model['meshes'] = [dict(polys=[dict(material=0, faces=list(range(len(faces) * 3)))], attrs=attrs, data=data)]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    (tmp_path / 'zones').mkdir()
+    zone = dict(origin=[0, 0], width=4, height=3, cells=['....', '.##.', '....'], heights=[[0] * 4] * 3, source=dict(pack='made/up'))
+    (tmp_path / 'zones' / 'A.json').write_text(json.dumps(zone))
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]])

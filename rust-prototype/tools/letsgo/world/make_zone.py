@@ -36,7 +36,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 4
+MADE = 5
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -662,8 +662,10 @@ def make_world(romfs, world, work, log=print):
                 things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
                                              pictures if key else None, pieces, world, log)
                 placed_, used = placed_ + things, used | theirs
-                if placed_:
-                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
+                zone = zones[name]
+                tops = stand.tops(triangles(model, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
+                if placed_ or tops:
+                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 if goes_on.on():
                     goes_on.record_model(world, name, held[name], files)
