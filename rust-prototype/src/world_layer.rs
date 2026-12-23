@@ -945,6 +945,56 @@ mod tests {
         }
     }
 
+    /// Wave 0's second test as the rules see it, on the made world the setting names with its layers: the ways the story's first six beats
+    /// take (names, downstairs, out into Pallet, Oak to the lab, the first Pokemon, the rival) are all there, and every scripted walk's end
+    /// is reached from its start. Every way that is missing is listed at once.
+    #[test]
+    fn the_made_world_with_the_layer_on_has_a_way_through_the_first_six_beats() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let made = crate::world_zone::read(&folder).unwrap();
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let mut actors = actors::Data::source();
+        laid.lay_actors(&mut actors);
+        let mut missing: Vec<String> = Vec::new();
+        let mut way = |what: &str, from: (&str, Cell), to: &str, cell: Option<Cell>| {
+            let at = route::At { map: from.0.to_owned(), cell: from.1, elevation: world.map(from.0).elevation(from.1) };
+            if !(from.0 == to && cell == Some(from.1)) && route::route(&world, &at, to, cell).is_none() {
+                missing.push(format!("{what}: no way from {} {:?} to {to} {cell:?}", from.0, from.1));
+            }
+        };
+        // Where a way from `place` into `other` sets one down.
+        let arrival = |place: &str, other: &str| world.map(place).warps.iter().find(|w| w.map == other).map(|w| w.to).unwrap_or_else(|| panic!("{place} has no way into {other}"));
+        let bed = (laid.place_at(&made.start.0, made.start.1).to_owned(), made.start.1);
+        way("beat 2 downstairs", (&bed.0, bed.1), "home", None);
+        way("beat 2 upstairs again", ("home", arrival(&bed.0, "home")), &bed.0, None);
+        way("beat 3 out into Pallet", ("home", arrival(&bed.0, "home")), "pallet", None);
+        let outside = arrival("home", "pallet");
+        for coord in &actors.maps["pallet"].coords {
+            way("beat 4 Oak's line", ("pallet", outside), "pallet", Some(coord.at));
+        }
+        way("beat 4 into the lab", ("pallet", outside), "lab", None);
+        let inside = arrival("pallet", "lab");
+        for object in actors.maps["lab"].objects.iter().filter(|o| (5..=7).contains(&o.local_id)) {
+            way("beat 5 a first Pokemon", ("lab", inside), "lab", Some(object.at.offset(SOUTH)));
+        }
+        for coord in &actors.maps["lab"].coords {
+            way("beat 6 the rival's line", ("lab", inside), "lab", Some(coord.at));
+        }
+        way("beat 6 out again", ("lab", inside), "pallet", None);
+        for place in ["pallet", "lab", "home", "rival_home"] {
+            for walk in laid.layers.iter().filter(|l| l.firered == place).flat_map(|l| &l.walks).filter(|w| w.kind != "still") {
+                for end in &walk.ends {
+                    way(&format!("walk {} of actor {}", walk.movement, walk.actor), (place, end.from), place, Some(end.to));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
+    }
+
     #[test]
     fn each_cell_of_a_trigger_line_fires_its_own_event_s_script() {
         let coord = |x: i32, script: &str| json!({"at": [x, 1], "elevation": 3, "variable": 0, "value": 0, "script": script});
