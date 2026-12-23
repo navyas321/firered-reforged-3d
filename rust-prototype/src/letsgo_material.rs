@@ -1549,6 +1549,11 @@ fn soil_mask(lg: &serde_json::Value) -> f32 {
     if lg["soil_mask"].as_u64() == Some(1) { 1. } else { 0. }
 }
 
+/// 2.0.0: what `rim.w` carries for a made world's material: 1 its soil layer's mask (soil_mask), 2 Let's Go's object shading (`toon`).
+fn own_shading(lg: &serde_json::Value) -> f32 {
+    soil_mask(lg)
+}
+
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
 fn priority_bias(lg: &serde_json::Value) -> f32 {
@@ -4644,5 +4649,21 @@ mod soil_mask_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("if (lg.kind == 1u && lg.rim.w > 0.5) {"));
         assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;"));
+    }
+}
+
+#[cfg(test)]
+mod toon_tests {
+    use super::*;
+
+    /// 2.0.0, BUG-11729a3a: the rooms' walls were nearly black: Let's Go lights an object by its own two ramps, and the game did not.
+    #[test]
+    fn a_made_world_s_object_is_shaded_by_its_ramps() {
+        assert_eq!(own_shading(&serde_json::json!({"toon": 1})), 2.);
+        assert_eq!(own_shading(&serde_json::json!({"soil_mask": 1})), 1.);
+        assert_eq!(own_shading(&serde_json::json!({})), 0.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("fn object_shading("));
+        assert!(shader.contains("lg.kind == 0u && lg.rim.w > 1.5"));
     }
 }
