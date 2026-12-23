@@ -7152,6 +7152,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         while WAY_NOTES:
             log(WAY_NOTES.pop(0))
         cache.clear()
+        clock = RoomClock()
+        clock.step("the model, its floor and walls")
         ROOM[0] = name
         if announce:
             announce(name)
@@ -7318,6 +7320,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         fr_box = ((min(x for x, _ in floor_cells), max(x for x, _ in floor_cells) + 1), (min(z for _, z in floor_cells), max(z for _, z in floor_cells) + 1)) if walked else None
         twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box and own_room_named(name) else {}
         for kind, want in sorted(kinds.items()):
+            clock.step("find " + kind)
             TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             TRIM[0] = kind == "counter"
@@ -8004,6 +8007,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         chosen[k]["counted"] = squeeze(e_a, q_a, chosen[k]["want"])[:2]
                     log(f"rooms: {name}: {k} stands on the floor; its base goes with {keep} (RC-13a)")
         for kind, ch in sorted(chosen.items()):
+            clock.step("write " + kind)
             mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]
             if kind in joins.values():
                 into = next(k for k, b in joins.items() if b == kind)
@@ -8347,6 +8351,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["extras"] = entry.get("extras", []) + ways
             log(f"rooms: {name}: {len(ways)} doorway(s) with their dark opening")
         manifest["rooms"][name] = entry
+        for line in clock.lines(name):
+            log(line)
 
     while WAY_NOTES:
         log(WAY_NOTES.pop(0))
@@ -8380,6 +8386,27 @@ def make_one_room(run, room, lines):
             raise
         WAY_NOTES.clear()
         return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}", why=f"{type(stop).__name__}: {stop}")
+
+
+LONG_ROOM = 120      # seconds: a room that took longer says what each of its steps took
+
+
+class RoomClock:
+    """The step clock of one room: `step(name)` says that from now on it is that step; `lines(room)` is one line for each step, only for a room over
+    LONG_ROOM. The lines begin "rooms slowest: " so that they reach the setup log as they come, with the slowest rooms' table."""
+
+    def __init__(self, now=time.monotonic):
+        self.now, self.marks = now, []
+
+    def step(self, name):
+        self.marks.append((name, self.now()))
+
+    def lines(self, room):
+        end = self.now()
+        if not self.marks or end - self.marks[0][1] <= LONG_ROOM:
+            return []
+        ends = [t for _, t in self.marks[1:]] + [end]
+        return [f"rooms slowest: step {room}: {name}: {e - t:.1f} s" for (name, t), e in zip(self.marks, ends)]
 
 
 def time_line(name, seconds, peak, pieces):
