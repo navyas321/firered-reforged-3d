@@ -2528,6 +2528,16 @@ mod outside_tests {
         assert!(frames[first_clear..].iter().all(|(over, _)| !over), "the rings do not come back over the field");
     }
 
+    /// A cave's battle on a made place showed a plain pale-blue day behind its arena (Mt. Moon).
+    #[test]
+    fn a_made_caves_arena_has_dark_behind_it() {
+        use super::*;
+        assert!(open_arena_under_a_roof(true, true, true), "a made cave or room, its battle's stage up");
+        assert!(!open_arena_under_a_roof(false, true, true), "a made route's arena has its sky");
+        assert!(!open_arena_under_a_roof(true, false, true), "an old map's far set closes over by itself");
+        assert!(!open_arena_under_a_roof(true, true, false), "the field itself is decided as before");
+    }
+
     /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
     /// rock or a room's walls).
     #[test]
@@ -2622,6 +2632,11 @@ pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: R
     *seen = (want, field.len());
 }
 
+/// A made place's battle stands on a Let's Go arena with no roof and, under one, no far ring and no sky (battle_stage::stage_scenes):
+/// what is past it is that arena's dark, never the field's sky.
+pub(super) fn open_arena_under_a_roof(_closed_over: bool, _made: bool, _scene_up: bool) -> bool {
+    false
+}
 pub(super) fn sky(
     mut c: Commands,
     p: Res<Preferences>,
