@@ -1,0 +1,25 @@
+{
+  "id": "dry-ground-by-the-water-is-drawn",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "cerulean_cave_1f",
+    "fuchsia",
+    "route10",
+    "route12",
+    "route16",
+    "route17",
+    "route18",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route22",
+    "route23",
+    "route24",
+    "seafoam_islands_b3f",
+    "vermilion"
+  ],
+  "changes": "Where the water was cut into the land, a strip of dry ground beside it could be left with nothing on it, and showed as a dark hole (Route 21's island). The ground is drawn there now.",
+  "gains": "no dark hole in the ground at the water's edge",
+  "at": "1.4.1"
+}
