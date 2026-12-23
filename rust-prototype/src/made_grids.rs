@@ -85,6 +85,25 @@ pub fn laid(present: &World, places: &[&str], by: Cell) -> World {
     world_layer::lay(zones, layers, present, &HashMap::new(), &HashMap::new()).expect("the layers lay")
 }
 
+/// A made-up zone in the small world's form, nothing of FireRed's grid in it: a ledge with a higher floor above it, a spinner,
+/// ice, two pads, and a door into a lift car whose own FireRed lift is laid on a second made-up zone.
+pub fn yard(present: &World) -> World {
+    let grid = |id: &str, kind: &str, rows: &[&str]| Zone { zone: id.into(), kind: kind.into(), cells: rows.iter().map(|r| r.to_string()).collect(),
+        heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
+    let mut yard = grid("yard", "town", &[".........", "vvv......", ".........", ".........", ".........", ".........", ".........", ".........", "........."]);
+    yard.heights[0] = vec![100; 9];
+    let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, facing: None, way, floor };
+    yard.spots = vec![mover(Cell(2, 4), 3, 0), mover(Cell(5, 4), 4, 0)];
+    yard.spots.extend([2, 3, 4, 5].map(|x| mover(Cell(x, 6), 0, 2)));
+    let door = |at, to: &str, arrive| Door { cells: vec![at], dir: None, to: to.into(), arrive, face: Side::South };
+    yard.doors = vec![door(Cell(1, 8), "yard", Cell(7, 8)), door(Cell(7, 8), "yard", Cell(1, 8)), door(Cell(8, 3), "shaft", Cell(4, 3))];
+    let shaft = grid("shaft", "room", &[".......", ".....#.", ".......", ".......", ".......", ".......", "......."]);
+    let car = Layer { zone: "shaft".into(), firered: "silph_co_elevator".into(), named: vec![[2, 5, 4, 3]],
+        gates: vec![world_layer::Gate { cells: vec![Cell(5, 1)], model: None, at: [0.; 3], turn: 0. }], ..Default::default() };
+    let zones = ZonePlaces(vec![yard, shaft]).world(&|_, _| true).expect("the zones hold together");
+    world_layer::lay(zones, vec![car], present, &HashMap::new(), &HashMap::new()).expect("the layer lays")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,4 +309,26 @@ mod tests {
         room.load(&data, "safari_wardens_house", &state, &[]).unwrap();
         assert!(room.actors.iter().any(|a| a.at == boulder), "back on its cell");
     }
+
+    #[test]
+    fn a_made_up_zone_s_ledge_spinner_ice_pads_and_lift_are_its_own() {
+        let world = yard(&present());
+        assert_eq!(go(&world, "yard", Cell(1, 0), SOUTH).position, Cell(1, 2), "down over the ledge");
+        assert_eq!(go(&world, "yard", Cell(1, 2), NORTH).position, Cell(1, 2), "never up over it");
+        assert_eq!(go(&world, "yard", Cell(2, 3), SOUTH).position, Cell(5, 4), "the spinner carries him to its stop");
+        assert_eq!(go(&world, "yard", Cell(1, 6), EAST).position, Cell(6, 6), "the ice carries him past its end");
+        assert_eq!(go(&world, "yard", Cell(0, 8), EAST).position, Cell(7, 8), "a pad sends him to its partner");
+        let mut game = go(&world, "yard", Cell(8, 2), SOUTH);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_elevator", Cell(4, 3)), "into the car, on its mat");
+        assert_eq!(world.map("silph_co_elevator").dynamic_warps, vec![Cell(4, 3)], "the car's door is kept, on the zone's cell");
+        game.dynamic_warp = Some(("yard".into(), Cell(8, 5)));
+        for d in [NORTH, SOUTH] {
+            game.tick(&world, Input { direction: Some(d), run: false, interact: false });
+            for _ in 0..200 {
+                game.tick(&world, Input::default());
+            }
+        }
+        assert_eq!((game.map.as_str(), game.position), ("yard", Cell(8, 5)), "out where the ride says");
+    }
 }
+
