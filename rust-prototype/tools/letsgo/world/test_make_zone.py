@@ -889,3 +889,40 @@ def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_
         box, _ = box_of(tmp_path / piece['model'])
         assert box[3] <= 0.08 and -0.5 <= box[0] and box[1] <= 0.5 and not [line for line in said if 'nothing made' in line]
 
+
+
+def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
+    """gf2glb keeps every mesh it has decoded until it is told to let go. The maker makes every zone of the world in one process: held over
+    them all, the stage's memory passed 11 GB."""
+    import gc
+    import weakref
+    import gf2glb
+
+    class Alive(dict):      # a mesh that can be counted as long as anything holds it
+        pass
+    meshes, alive = [], []
+    maps = [('Texture01', 0)]
+    settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+
+    def read_source(romfs, source, work):      # a model of its own for every zone
+        model = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[Alive(mesh(((100, 100), (300, 100), (100, 300))))])
+        meshes.append(weakref.ref(model['meshes'][0]))
+        return model, settings, folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_source', read_source)
+    (tmp_path / 'zones').mkdir()
+    names = ['z%d' % n for n in range(6)]
+    for name in names:
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], width=4, height=4, source=dict(pack='made/' + name))))
+    held = []
+    caches = lambda: (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY, gf2glb._OWNERS, gf2glb._PICTURES, gf2glb._SOURCES, gf2glb._KEPT)
+    for cache in caches():
+        cache.clear()
+    def after_each(line):
+        if ' made (' in line:
+            gc.collect()
+            held.append(sum(map(len, caches())))
+            alive.append(sum(ref() is not None for ref in meshes))
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=after_each)
+    assert held == [0] * len(names) and max(alive) <= 1 and len(meshes) == len(names), 'no zone\'s mesh outlives the next zone'
+
