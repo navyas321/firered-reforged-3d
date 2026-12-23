@@ -4,6 +4,7 @@
 
 use crate::made_move::{Anchor, Made, Sprite};
 use crate::Cell;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -21,18 +22,64 @@ pub struct Placed {
 
 /// The effects `zones/<zone>.json` places, the zone lying `offset` cells from the one that is drawn. One that carries a condition mark
 /// is left out: what sets it is not read.
-pub fn placed(_folder: &Path, _zone: &str, _offset: Cell) -> Vec<Placed> {
-    Vec::new()
+pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
+    let Ok(text) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))) else { return Vec::new() };
+    let Ok(zone) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let three = |v: &Value| serde_json::from_value::<[f32; 3]>(v.clone()).ok();
+    zone["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e.get("when").is_none())
+        .filter_map(|e| {
+            let at = three(&e["at"])?;
+            Some(Placed {
+                name: e["name"].as_str()?.to_owned(),
+                at: crate::world_zone::placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32]),
+                turn: (e["turn"].as_f64().unwrap_or(0.) as f32).to_radians(),
+                scale: three(&e["scale"]).unwrap_or([1.; 3]),
+            })
+        })
+        .collect()
 }
 
-/// `effects.json`: a player for each effect it can read, by name.
-pub fn parse(_text: &str) -> HashMap<String, Made> {
-    HashMap::new()
+/// `effects.json`: a player for each effect it can read, by name. Each is a move of one particle step that has no end.
+pub fn parse(text: &str) -> HashMap<String, Made> {
+    let Ok(file) = serde_json::from_str::<Value>(text) else { return HashMap::new() };
+    file["effects"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, effect)| {
+            let made = json!({"format": 1, "move": {"rate": RATE, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
+                "files": {name.as_str(): effect["emitters"]}});
+            Some((name.clone(), Made::parse(&made.to_string()).ok()?))
+        })
+        .collect()
+}
+
+/// A way turned about y as the zone's pieces are.
+fn turned([x, y, z]: [f32; 3], turn: f32) -> [f32; 3] {
+    let (s, c) = turn.sin_cos();
+    [x * c + z * s, y, z * c - x * s]
 }
 
 /// The particles of one placed effect `secs` after it was first drawn.
-pub fn sprites(_made: &Made, _secs: f32, _place: &Placed) -> Vec<Sprite> {
-    Vec::new()
+pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
+    let stand = |p: [f32; 3]| {
+        let way = turned(std::array::from_fn(|a| p[a] * place.scale[a]), place.turn);
+        std::array::from_fn(|a| place.at[a] + way[a])
+    };
+    let mut out = made.sprites(secs * RATE, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+    for s in &mut out {
+        s.pos = stand(s.pos);
+        s.size = s.size.map(|v| v * place.scale[0]);
+        s.turn += place.turn;
+        s.along = s.along.map(|way| turned(way, place.turn));
+        s.turn3 = s.turn3.map(|[x, y, z]| [x, y + place.turn, z]);
+        s.strip.iter_mut().for_each(|(at, _)| *at = stand(*at));
+    }
+    out
 }
 
 #[cfg(test)]
