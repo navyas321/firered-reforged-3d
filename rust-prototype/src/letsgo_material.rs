@@ -2254,6 +2254,26 @@ fn forget_removed(id: AssetId<Image>, lg_images: &mut LgImages, queued: &mut std
     jobs.retain(|j| j.id != id);
 }
 
+/// battle-ground-white: a picture the game gave its chain at run time (one it loads by its own path, as the drawn ground's grass) is taken
+/// from the card and given again while the materials that wear it are being made. In one run of seven the drawn lawn stayed white. The cause
+/// is not named; as a guard, what wears such a picture is bound once more when the picture work has stood still.
+#[derive(Default)]
+pub(super) struct Again {
+    waiting: HashSet<AssetId<Image>>,
+    still: u32,
+}
+
+/// The frames without picture work before the second binding: past the first one (a frame after the chain) and the card's upload.
+const AGAIN_FRAMES: u32 = 30;
+
+impl Again {
+    /// One frame: `chained` are the pictures given their chain in it, `busy` says picture work is left. The pictures to bind once more now.
+    fn step(&mut self, chained: impl IntoIterator<Item = AssetId<Image>>, busy: bool) -> HashSet<AssetId<Image>> {
+        let _ = (chained, busy, &mut self.waiting, &mut self.still, AGAIN_FRAMES);
+        HashSet::new()
+    }
+}
+
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture that comes without its chain (one the game loads by its own path);
 /// clamp for light ramps. Alpha-tested foliage keeps its coverage in the smaller mips.
 pub(super) fn images(
@@ -2648,6 +2668,21 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    /// battle-ground-white: what wears a picture chained at run time is bound a second time, once, when the picture work has stood still.
+    #[test]
+    fn a_picture_chained_at_run_time_is_bound_once_more_when_the_work_stands_still() {
+        let picture = Handle::<Image>::default().id();
+        let mut again = Again::default();
+        assert!(again.step([picture], true).is_empty(), "work is left");
+        for frame in 1..AGAIN_FRAMES {
+            assert!(again.step([], false).is_empty(), "frame {frame}: not yet");
+        }
+        assert_eq!(again.step([], false), HashSet::from([picture]));
+        for _ in 0..2 * AGAIN_FRAMES {
+            assert!(again.step([], false).is_empty(), "once");
+        }
+    }
 
     #[test]
     fn the_cloud_picture_lies_along_the_light_s_way() {
