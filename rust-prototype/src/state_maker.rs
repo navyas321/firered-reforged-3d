@@ -1124,6 +1124,50 @@ mod tests {
         }
     }
 
+    /// By hand: each start of a scene list stands where its `about` says, facing its person (press A) or the trigger line it walks into.
+    /// FR3D_SCENES names the list, FR3D_WORLD_ZONES the made world; without a list there is nothing to check.
+    #[test]
+    fn a_scene_list_s_starts_stand_where_their_about_says() {
+        use firered_native_prototype::{world_zone, MB_COUNTER};
+        let Ok(file) = std::env::var("FR3D_SCENES") else { return };
+        let world = match world_zone::setting(std::env::var_os(world_zone::SETTING)) {
+            Some(folder) => world_zone::places(Some(&folder), &firered_native_prototype::game_data("world.json"), &|_, n| n.always_there()).unwrap(),
+            None => world(),
+        };
+        let intro = intro();
+        let mut people = actors::Data::source();
+        if let Some(laid) = &world.laid {
+            laid.lay_actors(&mut people);
+        }
+        let list: Scenes = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let mut faults = Vec::new();
+        for (id, recipe) in &list.scenes {
+            let mut game = Game::new_game(&world, &intro);
+            let session = match scene(&format!("{file}#{id}"), &mut game, &world, &intro) {
+                Ok(session) => session,
+                Err(e) => {
+                    faults.push(format!("{id}: {e}"));
+                    continue;
+                }
+            };
+            let map = world.map(&game.map);
+            let mut ahead = game.position.offset(game.facing);
+            if let Some(name) = recipe.about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) {
+                if map.behavior(ahead) == MB_COUNTER {
+                    ahead = ahead.offset(game.facing);
+                }
+                let there = people.maps.get(&game.map).is_some_and(|m| m.objects.iter().any(|o| o.script.ends_with(name) && o.at == ahead && o.here(&session.state)));
+                if !there {
+                    faults.push(format!("{id}: {name} is not ahead of {:?} {:?}", game.position, game.facing));
+                }
+            } else if recipe.about.contains("walk into the line") && !people.maps.get(&game.map).is_some_and(|m| m.coord_at(ahead, game.elevation, &session.state).unwrap().is_some()) {
+                faults.push(format!("{id}: no trigger line ahead of {:?} {:?}", game.position, game.facing));
+            }
+        }
+        eprintln!("{} starts of {file}, {} faults", list.scenes.len(), faults.len());
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
     /// A wild battle by recipe: the start says which Pokemon, and one met on the water starts with RED riding.
     #[test]
     fn a_scene_s_start_can_be_a_wild_battle() {

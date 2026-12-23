@@ -20,6 +20,7 @@ def _files(folder):
 # 12-23: Pewter's guide line lost three stray cells beside it: the path check no longer counts a line's own cells as things reached (held.leaks).
 # 12-23: Viridian's road block shuts the whole north road (checks._road), not the one cell of FireRed's trigger.
 # 12-23: Viridian's locked-gym line is the steps before the gym's door (lines._before_the_door), not a row across the street.
+# 12-23 (D-1580): no FireRed ledge is laid in a zone Let's Go has (acts 59 and the fences left the kept layers).
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
     with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
         if json.load(f) != small_world.made_from():

@@ -360,6 +360,8 @@ impl LgExt {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(LgKey)]
 pub(super) struct LgExt {
+    /// Let's Go's forest shade card: it casts its shadow and is not itself drawn (`only_casts`). No flag bit is left for it.
+    caster: bool,
     #[uniform(100)]
     p: LgParams,
     #[texture(101)]
@@ -392,11 +394,12 @@ pub(super) struct LgExt {
 pub(super) struct LgKey {
     decal: bool,
     lowered: bool,
+    caster: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0 }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster }
     }
 }
 
@@ -487,6 +490,26 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 /// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
+/// make_zone's `lg.caster`: a card that only casts a shadow.
+fn caster_says(lg: &serde_json::Value) -> bool {
+    lg["caster"].as_u64() == Some(1)
+}
+
+/// A shade card's pipelines: a pass with a colour to write (the camera's) writes neither colour nor depth; the sun's shadow pass, depth
+/// alone, is left as it is, so the card's cut-out picture throws its flecks.
+fn only_casts(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    let Some(fragment) = descriptor.fragment.as_mut() else { return };
+    if fragment.targets.iter().all(Option::is_none) {
+        return;
+    }
+    for target in fragment.targets.iter_mut().flatten() {
+        target.write_mask = bevy::render::render_resource::ColorWrites::empty();
+    }
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = false;
+    }
+}
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
@@ -501,6 +524,9 @@ impl MaterialExtension for LgExt {
         // (the forward pass, the shadows and the depth prepass alike)
         if key.bind_group_data.lowered {
             descriptor.vertex.shader = LOWERED;
+        }
+        if key.bind_group_data.caster {
+            only_casts(descriptor);
         }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -1249,6 +1275,7 @@ pub(super) fn swap(
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
+                caster: caster_says(lg),
                 p: LgParams {
                     kind,
                     flags,
@@ -1519,6 +1546,7 @@ pub(super) fn pool_water(
             field.add(FieldMaterial {
                 base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
                 extension: LgExt {
+                    caster: false,
                     p: LgParams {
                         kind: KIND_WATER,
                         flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
@@ -1718,14 +1746,16 @@ fn flat_says(lg: &serde_json::Value) -> f32 {
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
 /// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
-/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes. An object's second picture of light (`mix` 4, slot 2) is below
-/// zero, so none of the readers that ask above takes it.
+/// (slot 1) (make_zone: `mix`), and a battle arena's floor 5 (slot 1, the blend picture at the second coordinates; battle_floor). Carried in
+/// `white.w`, which nothing else writes. An object's second picture of light (`mix` 4, slot 2) is below zero, so none of the readers that ask
+/// above takes it.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
         Some(4) => -1.,
+        Some(5) => 4.,
         _ => 0.,
     }
 }
@@ -1872,10 +1902,10 @@ pub(super) fn soil_edge_material(
 
 /// PICTURES-FROM-THE-BOTTOM-1221, point 1: the Let's Go field shaders whose models count V from the bottom of the picture (every Let's Go model does;
 /// glTF and the game count from the top). A tiled plain picture (ground, cliff, rock, water, forest shadow, arena floor) cannot tell which way is right and
-/// is left alone; so are people, effects and the sky (kind), whatever their shader is called.
+/// is left alone; so are people and effects (kind), whatever their shader is called. The sky dome is turned: its picture has a bottom, the clouds.
 fn turned_family(shader: &str, kind: u32) -> bool {
     let family = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader", "FieldTreeShader", "FieldGrassShader", "FieldEncGrassShader"];
-    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2)
+    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2 | KIND_SKY)
 }
 
 /// Point 2: a grass card or tuft picture is a bake the importer already turned (gf2glb `_cut_card_texture`, `decoration_texture`, `_tuft_atlas_texture`);
@@ -4319,13 +4349,19 @@ mod picture_turn_tests {
         assert_eq!(turned_uv_transform(false, own), own);
     }
 
-    /// 4. Ground, cliff, rock, water, forest shadow, arena floor and the sky are tiled or not told by a picture: left as written.
+    /// The sky dome's picture has a bottom (its clouds) and top (deep blue), counted from the bottom like every Let's Go model's: read as
+    /// written, the clouds stood overhead and the horizon was deep blue.
+    #[test]
+    fn the_sky_dome_is_turned_like_every_lets_go_model() {
+        assert!(turn_of("FieldObjectShader", KIND_SKY, "cloud01_btl_sky|cloud01_btl_sky", "letsgo/battle/btl_sky.glb", &Upright::default()));
+    }
+
+    /// 4. Ground, cliff, rock, water, forest shadow and arena floor are tiled: left as written.
     #[test]
     fn ground_cliff_rock_water_and_sky_are_left_as_written() {
         for (shader, kind) in [
             ("FieldGroundShader01", 0), ("FieldCliffShader01", 0), ("FieldCliffShader02", 0), ("FieldRockShader", 0), ("FieldRockShader02", 0),
             ("FieldWaterShader01", KIND_WATER), ("FieldWaterShader02", KIND_WAVE), ("FieldForestShadowShader", 0), ("FieldBattleShader01", 0),
-            ("FieldObjectShader", KIND_SKY),
         ] {
             assert!(!turn_of(shader, kind, "x|x", "letsgo/viridian_5.glb", &Upright::default()), "{shader} kind {kind}");
         }
@@ -4702,6 +4738,23 @@ mod made_rock_tests {
         let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material: the fade still thins it").0.clone();
         let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
         assert_eq!((made.base.base_color.to_linear(), made.base.reflectance, made.base.double_sided), (LinearRgba::BLACK, 0., true));
+    }
+
+    /// Viridian Forest's floor lay as bright as a lawn: Let's Go's shade card hangs over the trees and only casts, its holes the sun's flecks.
+    #[test]
+    fn a_shade_card_casts_its_shadow_and_is_not_drawn() {
+        use bevy::render::render_resource::{ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, FragmentState, RenderPipelineDescriptor, TextureFormat};
+        assert!(LgKey::from(&LgExt { caster: caster_says(&serde_json::json!({"caster": 1})), ..Default::default() }).caster);
+        assert!(!caster_says(&serde_json::json!({})));
+        let depth = DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: true, depth_compare: CompareFunction::Greater, stencil: default(), bias: default() };
+        let drawn = |colour: bool| {
+            let targets = if colour { vec![Some(ColorTargetState { format: TextureFormat::Rgba16Float, blend: None, write_mask: ColorWrites::ALL })] } else { Vec::new() };
+            let mut d = RenderPipelineDescriptor { fragment: Some(FragmentState { targets, ..Default::default() }), depth_stencil: Some(depth.clone()), ..Default::default() };
+            only_casts(&mut d);
+            (d.fragment.unwrap().targets.into_iter().flatten().map(|t| t.write_mask).collect::<Vec<_>>(), d.depth_stencil.unwrap().depth_write_enabled)
+        };
+        assert_eq!(drawn(true), (vec![ColorWrites::empty()], false), "the camera sees nothing of it");
+        assert_eq!(drawn(false), (vec![], true), "the sun's shadow pass writes its depth");
     }
 
     /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.
@@ -5163,15 +5216,28 @@ mod soil_mask_tests {
 mod ground_mix_tests {
     use super::*;
 
+    /// cave-walls-colour: a cliff's top is darkened by its vertex colours (Mt. Moon: half), and the second ground laid over it without
+    /// them was as light as the walls. The same for a battle floor's far ring.
+    #[test]
+    fn a_second_ground_keeps_the_vertex_shade_of_a_cliff_top_and_a_battle_floor() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("second = textureSample(t1_tex, t1_smp, in.uv).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
+        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
+    }
+
     /// Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex.
     #[test]
     fn a_made_world_s_ground_lays_its_second_picture_by_its_blend_picture() {
         let of = |v: serde_json::Value| ground_mix(&v);
         assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
-        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        // Read with one kind of line end: a checkout may write two bytes for it, and the lines below are matched across a break.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
-        assert!(shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r"), "the blend picture's own value");
+        assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, at).rgb).r"), "the blend picture's own value");
+        assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");
+        // (5, not 4: a made world's object names its second picture of light 4.)
+        assert_eq!(of(serde_json::json!({"mix": 5})), 4.);
         assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
     }
 }

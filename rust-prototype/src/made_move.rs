@@ -1569,8 +1569,14 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
-                for wave in made.steps.iter_mut().flat_map(|s| s.waves.iter_mut()) {
-                    *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                for step in &mut made.steps {
+                    for wave in &mut step.waves {
+                        *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                    }
+                    // A file that is not there would leave its step silent: the step counts as not made, and ours play.
+                    if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
+                        step.waves.clear();
+                    }
                 }
                 if made.sounds_unmade() {
                     eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
@@ -1711,11 +1717,15 @@ mod tests {
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
-    /// for any of them gives none, so that ours plays.
+    /// for any of them gives none, so that ours plays. A wave is made when its file is in the folder: the files are written
+    /// here since the reader began asking for them (before, the names alone did).
     #[test]
     fn a_move_brings_its_own_sounds_only_when_every_one_is_made() {
         let dir = std::env::temp_dir().join(format!("made-sounds-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        std::fs::create_dir_all(dir.join("letsgo_effects/made/sounds")).expect("folder");
+        for n in 1..=3 {
+            std::fs::write(dir.join(format!("letsgo_effects/made/sounds/lg-{n}.wav")), b"wave").expect("file");
+        }
         std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
             {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},
             {"at":30,"to":30,"do":"sound","cue":"b","waves":["made/sounds/lg-2.wav","made/sounds/lg-3.wav"]}]},"files":{}}"#).expect("file");
@@ -1730,6 +1740,22 @@ mod tests {
         // Said once, as the folder is read: the one that lacks a wave, not the whole one.
         assert!(found["MOVE_FLAMETHROWER"].sounds_unmade() && !found["MOVE_JUMP_KICK"].sounds_unmade() && !made().sounds_unmade());
         assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
+    }
+
+    /// A wave the made file names that is not in the folder is no wave: the step counts as not made and our sounds play,
+    /// where the move's own step would have been silent.
+    #[test]
+    fn a_wave_whose_file_is_not_there_leaves_the_move_with_our_sounds() {
+        let dir = std::env::temp_dir().join(format!("made-wave-gone-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made/sounds")).expect("folder");
+        std::fs::write(dir.join("letsgo_effects/made/sounds/lg-1.wav"), b"wave").expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+            {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},
+            {"at":30,"to":30,"do":"sound","cue":"b","waves":["made/sounds/lg-2.wav"]}]},"files":{}}"#).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), None);
+        assert!(found["MOVE_JUMP_KICK"].sounds_unmade());
     }
 
     /// The screen's feedback: nothing before it is on, a setting reached over its frames, gone when off, fresh when on again; a

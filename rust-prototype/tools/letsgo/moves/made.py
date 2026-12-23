@@ -300,7 +300,7 @@ def open_cards(files, out_dir):
             with Image.open(os.path.join(out_dir, picture['file'])) as img:
                 red, green, blue, alpha = img.convert('RGBA').split()
             # added or taken light: black shows nothing, where the picture's own colour is the one drawn
-            if e.get('blend') in ('add', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
+            if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
                 alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
             across, down = picture.get('across', 1), picture.get('down', 1)
             if picture.get('quarter'):                  # its cells are the picture's own, turned

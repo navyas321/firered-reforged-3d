@@ -548,6 +548,18 @@ def test_a_sliding_mesh_that_takes_from_what_is_behind_it_holds_its_move():
     assert 'a sliding mesh of that blend' in made.lacks(move, {'f': [dict(mesh, blend='subtract')]}, {})
 
 
+def test_a_screened_card_shows_nothing_where_its_picture_is_black(tmp_path):
+    """The player draws a screen blend as an added one, so black adds nothing: a glow that fades to black is no card with edges."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    img = Image.new('RGBA', (8, 8), (0, 0, 0, 255))
+    img.paste((255, 255, 255, 255), (2, 2, 6, 6))
+    img.save(tmp_path / 'pictures' / 'p.png')
+    emitters = [{'picture': {'file': 'pictures/p.png'}, 'blend': 'screen'}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert not emitters[0].get('open_card')
+
+
 def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
     """Seen as grey sheets up to the sky and a faceted dome (numbers 93, 94): the mesh's first picture repeats both ways, so what
     shapes and fades it is in the further pictures. Changed: the player now wears the second one over it, so such a mesh is held
