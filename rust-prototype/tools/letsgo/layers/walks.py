@@ -261,6 +261,14 @@ def _walks(start, steps, walked):
     return True
 
 
+THIN_ICE = {0x26, 0x27}  # MB_THIN_ICE, MB_CRACKED_ICE: the step callback cracks these cells, no script names them
+
+
+def cracking(place):
+    width = len(place["tiles"][0])
+    return {(i % width, i // width) for i, b in enumerate(place.get("behaviors", ())) if b in THIN_ICE}
+
+
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
     events, walked, faults = anchors.events(place), zone["walked"], []
@@ -304,5 +312,5 @@ def lay(found, place, zone, plan, rows=()):
                 laid["beside"] = list(sides.pop())  # he comes to the player: his end from the player's cell, wherever on the line that is
                 break
         out.append(laid)
-    named = [[c[0], c[1], *z] for c in found.named for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
+    named = [[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
     return Laid(out, named, sorted(set(faults)))

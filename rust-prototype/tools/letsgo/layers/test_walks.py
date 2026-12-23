@@ -195,3 +195,13 @@ def test_a_walk_that_ends_at_the_players_side_says_so_for_wherever_on_the_line_h
     made = anchors.Anchored({"npc:1": (4, 2), "trigger:4,6": (9, 9), "trigger:5,6": (10, 9), "trigger:5,5": (10, 8)}, {}, [])
     laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, made)
     assert [(w["ends"], w.get("beside")) for w in laid.walks] == [([{"from": [4, 2], "to": [9, 8]}], [0, -1])]
+
+
+def test_every_cracking_ice_cell_is_named():
+    """Icefall's step callback cracks FireRed's cells: the game needs each one's zone cell."""
+    behaviors = [0] * 221
+    behaviors[2 * 17 + 3] = behaviors[4 * 17 + 5] = 0x26
+    fr = dict(wide(), behaviors=behaviors)
+    made = anchors.Anchored({"trigger:0,0": (0, 0)}, {}, [])
+    laid = walks.lay(walks.read(fr, build({})), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, anchors.Anchored({"warp:0,0": (0, 0)}, {}, []))
+    assert [c[:2] for c in laid.named] == [[3, 2], [5, 4]]
