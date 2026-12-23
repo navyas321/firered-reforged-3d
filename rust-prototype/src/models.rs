@@ -1286,6 +1286,7 @@ impl Scenery {
         self.sea_edges.retain(|id, _| kept(id));
         self.sea_reach.retain(|id, _| kept(id));
         self.door_panels.retain(|id, _| kept(id));
+        self.berths.retain(|id, _| kept(id));
         // These name a scene by its number: a zone's scene of the same number is another thing.
         self.gone_with.retain(|k, _| kept(&k.0));
         self.layouts.retain(|k, _| kept(&k.0));
@@ -2404,12 +2405,22 @@ fn fit_scenery(scenery: &mut Scenery, world: &firered_native_prototype::World) {
     scenery.slopes = fit.slopes;
     scenery.fit_edges(world);
 }
+const HARBOUR: &str = "ssanne_exterior";
+/// The berth of the ship the made harbour's own zone stands (`world_zone::ship`): no scene of the import's (`scene` names none).
+fn zone_berth(world: &firered_native_prototype::World, folder: &std::path::Path) -> Option<Berth> {
+    let ship = world.laid.as_ref()?.drawn(HARBOUR, Default::default()).into_iter().find_map(|(zone, offset)| firered_native_prototype::world_zone::ship(folder, &zone, offset))?;
+    let (at, lo, hi) = (ship.at, ship.lo, ship.hi);
+    Some(Berth { scene: usize::MAX, at: [at[0] + (lo[0] + hi[0]) / 2., at[2] + lo[2]], length: hi[0] - lo[0], depth: hi[2] - lo[2], top: at[1] + hi[1] })
+}
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>, zones: Option<Res<super::zone_scene::ZoneScenes>>) {
     if scenery.bases_done {
         return;
     }
     fit_scenery(&mut scenery, &s.world);
+    if let Some(berth) = zones.and_then(|z| z.0.as_ref().and_then(|(folder, _)| zone_berth(&s.world, folder))) {
+        scenery.berths.insert(HARBOUR.to_string(), berth);
+    }
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
     for m in s.world.maps.iter().filter(|m| m.indoor && m.heights.is_empty()) {
@@ -6768,6 +6779,20 @@ mod tests {
         }
         let doors = super::door_cells_on(scenery, &world);
         assert_eq!(doors.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The import's berth is FireRed's harbour: a zone's ship is found in the zone's own pieces.
+    #[test]
+    fn a_made_zone_takes_no_berth_of_fireds_map() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1"] {
+            scenery.berths.insert(id.to_string(), super::Berth { scene: 0, at: [0.; 2], length: 1., depth: 1., top: 1. });
+        }
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!(scenery.berths.keys().collect::<Vec<_>>(), ["route1"]);
     }
     /// The entries that name a scene of FireRed's drawing by its number must not fall on a zone's scene of the same number.
     #[test]

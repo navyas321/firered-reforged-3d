@@ -214,6 +214,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     if part:  # the zone's other place has its own half
         ground = ["".join(c if part[0] <= x < part[2] and part[1] <= z < part[3] else " " for x, c in enumerate(row)) for z, row in enumerate(ground)]
     land, tall = acts.land(place, data[zone_id]["cells"], made.cells, part)
+    land += [c for c in bands.pedestals(place, data[zone_id]["cells"], made.cells) if c not in land] if place.get("terrains") else []
     zone["walked"] |= {tuple(c) for c in land}
     acts.ashore(place, made.cells, data[zone_id]["cells"], zone["walked"])
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
