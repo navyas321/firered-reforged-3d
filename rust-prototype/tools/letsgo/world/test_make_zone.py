@@ -106,17 +106,17 @@ def test_every_zone_is_made_and_a_finished_one_is_not_made_again(tmp_path, monke
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B'] and worn.is_file()
 
 
-def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0):
+def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, colors=None):
     """One triangle of one material of `shader`, its normal's y `up` and its vertex colour's red `red`, made into a zone."""
     names = [name for _, name in maps]
     data = b''
     for x, z in ((100, 100), (200, 100), (100, 200)):
         data += struct.pack('<3f3f2f4B', x, 0.0, z, 0.0, up, (1 - up * up) ** 0.5, 0.25, 0.75, red, 255, 255, 255)
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
-    source = dict(name='m', shader=shader, maps=[(slot, k) for k, (slot, _) in enumerate(maps)], switches=switches or {}, values=values or {}, colors={})
+    source = dict(name='m', shader=shader, maps=[(slot, k) for k, (slot, _) in enumerate(maps)], switches=switches or {}, values=values or {}, colors=colors or {})
     model = dict(textures=names, materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
                  meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
-    settings = [dict(name='m', shader=shader, switches=switches or {}, values=values or {}, colors={}, render={},
+    settings = [dict(name='m', shader=shader, switches=switches or {}, values=values or {}, colors=colors or {}, render={},
                      maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
     pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', **{name: (10 * k + 10, 90, 40, 255) for k, name in enumerate(names)}))
     j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])

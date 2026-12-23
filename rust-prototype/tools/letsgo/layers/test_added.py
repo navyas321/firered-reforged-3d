@@ -53,7 +53,7 @@ def test_arrows_currents_and_tall_grass_are_the_zones_movers_and_grass():
     behaviors[1 * W + 1], behaviors[1 * W + 2], behaviors[1 * W + 3], behaviors[1 * W + 4] = 0x54, 0x58, 0x53, 0x02
     encounters = [1] * (W * H)
     z = make.zone(dict(PLACE, behaviors=behaviors, encounter_types=encounters), {"floor": "f", "light": "l"})
-    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 3, 0), ([2, 1], 0, 0), ([3, 1], 4, 1)]
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 3, 0), ([2, 1], 4, 0), ([3, 1], 1, 1)]
     assert z["grass"] == [[4, 1]], "tall grass only: a cave's floor rolls encounters and is no grass"
     assert zone_form.zone(z)["ledges"].movers == {(1, 1): ((1, 0), "arrow"), (2, 1): (None, "arrow"), (3, 1): ((0, 1), "current")}
 

@@ -10,7 +10,7 @@ FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
 # A one-way wall's sides (MB_IMPASSABLE_EAST 0x30 .. SOUTHWEST 0x37).
 _E, _W, _N, _S = (1, 0), (-1, 0), (0, -1), (0, 1)
 FR_WALLS = {0x30: (_E,), 0x31: (_W,), 0x32: (_N,), 0x33: (_S,), 0x34: (_N, _E), 0x35: (_N, _W), 0x36: (_S, _E), 0x37: (_S, _W)}
-WAYS = {0: None, 1: _N, 2: _W, 3: _E, 4: _S}  # a mover spot's `way`
+WAYS = {0: _N, 1: _S, 2: _W, 3: _E, 4: None}  # a mover spot's `way`
 # FireRed's forced floors: MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT, MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING.
 FR_MOVERS = {0x50: (_E, "current"), 0x51: (_W, "current"), 0x52: (_N, "current"), 0x53: (_S, "current"),
              0x54: (_E, "arrow"), 0x55: (_W, "arrow"), 0x56: (_N, "arrow"), 0x57: (_S, "arrow"), 0x58: (None, "arrow")}

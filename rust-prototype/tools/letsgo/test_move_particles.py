@@ -71,7 +71,7 @@ def test_gravity_and_a_gradient_are_read_where_the_system_has_them():
     t['InitialModule']['gravityModifier'] = constant(1.0)
     e = bd_particles.emitter('made', t)
     assert e['colour'] == [[0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0]] and e['alpha'] == [[0.0, 0.0], [1.0, 1.0]]
-    assert e['gravity'] == 1.09 and e['loop'] is True
+    assert e['fall'] == [0.0, -1.09, 0.0] and e['loop'] is True
 
 
 def test_an_emitter_that_fires_as_it_travels_is_kept_and_marked_in_both():
@@ -94,10 +94,48 @@ def test_every_key_an_emitter_can_have_stands_on_the_page():
                   SizeModule={'enabled': True, 'curve': {'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 1.0}]}}},
                   ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
     full['InitialModule'].update(gravityModifier=constant(1.0), startRotation=constant(1.0))
-    keys = set(bd_particles.emitter('made', full)) | set(lg_particles.emitter('made', block(floats=[(0x718, 1.0)], bytes_=[(0x7f2, 1)], ints=[(0x60, 1), (0x64, 1), (0x68, 1), (0x6c, 1), (0x70, 1)])))
+    full['ForceModule'] = {'enabled': True, 'x': constant(1.0), 'y': constant(1.0), 'z': constant(1.0)}
+    full['ShapeModule'].update(type=10, arc={'value': 90.0})
+    keys = set(bd_particles.emitter('made', full, {'_DestColor': 1.0, '_ColorScale': 2.0})) | set(lg_particles.emitter('made', block(floats=[(0x718, 1.0), (0xb4, 1.0), (0xbc, 1.0), (0xc0, 0.5), (0x728, 1.0), (0x72c, 0.5), (0x3b0, 2.0), (0x840, 1.0)], bytes_=[(0x7f2, 1)], ints=[(0x60, 1), (0x64, 1), (0x68, 1), (0x6c, 1), (0x70, 1)])))
     assert sorted(k for k in keys if '`%s`' % k not in page) == []
 
 
 def test_lets_gos_random_turn_at_birth():
     assert lg_particles.emitter('made', block(floats=[(0x718, -6.2832)]))['turn_random'] == 6.2832
     assert 'turn_random' not in lg_particles.emitter('made', block())
+
+
+def test_lets_gos_falling_and_drag():
+    e = lg_particles.emitter('made', block(floats=[(0xb0, 0.0), (0xb4, -1.0), (0xb8, 0.0), (0xbc, 0.05), (0xc0, 0.95)]))
+    assert e['fall'] == [0.0, -0.05, 0.0] and e['drag'] == 0.95
+    still = lg_particles.emitter('made', block(floats=[(0xb4, -1.0), (0xc0, 1.0)]))
+    assert 'fall' not in still and 'drag' not in still
+
+
+def test_lets_gos_turning_over_a_life():
+    e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
+
+
+def test_how_the_picture_is_laid_on_and_how_bright():
+    e = lg_particles.emitter('made', block(floats=[(0x3b0, 2.0)], bytes_=[(0x89e, 1)]))
+    assert (e['blend'], e['bright']) == ('add', 2.0)
+    plain = lg_particles.emitter('made', block(floats=[(0x3b0, 1.0)]))
+    assert plain['blend'] == 'over' and 'bright' not in plain
+
+
+def test_the_shape_particles_are_born_in():
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 3)], floats=[(0x840, 6.2832)]))['shape'] == 'disc'
+    part = lg_particles.emitter('made', block(bytes_=[(0x838, 1)], floats=[(0x840, 1.5708)]))
+    assert (part['shape'], part['arc']) == ('circle', 1.5708)
+    assert 'arc' not in lg_particles.emitter('made', block(floats=[(0x840, 6.2832)]))
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 11)]))['shape'] == 'block'
+
+
+def test_brilliant_diamonds_falling_shape_and_blend():
+    t = system(ForceModule={'enabled': True, 'x': constant(0.0), 'y': constant(9.0), 'z': constant(0.0)},
+               ShapeModule={'enabled': True, 'type': 10, 'arc': {'value': 90.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+    e = bd_particles.emitter('made', t, {'_DestColor': 1.0, '_ColorScale': 1.5})
+    assert e['fall'] == [0.0, 1.0, 0.0] and (e['shape'], e['arc'], e['blend'], e['bright']) == ('circle', 1.5708, 'add', 1.5)
+    assert bd_particles.emitter('made', system(), {'_DestColor': 10.0})['blend'] == 'over'
