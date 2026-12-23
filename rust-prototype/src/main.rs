@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
+mod zone_effects;
 mod zone_scene;
 mod bag_draw;
 mod item_balls;
@@ -1688,6 +1689,7 @@ fn main() {
         .add_systems(Startup, feedback::setup)
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
+        .add_systems(Update, zone_effects::draw.after(made_play::draw))
         .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()

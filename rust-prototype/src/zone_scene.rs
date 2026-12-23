@@ -68,6 +68,17 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
     mine.filter(|(_, instance)| !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
 }
 
+/// The zones that are drawn where the player stands in `m`, each with where it lies from it.
+pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) -> Vec<(String, Cell)> {
+    let mut places = vec![(m.id.clone(), Cell::default())];
+    places.extend(m.joined.iter().cloned());
+    // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
+    match laid {
+        Some(laid) => places.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
+        None => places,
+    }
+}
+
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
@@ -76,13 +87,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
-    let mut shown = vec![(m.id.clone(), Cell::default())];
-    shown.extend(m.joined.iter().cloned());
-    // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
-    let shown: Vec<(String, Cell)> = match laid {
-        Some(laid) => shown.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
-        None => shown,
-    };
+    let shown = shown(m, laid);
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
