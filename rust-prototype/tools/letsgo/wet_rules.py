@@ -2956,6 +2956,25 @@ def forget_tree_pieces():
     _TREE_PIECES.clear()
 
 
+def _bare_under(got, places, taken):
+    """bare-stems (Route 17): a tree of several stems hangs its crown from one of them. The stems a taken crown leaves bare: a tree piece with a foot and no crown of its
+    own, its foot under the crown of a taken trunk and under no crown that stays."""
+    crowns = {}
+    for p in got:
+        if p['follows'] is not None:
+            crowns.setdefault(p['follows'], []).extend(places[v] for v in p['verts'])
+    boxes = {i: (min(v[0] for v in c), max(v[0] for v in c), min(v[2] for v in c), max(v[2] for v in c)) for i, c in crowns.items()}
+    gone = [b for i, b in boxes.items() if i in taken]
+    stay = [b for i, b in boxes.items() if i not in taken]
+    if not gone:
+        return []
+
+    def under(p, these):
+        x, _, z = places[p['foot']]
+        return any(x0 <= x <= x1 and z0 <= z <= z1 for x0, x1, z0, z1 in these)
+    return [i for i, p in enumerate(got) if i not in taken and i not in crowns and p['kind'] == 'tree' and p['foot'] is not None and under(p, gone) and not under(p, stay)]
+
+
 def take_trees(path, level_of, ground, kinds=('tree',)):
     """Where FireRed has water the cut takes the ground (cut_ground), and a tree that stood on that ground goes with it (BUG-85342e11: on
     0.20.5's files 1,428 Let's Go trees, most of them fills, stood over W2 sea cells with nothing under them but the sea sheet, half a tile and
@@ -2999,6 +3018,10 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
                 kept.append((round(x, 3), round(z, 3)))
                 continue
             taken.add(i)
+            feet.append((round(x, 3), round(z, 3)))
+        for i in _bare_under(got, places, taken):
+            taken.add(i)
+            x, _, z = places[got[i]['foot']]
             feet.append((round(x, 3), round(z, 3)))
         keys = {v for i, p in enumerate(got) if i in taken or p['follows'] in taken for v in p['verts']}
         gone.setdefault(mesh, []).append(keys)

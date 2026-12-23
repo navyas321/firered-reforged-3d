@@ -1,7 +1,7 @@
 """The one list of known faults and left-out features: docs/known-faults.json. Two readers are made from it:
 
   python -I tools/known_faults.py readme          the README's list for "What doesn't work yet?" (one bullet per entry with in_readme)
-  python -I tools/known_faults.py notes           the release notes' "Known problems" section (every entry, grouped by kind)
+  python -I tools/known_faults.py notes           the release notes' "Known problems" section (faults and what is not built, grouped by kind)
   python -I tools/known_faults.py write-readme    puts the list into README.md between its heading and the release-notes line
 
 The README and the release notes are never written from memory: tools/test_known_faults.py fails when the README lists something the file does
@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILE = ROOT / 'docs' / 'known-faults.json'
 README = ROOT / 'README.md'
 KINDS = ('fault', 'not-built', 'left-out')
-KIND_TITLE = {'fault': 'Faults we know of', 'not-built': 'Not built yet', 'left-out': 'Left out on purpose'}
+KIND_TITLE = {'fault': 'Faults we know of', 'not-built': 'Not built yet'}
 HEADING = "**What doesn't work yet?**"
 TAIL = 'The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.'
 FORBIDDEN = ('BL-', 'BUG-', 'PR #', 'LG-', 'D-', 'MO-')   # no internal ids in public wording
@@ -49,7 +49,7 @@ def readme_lines(faults=None):
 def notes_section(faults=None):
     faults = load() if faults is None else faults
     out = ['### Known problems', '']
-    for kind in KINDS:
+    for kind in (k for k in KINDS if k != 'left-out'):   # owner 12-22: no page prints what is left out on purpose
         rows = [f for f in faults if f['kind'] == kind]
         if not rows:
             continue
