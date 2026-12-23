@@ -341,7 +341,7 @@ fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Sessi
 /// loading belong to a free field; a script that walks the player, plays an effect or waits has none of them, and no
 /// empty box either (FireRed shows neither during a scene).
 fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
-    !field.active() && !text_box_needed(p, s, session, field)
+    !field.active() && !session.recap.active() && !text_box_needed(p, s, session, field)
 }
 
 /// The height the player is drawn at: what he stands on at his place (`Scenery::stand`: the ground the map draws, or on a water cell the
@@ -1750,7 +1750,7 @@ fn main() {
         .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
-        .add_systems(Update, recap::keys)
+        .add_systems(Update, (recap::keys, recap::draw))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
