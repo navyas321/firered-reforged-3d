@@ -198,3 +198,13 @@ def test_an_item_no_cell_can_shut_off_where_it_lies_goes_into_a_nook_the_boulder
     plan = anchors.Anchored({"npc:1": (1, 0), "npc:2": (7, 0)}, {}, [])
     lines.lay(fr, z, plan, {(x, 0) for x in range(7)}, (0, 0), (0, 0))
     assert "npc:1" in lines._parted(z["walked"], None, {plan.cells["npc:2"]}, (0, 0), {"npc:1": plan.cells["npc:1"]})
+
+
+def test_two_lines_of_one_place_never_share_a_cell():
+    """Route 23 and Route 18's gate: two rows anchored over one another, and one cell carries one scene only."""
+    fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [x, y], "type": "trigger"} for y in (3, 5) for x in (2, 3, 4)])
+    cells = {"npc:1": (6, 1), **{"trigger:%d,%d" % (x, y): (x, 3) for y in (3, 5) for x in (2, 3, 4)}}
+    cells["trigger:4,5"] = (5, 3)
+    got = lines.lay(fr, zone([]), anchors.Anchored(cells, {}, []), room(), (0, 7), (0, 7))
+    first, second = [set(line["cells"]) for line in got]
+    assert not first & second and first and second, got

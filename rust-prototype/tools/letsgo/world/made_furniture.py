@@ -56,5 +56,8 @@ def open_side(cells, x, z):
 
 
 def part_of(model, word):
-    """The model's groups whose part is named so (the hashes left out)."""
-    return dict(model, groups=[g for g in model['groups'] if word in furniture.name_of(model['bones'], g['bone'])])
+    """The model's groups whose part is named so (the hashes left out); `word` a list: those whose own bone's name begins with one of it (a part
+    Let's Go gives no name but a hash)."""
+    if isinstance(word, str):
+        return dict(model, groups=[g for g in model['groups'] if word in furniture.name_of(model['bones'], g['bone'])])
+    return dict(model, groups=[g for g in model['groups'] if model['bones'][g['bone']]['name'].startswith(tuple(word))])

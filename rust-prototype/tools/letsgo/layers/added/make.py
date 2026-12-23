@@ -2,11 +2,13 @@
 lacks as a zone of the form world/FORM.md names, made of FireRed's own cells, and its layer, each event on its own cell.
 `write` puts places into a made world: zone, layer, index.json; it returns what the plan checks find, which in a made place is a fault of this maker's.
 `dress`: what the place wears, ours per kind of place: {"floor": a floor kind, "light": a light set's name}. The model is seat 2's."""
+import glob
 import json
 import os
 
 import acts
 import anchors
+import boulders
 from added import copy
 import checks
 import dress2
@@ -101,7 +103,7 @@ def opened(place, field):
     later = {e["at"] for e in anchors.events(place) if e["kind"] == "warp" and e.get("arrival")}
     if not later or not field:
         return set()
-    return {cell for cell, bits in walks.read(place, field).tiles.items() if cell in later and 0 in bits}
+    return {cell for cell, bits in walks.read(place, field).tiles.items() if cell in later and bits}  # its door set, whatever its collision
 
 
 def zone(place, dress, sizes=None, inside=(), opened=()):
@@ -110,6 +112,9 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     name, cells = place["id"], _cells(place)
     for x, y in opened:
         cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
+    for x, y in (w["at"] for w in place.get("warps", [])):  # FireRed's door metatile is blocked; one stands there, and the game takes no door on a wall
+        if cells[y][x] == "#":
+            cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
     width, height = len(cells[0]), len(cells)
     grass = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == TALL_GRASS]
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}
@@ -132,10 +137,10 @@ def _plan(place, made):
     return anchors.Anchored(cells, {s["event"]: s["id"] for s in made["spots"] if "event" in s}, [])
 
 
-def opened_of(place, field):
+def opened_of(place, field, doors=()):
     """What opens each cell the place's on-load script shuts (walks.opened), where it has one."""
     label = "%s_OnLoad" % place.get("source")
-    return walks.opened(field, label, zone_form.fr_grid(place)[0]) if label in field["labels"] else {}
+    return walks.opened(field, label, zone_form.fr_grid(place)[0], doors) if label in field["labels"] else {}
 
 
 def _scripted(place, made, field):
@@ -147,7 +152,9 @@ def _scripted(place, made, field):
     # The grid being FireRed's, what a script sets or opens stands on its own cell, wall or not.
     laid = laid._replace(named=[[c[0], c[1], c[0], c[1]] for c in sorted({(n[0], n[1]) for n in laid.named})])
     walked = zone_form.fr_grid(place)[0]
-    return laid, gates.started(gates.lay(found.tiles, laid.named, made, walked, place.get("tilesets"), opened_of(place, field), exact=True), laid.named, walked)
+    doors = opened(place, field)
+    tiles = {c: {0} if c in doors else bits for c, bits in found.tiles.items()}  # a way that appears is shut until it does
+    return laid, gates.started(gates.lay(tiles, laid.named, made, walked, place.get("tilesets"), opened_of(place, field, doors), exact=True), laid.named, walked)
 
 
 HOLES = {"icefall_cave_b1f": "icefall_cave_1f"}  # a floor fallen to -> the floor above it (FireRed's hole warps)
@@ -178,7 +185,7 @@ def layer(place, made, field=None):
         if any(anchors._met(anchors.distances(ground, tuple(e["from"]), seen["ledges"]), tuple(e["to"])) >= anchors.FAR for e in walk["ends"]):
             walk["kind"] = "still"
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
-               for i, b in enumerate(place["behaviors"]) if b in acts.ACTS]  # the grid being FireRed's, each on its own cell
+               for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in (boulders.BUTTON, boulders.HOLE)]  # the grid being FireRed's, each on its own cell
     second = dress2.of(place)
     return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"gates": shut} if shut else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None}
@@ -202,6 +209,33 @@ def faults(place, made, field=None, above=None):
     found = [f for f in checks.check(place, seen, plan, walked | opened, start, start, ledges, beyond=fallen)
              if not (f.endswith("cannot be reached from the entrance") and anchors._met(far, events[f.split()[0]]) >= anchors.FAR)]
     return found + [f for f in _scripted(place, made, field)[0].faults if "cannot be reached" not in f]
+
+
+def retarget(folder, names, beside=()):
+    """A door's target is always a zone: one to a FireRed place Let's Go has is turned to that zone, arriving on its cell for FireRed's warp. `beside`: other folders that hold the world's zones and layers."""
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    zones = {os.path.basename(p)[:-5]: read(p) for f in (*beside, folder) for p in glob.glob(os.path.join(f, "zones", "*.json"))}
+    held = {}
+    for path in [p for f in (folder, *beside) for p in sorted(glob.glob(os.path.join(f, "layers", "*.json")))]:
+        data = read(path)
+        for layer in [data] + data.get("also", []):
+            held.setdefault(layer["firered"], []).append(layer)
+    for name in names:
+        changed = False
+        for door in zones.get(name, {}).get("doors", []):
+            if door["to"] in zones:
+                continue
+            for layer in held.get(door["to"], []):
+                cell = layer.get("cells", {}).get("warp:%d,%d" % tuple(door["arrive"]))
+                if cell and layer["zone"] in zones:
+                    door.update(to=layer["zone"], arrive=list(cell))
+                    changed = True
+                    break
+        if changed:
+            with open(os.path.join(folder, "zones", name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(zones[name], f)
 
 
 def write(folder, places, dress, field=None, rooms=(), heals=()):
@@ -237,6 +271,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
             index["areas"][place["id"]] = [place["id"]]
         if wrong:
             found[place["id"]] = wrong
+    retarget(folder, [p["id"] for p in places])
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f)
     return found
