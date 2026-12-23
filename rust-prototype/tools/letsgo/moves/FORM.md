@@ -21,7 +21,8 @@ A reader passes over keys and kinds it does not know.
 
 - `who`: 0 the user, 1 its target; other numbers as the game has them.
 - `ease`: the game's own number of how a change runs from `at` to `to` (0 at once or even; which curve the others are is not known).
-- `node`: the game's own number of the place on a Pokemon. `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
+- `node`: the game's own number of the place on a Pokemon (2 is the mouth: Let's Go's models name it `EffMouth01`; the others are
+  taken by height alone, a stand-in). `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
 - `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
