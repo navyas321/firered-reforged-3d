@@ -94,6 +94,53 @@ def sea_cells(fm):
     return sorted(named | set(unnamed)), unnamed
 
 
+def levels(fm, at, held=None):
+    """{deck cell: its height} (design 3b): each deck is set, not read. A cell beside land holds the land's height (`at(x, z)`), a cell in `held` (where the
+    deck meets a map made earlier) holds that map's; every other is the mean of its deck neighbours, solved to rest: one join gives a flat deck, two a
+    straight tilt. A deck with neither is flat at the mean of what is there."""
+    on = cells(fm)
+    held = held or {}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = {}
+    for run in runs(on):
+        fixed = {}
+        for x, z in run:
+            land = [at(a, b) for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
+                    if 0 <= a < w and 0 <= b < h and fm['tiles'][b][a] not in 'WX' and (a, b) not in on]
+            if (x, z) in held:
+                fixed[(x, z)] = held[(x, z)]
+            elif land:
+                fixed[(x, z)] = sum(land) / len(land)
+        start = sum(fixed.values()) / len(fixed) if fixed else sum(at(x, z) for x, z in run) / len(run)
+        got = {c: fixed.get(c, start) for c in run}
+        free = sorted(c for c in run if c not in fixed) if fixed else []
+        near = {(x, z): [n for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if n in got] for x, z in free}
+        for _ in range(100000):
+            moved = 0.0
+            for c in free:
+                if near[c]:
+                    y = sum(got[n] for n in near[c]) / len(near[c])
+                    moved = max(moved, abs(y - got[c]))
+                    got[c] += 1.8 * (y - got[c])      # over-relaxed: a long walk comes to rest in far fewer rounds
+            if moved < 1e-6:
+                break
+        out.update(got)
+    return out
+
+
+def set_levels(fm, res, grid, held=None):
+    """Writes `levels` into the height grid, every sample of each deck cell; returns {(j, i): y} of the samples written."""
+    at = lambda x, z: grid[min(int((z + 0.5) * res), len(grid) - 1)][min(int((x + 0.5) * res), len(grid[0]) - 1)]
+    got = {}
+    for (x, z), y in levels(fm, at, held).items():
+        for j in range(z * res, min((z + 1) * res, len(grid))):
+            for i in range(x * res, min((x + 1) * res, len(grid[0]))):
+                got[(j, i)] = round(y, 3)
+    for (j, i), y in got.items():
+        grid[j][i] = y
+    return got
+
+
 DECK_PAST_MODEL, DECK_LEVEL = 0.25, 0.05      # rule c: how far outside the outline, and off the walked height, a model's deck may lie
 
 
