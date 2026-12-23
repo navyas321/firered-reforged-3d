@@ -244,8 +244,9 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     second.putpixel((1, 0), (0, 255, 0, 51))
     made = bd_particles.combined(first, [(second, (2.0, 1.0))])
     assert [made.getpixel((x, 0)) for x in range(4)] == [(200, 100, 50, 255), (0, 100, 0, 51)] * 2
-    floats = {'_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 1.0}
-    assert bd_particles.multiplied(floats) == ['_Texture1']          # an added layer is not read
+    # which layers count is the material's mode (`_MultiTextureMode`, the shader's own names): a picture left in a material of fewer
+    # pictures is not drawn; how a counted one joins is its blend (`combined`, below).
+    assert bd_particles.multiplied({'_MultiTextureMode': 2.0}) == ['_Texture1']
     assert bd_particles.multiplied({}) == []
 
 
@@ -492,3 +493,43 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
         assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
                                  'world': True, 'dies': True, 'inherit': True}, tag
+
+
+def test_a_layer_is_taken_only_when_the_mode_counts_it():
+    """The shader's `_MultiTextureMode`: Tex1 (0, 1) one picture, Tex2 (2 to 5) two, Tex3 (6 to 13) three."""
+    of = lambda mode: bd_particles.multiplied({'_MultiTextureMode': float(mode), '_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 0.0})
+    assert [of(0), of(1), of(2), of(5), of(6), of(13)] == [[], [], ['_Texture1'], ['_Texture1'], ['_Texture1', '_Texture2'], ['_Texture1', '_Texture2']]
+
+
+def test_a_colour_channel_one_keeps_the_alpha_and_gives_a_white_picture():
+    """`_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha, OneMinusR."""
+    from PIL import Image
+    image = Image.new('RGBA', (1, 1), (10, 20, 30, 40))
+    of = lambda colour, alpha: bd_particles.picture_of(image, {'_ColorTexture0Channel': float(colour), '_AlphaTexture0Channel': float(alpha)})[1].getpixel((0, 0))
+    assert of(1, 0) == (255, 255, 255, 40)
+    assert [of(2, 0), of(3, 0), of(4, 0)] == [(245, 235, 225, 40), (40, 40, 40, 40), (215, 215, 215, 40)]
+    assert [of(0, 2), of(0, 3), of(0, 4)] == [(10, 20, 30, 255), (10, 20, 30, 215), (10, 20, 30, 245)]
+    # each way has a name of its own, so two materials of one picture keep two files
+    names = {bd_particles.picture_of(image, {'_ColorTexture0Channel': float(c), '_AlphaTexture0Channel': float(a)})[0] for c in range(5) for a in range(5)}
+    assert len(names) == 25
+
+
+def test_a_layer_joins_by_its_own_colour_and_alpha_blends():
+    """`_ColorTexture<k>BlendType` and `_AlphaTexture<k>BlendType`: Mul, Plus, Minus (the shader's names), each its own."""
+    from PIL import Image
+    first = Image.new('RGBA', (1, 1), (100, 50, 200, 100))
+    layer = Image.new('RGBA', (1, 1), (60, 60, 60, 60))
+    of = lambda colour, alpha: bd_particles.combined(first, [(layer, (1.0, 1.0), colour, alpha)]).getpixel((0, 0))
+    assert of(1, 0) == (160, 110, 255, 24)
+    assert of(2, 1) == (40, 0, 140, 160)
+    assert of(0, 2) == (24, 12, 47, 40)
+
+
+def test_a_keyword_without_a_row_holds_its_move():
+    """The material carries the names of what its numbers ask as keywords; one the reader has no row for is not guessed."""
+    e = bd_particles.emitter('made', system(), {'_keywords': {'_COMBINER_ICE01', '_ALPHAEXPRESSION_COMBOAMULA0'}})
+    assert e['unread'] == ['combiner ice01']
+    assert bd_particles.emitter('made', system(), {'_keywords': {'_STRIPEENABLED_ON'}})['unread'] == ['keyword stripeenabled_on']
+    known = {'_STRIPEENABLED_OFF', '_SOFTPARTICLESENABLED_ON', '_MULTITEXTUREMODE_TEX2_00', '_COLORTEXTURE1BLENDTYPE_PLUS', '_DISTORTION_OFF',
+             '_SPHEREMAPENABLED_TEX1_OFF', '_COMBINERANIM0', '_ALPHATEST_GREATEREQUAL', '_MULCOLORENABLED_ON'}
+    assert 'unread' not in bd_particles.emitter('made', system(), {'_keywords': known})

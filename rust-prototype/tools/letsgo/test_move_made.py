@@ -354,3 +354,11 @@ def test_a_trail_the_player_draws_holds_no_move():
 def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled():
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
     assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}, 'trail_part': 'EP02'}]}, {}) == ["a trail's length and width are not settled"]
+
+
+def test_an_emitter_with_a_keyword_the_reader_does_not_know_holds_its_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    held = lambda *names: made.lacks(move, {'a.ptcl': [{'unread': list(names)}]}, {})
+    assert held('combiner ice01') == ["an emitter's combiner ice01 is not read"]
+    assert held('keyword stripeenabled_on') == ["an emitter's keyword stripeenabled_on is not read"]
+    assert held('combiner motion', 'soft particle') == [], 'only said, as before'
