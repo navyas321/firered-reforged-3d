@@ -4351,6 +4351,15 @@ mod picture_turn_tests {
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
     }
 
+    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's) is laid over its first by its own alpha, on the second coordinates.
+    #[test]
+    fn an_objects_second_picture_is_laid_over_its_first() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, in.uv_b);").expect("the second picture's read");
+        assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
+        assert!(rest.split("\n    }\n").next().unwrap().contains("mix(pbr_input.material.base_color.rgb, over.rgb, over.a)"), "by its alpha");
+    }
+
     /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
     /// half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
     #[test]
