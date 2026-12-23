@@ -532,7 +532,7 @@ pub(super) fn largest_free_rect(w: i32, h: i32, free: &dyn Fn(i32, i32) -> bool)
 
 /// Where the battle stands in a room of `size` cells on `ground` (see `RoomPlace`).
 pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground, size: (i32, i32)) -> RoomPlace {
-    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let wanted = wanted_yaw(way);
     let passes = &PASSES[..ROOM_PASSES];
     // Where RED stands, only the row turns about him.
     let here = ROOM_SQUEEZES.iter().find_map(|&scale| {
@@ -546,16 +546,26 @@ pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, gr
     if let Some(frame) = here {
         return RoomPlace::Fits(frame);
     }
-    match recentred(wanted, double, ground, size) {
+    match recentred(wanted, double, ground, size, true) {
         Some(frame) => RoomPlace::Recentred(frame),
         None => RoomPlace::Far,
     }
 }
 
+fn wanted_yaw(way: Vec2) -> f32 {
+    Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) })
+}
+
+/// The row as the largest free rectangle alone holds it: what a room that had its row there keeps.
+#[cfg(test)]
+pub(super) fn recentred_in_largest(way: Vec2, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
+    recentred(wanted_yaw(way), double, ground, size, false)
+}
+
 /// The row centred in the room's largest free rectangle, along the way nearest `wanted` (the four ways of the grid) on which it fits.
 /// A room that cannot hold it there (a shallow floor whose one long stretch runs beside the rectangle, or out through the way in) is
 /// searched whole, nearest the rectangle's middle first.
-fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
+fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32), beyond: bool) -> Option<Frame> {
     let free = |x: i32, z: i32| (ground.walkable)(x, z) && !(ground.solid)(x as f32, z as f32);
     let (x0, z0, x1, z1) = largest_free_rect(size.0, size.1, &free)?;
     let (cx, cz) = ((x0 + x1) as f32 / 2., (z0 + z1) as f32 / 2.);
@@ -595,7 +605,7 @@ fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Op
         }
         None
     };
-    search(spots(x0, z0, x1, z1)).or_else(|| search(spots(0, 0, size.0 - 1, size.1 - 1)))
+    search(spots(x0, z0, x1, z1)).or_else(|| beyond.then(|| search(spots(0, 0, size.0 - 1, size.1 - 1))).flatten())
 }
 
 #[cfg(test)]
