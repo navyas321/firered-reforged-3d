@@ -754,7 +754,7 @@ class Pieces:
         clips = import_letsgo_pokemon.clips_for(pack, files=files)
         folder = tempfile.mkdtemp(dir=self.work)
         out = os.path.join(folder, name + '.glb')
-        char2glb.convert(pack, out, clips={'Idle': clips['Idle']}, size_rule=import_letsgo_pokemon.drawn_height, texdir=folder, files=files)
+        char2glb.convert(pack, out, clips={'Idle': clips['Idle']}, size_rule=import_letsgo_pokemon.drawn_height, texdir=os.path.join(folder, 'pictures'), files=files)      # not there yet: it is made whole
         with open(out, 'rb') as f:
             data = made_helpers.still(f.read())
         shutil.rmtree(folder, ignore_errors=True)
