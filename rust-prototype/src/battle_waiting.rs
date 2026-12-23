@@ -260,7 +260,10 @@ impl Waiting {
     /// The waiting clip beside the battle's own answers: while `event` (a faint or a catch) has the camera there is no clip, and it
     /// starts again after it. A lean is no event: the clip goes on over it.
     pub fn beside(&mut self, event: bool, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
-        let _ = event;
+        if event {
+            *self = Waiting::default();
+            return None;
+        }
         self.pose(clips, ok, dt)
     }
 

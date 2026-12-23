@@ -330,7 +330,7 @@ pub fn peak_rate(far: f32) -> f32 {
 impl Answer {
     /// Whether a faint or a catch holds the view closer, or is still easing back from it: Let's Go's waiting clip yields to that.
     pub fn closer_on(&self) -> bool {
-        false
+        self.near > 0. || self.closer > 0.
     }
 
     pub fn cue(&mut self, cue: Cue) {

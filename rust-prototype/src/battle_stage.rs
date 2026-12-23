@@ -1970,11 +1970,14 @@ pub(super) fn camera(
     }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
     // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
+    // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
+    // clip starts again after it.
+    let event = state.arc.answer.closer_on();
     let clip = if battle_strip::in_world() || !director.player.battle_camera {
         None
     } else {
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
-        wait.pose(wait_clips, wait_ok, if running { dt } else { 0. })
+        wait.beside(event, wait_clips, wait_ok, if running { dt } else { 0. })
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
     let own = (!battle_strip::in_world() && director.player.battle_camera).then(|| {
