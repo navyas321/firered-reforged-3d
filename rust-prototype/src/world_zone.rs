@@ -357,7 +357,14 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
     match on {
         None => PresentPlaces(present.to_owned()).world(keep),
         Some(folder) => {
-            let made = read(folder)?;
+            // A folder the game cannot read (no index, no zone it can take: Setup stopped half way) leaves the old places (D-1543).
+            let made = match read(folder) {
+                Ok(made) => made,
+                Err(e) => {
+                    eprintln!("the made world is not read, the old places stand: {e}");
+                    return PresentPlaces(present.to_owned()).world(keep);
+                }
+            };
             made.left.iter().for_each(|line| eprintln!("{line}"));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");

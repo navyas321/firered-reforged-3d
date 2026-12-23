@@ -821,6 +821,47 @@ pub fn lay_what_holds(zones: World, mut layers: Vec<Layer>, present: &World, hea
     (Ok(zones), left)
 }
 
+/// The ways between an old map and a laid place (D-1543): FireRed's own warps, their laid end on the zone's cell for FireRed's. A way
+/// with no walked cell there, or to a place that is in neither form, is left out and named. Old maps meet laid places by no edge.
+fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
+    for id in old {
+        let Some(i) = world.maps.iter().position(|m| m.id == *id) else { continue };
+        let mut map = world.maps[i].clone();
+        map.warps.retain_mut(|warp| {
+            let Some(to) = world.maps.iter().find(|m| m.id == warp.map) else {
+                eprintln!("{id}: the way at {:?} leads to {}, which is not there", warp.at, warp.map);
+                return false;
+            };
+            if old.contains(&warp.map) {
+                return true;
+            }
+            warp.to = laid.cell(to, warp.to);
+            to.in_bounds(warp.to)
+        });
+        map.connections.retain(|c| old.contains(&c.map));
+        world.maps[i] = map;
+    }
+    for layer in &laid.layers {
+        let Some(template) = present.maps.iter().find(|m| m.id == layer.firered) else { continue };
+        let Some(map) = world.maps.iter_mut().find(|m| m.id == layer.firered) else { continue };
+        for warp in template.warps.iter().filter(|w| old.contains(&w.map)) {
+            if layer.doors_made.iter().any(|d| cell_of(&d.event) == Some(warp.at)) {
+                continue;
+            }
+            let at = laid.cell(map, warp.at);
+            if !map.terrain_walkable(at) || map.warps.iter().any(|w| w.at == at) {
+                eprintln!("{}: no cell for the way to {} at {:?}", layer.firered, warp.map, warp.at);
+                continue;
+            }
+            let behavior = template.behaviors.get(warp.at.1 as usize * template.width() + warp.at.0 as usize).copied();
+            let i = at.1 as usize * map.width() + at.0 as usize;
+            map.behaviors[i] = behavior.filter(|b| crate::warp_tile(*b)).unwrap_or(0x60);
+            map.warps.push(crate::Warp { at, map: warp.map.clone(), to: warp.to, source_index: map.warps.len(), to_indoor: None });
+            map.door_faces.push(crate::NORTH);
+        }
+    }
+}
+
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
@@ -887,6 +928,9 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         laid.known.insert(new.id.clone(), known);
         *map = new;
     }
+    // D-1543: a place of FireRed's with no layer (its zone is not there: Setup stopped half way) stands as its old map.
+    let old: Vec<String> = present.maps.iter().filter(|m| !world.maps.iter().any(|w| w.id == m.id)).map(|m| m.id.clone()).collect();
+    world.maps.extend(present.maps.iter().filter(|m| old.contains(&m.id)).cloned());
     // The ways the maker stands a door for: FireRed's own warp, to its cell on the zone it leads to.
     let mut made = Vec::new();
     for layer in &laid.layers {
@@ -907,10 +951,14 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
         map.door_faces.push(crate::SOUTH);
     }
+    old_ways(&mut world, &laid, present, &old);
     through_own_places(&mut world, &laid, present)?;
     // Where one wakes after a heal: the laid zone's heal spot. A heal place that is not laid has none.
     world.respawns = present.respawns.iter().map(|r| {
         let mut r = r.clone();
+        if r.map.as_ref().is_some_and(|m| old.contains(m)) {
+            return r;
+        }
         let zone = r.map.as_deref().and_then(|m| laid.zone_of(m));
         match zone.and_then(|z| heal.get(z)) {
             Some(cell) => (r.x, r.y) = (cell.0, cell.1),
