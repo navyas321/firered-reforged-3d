@@ -3,6 +3,7 @@ import json
 import os
 import struct
 
+import game_data
 import lg_particle
 
 from moves import made
@@ -216,7 +217,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
     def held():
         return sorted(p.name for p in (out / 'made').glob('*.json'))
 
-    assert made.SETUP_MOVES == 'three'
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')                  # the list of three, still there to fall back to
     left('99.json', 'letsgo')
     left('172.json', 'bdsp')
     assert made.make(str(waza), str(out), manifest) == [26]            # of the three, those there are
@@ -232,6 +233,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
 
 def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeypatch):
     names = ['ew001', 'ew005', 'ew005_turn', 'ew172', 'readme']
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')                  # the list of three, still there to fall back to
     assert made.bd_numbers(names, lets_go={1}) == made.BD_MOVES
     monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
     assert made.bd_numbers(names, lets_go={1}) == (5, 172)
@@ -360,6 +362,52 @@ def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled(monkeypat
     assert made.lacks(move, of, {}) == ["a trail's length and width are not settled"]
 
 
+def test_an_emitter_with_a_keyword_the_reader_does_not_know_holds_its_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    held = lambda *names: made.lacks(move, {'a.ptcl': [{'unread': list(names)}]}, {})
+    assert held('combiner ice01') == ["an emitter's combiner ice01 is not read"]
+    assert held('keyword stripeenabled_on') == ["an emitter's keyword stripeenabled_on is not read"]
+    assert held('combiner motion', 'soft particle') == [], 'only said, as before'
+
+
+def test_an_emitter_with_a_combiner_that_has_no_drawing_holds_its_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    e = {'combiner': 'dissolve_tex01_col_multi', 'unread': ['combiner dissolve_tex01_col_multi'], 'alpha_gain': True}
+    assert made.lacks(move, {'a.ptcl': [e]}, {}) == ["an emitter's combiner dissolve_tex01_col_multi is not read"]
+
+
+def test_a_cut_alpha_holds_no_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    assert made.lacks(move, {'a.ptcl': [{'alpha_cut': True}]}, {}) == []
+
+
+def test_setup_makes_every_move_the_gate_passes():
+    """A move plays as its own game made it, with that game's sounds, only where Setup made it: every move with nothing left out."""
+    assert made.SETUP_MOVES == 'gated'
+
+
+def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_path):
+    """The switch as Setup has it: 45 has nothing left out and is made; 46 has a record nobody reads, so no file is written for it and the
+    player plays our look."""
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):
+        (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}, '46': {}}}) == [45]
+    assert sorted(p.name for p in (out / 'made').glob('*.json')) == ['45.json']
+
+
+def test_setup_has_a_row_for_each_games_moves():
+    """Setup makes a finished install's moves again only where a row says the stage changed."""
+    recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
+    for group, row, areas in (('letsgo_effects', 'moves-all-gated', 'all'), ('bdsp_pokemon', 'moves-all-gated-bd', ['moves'])):
+        with open(os.path.join(recipes, group, row + '.json'), encoding='utf-8') as f:
+            r = json.load(f)
+        assert (r['id'], r['areas'], r['at']) == (row, areas, '2.0.0')
+
+
 def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path):
     from PIL import Image
     slot = lambda n, stem, wrap: {'slot': n, 'picture': stem, 'file': stem, 'across': 1, 'down': 1, 'frames': 1, 'wrap': [wrap, wrap]}
@@ -379,3 +427,119 @@ def test_a_picture_that_tiles_is_shaped_by_the_clamped_one_laid_over_it(tmp_path
     assert cloud['file'] == 'made/pictures/noise-by-round.png' and 'mask' not in cloud
     out = Image.open(tmp_path / cloud['file'])
     assert [out.getpixel((x, 0)) for x in (0, 1)] == [(200, 100, 50, 0), (200, 100, 50, 255)]
+
+
+def test_a_trail_on_a_picture_solid_to_its_edge_holds_its_move(tmp_path):
+    """The player lays a trail's picture along the whole strip and cuts nothing: a picture that still shows at its border ends the streak
+    in a square cut (seen: Karate Chop, a yellow bar). A picture that fades out before its border does not."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    faded = Image.new('RGBA', (4, 4), (0, 0, 0, 0))
+    faded.putpixel((1, 1), (255, 255, 255, 255))
+    solid = faded.copy()
+    for y in range(4):
+        solid.putpixel((3, y), (255, 255, 255, 255))
+    faded.save(tmp_path / 'made' / 'pictures' / 'faded.png')
+    solid.save(tmp_path / 'made' / 'pictures' / 'solid.png')
+
+    def of(name, blend):
+        return {'a.ptcl': [{'trail': {'life': 0.5}, 'blend': blend, 'picture': {'file': 'made/pictures/%s.png' % name}}]}
+
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl'}]}
+    for blend in ('add', 'over'):
+        files = of('solid', blend)
+        made.square_ends(files, str(tmp_path))
+        assert made.lacks(move, files, {}) == ['a trail on a picture solid to its edge'], blend
+        files = of('faded', blend)
+        made.square_ends(files, str(tmp_path))
+        assert made.lacks(move, files, {}) == [], blend
+
+
+def test_setup_makes_no_move_the_game_does_not_have(monkeypatch):
+    """A move's files and sounds are made only for a number the game has: FireRed's 1 to 354 and the moves Modern adds above them
+    (data/modern.json; effects-moves.json lists both). (This test first held 354 as the last move, which was wrong: 355 is Modern's.)"""
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    with open(game_data.data_file('modern.json', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')), encoding='utf-8') as f:
+        added = {row['num'] for row in json.load(f)['added_moves'].values()}
+    assert made.GAMES_MOVES == set(range(1, 355)) | added
+    assert made.bd_numbers(['ew000', 'ew354', 'ew355', 'ew357', 'ew999'], lets_go=set()) == (354, 355)
+    assert made.of_the_game([0, 1, 354, 355, 357, 999]) == [1, 354, 355]
+
+
+def test_a_sound_no_made_move_plays_is_taken_away(tmp_path):
+    """A held move's waves are written while it is read; only the made moves' stay, and another game's are left alone."""
+    sounds = tmp_path / 'made' / 'sounds'
+    sounds.mkdir(parents=True)
+    for name in ('lg-1.wav', 'lg-2.wav', 'bd-3.wav'):
+        (sounds / name).write_bytes(b'x')
+    for number, wave in ((1, 'made/sounds/lg-1.wav'), (2, 'made/sounds/lg-2.wav')):
+        step = {'do': 'sound', 'waves': [wave]}
+        (tmp_path / 'made' / ('%d.json' % number)).write_text(json.dumps({'move': {'game': 'letsgo', 'steps': [step]}}), encoding='utf-8')
+    made.prune(str(tmp_path), 'letsgo', {1})
+    assert sorted(p.name for p in sounds.iterdir()) == ['bd-3.wav', 'lg-1.wav']
+
+
+def test_a_move_held_after_it_was_made_leaves_no_made_file_naming_a_sound_that_is_gone(tmp_path):
+    """The game reads the made files that are there and no list of moves: a move made before and held now has none, so it plays our look
+    with no file asked for. A wave a kept move shares with the held one stays."""
+    sounds = tmp_path / 'made' / 'sounds'
+    sounds.mkdir(parents=True)
+    for name in ('lg-shared.wav', 'lg-held.wav'):
+        (sounds / name).write_bytes(b'x')
+    for number, waves in ((1, ['lg-shared.wav']), (2, ['lg-shared.wav', 'lg-held.wav'])):
+        step = {'do': 'sound', 'waves': ['made/sounds/' + w for w in waves]}
+        (tmp_path / 'made' / ('%d.json' % number)).write_text(json.dumps({'move': {'game': 'letsgo', 'steps': [step]}}), encoding='utf-8')
+    made.prune(str(tmp_path), 'letsgo', {1})
+    assert not (tmp_path / 'made' / '2.json').exists()
+    named = [w for p in (tmp_path / 'made').glob('*.json') for s in json.loads(p.read_text(encoding='utf-8'))['move']['steps'] for w in s['waves']]
+    assert named == ['made/sounds/lg-shared.wav'] and all((tmp_path / w).is_file() for w in named)
+    assert not (sounds / 'lg-held.wav').exists()
+
+
+def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path):
+    """Seen at full size on five of ten moves (numbers 92, 93, 94, 167, 354): the flat card a particle is painted on showed its
+    straight edges. A picture that is not clear at the border of its cell says the shape is another picture's, not read."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    def save(name, alpha, rgb=255, size=(8, 8), inner=255):
+        img = Image.new('RGBA', size, (rgb, rgb, rgb, alpha))
+        img.paste((255, 255, 255, inner), (2, 2, size[0] - 2, size[1] - 2))
+        img.save(tmp_path / 'pictures' / name)
+        return {'file': 'pictures/' + name, 'across': 1, 'down': 1}
+    pale, clear, black = save('pale.png', 60), save('clear.png', 0), save('black.png', 255, rgb=0)
+    cells = save('cells.png', 0, size=(16, 8))
+    cells['across'] = 2                                                             # the first paste spans the cells' border
+    cut = save('cut.png', 60)
+    emitters = [{'picture': pale}, {'picture': clear}, {'picture': black, 'blend': 'add'}, {'picture': black}, {'picture': cells},
+                {'picture': pale, 'mesh': {}}, {'picture': pale, 'trail': {}}, {'picture': cut, 'alpha_cut': True}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert [bool(e.get('open_card')) for e in emitters] == [True, False, False, True, True, False, False, False]
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a'}]}
+    assert 'a card open at its edge' in made.lacks(move, {'a': emitters[:1]}, {})
+    assert 'a card open at its edge' not in made.lacks(move, {'a': emitters[1:3]}, {})
+
+
+def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
+    """Seen as grey sheets up to the sky and a faceted dome (numbers 93, 94): the mesh's first picture repeats both ways, so what
+    shapes and fades it is in the further pictures, which are not read."""
+    wraps = lambda *ws: [{'slot': i, 'file': 'p%d' % i, 'wrap': [w, w]} for i, w in enumerate(ws)]
+    manifest = {'f': {'emitters': [{'name': 'a', 'slots': wraps('repeat', 'repeat')}, {'name': 'b', 'slots': wraps('clamp', 'repeat')},
+                                   {'name': 'c', 'slots': wraps('repeat')}]}}
+    files = made.merge({}, {'f': [{'name': 'a', 'mesh': {}}, {'name': 'b', 'mesh': {}}, {'name': 'c', 'mesh': {}}]}, manifest)['files']['f']
+    assert [bool(e['picture'].get('tiles')) for e in files] == [True, False, False]
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}
+    assert 'a mesh whose picture tiles' in made.lacks(move, {'f': files[:1]}, {})
+    assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[1:]}, {})
+    assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': [{'picture': {'file': 'x', 'tiles': True}}]}, {})
+
+
+def test_a_streak_stretched_along_its_way_is_not_an_open_card(tmp_path):
+    """Number 175 was seen right at full size with a stretched streak whose picture runs to the ends of its cell: a streak's ends are
+    its own shape."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (255, 255, 255, 200)).save(tmp_path / 'pictures' / 'p.png')
+    picture = {'file': 'pictures/p.png', 'across': 1, 'down': 1}
+    emitters = [{'picture': picture, 'draw': 'stretched'}, {'picture': picture}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert [bool(e.get('open_card')) for e in emitters] == [False, True]

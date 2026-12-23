@@ -244,8 +244,9 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     second.putpixel((1, 0), (0, 255, 0, 51))
     made = bd_particles.combined(first, [(second, (2.0, 1.0))])
     assert [made.getpixel((x, 0)) for x in range(4)] == [(200, 100, 50, 255), (0, 100, 0, 51)] * 2
-    floats = {'_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 1.0}
-    assert bd_particles.multiplied(floats) == ['_Texture1']          # an added layer is not read
+    # which layers count is the material's mode (`_MultiTextureMode`, the shader's own names): a picture left in a material of fewer
+    # pictures is not drawn; how a counted one joins is its blend (`combined`, below).
+    assert bd_particles.multiplied({'_MultiTextureMode': 2.0}) == ['_Texture1']
     assert bd_particles.multiplied({}) == []
 
 
@@ -332,7 +333,7 @@ def test_the_renderer_says_how_a_particle_is_drawn():
 def test_a_stretched_particles_sheet_is_counted_along_its_length():
     t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
     e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1})
-    assert e['sheet'] == [8, 1] and e['quarter'] is True
+    assert e['sheet'] == [8, 1] and e['quarter'] is True and e['reversed'] is True      # its cells count from the far end (a reading)
     e = bd_particles.emitter('made', t)
     assert e['sheet'] == [1, 8] and 'quarter' not in e
     assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
@@ -439,6 +440,15 @@ def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
     assert out[1]['unread'] == ['sub-emitter'] and 'born_of' not in out[2]
 
 
+def test_an_empty_sub_emitter_slot_is_no_child():
+    """A slot left empty names no system (m_PathID 0): nothing is borne of it, and two systems with such a slot share no child."""
+    def holds(*to):
+        return system(SubModule={'enabled': True, 'subEmitters': [{'emitter': {'m_FileID': 0, 'm_PathID': n}, 'type': 0, 'properties': 6, 'emitProbability': 1.0} for n in to]})
+    out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in ((1, holds(0)), (2, holds(0)), (3, holds(0, 4)), (4, system()))])
+    assert [e.get('unread') for e in out] == [None, None, None, None]
+    assert out[3]['born_of'] == {'emitter': 2, 'at': 0.0, 'inherit': ['size', 'rotation']}
+
+
 def test_a_trail_is_read_with_its_life_width_and_colours():
     def of(**over):
         trail = dict({'enabled': True, 'mode': 0, 'ratio': 1.0, 'lifetime': constant(0.5), 'widthOverTrail': constant(2.0), 'worldSpace': True,
@@ -465,7 +475,7 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         bd_particles.settle({'a.ptcl': [e]}, grids)
         assert 'grid_of' not in e
         return e['picture'], 'unread' in e
-    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True}, False)
+    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
     for grids in ({}, {('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
@@ -495,6 +505,100 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
                                  'world': True, 'dies': True, 'inherit': True}, tag
 
 
+def test_a_layer_is_taken_only_when_the_mode_counts_it():
+    """The shader's `_MultiTextureMode`: Tex1 (0, 1) one picture, Tex2 (2 to 5) two, Tex3 (6 to 13) three."""
+    of = lambda mode: bd_particles.multiplied({'_MultiTextureMode': float(mode), '_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 0.0})
+    assert [of(0), of(1), of(2), of(5), of(6), of(13)] == [[], [], ['_Texture1'], ['_Texture1'], ['_Texture1', '_Texture2'], ['_Texture1', '_Texture2']]
+
+
+def test_a_colour_channel_one_keeps_the_alpha_and_gives_a_white_picture():
+    """`_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha, OneMinusR."""
+    from PIL import Image
+    image = Image.new('RGBA', (1, 1), (10, 20, 30, 40))
+    of = lambda colour, alpha: bd_particles.picture_of(image, {'_ColorTexture0Channel': float(colour), '_AlphaTexture0Channel': float(alpha)})[1].getpixel((0, 0))
+    assert of(1, 0) == (255, 255, 255, 40)
+    assert [of(2, 0), of(3, 0), of(4, 0)] == [(245, 235, 225, 40), (40, 40, 40, 40), (215, 215, 215, 40)]
+    assert [of(0, 2), of(0, 3), of(0, 4)] == [(10, 20, 30, 255), (10, 20, 30, 215), (10, 20, 30, 245)]
+    # each way has a name of its own, so two materials of one picture keep two files
+    names = {bd_particles.picture_of(image, {'_ColorTexture0Channel': float(c), '_AlphaTexture0Channel': float(a)})[0] for c in range(5) for a in range(5)}
+    assert len(names) == 25
+
+
+def test_a_layer_joins_by_its_own_colour_and_alpha_blends():
+    """`_ColorTexture<k>BlendType` and `_AlphaTexture<k>BlendType`: Mul, Plus, Minus (the shader's names), each its own."""
+    from PIL import Image
+    first = Image.new('RGBA', (1, 1), (100, 50, 200, 100))
+    layer = Image.new('RGBA', (1, 1), (60, 60, 60, 60))
+    of = lambda colour, alpha: bd_particles.combined(first, [(layer, (1.0, 1.0), colour, alpha)]).getpixel((0, 0))
+    assert of(1, 0) == (160, 110, 255, 23)
+    assert of(2, 1) == (40, 0, 140, 160)
+    assert of(0, 2) == (23, 11, 47, 40)
+
+
+def test_a_keyword_without_a_row_holds_its_move():
+    """The material carries the names of what its numbers ask as keywords; one the reader has no row for is not guessed."""
+    e = bd_particles.emitter('made', system(), {'_keywords': {'_COMBINER_ICE01', '_ALPHAEXPRESSION_COMBOAMULA0'}})
+    assert e['unread'] == ['combiner ice01']
+    assert bd_particles.emitter('made', system(), {'_keywords': {'_STRIPEENABLED_ON'}})['unread'] == ['keyword stripeenabled_on']
+    known = {'_STRIPEENABLED_OFF', '_SOFTPARTICLESENABLED_ON', '_MULTITEXTUREMODE_TEX2_00', '_COLORTEXTURE1BLENDTYPE_PLUS', '_DISTORTION_OFF',
+             '_SPHEREMAPENABLED_TEX1_OFF', '_COMBINERANIM0', '_ALPHATEST_GREATEREQUAL', '_MULCOLORENABLED_ON'}
+    assert 'unread' not in bd_particles.emitter('made', system(), {'_keywords': known})
+
+
+def test_a_dissolve_keeps_its_first_picture_whole():
+    """A combiner keyword: the further pictures are not multiplied in, the emitter says which combiner it is and holds its move. The
+    dissolve's stand-in: the first picture times the first colour, the second colour left out."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    floats = {'_ColorTextureExpression': 2.0, '_MultiTextureMode': 6.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    assert bd_particles.multiplied(floats) == []
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), floats)
+    assert e['combiner'] == 'dissolve_tex01_col_multi' and 'combiner dissolve_tex01_col_multi' in e['unread']
+    assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
+
+
+def test_the_alpha_expression_says_whether_the_second_alpha_joins():
+    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and three that are not drawn."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    of = lambda n, expression=2: bd_particles.emitter('made', system(CustomDataModule=colours),
+                                                      {'_AlphaExpression': float(n), '_ColorTextureExpression': float(expression)})
+    assert 'alpha_gain' not in of(0) and 'unread' not in of(0)
+    assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
+    assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
+    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 are still held)
+    assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (3, 4))
+
+
+def test_a_particle_that_lives_for_ever_is_read():
+    """Unity's endless start lifetime: its normalised age stays at the start, so it is a life far past any move."""
+    t = system()
+    t['InitialModule']['startLifetime'] = {'minMaxState': 0, 'scalar': float('inf'), 'minScalar': float('inf')}
+    e = bd_particles.emitter('made', t)
+    assert e['life'] >= 100000 and e['life_random'] == 0
+
+
+def test_a_picture_of_sixteen_bits_a_channel_is_read():
+    """Unity's RGBA64: each channel's high byte, its rows from the bottom; the library's own way to it fails."""
+    class Held:
+        m_TextureFormat, m_Width, m_Height = 74, 1, 2
+
+        def get_image_data(self):
+            return bytes((0, 10, 0, 20, 0, 30, 0, 40)) + bytes((0, 50, 0, 60, 0, 70, 0, 80)) + bytes(2)      # the smaller sizes follow
+
+        @property
+        def image(self):
+            raise ValueError('unknown raw mode for given image mode')
+
+    image = bd_particles.picture_held(Held())
+    assert [image.getpixel((0, y)) for y in (0, 1)] == [(50, 60, 70, 80), (10, 20, 30, 40)]
+
+
+def test_the_cut_alpha_expression_is_said_for_the_player():
+    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of 1 (the names
+    read as the shader's other expressions do: Mul before Minus)."""
+    e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
+    assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
+
+
 def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
     """The world's effects (a torch, a mist) stand for good: one burst every `every` frames with no end."""
     on = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)])
@@ -518,3 +622,54 @@ def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
         return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
     assert draw((5.0, 5.0, 5.0)) is None
     assert draw((1.0, 8.0, 1.0)) == 'stretched'
+
+
+def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
+    """Unity's sampling: the point uv * scale + offset, up from the bottom, wrapped (0 repeat, 1 clamp, 2 mirror). A quarter of a
+    round glow, twice over and mirrored, is the whole glow: laid as it is, its bright corner and two straight edges show (seen: a red
+    square and a fan of straight edges)."""
+    from PIL import Image
+    quarter = Image.new('RGBA', (2, 2), (0, 0, 0, 0))
+    quarter.putpixel((1, 1), (255, 255, 255, 255))                                  # bright at the bottom right
+    whole = bd_particles.placed(quarter, (2.0, 2.0), (0.0, 1.0), (2, 2))
+    assert whole.size == (4, 4)
+    assert [[whole.getpixel((x, y))[3] for x in range(4)] for y in range(4)] == [[0, 0, 0, 0], [0, 255, 255, 0], [0, 255, 255, 0], [0, 0, 0, 0]]
+    half = Image.new('L', (2, 1))
+    half.putpixel((1, 0), 255)
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (2, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 0]
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (0, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (1, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 255]
+    assert bd_particles.placed(quarter, (1.0, 1.0), (0.0, 0.0), (2, 2)) is quarter
+
+
+def test_a_colour_the_file_holds_no_number_for_holds_its_move():
+    """Two of Brilliant Diamond's emitters hold "not a number" for one channel of the second colour: the made file held it too and
+    the game could not read the file (number 440). No number is made up: the move keeps our look, and the maker writes none."""
+    import json
+    broken = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': float('nan'), 'b': 1.0, 'a': 1.0}}
+    e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': broken}))
+    assert 'colour state' in e['unread']
+    json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
+
+
+def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
+    """How a flipbook's cell and the picture's scale meet is not read."""
+    assert 'picture scale' in bd_particles.HOLDS
+
+
+def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_said():
+    """Two moves stopped being read: what an emitter left unread is a sorted list by then, not a set."""
+    e = {'unread': ['sheet time']}
+    bd_particles.also_unread(e, 'picture scale')
+    assert e['unread'] == ['picture scale', 'sheet time']
+    e = {}
+    bd_particles.also_unread(e, 'picture scale')
+    assert e['unread'] == ['picture scale']
+
+
+def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
+    """The material says it ("on a fragment", two numbers) and does not say what the numbers are: until a picture bears a reading
+    out, the move keeps our look (numbers 184, 412, 415, 428, 542, 684)."""
+    assert bd_particles.holds('fresnel')
+    assert bd_particles.holds(*bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0})['unread'])
+    assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
