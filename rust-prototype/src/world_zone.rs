@@ -778,7 +778,7 @@ mod tests {
         let old = ids(&places(None, &present, &|_, n| n.always_there()).unwrap());
         let bare = folder("no-layers", &[("a", room("a"))], &[]);
         std::fs::remove_dir(bare.join("layers")).unwrap();
-        let torn = folder("torn-layers", &[("a", room("a"))], &[("a", "{".to_string().as_str())]);
+        let torn = folder("torn-layers", &[("a", room("a"))], &[("a", "{".into())]);
         for dir in [&bare, &torn] {
             assert_eq!(ids(&places(Some(dir), &present, &|_, n| n.always_there()).unwrap()), old, "{}", dir.display());
         }
