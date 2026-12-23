@@ -59,10 +59,42 @@ pub struct Step {
     pub speed: f32,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
+    /// The screen's feedback (`feedback`): how much of the last picture, its size, turn in degrees and colour.
+    pub weight: f32,
+    pub zoom: f32,
+    pub turn: f32,
+    pub bright: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub hue: f32,
     /// A shake: how many swings over its frames (guessed from Let's Go's own: it gives about six frames a swing), and which
     /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
     pub dec: f32,
     pub axis: u32,
+}
+
+/// The screen's feedback at a frame: `weight` of the last picture over the new one, that picture at `zoom` of its size, turned
+/// `turn` degrees and its colour changed. The values are per frame of the game's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Feedback {
+    pub weight: f32,
+    pub zoom: f32,
+    pub turn: f32,
+    pub bright: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub hue: f32,
+}
+
+impl Feedback {
+    /// Changes nothing and shows nothing of the last picture.
+    pub const NEUTRAL: Feedback = Feedback { weight: 0., zoom: 1., turn: 0., bright: 1., contrast: 1., saturation: 1., hue: 0. };
+
+    /// The values for a picture drawn `frames` of the game's after the last one, so that a trail is as long at any frame rate.
+    pub fn over(self, frames: f32) -> Feedback {
+        let p = |v: f32| if v > 0. { v.powf(frames) } else { 0. };
+        Feedback { weight: p(self.weight), zoom: p(self.zoom), turn: self.turn * frames, bright: p(self.bright), contrast: p(self.contrast), saturation: p(self.saturation), hue: self.hue * frames }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -529,6 +561,37 @@ impl Made {
         now
     }
 
+    /// The screen's feedback at `frame`; None while it is off (or the move has none). A setting glides from what stood before it
+    /// over its frames (a reading).
+    pub fn feedback(&self, frame: f32) -> Option<Feedback> {
+        let (mut on, mut now) = (false, Feedback::NEUTRAL);
+        for s in self.steps.iter().filter(|s| s.at <= frame) {
+            match s.what.as_str() {
+                "feedback_on" => {
+                    if !on || s.visible == 0 {
+                        now = Feedback::NEUTRAL;
+                    }
+                    on = s.visible != 0;
+                }
+                "feedback" if on => {
+                    let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+                    let mix = |a: f32, b: f32| a + (b - a) * k;
+                    now = Feedback {
+                        weight: mix(now.weight, s.weight),
+                        zoom: mix(now.zoom, s.zoom),
+                        turn: mix(now.turn, s.turn),
+                        bright: mix(now.bright, s.bright),
+                        contrast: mix(now.contrast, s.contrast),
+                        saturation: mix(now.saturation, s.saturation),
+                        hue: mix(now.hue, s.hue),
+                    };
+                }
+                _ => {}
+            }
+        }
+        on.then_some(now)
+    }
+
     /// It has sound steps and not every one has its wave (made where Setup had no decoder or no bank): ours play for those looks.
     pub fn sounds_unmade(&self) -> bool {
         self.steps.iter().any(|s| s.what == "sound" && s.waves.is_empty())
@@ -913,6 +976,38 @@ mod tests {
         // Said once, as the folder is read: the one that lacks a wave, not the whole one.
         assert!(found["MOVE_FLAMETHROWER"].sounds_unmade() && !found["MOVE_JUMP_KICK"].sounds_unmade() && !made().sounds_unmade());
         assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
+    }
+
+    /// The screen's feedback: nothing before it is on, a setting reached over its frames, gone when off, fresh when on again; a
+    /// move without the steps has none at any frame.
+    #[test]
+    fn the_screens_feedback_is_on_between_its_switches_and_glides_to_each_setting() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":2,"to":2,"do":"feedback_on","visible":1},
+                {"at":5,"to":8,"do":"feedback","weight":0.5,"zoom":0.9,"turn":2,"bright":1,"contrast":1,"saturation":1,"hue":0},
+                {"at":20,"to":20,"do":"feedback_on","visible":0},
+                {"at":30,"to":30,"do":"feedback_on","visible":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.feedback(1.), None);
+        assert_eq!(m.feedback(3.), Some(Feedback::NEUTRAL));
+        let half = m.feedback(6.5).expect("on");
+        assert!((half.weight - 0.25).abs() < 1e-6 && (half.zoom - 0.95).abs() < 1e-6 && (half.turn - 1.).abs() < 1e-6, "{half:?}");
+        assert_eq!(m.feedback(10.).map(|f| f.weight), Some(0.5));
+        assert_eq!(m.feedback(25.), None);
+        assert_eq!(m.feedback(40.), Some(Feedback::NEUTRAL));
+        assert!((0..120).all(|f| made().feedback(f as f32).is_none()));
+    }
+
+    /// Two pictures of half a game frame leave what one of a whole frame does; neutral values stay neutral at any rate.
+    #[test]
+    fn the_feedback_lasts_as_long_at_any_frame_rate() {
+        let fb = Feedback { weight: 0.5, zoom: 0.9, turn: 2., ..Feedback::NEUTRAL };
+        let half = fb.over(0.5);
+        assert!((half.weight * half.weight - 0.5).abs() < 1e-6 && (half.zoom * half.zoom - 0.9).abs() < 1e-6 && half.turn == 1.);
+        let still = Feedback::NEUTRAL.over(0.5);
+        assert_eq!((still.zoom, still.turn, still.bright, still.contrast, still.saturation, still.hue, still.weight), (1., 0., 1., 1., 1., 0., 0.));
     }
 
     #[test]

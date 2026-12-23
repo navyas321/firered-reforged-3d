@@ -1,4 +1,4 @@
-# The screen's feedback: how it is to be drawn (design; no game code yet)
+# The screen's feedback: how it is to be drawn (src/feedback.rs, values in made_move.rs)
 
 Brilliant Diamond's moves alone use it. The reader gives two steps (FORM.md): `feedback_on` (on or off) and `feedback` (over `at` to `to`: weight,
 zoom, turn, bright, contrast, saturation, hue, way). What `way` (0 to 9) picks, the unit of `hue`, and whether a `feedback` step glides to its values
@@ -30,7 +30,8 @@ changes the same way (`value^(30 dt)`), so a trail is as long at any frame rate.
 With the game drawing at another size, all of it goes with the number of pixels.
 
 ## The shader
-A full-window material over the picture, as `mosaic.rs` has one; warmed with the others (`battle_start.rs`) and in the shader check.
+A UI material drawn by a second camera into the kept image, in the shader check. Not warmed: the first two pictures of a run take
+nothing of the last one, so a pipeline still building shows no dark frame.
 
 ## The game's unit tests (each to be seen failing first)
 1. The values at a frame, from a made-up move: nothing before `feedback_on` 1; on with no `feedback` step yet: weight 0; a step over frames 5 to 8 is

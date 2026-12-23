@@ -125,6 +125,7 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     assert made.lacks(move(('attack_motion', {'who': 0, 'motion': 31}), ('motion', {'who': 0, 'motion': 31})), {}, {}) == ['step motion']
     assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == ['step motion']
     assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
+    assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)
     # A turn to a special spot is played for spot 1 alone (the other side's middle); another spot's place is not known.
     assert made.lacks(move(('turn_special', {'who': 0, 'spot': 1})), {}, {}) == []
     assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == ['step turn_special']
