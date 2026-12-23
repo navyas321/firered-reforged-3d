@@ -3,7 +3,8 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves};
+use bevy::pbr::{DistanceFog, FogFalloff};
+use firered_native_prototype::world_zone::{Fog, drawing, gate_pieces, leaves};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -241,6 +242,17 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor;
     *read = zone;
+}
+
+/// The fog of the zone the player stands in, while the player is inside its box.
+#[derive(Resource, Default)]
+pub(super) struct ZoneFog(pub Option<Fog>);
+
+pub(super) fn zone_fog() {}
+
+/// The camera's fog falloff in the field and on the far battle stage.
+pub(super) fn field_falloff(_far_stage: bool, _fog: Option<Fog>) -> FogFalloff {
+    FogFalloff::Linear { start: 0., end: 0. }
 }
 
 /// The healing machine's steps on the player its model came with.
@@ -497,6 +509,32 @@ mod tests {
         assert!(down.distance(Vec3::NEG_Y) < 0.01, "a room's is straight down: {down}");
         let silent = travels("{}");
         assert!(silent.distance(says) > 0.05 && silent.distance(down) > 0.05 && silent.y < 0., "none said: the hour's: {silent}");
+    }
+
+    #[test]
+    fn a_zones_fog_lies_on_the_camera_while_the_player_is_inside_its_box() {
+        use crate::{daynight_scene, presentation};
+        let seen = |zone: &'static str| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.init_resource::<ZoneFog>().add_systems(PostUpdate, (zone_fog, daynight_scene::haze, presentation::effects).chain());
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<Option<&DistanceFog>, With<presentation::SceneCamera>>().single(w).unwrap().map(|f| (f.color, format!("{:?}", f.falloff)))
+        };
+        let inside = seen(r#"{"fog":{"colour":[0.5,0.25,0.75],"near":9.7,"far":100,"box":{"at":[12,0,10],"half":[12,10,10]}}}"#).expect("fogged");
+        assert_eq!(inside, (Color::srgb(0.5, 0.25, 0.75), format!("{:?}", FogFalloff::Linear { start: 9.7, end: 100. })));
+        let outside = seen(r#"{"fog":{"colour":[0.5,0.25,0.75],"near":9.7,"far":100,"box":{"at":[90,0,90],"half":[2,2,2]}}}"#);
+        assert!(outside.is_none_or(|f| f != inside), "not the zone's outside its box: {outside:?}");
+        let far = |on: bool, fog: Option<Fog>| format!("{:?}", field_falloff(on, fog));
+        let fog = Fog { colour: [1.; 3], near: 9.7, far: 100., volume: firered_native_prototype::world_zone::FogBox { at: [0.; 3], half: [1.; 3] } };
+        assert_eq!(far(false, Some(fog)), format!("{:?}", FogFalloff::Linear { start: 9.7, end: 100. }));
+        assert_eq!(far(false, None), format!("{:?}", FogFalloff::Linear { start: 28., end: 120. }));
+        assert_eq!(far(true, None), format!("{:?}", FogFalloff::Linear { start: 60., end: 260. }));
+        assert_eq!(far(true, Some(fog)), format!("{:?}", FogFalloff::Linear { start: 1e6, end: 2e6 }), "the far stage is outside the zone's box");
     }
 
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table

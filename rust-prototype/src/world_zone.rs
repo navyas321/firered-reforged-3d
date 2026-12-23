@@ -522,6 +522,36 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
 }
 
+/// FORM.md's `fog` of `zones/<zone>.json`: the zone's distance fog (Let's Go's own volume), None where it says none.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Fog {
+    /// Red, green, blue.
+    pub colour: [f32; 3],
+    /// The distances from the eye the fog grows between, in cells.
+    pub near: f32,
+    pub far: f32,
+    #[serde(rename = "box")]
+    pub volume: FogBox,
+}
+
+/// Where the fog is: its middle and half its width, height and depth, in the zone's cells.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct FogBox {
+    pub at: [f32; 3],
+    pub half: [f32; 3],
+}
+
+impl Fog {
+    /// Whether one standing at (`x`, `z`), in the zone's own cells as the game counts them (a cell's middle is whole), is inside it.
+    pub fn holds(&self, _x: f32, _z: f32) -> bool {
+        false
+    }
+}
+
+pub fn fog(_folder: &Path, _zone: &str) -> Option<Fog> {
+    None
+}
+
 /// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
 pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
     let json = || -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?).ok() };
@@ -571,6 +601,20 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 mod tests {
     use super::*;
     use crate::{Collision, Game, Input, collision, place_reads, route};
+
+    #[test]
+    fn a_zone_says_its_fog_and_who_stands_in_it() {
+        let dir = crate::TestPath::new(format!("zone-fog-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("tower.json"), r#"{"fog":{"colour":[0.5,0.25,0.75],"near":9.7,"far":100,"box":{"at":[12,0,10],"half":[12,10,10]}}}"#).unwrap();
+        std::fs::write(dir.join("zones").join("town.json"), "{}").unwrap();
+        let fog = fog(&dir, "tower").expect("the tower's");
+        assert_eq!((fog.colour, fog.near, fog.far), ([0.5, 0.25, 0.75], 9.7, 100.));
+        assert!(super::fog(&dir, "town").is_none() && super::fog(&dir, "nowhere").is_none());
+        // The box reaches from 0 to 24 across and 0 to 20 deep in the files' cells; the game's cell 0 is their 0 to 1.
+        assert!(fog.holds(0., 0.) && fog.holds(23.4, 19.4));
+        assert!(!fog.holds(24., 5.) && !fog.holds(5., 20.) && !fog.holds(-1., 5.));
+    }
 
     /// The made-up world beside the form (tools/letsgo/world/example): a town and the room behind its door.
     fn example() -> PathBuf {
