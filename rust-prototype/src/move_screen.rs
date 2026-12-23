@@ -99,6 +99,24 @@ pub(super) struct Last {
     clips: [Option<usize>; 2],
 }
 
+/// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
+fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
+    std::array::from_fn(|b| shows && b == target)
+}
+
+/// Hands each clip the made move asks for (`Made::clips`: the user's, the target's) to its battler once, as its step comes; a look on
+/// the user alone has one Pokemon.
+fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, bool)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, bool); move_tasks::SIDES]) {
+    for (who, asked) in asked.into_iter().enumerate().take(if at_self { 1 } else { 2 }) {
+        let Some((step, hurt)) = asked else { continue };
+        if last[who] != Some(step) {
+            last[who] = Some(step);
+            let b = [side, target][who];
+            clip[b] = (clip[b].0.wrapping_add(1), hurt);
+        }
+    }
+}
+
 /// The metres one pixel of FireRed's screen is: on the stage's ground, and at the camera's distance.
 #[derive(Clone, Copy)]
 pub(super) struct Measure {
@@ -195,17 +213,8 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
         let frame = m.frame(look.turn, look.t);
         out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
-        player.made_hurt = [false; move_tasks::SIDES];
-        player.made_hurt[target_side] = m.hurts_target(look.turn);
-        // A clip the move asks for is handed on once, as its step comes; a look on the user alone has one Pokemon.
-        for (who, asked) in m.clips(look.turn, frame).into_iter().enumerate().take(if look.at_self { 1 } else { 2 }) {
-            let Some((step, hurt)) = asked else { continue };
-            if last.clips[who] != Some(step) {
-                last.clips[who] = Some(step);
-                let b = [look.side, target_side][who];
-                player.made_clip[b] = (player.made_clip[b].0.wrapping_add(1), hurt);
-            }
-        }
+        player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
+        hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
     }
     player.mon_pose = out.pose;
     player.boxes_hidden = out.boxes_hidden;
