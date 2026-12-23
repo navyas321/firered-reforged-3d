@@ -58,3 +58,12 @@ def test_a_stem_under_a_taken_crown_goes_with_it_and_no_other_stem_does():
     taken, _ = wet_rules.take_trees(path, {(x, 0): -0.5 for x in range(7)}, lambda x, z: [] if x < 0.5 else [0.0])
     assert left(path) == ([3.0, 5.0], 2), left(path)
     assert sorted(round(x, 1) for x, _ in taken) == [0.0, 0.8]
+
+
+def test_an_update_makes_route_17_again_for_it():
+    """The mend reached no player who updates: it had no row (clerk, 12-22)."""
+    import json
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'a-bare-stem-goes-with-its-crown.json')
+    with open(path, encoding='utf-8') as f:
+        row = json.load(f)
+    assert row['areas'] == ['route17'] and row['at'] == '1.4.1'

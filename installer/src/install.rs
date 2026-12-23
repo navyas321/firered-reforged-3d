@@ -597,6 +597,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         index += 1;
     }
     if let Some(bd) = &plan.bdsp {
+        let bd_began = std::time::Instant::now();
         cx.part(index, State::Running, "");
         // Rows the install lacks that change nothing it holds (areas "none") are only noted: the group is made for no kind at all.
         let step = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), bd_groups.is_empty());
@@ -613,11 +614,15 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
         bd_remade = !nothing;
+        if !nothing {
+            crate::goes_on::bd_begin(&plan.dir, &format!("{bd_sources:?}"));
+        }
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
+            crate::goes_on::bd_end(&plan.dir);
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -629,7 +634,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
                 cx.log(&format!("file locations not remembered: {e}"));
             }
         }
-        cx.mark("Brilliant Diamond: ended");
+        cx.mark(&format!("Brilliant Diamond: ended, {:.1} min", bd_began.elapsed().as_secs_f64() / 60.0));
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;
     }
@@ -824,7 +829,9 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
 fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
     let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
+    // What both ways of making the models take: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
     let kinds_args = |cmd: &mut std::process::Command| {
+        cmd.env("FR3D_LETSGO_GOES_ON", "1");
         if let Some(kinds) = kinds {
             cmd.arg(format!("--kinds={}", kinds.join(",")));
             cmd.arg("--no-balls");
@@ -1509,8 +1516,26 @@ fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
 fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
     let fresh = std::mem::take(&mut out.lock().unwrap().fresh);
     for line in fresh {
-        cx.mark(&format!("progress: {line}"));
+        cx.mark(&format!("progress: {}", with_minutes(&line)));
     }
+}
+
+/// D-1466: a line that ends a step with its seconds says its minutes too, so where the time went is read off the log.
+fn with_minutes(line: &str) -> String {
+    let timed = line.starts_with("field clock: ") || line.starts_with("rooms slowest: step ") || (line.starts_with("== ") && line.contains(" took "));
+    let seconds = line.strip_suffix(" s").and_then(|rest| rest.rsplit_once(' ')).and_then(|(_, n)| n.parse::<f64>().ok());
+    match seconds.filter(|_| timed) {
+        Some(seconds) => format!("{line} ({:.1} min)", seconds / 60.0),
+        None => line.to_string(),
+    }
+}
+
+/// D-1466: the lines besides the progress ones that say where a run's time and memory went: the step clocks, the slowest rooms,
+/// the gates' timing, the memory shares and a unit made again after it ran out of memory.
+fn is_time_line(line: &str) -> bool {
+    ["field clock: ", "models clock: ", "rooms slowest: ", "memory share: "].iter().any(|p| line.starts_with(p))
+        || line.contains(" timing: ")
+        || line.ends_with(" ran out of memory: made again alone")
 }
 
 /// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
@@ -1563,7 +1588,7 @@ fn is_bdsp_progress(line: &str) -> bool {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_time_line(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -2121,22 +2146,31 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
-        // D-1426: what a stopped run of this Setup made from these files for this choice takes the place of the game's scenery.
-        let made_stamp = fingerprint.as_deref().filter(|_| writes_letsgo).map(|f| crate::goes_on::stamp(f, scripts, plan.field_maps.as_deref(), plan.rooms.as_deref()));
-        let went_on = made_stamp.as_deref().is_some_and(|s| crate::goes_on::take(dir, s, &assets.join("letsgo")));
-        if went_on {
-            cx.mark("Let's Go: going on from what the stopped run made");
-        }
+        // D-1426: what a stopped run of this Setup made from these files for this choice is taken up; its scenery takes the place of the game's.
+        let records = writes_letsgo || writes_models || made("letsgo_effects") || made("letsgo_items");
+        let made_stamp = fingerprint.as_deref().filter(|_| records).map(|f| crate::goes_on::stamp(f, scripts, plan.field_maps.as_deref(), plan.rooms.as_deref()));
+        let went_on = made_stamp.as_deref().is_some_and(|s| crate::goes_on::has_scenery(dir, s));
         if !whole {
             // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder when
             // something in it is made or read (the people's script lists the trees and props in it); the models'
             // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
+            let clear_scenery = clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts);
+            let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
             for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
                 if needed && have.is_dir() && !(went_on && folder == "letsgo") {
-                    system::copy_dir(&have, &assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                    // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
+                    let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
+                    let copied = if folder == "letsgo" && !writes_letsgo {
+                        copy_kit_alone(&have, &assets.join(folder))
+                    } else if scenery || rooms {
+                        copy_what_stays(&have, &assets.join(folder), scenery, rooms)
+                    } else {
+                        system::copy_dir(&have, &assets.join(folder)).map(|_| ())
+                    };
+                    copied.map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
             }
             // What a group makes starts empty, as in a whole import: a piece its new recipe no longer makes must
@@ -2144,7 +2178,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
             if !went_on {
-                clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
+                clear_made(&assets.join("letsgo"), clear_scenery, clear_rooms)
                     .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
             }
         }
@@ -2159,6 +2193,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
         if let Some(s) = &made_stamp {
+            // Over the copies of what the game has, so the pieces made since are the ones the scripts find.
+            if crate::goes_on::take(dir, s, &assets) {
+                cx.mark("Let's Go: going on from what the stopped run made");
+            }
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
@@ -2191,7 +2229,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
-        crate::goes_on::end(work, dir);
+        crate::goes_on::strip(work);
         cx.mark("Let's Go: copying what was made into the game's folder");
         if writes_letsgo {
             replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
@@ -2207,6 +2245,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if made("letsgo_items") {
             replace_dir(&assets.join("letsgo_items"), &dir.join("assets/letsgo_items"))?;
         }
+        crate::goes_on::end(work, dir);
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
@@ -2218,6 +2257,40 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 /// setup-remake-named: and the field script runs: a scenery made only for a stage a row names (battle, kit, spawns) empties nothing of the maps.
 fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &[&str]) -> bool {
     scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
+}
+
+/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
+fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
+    if name == "rooms" { rooms } else { scenery }
+}
+
+/// The people alone are made (no scenery, no rooms): their script reads the kit's pieces from `assets/letsgo` and nothing else there, and nothing of
+/// that folder goes back into the game, so the kit alone is copied, not gigabytes of maps and rooms.
+fn copy_kit_alone(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    let kit = from.join("kit");
+    if kit.is_dir() {
+        system::copy_dir(&kit, &to.join("kit"))?;
+    }
+    Ok(())
+}
+
+/// The copy of the game's `assets/letsgo` the scripts run over, without what `clear_made` would empty again.
+fn copy_what_stays(from: &Path, to: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        if made_anew(&entry.file_name(), scenery, rooms) {
+            continue;
+        }
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            system::copy_dir(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
 }
 
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
@@ -2241,6 +2314,8 @@ fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> 
 /// Diamond import merges them (bdsp_stages.merge_manifest); the scripts then add Let's Go's beside them, by key. Returns how many were kept: none
 /// when the game has no models list or no Brilliant Diamond entry in it.
 fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
+    // A stopped Brilliant Diamond import's kinds are not in the list yet: its records say which they are.
+    crate::goes_on::carry_bd(game, work);
     let read = |path: &Path| -> Option<Vec<serde_json::Value>> { serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok() };
     let bd: Vec<serde_json::Value> = read(&game.join("slice-models.json")).unwrap_or_default().into_iter().filter(|e| e["source"] == "bdsp").collect();
     if bd.is_empty() {
@@ -2769,6 +2844,29 @@ mod tests {
         let log = std::fs::read_to_string(&log_path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         (commands, result, log)
+    }
+
+    /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
+    #[test]
+    fn the_models_runs_are_told_to_go_on_from_a_stop() {
+        for reader_fails in [false, true] {
+            let dir = crate::testdir::TestDir::new(&format!("bd-goes-on-{reader_fails}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let cancel = AtomicBool::new(false);
+            let mut told: Vec<bool> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                told.push(cmd.get_envs().any(|(k, v)| k == "FR3D_LETSGO_GOES_ON" && v.is_some_and(|v| v == "1")));
+                if reader_fails && told.len() == 1 {
+                    return Err("helper exit code 1".into());
+                }
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &dir.path().join("game"), &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, None));
+            assert_eq!(result, Ok(()));
+            assert_eq!(told, [false, true], "the models' run, after the reading or instead of it");
+        }
     }
 
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
@@ -4251,6 +4349,76 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(out.fresh, ["bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)"]);
+    }
+
+    /// D-1466: what a run's importers print, one step after another: each step's line reaches the log as it comes, an end with its minutes.
+    #[test]
+    fn a_made_up_runs_log_holds_a_line_for_every_step_with_its_minutes() {
+        let mut out = ToolOutput::default();
+        let mut printed = vec!["== import_letsgo_field.py r o".to_string()];
+        for step in ["the parts", "water: borders", "water: wet rules", "water: late bare", "water: far reach", "walls"] {
+            printed.push(format!("field clock: {step} began 11:00:00.0"));
+            printed.push(format!("field clock: {step} ended 11:02:00.0, 120.0 s"));
+        }
+        for script in ["rooms", "kit", "trainers", "pokemon", "effects", "items"] {
+            printed.push(format!("== import_letsgo_{script}.py r o"));
+            printed.push(format!("== import_letsgo_{script}.py took 90 s"));
+        }
+        printed.push("rooms slowest: step CeladonCity_Gym: find plant: 150.0 s".to_string());
+        printed.push("rooms slowest:  1. CeladonCity_Gym 842.9 s, peak 1.38 GB, 4 piece(s)".to_string());
+        printed.push("rooms timing: 252 units, 3.1 at once on average, held 2 s for a free worker, 0 s by the memory gate".to_string());
+        printed.push("field timing: parts 90 s".to_string());
+        printed.push("memory share: free 20.1 GB, field 13.0 GB, rooms 4.0 GB".to_string());
+        printed.push("models clock: Brilliant Diamond began".to_string());
+        printed.push("wet:route23 ran out of memory: made again alone".to_string());
+        for l in &printed {
+            out.push(l.clone());
+            out.push("rooms: a line of no step".to_string());
+        }
+        let logged: Vec<String> = out.fresh.iter().map(|l| super::with_minutes(l)).collect();
+        assert_eq!(logged.len(), printed.len());
+        for (line, was) in logged.iter().zip(&printed) {
+            assert!(line.starts_with(was.as_str()), "{line}");
+        }
+        assert!(logged.contains(&"field clock: the parts ended 11:02:00.0, 120.0 s (2.0 min)".to_string()));
+        assert!(logged.contains(&"== import_letsgo_pokemon.py took 90 s (1.5 min)".to_string()));
+        assert!(logged.contains(&"rooms slowest: step CeladonCity_Gym: find plant: 150.0 s (2.5 min)".to_string()));
+        assert!(logged.contains(&"field clock: walls began 11:00:00.0".to_string()), "a start says no minutes");
+    }
+
+    #[test]
+    fn the_people_alone_get_the_kit_and_nothing_else_of_the_scenery() {
+        let root = std::env::temp_dir().join(format!("fr3d-copy-kit-alone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        std::fs::create_dir_all(from.join("rooms")).unwrap();
+        std::fs::create_dir_all(from.join("kit")).unwrap();
+        for f in ["rooms/a.glb", "kit/b.glb", "pallet_ground.glb"] {
+            std::fs::write(from.join(f), b"x").unwrap();
+        }
+        let to = root.join("to");
+        super::copy_kit_alone(&from, &to).unwrap();
+        assert_eq!(["rooms/a.glb", "kit/b.glb", "pallet_ground.glb"].map(|f| to.join(f).is_file()), [false, true, false]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn what_a_remake_empties_is_not_copied_first() {
+        let root = std::env::temp_dir().join(format!("fr3d-copy-what-stays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        std::fs::create_dir_all(from.join("rooms")).unwrap();
+        std::fs::create_dir_all(from.join("parts")).unwrap();
+        for f in ["rooms/a.glb", "parts/b.glb", "pallet_ground.glb"] {
+            std::fs::write(from.join(f), b"x").unwrap();
+        }
+        let have = |to: &std::path::Path| ["rooms/a.glb", "parts/b.glb", "pallet_ground.glb"].map(|f| to.join(f).is_file());
+        for (n, (scenery, rooms, left)) in [(true, false, [true, false, false]), (false, true, [false, true, true]), (true, true, [false; 3])].into_iter().enumerate() {
+            let to = root.join(format!("to{n}"));
+            super::copy_what_stays(&from, &to, scenery, rooms).unwrap();
+            assert_eq!(have(&to), left, "scenery {scenery}, rooms {rooms}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

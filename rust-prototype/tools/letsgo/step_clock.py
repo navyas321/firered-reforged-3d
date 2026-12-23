@@ -6,6 +6,7 @@ each step; every second of the map falls into exactly one step, because a step i
 since the last mark to `finish`). A test holds the marks in the code to STEPS (test_step_clock.py).
 """
 import functools
+import os
 import time
 
 # The steps of one map's import, in the order import_map runs them. Each name is used by exactly one `clock.mark` in import_map (the last, `entry`, is
@@ -113,9 +114,40 @@ class Timeline:
         self.to(None)
 
 
+def run_timeline():
+    """The Timeline of the field importer's run. A process that makes one part of a run (field_parts sets FR3D_LETSGO_FIELD_BASE) says
+    nothing: it began phases it never ended, 158 lines of them in a run."""
+    part = os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None
+    return Timeline((lambda line: None) if part else (lambda line: print(line, flush=True)))
+
+
 def clock_line(name, event, t, seconds=None):
     """`field clock: <name> began|ended HH:MM:SS.s` (an end also says its seconds)."""
     return 'field clock: %s %s %s' % (name, event, clock_text(t)) + ('' if seconds is None else ', %.1f s' % seconds)
+
+
+class Laps:
+    """Where one map's minutes of a pass go: `lap(rule)` gives the rule the time since the lap before (or since the start)."""
+
+    def __init__(self, now=time.time):
+        self.now, self.seconds, self.since = now, {}, now()
+
+    def lap(self, rule):
+        t = self.now()
+        self.seconds[rule] = self.seconds.get(rule, 0.0) + t - self.since
+        self.since = t
+
+
+def rule_lines(step, maps_seconds, began):
+    """One `field clock:` line for each rule of a pass, most first: `maps_seconds` is each map's `Laps.seconds`. The time is the workers'
+    seconds added up over the maps (with 4 workers the run's own minutes are about a quarter of it), and `began` the pass's start."""
+    total, maps = {}, {}
+    for one in maps_seconds:
+        for rule, s in one.items():
+            total[rule] = total.get(rule, 0.0) + s
+            maps[rule] = maps.get(rule, 0) + 1
+    return ['field clock: %s rule %s began %s, %.1f worker minutes over %d map(s)' % (step, rule, clock_text(began), total[rule] / 60.0, maps[rule])
+            for rule in sorted(total, key=lambda r: (-total[r], r))]
 
 
 def clock_text(t):

@@ -3,6 +3,7 @@
 /// game's one `eprintln!` is the base package's (app-base), which stands in for std's in every module of this program.
 #[macro_use]
 extern crate fr3d_app_base;
+mod asset_read;
 mod bag_draw;
 mod item_balls;
 mod boxes_screen;
@@ -217,6 +218,7 @@ mod pick;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
+    asset::AssetApp,
     prelude::*,
     render::view::screenshot::Screenshot,
     winit::{UpdateMode, WinitSettings},
@@ -1319,6 +1321,8 @@ fn main() {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::Continuous,
         })
+        // Each asset file is read into a buffer of its own size (asset_read.rs); before DefaultPlugins, which would take Bevy's.
+        .register_asset_source(bevy::asset::io::AssetSourceId::Default, asset_read::source(&asset_root))
         .add_plugins(
             DefaultPlugins
                 .set(bevy::log::LogPlugin { custom_layer: report::log_layer, fmt_layer: report::fmt_layer, ..default() })

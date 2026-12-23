@@ -48,16 +48,19 @@ def worn(path, material):
     return dict(file=os.path.basename(path), material=material, index=index, rate=round(rates[len(rates) // 2], 4) if rates else 1.0)
 
 
+def _ground_name(name):
+    """A made floor or Let's Go's own ground: all this pass reads."""
+    return name.startswith('sevii_floor') or scenery_kinds.is_ground(name)
+
+
 def measure(files, w, h):
     """(land_reach, lawn) of the written scene files of a map w x h cells."""
     past, lawn = [], {}
     folder = {os.path.basename(f): os.path.dirname(f) for f in files}
     for f in files:
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+        for _, mat, t in world_fit.glb_triangles(f, materials=True, only=_ground_name):
             name = (mat or '').split('|')[0]
             made = name.startswith('sevii_floor')
-            if not (made or scenery_kinds.is_ground(name)):
-                continue
             top = _up(t)
             if top is None:
                 continue
@@ -119,7 +122,7 @@ def run(out, mids, maps_, log=print):
             continue
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', []) if not e.get('fills') and e['path'].endswith('.glb')]
         units.append((mid, [f for f in files if os.path.exists(f)], len(fm['tiles'][0]), len(fm['tiles'])))
-    for mid, reach, lawn in par.run_ordered(unit, units, memory=True, gate='far', longest_first=size, unit_key=lambda u: 'far:' + u[0]):
+    for mid, reach, lawn in par.run_ordered(unit, units, memory=True, gate='far', longest_first=size, unit_key=lambda u: 'far:' + u[0], again_alone=True):
         if not reach:
             continue
         hpath = os.path.join(out, mid + '_height.json')

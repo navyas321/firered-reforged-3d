@@ -35,13 +35,19 @@ def is_ground(cls, name, cave=False):
     return cls == 'land' or any(scenery_kinds.kind(part, cave) in GROUND_KINDS for part in name.split('|'))
 
 
+def never_ground(name, cave):
+    """A material nothing here asks about: classes() would call it standing (no water) and no part of its name is a ground picture (`is_ground`)."""
+    short = harbour_rules.picture_part(name, cave)
+    return not scenery_kinds.is_water(short) and scenery_kinds.kind(short, cave) in scenery_kinds.STANDING and not is_ground('standing', name, cave)
+
+
 def plan(files, fm, holes, res, grid=None):
     """([(j, i)] to mark, [(j, i)] to unmark): 12-21. A DECK CELL (a walked cell a deck piece (a pier's, a bridge's) covers, `DECK_SHARE`, with FireRed water on a side of it)
     gets no ground of ours at all: its old marks go, and nothing is marked on it, its samples beside the deck show the water under them. Any other walked sample with
     neither ground ('land' layer) nor a mark is marked. A cave is no longer left out (cave-late-bare): its floor is read by the cave rule (`is_ground`, harbour_rules.classes `cave`)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     cave = fm.get('map_type') == 'MAP_TYPE_UNDERGROUND'
-    layers, _ = harbour_rules.classes(files, w, h, res, cave)
+    layers, _ = harbour_rules.classes(files, w, h, res, cave, skip=lambda name: never_ground(name, cave))
 
     def deck_cell(x, z):
         if not any(0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -141,7 +147,7 @@ def run(out, mids, maps_, log=print):
     import stopped
     with stopped.keeping(out):
         for got in par.run_ordered(stopped.Guard('late bare', unit, others=tuple(maps_)), [(out, m) for m in todo], memory=True, initializer=imp.pool_world, initargs=(maps_,),
-                                   longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]])):
+                                   longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]]), again_alone=True):
             if stopped.note(got):
                 continue      # stop-named-not-fatal: the map keeps the files the wet rules left
             mid, lines = got

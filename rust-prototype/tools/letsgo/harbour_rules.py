@@ -277,7 +277,7 @@ def _accessor_np(j, b, start, i):
     return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
 
 
-def triangles_uv(path, uvset=0):
+def triangles_uv(path, uvset=0, skip=None):
     """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has.
     `uvset` 1 reads TEXCOORD_1 (the donor's side picture set) in place of TEXCOORD_0.
     water-speed-3: the accessors are read as arrays and the node matrix is applied in float64 in the order the per-vertex sum always had
@@ -293,6 +293,8 @@ def triangles_uv(path, uvset=0):
         m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
         if 'mesh' in nd:
             for p in j['meshes'][nd['mesh']]['primitives']:
+                if skip is not None and skip(j['materials'][p['material']].get('name', '') if 'material' in p else ''):
+                    continue
                 v = _accessor_np(j, b, start, p['attributes']['POSITION']).astype(np.float64)
                 x, y, z = v[:, 0], v[:, 1], v[:, 2]
                 cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
@@ -389,15 +391,16 @@ def trim_materials(rates):
     return out
 
 
-def classes(files, w, h, res, cave=False):
+def classes(files, w, h, res, cave=False, skip=None):
     """{(j, i): [(y, class, full material name)]} for every drawn surface of the files, class water / standing / land. `cave`: a blended name is read by its
-    picture part and the cave's kinds (picture_part); the default reads the first part, as the rules that call it before do."""
+    picture part and the cave's kinds (picture_part); the default reads the first part, as the rules that call it before do. `skip(full material name)`: the
+    materials the caller has no use for, never read."""
     layers = {}
     rates = {}
     for path in files:
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             continue
-        for name, tri, uv in triangles_uv(path):
+        for name, tri, uv in triangles_uv(path, skip=skip):
             short = picture_part(name, cave)
             if scenery_kinds.is_water(short):
                 cls = 'water'

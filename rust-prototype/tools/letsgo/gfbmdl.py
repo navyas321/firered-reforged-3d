@@ -55,6 +55,11 @@ class T:
 
 FMT_SIZE = {0: 4, 1: 2, 3: 1, 5: 2, 8: 1}
 
+def bone_names(d):
+    """The names of the model's parts, in `load`'s order, read without its materials and meshes."""
+    return [t.string(0) for t in T(d, struct.unpack_from('<I', d, 0)[0]).tables(9)]
+
+
 def load(d):
     root = T(d, struct.unpack_from('<I', d, 0)[0])
     m = dict(textures=root.strings(2), shaders=root.strings(3), material_names=root.strings(5))

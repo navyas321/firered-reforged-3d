@@ -12,11 +12,13 @@ the most a worker process has held, read from the workers, and the commit free o
 """
 import concurrent.futures
 import concurrent.futures.process
+import contextlib
 import json
 import multiprocessing
 import os
 import queue
 import sys
+import time
 
 
 class WorkerDied(RuntimeError):
@@ -324,9 +326,15 @@ class MemoryGate:
         held = [w.read() for w in workers]
         share = self.current_share()
         if figure is None and running_figures is None:
+            # A worker that stands idle keeps what it grew to and the new unit goes to it: it is not counted a second time, and the other idle
+            # ones grow no further. Busy after this start: the running units' workers and the new one's, taken as those that hold least (they
+            # have the most to grow). Counted twice, a share of the PC let the rooms run almost one at a time (D-1467).
             figure = max([start] + [peak for _, peak in held])
-            still = sum(max(0, figure - now) for now, _ in held) + figure * max(0, running - len(held))
-            begin = figure
+            nows = sorted(now for now, _ in held)
+            grows = sum(max(0, figure - now) for now in nows[:running + 1]) + figure * max(0, running + 1 - len(nows))
+            if (free_commit() if free is None else free) - grows < reserve():
+                return False
+            return share is None or sum(nows) + grows <= share
         else:
             begin = figure or start
             each = [(f or start or begin) for f in (running_figures if running_figures is not None else [None] * running)]
@@ -374,7 +382,74 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False):
+class NoMemory:
+    """What a unit under `run_ordered(again_alone=True)` returns in place of its result when its process ran out of memory (picklable)."""
+
+
+class _Caught:
+    """func(unit), a MemoryError returned as NoMemory, so the other units go on (picklable where `func` is)."""
+
+    def __init__(self, func):
+        self.func = func
+
+    def __call__(self, unit):
+        try:
+            return self.func(unit)
+        except MemoryError:
+            return NoMemory()
+
+
+@contextlib.contextmanager
+def _own_folder_first():
+    """While a pool runs, this module's own folder is FIRST on sys.path. A worker is started with this process's sys.path (multiprocessing
+    spawn's preparation data) and imports this module by name to unpickle its work, so the folder must be there, whoever imported it and however
+    (12-09: a system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
+    "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py). First: tools/letsgo_released holds modules of
+    the same names (import_letsgo_field, terrain, world_fit), and with that folder ahead a worker imported the released one and died at start
+    (12-21, a test process; a run of the importer itself has only its own folder on the path)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    added = sys.path[:1] != [here]
+    if added:
+        sys.path.insert(0, here)
+    try:
+        yield
+    finally:
+        if added:
+            sys.path.remove(here)
+
+
+def _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=None):
+    """run_ordered(again_alone=True): the run, then each unit that ran out of memory once more, alone in a new process."""
+    late = []      # (place handed out, unit)
+
+    def done(i, unit, result):
+        if isinstance(result, NoMemory):
+            late.append((i, unit))
+        elif finished:
+            finished(i, unit, result)
+    results = run_ordered(_Caught(func), units, n, started, done, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=peak_line)
+    for i, unit in sorted(late, key=lambda x: x[0]):
+        # the unit is (folder, map, ...) or (map, ...): named for the log
+        name = unit_key(unit) if unit_key else ' '.join([gate or 'unit'] + [x for x in unit[:2] if isinstance(x, str) and os.sep not in x and '/' not in x])
+        print('%s ran out of memory: made again alone' % name, flush=True)
+        place = next(j for j, u in enumerate(units) if u is unit)
+        try:
+            with _own_folder_first(), pool(1, initializer, initargs) as ex:
+                results[place] = ex.submit(func, unit).result()
+        except MemoryError as e:
+            raise out_of_memory(name) from e
+        if finished:
+            finished(i, unit, results[place])
+    return results
+
+
+def memory_line(peak_line, unit, peak):
+    """The log's line for the most a worker had held by the end of `unit` (`run_ordered`'s `peak_line`: the unit's name), as the field's parts say theirs."""
+    print('field memory: %s %d bytes at most' % (peak_line(unit), peak), flush=True)
+
+
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False, again_alone=False,
+                peak_line=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -390,11 +465,16 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
     still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out.
     `unit_key(unit)` (memory only): the unit's name for MemoryGate's kept figures: a unit starts when ITS own peak of an earlier run (plus a margin) fits, each
-    running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`)."""
+    running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`).
+    `peak_line(unit)` (memory only): the unit's name in a "field memory:" line, said as each unit ends; it changes nothing the gate decides.
+    `again_alone`: a unit that runs out of memory does not end the run: the others go on, then it is made once more, alone in a new process;
+    `finished` is called for it then. It must leave its files as they were before it (stopped.Guard does). Out of memory again: MemoryError."""
     units = list(units)
+    if again_alone:
+        return _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
-        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh, peak_line=peak_line)
         results = [None] * len(units)
         for place, i in enumerate(order):
             results[i] = got[place]
@@ -408,22 +488,14 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
             if started:
                 started(i, unit)
             results[i] = func(unit)
+            if peak_line and memory:
+                memory_line(peak_line, unit, peak_memory())
             if finished:
                 finished(i, unit, results[i])
         return results
-    # A worker is started with this process's sys.path (multiprocessing spawn's preparation data) and imports this module by name to
-    # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09: a
-    # system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
-    # "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py).
-    # FIRST on it: tools/letsgo_released holds modules of the same names (import_letsgo_field, terrain, world_fit), and with that folder ahead a worker
-    # imported the released one and died at start (12-21, a test process; a run of the importer itself has only its own folder on the path).
-    here = os.path.dirname(os.path.abspath(__file__))
-    added = sys.path[:1] != [here]
-    if added:
-        sys.path.insert(0, here)
-    try:
+    with _own_folder_first():
         if memory:
-            return _run_gated(func, units, n, started, finished, initializer, initargs, results, gate, unit_key, fresh)
+            return _run_gated(func, units, n, started, finished, initializer, initargs, results, gate, unit_key, fresh, peak_line)
         # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
         # so a broken pool can name them.
         seen = {}
@@ -448,9 +520,6 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
                 for fut in futures:
                     fut.cancel()
                 raise
-    finally:
-        if added:
-            sys.path.remove(here)
     return results
 
 
@@ -461,10 +530,13 @@ def _died(seen, e):
                       'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
 
 
-def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False):
+def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False, peak_line=None):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
+    name = gate or getattr(func, '__name__', 'units')
     gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
+    # D-1466: what held the pool back, for its `timing:` line: each unit's seconds from handed out to back, and the seconds a unit waited.
+    began, out_at, ran, held_worker, held_memory = time.monotonic(), {}, 0.0, 0.0, 0.0
     try:
         with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
@@ -484,15 +556,25 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         if started:
                             started(nxt, units[nxt])
                         futures[ex.submit(_measured, func, units[nxt])] = nxt
+                        out_at[nxt] = time.monotonic()
                         seen.update(ex._processes)
                         nxt += 1
                     # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
+                    waits_for = None if nxt >= len(units) else 'worker' if len(futures) >= n else 'memory'
+                    since = time.monotonic()
                     done, _ = concurrent.futures.wait(futures, timeout=1.0 if nxt < len(units) else None,
                                                       return_when=concurrent.futures.FIRST_COMPLETED)
+                    if waits_for == 'worker':
+                        held_worker += time.monotonic() - since
+                    elif waits_for == 'memory':
+                        held_memory += time.monotonic() - since
                     for fut in done:
                         i = futures.pop(fut)
+                        ran += time.monotonic() - out_at.pop(i)
                         results[i], peak = fut.result()
                         gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
+                        if peak_line:
+                            memory_line(peak_line, units[i], peak)
                         if unit_key is not None:      # the log keeps each unit's own peak: what start figures are taken from (field_peaks.py)
                             print('unit memory: %s %d bytes at most' % (unit_key(units[i]), peak), flush=True)
                         if finished:
@@ -506,6 +588,10 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                     fut.cancel()
                 raise
     finally:
+        wall, share = time.monotonic() - began, gate.current_share()
+        print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s'
+              % (name, len(units), ran / wall if wall else 0, held_worker, held_memory, max(gate.measured, gate.floor) / (1 << 30),
+                 '' if share is None else ', share %.1f GB' % (share / (1 << 30))), flush=True)
         for m in procs.values():
             m.close()
         pids.close()
