@@ -891,6 +891,27 @@ def built_gates(model, origin):
     return rest, gates
 
 
+# The parts of a zone's own model a FireRed scene takes away or moves: {zone: {the part's name: the nodes of Let's Go's model that are it}}.
+# Each is a piece of its own that says which part it is, so the game can hide or move it. The S.S. Anne sails from Vermilion's harbour.
+REMOVABLE = {'t006r0301': {'ship': ('field_ship', 'rope_ship')}}
+
+
+def cut_parts(model, parts):
+    """(the model without `parts`, [(a part's name, a model of that part alone)]): a group is a part's when a node from its own up to the
+    root is named for it. A part the model holds no group of is left out; the model given is not changed."""
+    def of(bone):
+        while bone >= 0:
+            name = model['bones'][bone]['name']
+            found = next((part for part, nodes in parts.items() if name in nodes), None)
+            if found:
+                return found
+            bone = model['bones'][bone]['parent']
+        return None
+    whose = [of(g['bone']) for g in model['groups']]
+    alone = lambda part: dict(model, groups=[g for g, w in zip(model['groups'], whose) if w == part])
+    return (alone(None), [(part, alone(part)) for part in parts if part in whose]) if any(whose) else (model, [])
+
+
 def block_from(cells, start):
     """The blocked cells ('#') joined to `start`, or nothing where it is not blocked."""
     shut = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] == '#'
@@ -1802,10 +1823,11 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
             try:
                 forget_kept(world, name)
                 files = set()
-                own, built = model if key else None, []
+                own, built, parts = model if key else None, [], []
                 if key:
                     motion = room_motion(romfs, json.loads(key))
                     own, built = built_gates(model, zones[name]['origin'])      # Let's Go's own gates: a piece each
+                    own, parts = cut_parts(own, REMOVABLE.get(name, {}))        # and what a scene takes away (the harbour's ship)
                     whole, wears = own, materials
                     said_ = json.loads(key)
                     if 'pack' in said_:      # the area's sea and rivers lie in packs of their own, over several zones: this zone's part
@@ -1831,6 +1853,13 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(world, uri), data)
                     placed_.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=cells))
+                    used |= {uri, *worn(data)}
+                for part, alone in parts:
+                    zone = zones[name]
+                    data, _ = zone_glb(alone, materials, pictures, 'piece', {'piece': (*zone['origin'], zone['width'], zone['height'])})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(world, uri), data)
+                    placed_.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], part=part))
                     used |= {uri, *worn(data)}
                 things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
                                              pictures if key else None, pieces, world, log)
