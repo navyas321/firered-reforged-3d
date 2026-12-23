@@ -13,6 +13,7 @@ past a wall and none is drawn twice.
 import hashlib
 import json
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -322,24 +323,31 @@ class Pieces:
 
     def __init__(self, romfs, world, work):
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
+        self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
 
-    def piece(self, name):
-        """(the piece's path in the world folder, the pictures it names), or None when the files hold no model `name`."""
-        if name in self.made:
-            return self.made[name]
+    def piece(self, name, parts=None):
+        """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
+        `parts`: the beginnings of the names of the parts taken, all when None."""
+        key = (name, parts) if parts else name
+        if key in self.made:
+            return self.made[key]
         if self.source is None:      # read when the first zone places something
             get, texdir = read_placed(self.romfs, self.work)
             self.source = get, Pictures(self.world, texdir)
         get, pictures = self.source
         found = get(name)
-        if found is None:
-            self.made[name] = None
+        if found is not None and parts:
+            model = found[0]
+            found = dict(model, groups=[g for g in model['groups'] if model['bones'][g['bone']]['name'].startswith(parts)]), found[1]
+        if found is None or not found[0]['groups']:
+            self.made[key] = None
             return None
+        self.wide[name, parts] = footprint(found[0])
         data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)})
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(self.world, uri), data)
-        self.made[name] = uri, worn(data), missing
-        return self.made[name]
+        self.made[key] = uri, worn(data), missing
+        return self.made[key]
 
 
 def write(path, data):
@@ -371,32 +379,62 @@ def triangles(model, origin):
                        [cols[3][v][:2] for v in f[t:t + 3]])
 
 
-def make_things(asked, model, materials, pictures, origin, world, log):
-    """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone (stand.py)."""
-    out, files = [], set()
-    for thing in asked:
-        x, z = thing['cell']
-        found = None
-        if thing['what'] == 'stand' and model:
-            found = stand.surface(triangles(model, origin), thing['of'][0] + 0.5, thing['of'][1] + 0.5)
-        if not found:
-            log('world: nothing to make a %s of at %s' % (thing['what'], thing['cell']))
-            continue
-        data, _ = zone_glb(stand.stand(model, *found), materials, pictures, 'piece', {'piece': (0, 0, 1, 1)})
-        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-        write(os.path.join(world, uri), data)
-        files.update([uri], worn(data))
-        out.append(dict(model=uri, at=[x + 0.5, 0, z + 0.5], turn=0, scale=[1, 1, 1]))
-    return out, files
+# A thing FireRed has in a cell and Let's Go lacks there (R15, the layers' keys): ONE RULE. It is made of Let's Go's own: its model of that
+# thing when it has one (THINGS: the model, and which of its parts), stood on the middle of the cell's floor, its own size unless that is wider
+# than the cell, then shrunk evenly to fit; when it has none (the stand), built by rule in the material of what stands beside it (stand.py).
+THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cut tree (`trees`)
+          'pc': ('pc_machine.gfbmdl', ('com_pc', 'b2dc425fa7c75d1e'))}    # the computer and its desk (`pc`), not the healing balls or the wall
 
 
 def asked_of(world, zone):
-    """The things layers/<zone>.json asks to be made, or none."""
+    """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells) and `pc` ({cell, from} or null)."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
         return []
     with open(path, encoding='utf-8') as f:
-        return json.load(f).get('made', [])
+        layer = json.load(f)
+    pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
+    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + pc
+
+
+def footprint(model):
+    """The widest of a model's ground extents, in cells."""
+    points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
+    return max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) if points else 0.0
+
+
+def make_things(asked, zone, model, materials, pictures, pieces, world, log):
+    """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
+    out, files = [], set()
+    for what, cell in asked:
+        x, z = cell
+        floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        scale = 1
+        if what == 'stand':
+            found = None
+            if model:      # the highest flat thing on a cell beside: the table it stands by
+                beside = [stand.surface(triangles(model, zone['origin']), x + dx + 0.5, z + dz + 0.5, floor + 0.2, floor + 1.5)
+                          for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1))]
+                found = max((b for b in beside if b), key=lambda b: b[2], default=None)
+            if not found:
+                log('world: nothing beside %s to make a stand of' % (cell,))
+                continue
+            data, _ = zone_glb(stand.stand(model, found[0], found[1], found[2] - floor), materials, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(world, uri), data)
+            used = worn(data)
+        else:
+            name, parts = THINGS[what]
+            made = pieces.piece(name, parts)
+            if made is None:
+                log('world: no model %s for the %s at %s' % (name, what, cell))
+                continue
+            uri, used, missing = made
+            wide = pieces.wide[name, parts]
+            scale = min(1, round(1 / wide, 4)) if wide else 1
+        files.update([uri], used)
+        out.append(dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=0, scale=[scale, scale, scale]))
+    return out, files
 
 
 def place(zone, pieces, log):
@@ -460,8 +498,8 @@ def make_world(romfs, world, work, log=print):
                 if missing:
                     log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
             placed_, used = place(zones[name], pieces, log)
-            things, theirs = make_things(asked[name], model if key else None, materials if key else None, pictures if key else None,
-                                         zones[name]['origin'], world, log)
+            things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
+                                         pictures if key else None, pieces, world, log)
             placed_, used = placed_ + things, used | theirs
             if placed_:
                 write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
@@ -472,3 +510,22 @@ def make_world(romfs, world, work, log=print):
                 made.append(name)
                 log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
     return made
+
+
+def main(argv):
+    """python world/make_zone.py <world folder>: the models of every zone file of that folder (the reader's), from Let's Go's files at
+    FIRERED_LETSGO_ROMFS. The folder is the one argument: a game's <game>/assets/letsgo/world as well as a developer's own."""
+    if len(argv) != 1:
+        print(main.__doc__)
+        return 2
+    work = os.path.join(argv[0], '.work')
+    os.makedirs(work, exist_ok=True)
+    try:
+        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
