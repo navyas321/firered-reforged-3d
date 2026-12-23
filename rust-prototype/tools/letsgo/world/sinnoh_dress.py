@@ -1,5 +1,6 @@
-"""The second dress: models/<zone>.sinnoh.glb of Brilliant Diamond's pieces for a place whose layer says `dress2` (layers/dress2.py). It reads the
-zone and writes neither zone nor layer nor Let's Go's model. Made: every set of dress2. `villa` is a house front on the door that leads into the place marked so; the others but `ruin_room` are grade B (the set's floor and wall on the plan's shape). `ruin_room`
+"""The second dress: Brilliant Diamond's pieces for a place whose layer says `dress2` (layers/dress2.py), written as the zone's own model
+(models/<zone>.glb, which a place Let's Go lacks has not otherwise), so the game reads it as any zone's. What it stands in the place of leaves
+models/<zone>.json; Let's Go's list is kept beside it (<zone>.letsgo.json). It writes neither zone nor layer. Made: every set of dress2. `villa` is a house front on the door that leads into the place marked so; the others but `ruin_room` are grade B (the set's floor and wall on the plan's shape). `ruin_room`
 (the Tanoby chambers: one Sinnoh ruin room whole,
 as the shell round FireRed's walked cells; where its floor is smaller than them, as FireRed's chambers are, its floor and wall pictures on the plan's
 own shape). Not wired into Setup."""
@@ -190,6 +191,23 @@ def front(zone, door, pieces, mesh_of):
     return [(m, positions, surface['normals'], surface['uvs'], t) for m, t in zip(house['materials'], surface['triangles']) if t and pictured(m) is not None]
 
 
+def undressed(world, name, door=None):
+    """Takes from the zone's piece lists what the dress stands in the place of: the made floor and walls, or (the villa) the house on `door`.
+    Let's Go's list is kept as <zone>.letsgo.json, and every run starts from it."""
+    models = os.path.join(world, 'models')
+    for file in os.listdir(models):
+        stem, ext = os.path.splitext(file)
+        if ext != '.json' or not (stem == name or stem.startswith(name + '@') and '.letsgo' not in stem):
+            continue
+        kept = os.path.join(models, stem + '.letsgo.json')
+        if not os.path.isfile(kept):
+            shutil.copyfile(os.path.join(models, file), kept)
+        with open(kept, encoding='utf-8') as f:
+            listed = json.load(f)
+        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] or p.get('door') == door['id'] if door else p.get('dress'))]
+        make_zone.write(os.path.join(models, file), json.dumps(listed).encode())
+
+
 def make(world, name, scene, log=print):
     """models/<name>.sinnoh.glb; False where the zone has no set made here or the set cannot dress it (said why).
     `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
@@ -200,6 +218,8 @@ def make(world, name, scene, log=print):
     door = next((d for d in zone.get('doors', []) if d.get('cells') and set_of(world, d.get('to', '')).get('set') == 'villa'), None)
     bundle = SETS['villa'] if door else SETS.get(asked.get('set')) if asked.get('set') != 'villa' else None
     if not bundle:
+        return False
+    if zone.get('source'):      # Let's Go's own model: no second dress is made for such a place
         return False
     pieces, mesh_of, picture_of = scene(bundle)
     try:
@@ -220,7 +240,8 @@ def make(world, name, scene, log=print):
     try:
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
-        make_zone.write(os.path.join(world, 'models', name + '.sinnoh.glb'), data)
+        make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
+        undressed(world, name, door)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return True
