@@ -2231,3 +2231,22 @@ def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
             assert repr(make_zone.stood_all(bones, bone, points, direction)) == repr(alone)
     assert make_zone.stood_all(bones, 2, []) == []
 
+
+def test_a_cut_edge_lets_its_whole_source_model_go(tmp_path, monkeypatch):
+    """An edge is cut from a whole zone's model; its decoded vertices stayed until the zone was done, one whole model for each cut (a town
+    that cuts three held 500 MB more than it needs)."""
+    data = b''.join(struct.pack('<3f3f', *p, 0, 0, 1) for p in ((0, 0, 100), (200, 0, 100), (0, 50, 100), (200, 50, 100)))
+    attrs = [dict(type=t, fmt=0, count=3) for t in (0, 1)]
+    model = dict(textures=[], materials=[dict(name='wall')], bones=[dict(parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))],
+                 groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 2, 1, 3])], attrs=attrs, data=data)])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'from.json').write_text(json.dumps(dict(source=dict(pack='a/b'))), encoding='utf-8')
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, {}, str(tmp_path)))
+    cuts = []
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: cuts.append(found) or ('pieces/x.glb', {'pieces/x.glb'}, 0.0))
+    asked = dict(material='wall', length=1)
+    for cut, row in ((make_zone.edge_piece, asked), (make_zone.edge_shapes, dict(asked, lengths=[1]))):
+        cut('', str(tmp_path), str(tmp_path), dict(row, **{'from': 'from'}))
+        assert not [got for got in gf2glb._DECODED.values() if got[0] is model['meshes'][0]]
+    assert len(cuts) >= 2      # both did cut
+

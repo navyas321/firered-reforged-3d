@@ -1733,6 +1733,12 @@ def edge_source(romfs, world, work, asked):
     return model, settings, texdir, here
 
 
+def let_go(source):
+    """What gf2glb has kept of a source model an edge was cut from, dropped once its cuts are made: the whole zone's decoded vertices."""
+    for mesh in source[0]['meshes'] if source else ():
+        gf2glb._DECODED.pop(id(mesh), None)
+
+
 def edge_model(world, source, found):
     """(the piece's path, its files, what to add to the floor's height) of one cut (model, (middle x, lowest y, middle z))."""
     cut, (mx, level, mz) = found
@@ -1748,8 +1754,10 @@ def edge_piece(romfs, world, work, asked):
     source = edge_source(romfs, world, work, asked)
     found = source and made_edges.straight(source[0], source[3], asked['material'], asked['length'])
     if not found:
+        let_go(source)
         return None
     uri, files, lift = edge_model(world, source, found)
+    let_go(source)
     return uri, files, -lift
 
 
@@ -1765,12 +1773,14 @@ def edge_shapes(romfs, world, work, asked):
             lengths.setdefault(length, []).append((uri, lift))
             files |= theirs
     if not lengths:
+        let_go(source)
         return None, set()
     found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'])
     if found:
         uri, theirs, lift = edge_model(world, source, found)
         corner = uri, lift
         files |= theirs
+    let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
     return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner), files
 
