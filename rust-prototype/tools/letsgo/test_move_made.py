@@ -1,0 +1,39 @@
+"""The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import os
+
+from moves import made
+
+
+def test_a_made_move_holds_its_steps_and_each_emitter_with_its_picture():
+    move = {'steps': [{'at': 0, 'to': 9, 'do': 'particle', 'handle': 1, 'file': 'made.ptcl'}], 'end': 60}
+    records = {'made.ptcl': [{'name': 'a', 'size': [5, 5, 5]}, {'name': 'b', 'size': [1, 1, 1]}]}
+    manifest = {'made/made.ptcl': {'emitters': [
+        {'name': 'a', 'slots': [{'picture': 'p', 'file': 'p', 'across': 4, 'down': 2, 'cells': 8, 'frames': 8}]},
+        {'name': 'b', 'slots': []}]}}
+    out = made.merge(move, records, manifest)
+    assert out['move'] is move
+    a, b = out['files']['made.ptcl']
+    assert a['picture'] == {'file': 'pictures/p.png', 'across': 4, 'down': 2, 'frames': 8}
+    assert 'picture' not in b and b['size'] == [1, 1, 1]
+
+
+def test_an_emitter_the_manifest_names_otherwise_gets_no_picture():
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'a'}]}, {'x/x.ptcl': {'emitters': [
+        {'name': 'z', 'slots': [{'picture': 'p', 'file': 'pictures/p.png', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1}]}]}})
+    assert out['files']['x.ptcl'] == [{'name': 'a'}]
+
+
+def test_a_picture_is_made_as_the_game_samples_it_and_a_colour_one_stays_the_shared_one(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.merge('RGBA', [Image.new('L', (2, 1), v) for v in (200, 90, 0, 255)]).save(tmp_path / 'pictures' / 'two-mm.png')
+    two = {'file': 'pictures/two-mm.png', 'across': 1, 'down': 1, 'frames': 1}
+    colour = {'file': 'pictures/whole.png', 'across': 1, 'down': 1, 'frames': 1}
+    files = {'made.ptcl': [{'name': 'a', 'picture': dict(two)}, {'name': 'b', 'picture': dict(colour)}, {'name': 'c'}]}
+    # the header's red, green, blue, alpha: 0 nothing, 1 full, 2 to 5 the stored red, green, blue, alpha
+    infos = {'made.ptcl': {'two': {'map': (2, 2, 2, 3), 'fmt': 0x1e01}, 'whole': {'map': (2, 3, 4, 5), 'fmt': 0x2006}}}
+    made.lay(files, infos, str(tmp_path))
+    a, b, c = files['made.ptcl']
+    assert a['picture'] == dict(two, file='made/pictures/two-mm.png', linear=True)
+    assert Image.open(tmp_path / 'made' / 'pictures' / 'two-mm.png').getpixel((1, 0)) == (200, 200, 200, 90)
+    assert b['picture'] == colour and 'picture' not in c

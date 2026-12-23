@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import gfbcol, grid, source, spots, zones
+from . import furniture, gfbcol, grid, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -42,6 +42,11 @@ def light_of(kind):
     return {'room': 'room', 'gate': 'room', 'cave': 'dungeon'}.get(kind, 'default')
 
 
+def directions(light_set):
+    """Where a light set's lights travel, as the zone's file says them."""
+    return {'directed': [d['toward'] for d in light_set['directed']], 'shadow': light_set['shadow']['toward']}
+
+
 def _write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.part', 'w', encoding='utf-8', newline='\n') as f:
@@ -58,8 +63,9 @@ def _reaches(floor, frame):
 
 
 def shut(name, g, walked):
-    """A gym's cells that are free in the collision and are not come to: behind walls its story may open."""
-    if not re.match(r'[a-z]\d{3}gym', name):
+    """A gym's cells that are free in the collision and are not come to: behind walls its story may open. So are GO Park's: its files give no way
+    in, and the layer that makes it the Safari's first field opens it."""
+    if not re.match(r'[a-z]\d{3}gym|gogo_park', name):
         return []
     return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
 
@@ -139,6 +145,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     doors = zones.doors(every, warps, origins, can, frames, heard, surfed)
     doors = {name: [d for d in ways if d['to'] in wanted] for name, ways in doors.items()}
     joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
+    lights = source.lights(romfs)
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
@@ -153,7 +160,9 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
-            'light': light_of(kind), 'model': 'models/%s.glb' % name, 'source': where[name]})
+            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'])) else {}),
+            'light': light_of(kind), 'toward': directions(lights['sets'][light_of(kind)]),
+            'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:
         areas.setdefault(frames[name]['area'], []).append(name)
@@ -165,7 +174,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     if at is None:
         raise zones.WorldError('%s: no walked cell to begin on' % begin)
     index['start'] = {'zone': begin, 'cell': at}
-    _write(os.path.join(out, 'lights.json'), source.lights(romfs))
+    _write(os.path.join(out, 'lights.json'), lights)
     _write(os.path.join(out, 'index.json'), index)
     say('%d zones written' % len(wanted))
     return index

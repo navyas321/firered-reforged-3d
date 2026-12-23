@@ -1940,9 +1940,11 @@ impl Player {
                 self.look_serial = self.look_serial.wrapping_add(1);
                 // The effect leaves the attacker only when the attacker's own clip lets the move go (never at the move's start).
                 let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
+                // A move played as its game made it (made_move.rs) has its own times from the first frame on.
+                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own);
                 let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
                     // No clip plays for a look of its own: nothing to wait for.
-                    _ if own => 0.,
+                    _ if own || made.is_some() => 0.,
                     Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
                     _ => 0.,
                 };
@@ -1957,9 +1959,11 @@ impl Player {
                 let fire_red = firered_native_prototype::move_tasks::turn_secs(&move_id, firered_native_prototype::move_tasks::turn_index(&move_id, turn));
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
+                // A move played as its game made it is as long as its game's and lands where it does.
+                let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(), m.secs(), m.hit_secs().min(m.secs())));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
-                if self.battle_scenes == Scenes::Full && !own {
+                if self.battle_scenes == Scenes::Full && !own && made.is_none() {
                     if let Some(r) = row.as_ref() {
                         let mv = big_moments::big(&move_id).cloned();
                         let cut = r.cuts.first().copied();

@@ -19,7 +19,8 @@ DEVELOPER_ONLY = {'pc_lock.py', 'test_script_coverage.py', 'conftest.py'}   # (t
 def staged_layout():
     """{folder relative to tools: {file names}} as stage_import_tools lays them out."""
     return {
-        'letsgo': {f.name for f in make_payload.letsgo_files()},
+        # as they stand under the staged folder: the move modules keep their own folder (moves/)
+        'letsgo': {make_payload.staged_name(f) for f in make_payload.letsgo_files()},
         'letsgo_released': {f.name for f in make_payload.letsgo_released_files()},
         '': set(make_payload.TOP_IMPORTERS),
     }

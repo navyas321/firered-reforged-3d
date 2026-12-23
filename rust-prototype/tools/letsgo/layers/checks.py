@@ -7,13 +7,63 @@ FACES = {"MOVEMENT_TYPE_FACE_UP": (0, -1), "MOVEMENT_TYPE_FACE_DOWN": (0, 1), "M
 
 
 def _lines(found):
-    """What can shut a way: each cut tree and boulder alone, and trigger cells side by side as one line."""
+    """What can shut a way: each cut tree and boulder alone, and trigger cells side by side that run on the same thing as one line."""
     lines = [[e] for e in found if e["kind"] in BLOCKS]
     triggers = []
     for e in (e for e in found if e["kind"] == "trigger"):
-        near = [t for t in triggers if any(abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]) == 1 for o in t)]
+        near = [t for t in triggers if any(abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]) == 1 and o.get("on") == e.get("on") for o in t)]
         triggers = [t for t in triggers if t not in near] + [[e] + [o for t in near for o in t]]
     return lines + triggers
+
+
+SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
+
+
+def edge(walked, side, width, height):
+    """The walked cells on one side's border."""
+    axis, at = {"west": (0, 0), "east": (0, width - 1), "north": (1, 0), "south": (1, height - 1)}[side]
+    return {c for c in walked if c[axis] == at}
+
+
+def joins(place, zone, fr_walked, walked, fr_entrance, fr_ledges=None):
+    """The ways to the next maps that are on both: {"the east join": (FireRed's border cells, the zone's)}."""
+    if not zone.get("joins") or not place.get("connections"):
+        return {}
+    theirs = {j["side"] for j in zone["joins"]}
+    size = max(c[0] for c in fr_walked) + 1, max(c[1] for c in fr_walked) + 1
+    if place.get("tiles"):
+        size = len(place["tiles"][0]), len(place["tiles"])
+    out = {}
+    for side in {SIDES.get(c.get("direction")) for c in place["connections"]} & theirs:
+        far = anchors.distances(fr_walked, fr_entrance, fr_ledges)
+        here = frozenset(c for c in edge(fr_walked, side, *size) if c in far)
+        there = frozenset(edge(walked, side, zone["width"], zone["height"]))
+        if here and there:
+            out["the %s join" % side] = (here, there)
+    return out
+
+
+def mute(place):
+    """The actors nobody talks to and who see nobody: they come on in scenes, and need no way to them."""
+    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("script") == "0x0" and not int(n.get("trainer_sight") or 0)}
+
+
+def closers(place, line):
+    """FireRed's cells a trigger line closes: its own, and those of the people standing at it (Pewter's guide in the way's fourth cell)."""
+    own = {e["at"] for e in line}
+    by = {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in own)}
+    return own | (by if line[0]["kind"] == "trigger" else set())
+
+
+def near(place, plan, ways_on, fr_walked, fr_shut, fr_entrance, entrance, fr_ledges):
+    """The zone's cells one comes in by on the near side of a line: the joins FireRed still walks to from its entrance (where one
+    comes into a town from), or with none of them the entrance and the doors it walks to (Let's Go may set a house on the line's other side)."""
+    far = anchors.distances(fr_walked - fr_shut, fr_entrance, fr_ledges)
+    edges = [c for theirs, ours in ways_on.values() if theirs & set(far) for c in ours]
+    if edges:
+        return sorted(edges)
+    doors = [plan.cells[i] for i, at in (("warp:%d,%d" % tuple(w["at"]), tuple(w["at"])) for w in place.get("warps", [])) if i in plan.cells and anchors._met(far, at) < anchors.FAR]
+    return [entrance] + doors
 
 
 def _covers(event, zone, plan):
@@ -36,6 +86,16 @@ def _across(walked, ledges, start, cell):
     """Met over a counter: walked two straight cells away, the cell between not walked."""
     far = anchors.distances(walked, start, ledges)
     return any((cell[0] + dx, cell[1] + dy) not in walked and (cell[0] + 2 * dx, cell[1] + 2 * dy) in far for dx, dy in anchors.STEPS)
+
+
+def _ways_in(zone):
+    """The zone's cells one comes in by: every door of it, and the border cells of every side it is joined on."""
+    doors = [c for s in zone["spots"] if s["kind"] == "warp" for c in s.get("cells") or [s["cell"]]]
+    edges = []
+    for side in {j["side"] for j in zone.get("joins", ())}:
+        axis, at = {"west": (0, 0), "east": (0, zone["width"] - 1), "north": (1, 0), "south": (1, zone["height"] - 1)}[side]
+        edges += [c for c in zone["walked"] | zone.get("water", set()) if c[axis] == at]
+    return doors + edges
 
 
 SIDE_OF = {(0, -1): "north", (0, 1): "south", (-1, 0): "west", (1, 0): "east"}
@@ -61,16 +121,20 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     walked, there, here = zone["walked"] | zone.get("water", set()), tuple(zone_entrance), tuple(fr_entrance)  # water is SURF's way (FireRed's own walked cells hold it)
     ledges = zone.get("ledges")
     pads = [(s["cells"], tuple(s["arrive"])) for s in zone["spots"] if s["kind"] == "warp" and s.get("to") == zone["id"]]
+    silent = mute(place)
     faults = ["%s has no cell" % ident for ident in plan.unplaced]
     placed = [e for e in found if e["id"] in plan.cells]
     stood = [e for e in placed if e["id"].startswith("npc:")]
     faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
                for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
     far = dict.fromkeys(beyond, 0)
+    for start in _ways_in(zone):  # one comes into a place by any of its ways, not by the first alone (a ledge lets one only down)
+        if start not in far:
+            far.update(anchors.distances(walked, start, ledges))
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]], pads) or anchors._met(far, plan.cells[e["id"]]) < anchors.FAR]
     # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
     ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
-    for e in (e for e in placed if e not in reached and not e.get("arrival")):  # where one only lands is not walked to
+    for e in (e for e in placed if e not in reached and not e.get("arrival") and e["id"] not in silent):  # where one only lands is not walked to, nor one nobody talks to
         if not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and any(
                 _reaches(fr_walked, fr_ledges, set(), at, e["at"]) and _reaches(walked, ledges, set(), cell, plan.cells[e["id"]]) for at, cell in ways):
             continue
@@ -80,17 +144,30 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     for line in _lines(found):
         if not all(e["id"] in plan.cells for e in line):
             continue
-        fr_shut = {e["at"] for e in line}
+        fr_shut = closers(place, line)
         laid = next((t["cells"] for t in triggers if line[0]["id"] in t["events"]), None)
         shut = set(laid) if laid else set().union(*(_covers(e, zone, plan) for e in line))
         if line[0]["kind"] == "cut_tree":
             shut |= set(plan.trees)
+        by = [plan.cells.get("npc:%d" % n["local_id"]) for n in place.get("npcs", []) if tuple(n["at"]) in fr_shut]
+        shut |= {c for c in by if c and any(abs(c[0] - x) + abs(c[1] - y) == 1 for x, y in shut)}  # he stands at the zone's line too
+
+        ways_on = joins(place, zone, fr_walked, walked, here, fr_ledges) if line[0]["kind"] == "trigger" else {}
+        starts = [there] if line[0]["kind"] != "trigger" else near(place, plan, ways_on, fr_walked, fr_shut, here, there, fr_ledges)
         for other in reached:
-            if other["kind"] in BLOCKS + ("trigger",) or other["at"] in fr_shut:
+            if other["kind"] in BLOCKS + ("trigger",) or other["at"] in fr_shut or other["id"] in silent:
                 continue
             if _reaches(fr_walked, fr_ledges, set(), here, other["at"]) and not _reaches(fr_walked, fr_ledges, fr_shut, here, other["at"]):
-                if _reaches(walked, ledges, shut, there, plan.cells[other["id"]]):
+                if any(_reaches(walked, ledges, shut, s, plan.cells[other["id"]]) for s in starts if s not in shut):
                     faults.append("%s does not shut the way to %s" % (min(e["id"] for e in line), other["id"]))
+        for name, (theirs, ours) in sorted(ways_on.items()):
+            if not any(_reaches(fr_walked, fr_ledges, fr_shut, here, c) for c in theirs - fr_shut):
+                if any(set(anchors.distances(walked - shut, s, ledges)) & (ours - shut) for s in starts if s not in shut):
+                    faults.append("%s does not shut the way to %s" % (min(e["id"] for e in line), name))
+    if "terrains" in place:  # a way on water is surfed to (D-1543): one FireRed walks to lying there is a fault of the reading
+        width, water = len(place["tiles"][0]), zone.get("water", set())
+        faults += ["%s is walked to in FireRed and its way here is on water" % e["id"] for e in placed
+                   if e["kind"] == "warp" and tuple(plan.cells[e["id"]]) in water and not place["terrains"][e["at"][1] * width + e["at"][0]] & 2]
     turned = faces(place, zone, plan, fr_walked)
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]

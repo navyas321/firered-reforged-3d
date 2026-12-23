@@ -123,7 +123,8 @@ def bntx_entries(blob):
         mip0 = struct.unpack_from('<Q', blob, ptrs)[0]
         n = struct.unpack_from('<H', blob, name_off)[0]
         name = bytes(blob[name_off + 2:name_off + 2 + n]).decode('utf8', 'replace')
-        out[name] = dict(w=w, h=h, fmt=fmt, block_h=1 << (layout & 7), size=size, mip0=mip0)
+        # 'map': where the sampled red, green, blue and alpha come from (0 nothing, 1 full, 2 to 5 the stored channels)
+        out[name] = dict(w=w, h=h, fmt=fmt, block_h=1 << (layout & 7), size=size, mip0=mip0, map=tuple(blob[bi + 0x58:bi + 0x5c]))
     return out
 
 

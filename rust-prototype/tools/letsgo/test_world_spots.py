@@ -89,7 +89,9 @@ def test_a_made_up_folder_is_read_to_the_files_of_the_form(tmp_path):
     assert indoor['cells'][4] == '     ' and indoor['light'] == 'room' and indoor['source'] == {'room': 'h01/indoor_00'}
     assert index['start']['zone'] == 'indoor' and indoor['cells'][index['start']['cell'][1]][index['start']['cell'][0]] == '.'
     assert load('lights.json')['sets']['room']['shadow'] == {'color': [1.0, 1.0, 1.0], 'toward': [0.0, -1.0, 0.0]}
-    for zone in (town, indoor):
+    for zone in (town, indoor):   # each zone says its light set's directions as numbers, for the game's one sun
+        of_set = load('lights.json')['sets'][zone['light']]
+        assert zone['toward'] == {'directed': [d['toward'] for d in of_set['directed']], 'shadow': of_set['shadow']['toward']}
         assert len(zone['cells']) == zone['height'] and all(len(r) == zone['width'] for r in zone['cells'] + zone['floor'])
 
 
