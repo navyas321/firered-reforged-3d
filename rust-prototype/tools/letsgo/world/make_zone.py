@@ -2310,6 +2310,30 @@ def ground_of_place(world, zone, dress):
     return placed_, files
 
 
+def cell_things(zone, pieces):
+    """(pieces, `shown` rows, files) of an added place's cells that are more than ground: a ladder's opening, a pit, thin ice's three states
+    (the game shows the row its cell's ice is in)."""
+    placed_, shown, files = [], [], set()
+    kinds = zone.get('floor_kinds', {})
+
+    def stand(kind, x, z, **more):
+        uri, used, _, _ = pieces.by_rule(kind)
+        files.update([uri], used)
+        floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        return dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1], **more)
+    for z, row in enumerate(zone.get('floor', ())):
+        for x, letter in enumerate(row):
+            kind = kinds.get(letter)
+            if zone['cells'][z][x] in '#~ ':
+                continue
+            if kind in ('ladder', 'pit'):
+                placed_.append(stand('ladder_down' if kind == 'ladder' else 'floor_hole', x, z))
+            elif kind == 'thin_ice':
+                shown += [stand(piece, x, z, shown_when=[dict(cell=[x, z], ice=state)])
+                          for piece, state in (('ice_whole', 'whole'), ('ice_cracked', 'cracked'), ('floor_hole', 'broken'))]
+    return placed_, shown, files
+
+
 def outline(cells):
     """The shut cells of a room's outline: those joined to the zone's edge."""
     seen = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and (x in (0, len(row) - 1) or z in (0, len(cells) - 1))]
@@ -3005,7 +3029,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 count()
             continue
         for name in left:
-            shut_rows = None
+            shut_rows, ice_rows = None, []
             try:
                 forget_kept(world, name)
                 files = set()
@@ -3094,7 +3118,8 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
                     of_place, theirs = whole(zone['cells'])
-                    placed_, used = of_place + placed_, used | worn_dress | theirs
+                    cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
+                    placed_, used = of_place + cell_pieces + placed_, used | worn_dress | theirs | cell_files
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
                 wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
                 if wet:
@@ -3118,7 +3143,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 shown, theirs = shown_pieces(zone, world, pieces)
-                used = used | theirs
+                shown, used = shown + ice_rows, used | theirs
                 if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
                                                                                         **({'solid': solid} if solid else {}), **({'water': water} if water else {}),
