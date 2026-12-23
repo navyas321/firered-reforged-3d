@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
+mod zone_effects;
 mod zone_scene;
 mod bag_draw;
 mod item_balls;
@@ -1655,6 +1656,7 @@ fn main() {
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
         .init_resource::<zone_scene::ZoneSun>()
         .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
+        .add_systems(Update, zone_scene::zone_sounds.after(field_screen::update))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
@@ -1688,6 +1690,7 @@ fn main() {
         .add_systems(Startup, feedback::setup)
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
+        .add_systems(Update, zone_effects::draw.after(made_play::draw))
         .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
