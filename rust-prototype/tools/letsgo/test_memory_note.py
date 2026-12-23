@@ -255,3 +255,36 @@ if __name__ == '__main__':
         if name.startswith('test_') and callable(fn):
             fn()
             print('ok', name)
+
+
+def test_the_world_stage_that_stops_beside_other_stages_waits_for_them_and_runs_once_more(tmp_path):
+    """Its guard stops it while the other stages hold the PC's memory; a failed stage ends every other, and the whole part was lost."""
+    import subprocess
+    import threading
+    import time
+    import pytest
+    all_ = load('import_all')
+    world, rooms = 'import_letsgo_world.py', 'import_letsgo_rooms.py'
+    log, stopped_once, always = [], threading.Event(), []
+
+    def runner(script, *args, started=None, env=None):
+        if script == world:
+            log.append('world')
+            if always or log.count('world') == 1:
+                stopped_once.set()
+                raise subprocess.CalledProcessError(1, script)
+        else:
+            assert stopped_once.wait(10)
+            time.sleep(0.2)      # still running when the world stopped
+            log.append('rooms made')
+
+    def go():
+        all_.run_together([world, rooms], {world: [], rooms: []}, runner, str(tmp_path / 'mark'))
+    go()
+    assert log == ['world', 'rooms made', 'world']
+    log.clear()
+    stopped_once.clear()
+    always.append(True)
+    with pytest.raises(subprocess.CalledProcessError):      # alone it still stops: the run does
+        go()
+    assert log == ['world', 'rooms made', 'world']
