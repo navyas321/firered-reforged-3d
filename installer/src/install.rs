@@ -1876,7 +1876,9 @@ fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     cmd.args(["-u", "-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
         .current_dir(repo(work).join("rust-prototype"))
         .env("PYTHONUTF8", "1")
-        .env("PYTHONDONTWRITEBYTECODE", "1");
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        // The moves' own sounds (tools/letsgo/moves/wwise.py): made only where the decoder lies.
+        .env("FR3D_VGMSTREAM", work.join("importer/vgmstream/vgmstream-cli.exe"));
     cmd
 }
 
@@ -2408,7 +2410,7 @@ fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
     Ok(kept)
 }
 
-/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures and models) from the game's effects folder
+/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures, models and sounds) from the game's effects folder
 /// `old` into the work copy `new` that replaces it. Returns how many moves were kept.
 fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
     let copy = |from: &Path, rel: &Path| -> Result<(), String> {
@@ -2425,7 +2427,7 @@ fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
             kept += 1;
         }
     }
-    for folder in ["made/pictures", "made/models"] {
+    for folder in ["made/pictures", "made/models", "made/sounds"] {
         for path in entries(folder) {
             let Some(name) = path.file_name().filter(|n| n.to_string_lossy().starts_with("bd-")) else { continue };
             copy(&path, &Path::new(folder).join(name))?;
@@ -2504,7 +2506,7 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_spawns.py", "wild Pokémon spawn numbers"),
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
-    ("import_letsgo_effects.py", "move effects"),
+    ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
 ];
 
@@ -2807,12 +2809,14 @@ mod tests {
         put(&old, "made/pictures/bd-flame.png", "p");
         put(&old, "made/pictures/smoke.png", "old");
         put(&old, "made/models/bd-wheel.glb", "m");
+        put(&old, "made/sounds/bd-7.wav", "s");
+        put(&old, "made/sounds/lg-7.wav", "old");
         put(&new, "made/53.json", "new");
         assert_eq!(super::keep_bdsp_moves(&old, &new), Ok(1));
-        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/53.json"] {
+        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/sounds/bd-7.wav", "made/53.json"] {
             assert!(new.join(kept).is_file(), "{kept}");
         }
-        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists(), "what Let's Go made is made again, not carried");
+        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists() && !new.join("made/sounds/lg-7.wav").exists(), "what Let's Go made is made again, not carried");
         // No folder yet (the first effects import): nothing to keep.
         assert_eq!(super::keep_bdsp_moves(&dir.join("none"), &new), Ok(0));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2967,6 +2971,14 @@ mod tests {
         let (commands, result, _) = run_bd_stage("moves-only", Some(40 << 30), Some(vec!["moves".into()]), |_, _, _| Ok(vec![]));
         assert!(result.is_ok() && commands.len() == 2, "{commands:?}");
         assert!(commands.iter().all(|c| c.split(' ').any(|a| a == "--moves") && !c.contains("--kinds")), "{commands:?}");
+    }
+
+    /// The moves' own sounds: every helper is told where Setup's decoder lies (a helper that finds none there makes no sounds).
+    #[test]
+    fn every_helper_is_told_where_the_sound_decoder_lies() {
+        let cmd = super::python_cmd(Path::new("made-up"), "tools/letsgo/bdsp_import.py");
+        let told = cmd.get_envs().find(|(k, _)| *k == "FR3D_VGMSTREAM").and_then(|(_, v)| v);
+        assert_eq!(told.map(PathBuf::from), Some(Path::new("made-up").join("importer/vgmstream/vgmstream-cli.exe")));
     }
 
     /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
@@ -3700,7 +3712,7 @@ mod tests {
         assert_eq!(letsgo_stage(&after, all), Some((6, "people")), "the scenery has ended: of the people and the move effects, still running, the people come first");
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((7, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
-        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects")));
+        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects and sounds")));
         // The last stage's own "took" line is still that stage.
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((7, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.

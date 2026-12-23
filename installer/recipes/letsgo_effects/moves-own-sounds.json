@@ -1,0 +1,7 @@
+{
+  "id": "moves-own-sounds",
+  "areas": "all",
+  "changes": "JUMP KICK and FLAMETHROWER bring their own sounds: Setup makes them from Let's Go's sound banks",
+  "gains": "JUMP KICK and FLAMETHROWER with Let's Go's own sounds",
+  "at": "2.0.0"
+}
