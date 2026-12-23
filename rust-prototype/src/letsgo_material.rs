@@ -1217,7 +1217,7 @@ pub(super) fn swap(
                     light_ref: LIGHT_REF,
                     shadow: v4(&lg["shadow"], 1.),
                     rim_color: v4(&lg["rim_color"], 1.),
-                    rim: v4(&lg["rim"], 0.),
+                    rim: v4(&lg["rim"], soil_mask(lg)),
                     base: v4(&lg["base_color"], 1.),
                     deep: v4(&lg["deep_color"], 1.),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
@@ -1538,6 +1538,12 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
 const F_OWN_WATER: u32 = 128;
 fn own_water(lg: &serde_json::Value) -> u32 {
     if lg["water_own"].as_u64() == Some(1) { F_OWN_WATER } else { 0 }
+}
+
+/// 2.0.0: a made world's soil layer whose edges are Let's Go's own (make_zone: `soil_mask`): the shader takes its alpha down where BlendTex (slot 5,
+/// at the second coordinates) lays grass over it. 1 is carried in `rim.w`, which no kind reads otherwise (every flag bit is taken).
+fn soil_mask(_lg: &serde_json::Value) -> f32 {
+    0.
 }
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
@@ -4612,5 +4618,28 @@ mod priority_tests {
         let bias = |text: &str| super::priority_bias(&serde_json::from_str::<serde_json::Value>(text).unwrap());
         assert_eq!((bias(r#"{"priority":1}"#), bias(r#"{"priority":3}"#)), (1., 3.));
         assert_eq!(bias(r#"{"kind":1}"#), 0., "the scenery's materials stay as they are");
+    }
+}
+
+#[cfg(test)]
+mod soil_mask_tests {
+    use super::*;
+
+    /// 2.0.0, BUG-3276ea69: Route 1 was dirt everywhere: the grass lies over the soil by BlendTex's alpha, and the game did not read it.
+    #[test]
+    fn a_made_world_s_soil_is_opened_by_its_blend_picture_and_takes_no_edge_of_ours() {
+        let flagged = serde_json::json!({"soil_mask": 1, "rim": [0.5, 1.0, 0.0]});
+        assert_eq!(v4(&flagged["rim"], soil_mask(&flagged)).w, 1.);
+        assert_eq!(soil_mask(&serde_json::json!({})), 0.);
+        let mut layer = FieldMaterial {
+            base: StandardMaterial { alpha_mode: AlphaMode::Blend, ..default() },
+            extension: LgExt { p: LgParams { kind: 1, ..Default::default() }, fade: Default::default(), ..Default::default() },
+        };
+        assert!(with_soil_edge(&layer).is_some(), "an importer's soil layer takes our edge");
+        layer.extension.p.rim.w = 1.;
+        assert!(with_soil_edge(&layer).is_none(), "Let's Go's own mask is the edge");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("if (lg.kind == 1u && lg.rim.w > 0.5) {"));
+        assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;"));
     }
 }
