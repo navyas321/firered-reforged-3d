@@ -108,9 +108,13 @@ fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
     for r in table["recipes"].as_array()? {
         let (Some(group), Some(folder), Some(rows)) = (r["group"].as_str(), r["folder"].as_str(), r["rows"].as_array()) else { continue };
         let folder = folder.strip_prefix("assets/").unwrap_or(folder);
-        let Ok(text) = std::fs::read_to_string(assets.join(folder).join("import.json")) else { continue };
-        let notes: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        let Some(note) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group) else { continue };
+        let noted = |folder: &str, group: &str| {
+            let text = std::fs::read_to_string(assets.join(folder).join("import.json")).ok()?;
+            serde_json::from_str::<serde_json::Value>(&text).ok()?.as_array()?.iter().find(|n| n["group"] == group).cloned()
+        };
+        // 2.0.0's made world has no note in an install made before it: with Let's Go's scenery there, it holds none of its rows
+        // (Setup's own rule, notes.rs ADDED_LATER).
+        let Some(note) = noted(folder, group).or_else(|| (group == "letsgo_world" && noted("letsgo", "letsgo_scenery").is_some()).then(Default::default)) else { continue };
         let have = note["recipe"].as_u64().unwrap_or(0);
         let held: Vec<&str> = note["rows"].as_array().into_iter().flatten().filter_map(|id| id.as_str()).collect();
         // A newer version's import (a number past the last one, or a row this table does not list): no line for it.

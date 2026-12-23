@@ -363,7 +363,8 @@ impl State {
 /// install with those files and none of this group's has it at recipe 0, so an update makes it from the remembered files (as the
 /// rooms, in `inferred`). 0.19.0's item pictures (D-592): Let's Go's with its people (the five balls the game draws are the people's
 /// models), FireRed's with its music (FireRed's first group).
-const ADDED_LATER: [(&str, &str); 2] = [("letsgo_items", "letsgo_people"), ("firered_items", "firered_music")];
+/// 2.0.0's made world: Let's Go's with its scenery.
+const ADDED_LATER: [(&str, &str); 3] = [("letsgo_items", "letsgo_people"), ("firered_items", "firered_music"), ("letsgo_world", "letsgo_scenery")];
 
 fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     let folder = dir.join(&r.folder);
