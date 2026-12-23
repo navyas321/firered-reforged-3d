@@ -211,3 +211,15 @@ def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_burst
 def test_lets_gos_follow_byte_says_all_none_or_the_place():
     # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
     assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]
+
+
+def test_a_distorting_material_draws_no_picture_of_its_own():
+    assert bd_particles.emitter('made', system(), {'_Distortion': 1.0})['distorts'] is True
+    assert 'distorts' not in bd_particles.emitter('made', system(), {'_Distortion': 0.0})
+    assert 'distorts' not in bd_particles.emitter('made', system())
+
+
+def test_a_mesh_particles_mesh_is_held_in_our_space():
+    mesh = bd_particles.mesh_of([(1.0, 2.0, 3.0), (0.0, 0.0, 0.0), (0.5, 0.0, 0.0)], [(0.0, 0.25), (1.0, 0.0), (0.5, 1.0)], [(0, 1, 2)])
+    assert mesh == {'pos': [[-1.0, 2.0, 3.0], [0.0, 0.0, 0.0], [-0.5, 0.0, 0.0]],          # mirrored across x, as the models are
+                    'uv': [[0.0, 0.75], [1.0, 1.0], [0.5, 0.0]], 'tris': [0, 2, 1]}      # up from the top; wound the other way

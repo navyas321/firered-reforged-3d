@@ -59,6 +59,12 @@ impl Material for TwoColour {
     fn alpha_mode(&self) -> AlphaMode {
         if self.particle.added.x > 0.5 { AlphaMode::Add } else { AlphaMode::Blend }
     }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // A mesh particle is seen from both sides.
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
 }
 
 const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");

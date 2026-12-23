@@ -69,6 +69,8 @@ def emitter(name, t, material=None):
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
+    if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
+        e['distorts'] = True
     # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
     expression = (material or {}).get('_ColorTextureExpression')
     turn = _ends(start['startRotation'])
@@ -140,6 +142,32 @@ def picture_of(image, floats):
     return ('-r' if red else '') + ('-w' if white else ''), Image.merge('RGBA', (r, g, b, a))
 
 
+def mesh_of(pos, uv, tris):
+    """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
+    points from its top, `tris` in one list."""
+    import bdsp_reader as br
+    return {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
+            'tris': [i for t in br.convert_triangles(tris) for i in t]}
+
+
+def renderer_mesh(bundles, renderer, t):
+    """mesh_of the mesh a particle renderer draws its particles as (`m_RenderMode` 4), or None."""
+    import bdsp_unity
+    source = bundles.ref(renderer, t['m_Mesh']) if t.get('m_RenderMode') == 4 else None
+    if source is None:
+        return None
+    _, MeshHandler = bdsp_unity._unitypy()
+    h = MeshHandler(source.read())
+    h.process()
+    step = 2 if h.m_Use16BitIndices else 4
+    tris = []
+    for sm in source.read().m_SubMeshes:
+        first = sm.firstByte // step
+        indices = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
+        tris += [(indices[k], indices[k + 1], indices[k + 2]) for k in range(0, len(indices) - 2, 3)]
+    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
+
+
 def fires(e):
     """Whether a read emitter gives any particle at all."""
     return any(k in e for k in ('count', 'rate', 'per_unit'))
@@ -168,15 +196,17 @@ def read(data, shared=(), images=None):
             picture = held.m_Name + suffix
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
-        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t)
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture, linear = worn.get(t['m_GameObject']['m_PathID'], (None, None, False))
+        floats, picture, linear, mesh = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats)
         if fires(made):
-            if picture:
+            if mesh:
+                made['mesh'] = mesh
+            if picture and not made.get('distorts'):
                 made['texture'] = picture
                 if linear:
                     made['linear'] = True

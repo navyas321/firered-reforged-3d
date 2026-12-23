@@ -191,6 +191,16 @@ pub struct Emitter {
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
     pub picture: Option<Picture>,
+    /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
+    pub mesh: Option<MeshData>,
+}
+
+/// A mesh particle's mesh: points in the player's space, the picture's points from its top, triangles three numbers each.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MeshData {
+    pub pos: Vec<[f32; 3]>,
+    pub uv: Vec<[f32; 2]>,
+    pub tris: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1846,6 +1856,18 @@ mod tests {
         let looks = m.looks("models/a.glb");
         assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look, look, None));
         assert!(m.looks("models/b.glb").is_empty());
+    }
+
+    #[test]
+    fn a_mesh_particles_mesh_is_read_with_its_emitter() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{"f":[
+                {"count":1,"life":1,"mesh":{"pos":[[1,0,0],[0,0,1],[0,0,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}},{"count":1,"life":1}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let mesh = m.files["f"][0].mesh.as_ref().expect("its mesh");
+        assert_eq!((mesh.pos.len(), mesh.uv[1], mesh.tris.as_slice()), (3, [1., 0.], &[0, 1, 2][..]));
+        assert!(m.files["f"][1].mesh.is_none());
     }
 
     /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.
