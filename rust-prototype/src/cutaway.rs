@@ -496,8 +496,22 @@ pub const WINDOW_RADIUS: f32 = 1.5;
 
 /// How far the fade thins the point `p` of a made zone, 0 to 1, as the camera at `eye` sees RED's `head`.
 pub fn window(eye: [f32; 3], head: [f32; 3], p: [f32; 3]) -> f32 {
-    let _ = (eye, head, p);
-    0.
+    // The ground about his feet and under them hides nothing.
+    if p[1] <= head[1] - 1.0 {
+        return 0.;
+    }
+    let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
+    let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    let long = (line[0] * line[0] + line[1] * line[1] + line[2] * line[2]).sqrt().max(1e-4);
+    let along = (rel[0] * line[0] + rel[1] * line[1] + rel[2] * line[2]) / long;
+    if along <= 0. || along >= long - 0.4 {
+        return 0.;
+    }
+    let square = rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2] - along * along;
+    // How far from him it is in the picture, in tiles at his distance.
+    let aside = square.max(0.).sqrt() * long / along;
+    let t = ((aside - 0.85 * WINDOW_RADIUS) / (0.15 * WINDOW_RADIUS)).clamp(0., 1.);
+    1. - t * t * (3. - 2. * t)
 }
 
 #[cfg(test)]

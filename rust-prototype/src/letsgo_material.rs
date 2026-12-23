@@ -1853,7 +1853,9 @@ pub(super) fn fade(
         (Vec4::ZERO, Vec4::ZERO)
     };
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
-    let most = fade_most(s.world.map(&s.game.map).closed_over());
+    // A made zone is one model: it gives way in a round window about him (cutaway::window), never all the way.
+    let made = !s.world.map(&s.game.map).heights.is_empty();
+    let most = fade_most(!made && s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
     // BUG-da09eb6a: and the building he stands under is cleared the same way.
     let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye) || super::presentation::stands_under(&scenery, &s.game.map, head);
@@ -1869,7 +1871,7 @@ pub(super) fn fade(
     for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
         *slot = Vec3::from_array(head_).extend(1.);
     }
-    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, if made { 1. } else { 0. }) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }
