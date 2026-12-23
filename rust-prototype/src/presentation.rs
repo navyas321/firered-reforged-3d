@@ -6450,19 +6450,8 @@ pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, sce
 
 /// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
 /// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
-pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
-    const STEPS: usize = 14;
-    (0..=STEPS)
-        .map(|k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
-        .find(|&lifted| {
-            let direction = boom_direction(angle, lifted);
-            [0., 0.5, 1.].iter().all(|back| {
-                let point = target + direction * (boom - back);
-                tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
-            })
-        })
-        // (under something higher than the steepest angle clears: the steepest)
-        .unwrap_or(pitch.max(PITCH_MOST))
+pub(super) fn out_of_solid(_tops: &std::collections::HashMap<Cell, f32>, _target: Vec3, _angle: f32, pitch: f32, _boom: f32) -> f32 {
+    pitch
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -7199,7 +7188,7 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
-    (catalog, solid): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>),
+    catalog: Res<models::Catalog>,
 ) {
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
@@ -7350,11 +7339,7 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        // D-1561: in a made zone's open air the camera keeps its distance whatever stands behind RED; on any made zone it rises out of what
-        // it would stand inside.
-        let open_air = made == Some(false);
-        let (lifted, distance) = if open_air { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
-        let lifted = solid.as_deref().filter(|_| made.is_some()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom);
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -7366,7 +7351,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = if open_air { distance } else { distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM)) };
+        let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };

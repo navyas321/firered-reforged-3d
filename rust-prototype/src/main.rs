@@ -1652,8 +1652,6 @@ fn main() {
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
-        .init_resource::<zone_scene::ZoneSolid>()
-        .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
         .init_resource::<zone_scene::ZoneSun>()
         .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
