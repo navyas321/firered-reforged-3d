@@ -168,6 +168,12 @@ def report(world, say):
         lost = dry - left if zone.get('kind') in skirt.OUTDOOR else dry & wet
         if lost:
             flooded[name] = len(lost)
-    for text, found in (('walked cells with nothing drawn under them', bare), ('land walked or not with no land drawn under it', flooded)):
-        say('world: %s: %d in all%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else ''))
+    # (a zone with no layers file holds no place of FireRed's: the game shows none of it; named apart on the land's line, as takes.py does)
+    layers = os.path.join(world, 'layers')
+    unused = sorted(n for n in flooded if os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, n + '.json')))
+    apart = "; and in zones no place of FireRed's holds: %d (%s)" % (sum(flooded[n] for n in unused), ', '.join(unused)) if unused else ''
+    for name in unused:
+        del flooded[name]
+    for text, found, more in (('walked cells with nothing drawn under them', bare, ''), ('land walked or not with no land drawn under it', flooded, apart)):
+        say('world: %s: %d in all%s%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else '', more))
     return bare

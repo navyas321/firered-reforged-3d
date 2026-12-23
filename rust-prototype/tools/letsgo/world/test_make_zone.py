@@ -881,6 +881,50 @@ def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordi
     assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
 
 
+def test_a_material_that_carries_let_s_go_s_shade_tint_says_so(tmp_path):
+    """A colour the maker fills in by itself (gf2glb.lg_extras) is no tint of the file's: only a carried Shadow_Color is said."""
+    def said_of(colours):
+        model = dict(textures=['wall'], materials=[dict(name='wall', shader='FieldCliffShader01', maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader='FieldCliffShader01', switches={}, values={}, colors=colours, render={}, maps=[dict(slot='Texture01', picture='wall', sampler={})])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j['materials'][0]['extras']['lg']
+    assert said_of({'Shadow_Color': (0.45, 0.45, 0.45)})['tint'] == 1
+    assert 'tint' not in said_of({})
+
+
+@pytest.mark.parametrize('shader, slot, at', [('FieldCliffShader02', 'HightlightMap', 3), ('FieldDefaultShader', 'HighlightMap', 5)])
+def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path, shader, slot, at):
+    def said_of(colours, values):
+        model = dict(textures=['wall', 'shine'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values=values, colors=colours)],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader=shader, switches={}, values=values, colors=colours, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={}), dict(slot=slot, picture='shine', sampler={})])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), shine=(90, 90, 90, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j, j['materials'][0]['extras']['lg']
+    j, lg = said_of({'lightColor': (0.1, 0.2, 0.3)}, {'HighrightMap_Val': 1.25})
+    assert lg['gleam'] == pytest.approx([0.1, 0.2, 0.3, 1.25])
+    assert j['images'][j['textures'][lg['tex'][at]]['source']]['name'] == 'shine'
+    assert said_of({'lightColor': (0.1, 0.2, 0.3)}, {})[1]['gleam'][3] == 1.0
+    assert 'gleam' not in said_of({}, {})[1]      # no colour of its own: nothing to add
+
+
+@pytest.mark.parametrize('shader', ['FieldCliffShader01', 'FieldRockShader', 'FieldGroundShader01', 'FieldObjectShader_Emission'])
+def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
+    def said_of(maps):
+        model = dict(textures=['wall', 'white', 'grey'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors={}, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255), grey=(90, 90, 90, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j['materials'][0]['extras']['lg']
+    assert said_of(['white'])['flat'] == 1
+    assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
+
+
 def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
     """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
     maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
@@ -1523,6 +1567,41 @@ def test_a_building_whose_door_is_shut_until_later_has_its_door_where_fire_red_s
     assert rows[1]['at'][0] == 2.5 and 2.0 <= rows[1]['at'][2] <= 3.5 and 'door' not in rows[1]
 
 
+def test_a_cliff_keeps_its_second_ground_its_blend_and_its_edge_band(tmp_path):
+    """A cliff's top is two grounds mixed by BlendTex, as the lawn is; BorderTex is a fringe laid along its edge by the third coordinates. Both
+    were carried and nothing read them: the top's material says `mix` 1 and the fringe is a layer of its own."""
+    data = b''
+    # three vertices a face: a top face without the fringe (u2 -0.05), a side face with it
+    corners = [((100, 0, 100), (0, 1, 0), -0.05, 0.85), ((200, 0, 100), (0, 1, 0), -0.05, 0.85), ((100, 0, 200), (0, 1, 0), -0.05, 0.85),
+               ((100, 0, 300), (0, 0, 1), 3.0, 0.8), ((200, 0, 300), (0, 0, 1), 4.0, 0.8), ((100, -100, 300), (0, 0, 1), 3.0, 0.75)]
+    for p, n, u, v in corners:
+        data += struct.pack('<3f3f2f2f2f', *p, *n, 0.5, 0.5, 0.25, 0.25, u, v)
+    attrs = [dict(type=t, fmt=0, count=c) for t, c in ((0, 3), (1, 3), (3, 2), (4, 2), (5, 2))]
+    slots = ('CliffTex01', 'GroundTex01', 'GroundTex02', 'BlendTex', 'BorderTex')
+    pictures = ('rock', 'grass', 'grass2', 'blots', 'fringe')
+    model = dict(textures=list(pictures), materials=[dict(name='cliff01', shader='FieldCliffShader01', maps=list(zip(slots, range(5))), switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name='cliff01', shader='FieldCliffShader01', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(slots, pictures)])]
+    tex = folder(tmp_path / 'tex', **{p: (90, 140, 40 * i, 255) for i, p in enumerate(pictures)})
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    made = [(p, j['materials'][p['material']]) for p in j['meshes'][0]['primitives']]
+    assert len(made) == 3, [m['name'] for _, m in made]
+    edge = next(x for x in made if x[1]['extras']['lg'].get('edge') == 1)
+    top = next(x for x in made if x[1]['extras']['lg'].get('mix') == 1 and x is not edge)
+    side = next(x for x in made if x is not edge and x is not top)
+    assert 'mix' not in side[1]['extras']['lg']
+    for m, slot, picture in ((top, 1, 'grass2'), (top, 4, 'blots'), (edge, 5, 'fringe')):
+        assert j['images'][j['textures'][m[1]['extras']['lg']['tex'][slot]]['source']]['name'] == picture, slot
+    prim, material = edge
+    # the fringe alone, over its own face, unseen until the shader reads it (the base alpha 0), its picture's coordinates counted from the bottom
+    assert len(rows(prim['indices'])) == 3 and material['alphaMode'] == 'BLEND' and material['pbrMetallicRoughness']['baseColorFactor'][3] == 0
+    assert material['extras']['lg']['side_uv'] == 0 and material['extras']['lg']['no_cast'] == 1
+    assert rows(prim['attributes']['TEXCOORD_1'])[0] == pytest.approx((3.0, 0.2))
+    lifted = [p[2] for p in rows(prim['attributes']['POSITION'])]
+    assert min(lifted) > max(p[2] for p in rows(side[0]['attributes']['POSITION'])) - 1e-6
+
+
 def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_path, monkeypatch):
     """The Center's screen: a blue picture, an orange EmissionColor on an EmissionMap. Both were dropped and the screen stayed blue."""
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
@@ -2058,7 +2137,8 @@ def test_a_vertex_many_triangles_share_is_stood_once(monkeypatch):
     cols = {0: [(0.0, 0.0, 0.0, 1.0), (100.0, 0.0, 0.0, 1.0), (0.0, 0.0, 100.0, 1.0), (100.0, 0.0, 100.0, 1.0)], 3: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]}
     monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda mesh: (None, cols))
     stood, real = [], make_zone.placed
-    monkeypatch.setattr(make_zone, 'placed', lambda b, bone, p, direction=False: stood.append(p) or real(b, bone, p, direction))
+    # (a mesh's vertices are handed over at once, as columns: the points counted are the columns' length)
+    monkeypatch.setattr(make_zone, 'placed', lambda b, bone, p, direction=False: stood.extend(zip(*p)) or real(b, bone, p, direction))
     model = dict(bones=bones, meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])])], groups=[dict(bone=0, mesh=0)])
     got = list(make_zone.triangles(model, (0, 0)))
     assert [corners for _, corners, _ in got] == [[(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (1.0, 0.0, 2.0)], [(3.0, 0.0, 0.0), (3.0, 0.0, 2.0), (1.0, 0.0, 2.0)]]
@@ -2102,3 +2182,123 @@ def test_a_room_that_is_not_made_again_still_has_its_black_cells_shut(tmp_path, 
         path.write_text(raw)      # the reader, at the next run
         assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == [] and len(reads) == 1
         assert json.loads(path.read_text())['cells'] == shut
+
+
+def test_only_the_pictures_a_model_names_are_decoded_and_written_for_it(tmp_path, monkeypatch):
+    """An area's shared sheet holds every place's pictures (212 in one, a route wearing 39): all were decoded and copied for each place."""
+    drawn = []
+    monkeypatch.setattr(make_zone.bntx, 'textures', lambda sheet: [dict(name=n, fmt=next(iter(make_zone.bntx.FMTS)) << 8) for n in sheet.decode().split()])
+    monkeypatch.setattr(make_zone.bntx, 'to_image', lambda t: drawn.append(t['name']) or Image.new('RGBA', (1, 1)))
+    work, one, two = tmp_path / 'work', tmp_path / 'one', tmp_path / 'two'
+    for folder_ in (work, one, two):
+        folder_.mkdir()
+    make_zone.sheets_into([b'grass rock sign'], str(one), str(work), wanted=['grass'])
+    make_zone.sheets_into([b'grass rock sign'], str(two), str(work), wanted=['grass', 'rock', 'elsewhere'])
+    assert drawn == ['grass', 'rock']
+    assert sorted(os.listdir(one)) == ['grass.png'] and sorted(os.listdir(two)) == ['grass.png', 'rock.png']
+
+
+def test_a_zone_the_game_never_takes_and_fire_red_holds_no_place_in_is_not_made(tmp_path, monkeypatch):
+    """Let's Go's GO Park pens (safari001_00 to 08, gogo_play01) hold no walked cell and no place of FireRed's: the game leaves them out, and
+    Setup made and shipped them all the same."""
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    shut = ['####'] * 4
+    zones = dict(pen=dict(cells=shut), meadow=dict(cells=shut, shut=[[0, 0]]), held=dict(cells=shut), road=dict(cells=['....'] * 4))
+    for name, zone in zones.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, kind='route', origin=[0, 0], width=4, height=4, heights=[[0] * 4] * 4,
+                                                                          source=dict(pack='made/up'))))
+    for name in ('meadow', 'held'):
+        (tmp_path / 'layers' / (name + '.json')).write_text('{}')
+    passed = []
+    made = make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None, tick=lambda done, of: passed.append((done, of)))
+    assert sorted(made) == ['held', 'meadow', 'road']
+    assert not (tmp_path / 'models' / 'pen.glb').exists()
+    assert passed[-1] == (4, 4), 'Setup\'s bar still ends'
+
+
+def test_a_let_s_go_room_s_shut_cell_wears_that_room_s_own_wall(tmp_path):
+    """Silph 5F: FireRed's shut cell Let's Go's room has no wall on was stood in Red's house wall, a plain pale green block in an office."""
+    (tmp_path / 'models').mkdir()
+    materials = [dict(name=n) for n in ('floor01', 'wall02', 'wall03')]
+    body = json.dumps(dict(materials=materials, accessors=[dict(count=c) for c in (300, 6, 60)],
+                           meshes=[dict(primitives=[dict(indices=i, material=i) for i in range(3)])])).encode()
+    (tmp_path / 'models' / 'silph.glb').write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def worn_rule(self, kind, zone, material):
+            return ('pieces/%s-%s-%s.glb' % (kind, zone, material), set(), 0, True)
+
+        def piece(self, *a):
+            return None
+    room = dict(zone='silph', kind='room', source=dict(room='t011r04/t011r0405_00'))
+    out, files = make_zone.made_blocked([dict(cell=[1, 1], what='wall')], room, Pieces(), print)
+    assert [row['model'] for row in out] == ['pieces/dress_wall-silph-wall03.glb'] and files == {out[0]['model']}, 'the wall with the most faces'
+
+
+def test_a_mesh_s_vertices_stood_at_once_are_the_same_numbers_to_the_last_bit():
+    """One at a time through every part of the chain was a fifth of the model step."""
+    bones = [dict(parent=-1, scale=(1.3, 0.7, 2.1), rot=(0.4, -1.1, 0.25), trans=(10.5, -3.0, 0.125)),
+             dict(parent=0, scale=(1.0, 1.0, 1.0), rot=(0.0, 0.0, 0.0), trans=(0.1, 0.2, 0.3)),
+             dict(parent=1, scale=(0.9, 1.1, 1.0), rot=(0.0, 0.9, 0.0), trans=(-7.0, 0.0, 33.3))]
+    points = [(12.34, -5.6, 7.8, 1.0), (0.0, -0.0, 1e-3, 1.0), (-1000.5, 2.25, 3.0, 1.0)]
+    for bone in (2, 1, -1):
+        for direction in (False, True):
+            alone = [make_zone.placed(bones, bone, v[:3], direction) for v in points]
+            assert repr(make_zone.stood_all(bones, bone, points, direction)) == repr(alone)
+    assert make_zone.stood_all(bones, 2, []) == []
+
+
+def test_a_cut_edge_lets_its_whole_source_model_go(tmp_path, monkeypatch):
+    """An edge is cut from a whole zone's model; its decoded vertices stayed until the zone was done, one whole model for each cut (a town
+    that cuts three held 500 MB more than it needs)."""
+    data = b''.join(struct.pack('<3f3f', *p, 0, 0, 1) for p in ((0, 0, 100), (200, 0, 100), (0, 50, 100), (200, 50, 100)))
+    attrs = [dict(type=t, fmt=0, count=3) for t in (0, 1)]
+    model = dict(textures=[], materials=[dict(name='wall')], bones=[dict(parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))],
+                 groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 2, 1, 3])], attrs=attrs, data=data)])
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'from.json').write_text(json.dumps(dict(source=dict(pack='a/b'))), encoding='utf-8')
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, {}, str(tmp_path)))
+    cuts = []
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: cuts.append(found) or ('pieces/x.glb', {'pieces/x.glb'}, 0.0))
+    asked = dict(material='wall', length=1)
+    for cut, row in ((make_zone.edge_piece, asked), (make_zone.edge_shapes, dict(asked, lengths=[1]))):
+        cut('', str(tmp_path), str(tmp_path), dict(row, **{'from': 'from'}))
+        assert not [got for got in gf2glb._DECODED.values() if got[0] is model['meshes'][0]]
+    assert len(cuts) >= 2      # both did cut
+
+
+def test_a_zone_s_pictures_are_packed_on_other_threads_and_come_out_the_same(tmp_path, monkeypatch):
+    """Deflating the pictures one after another was the model step's next largest part (11 of 89 s)."""
+    import threading
+    maps = [('GrassTex01', 'grass'), ('GroundTex01', 'soil')]
+    packed, real = [], make_zone.mips.picture
+    monkeypatch.setattr(make_zone.mips, 'picture', lambda data, name='': packed.append((name, threading.current_thread())) or real(data, name))
+
+    def made(folder_name):
+        make_zone.WRITTEN.clear()
+        (tmp_path / folder_name).mkdir()
+        j, _ = draws(tmp_path / folder_name, 'FieldGroundShader01', maps)
+        return j, {f.name: f.read_bytes() for f in (tmp_path / folder_name / make_zone.PICTURES).iterdir()}
+    together = made('ahead')
+    assert sorted(n for n, _ in packed) == ['grass', 'soil'], 'each once'
+    assert all(t is not threading.main_thread() for _, t in packed)
+    monkeypatch.setattr(make_zone.Pictures, 'ahead', lambda self, names: None)
+    assert made('alone') == together
+
+
+def test_a_door_two_cells_deep_is_one_door():
+    """Rocket Hideout B4F: FireRed's two-by-two door stood as two rows of leaves one behind the other."""
+    class Made:
+        wide = {}
+
+        def piece(self, *a, **k):
+            return "pieces/door.glb", {"pieces/door.glb"}, None
+
+    gate = {"make": "shutter", "cells": [[2, 3], [3, 3], [4, 3], [2, 4], [3, 4], [4, 4]]}
+    got, _ = make_zone.gate_pieces(gate, {"zone": "t007r0804"}, Made(), print)
+    assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]
