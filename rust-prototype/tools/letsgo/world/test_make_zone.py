@@ -2302,3 +2302,10 @@ def test_a_door_two_cells_deep_is_one_door():
     gate = {"make": "shutter", "cells": [[2, 3], [3, 3], [4, 3], [2, 4], [3, 4], [4, 4]]}
     got, _ = make_zone.gate_pieces(gate, {"zone": "t007r0804"}, Made(), print)
     assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]
+
+
+def test_let_s_go_s_forest_shade_card_is_not_drawn(tmp_path):
+    """Viridian Forest's floor was a pale grey sheet: its shade card (white, at the trees' height) was drawn as it stands."""
+    (tmp_path / 'wood').mkdir()
+    j, _ = draws(tmp_path / 'wood', 'FieldForestShadowShader', [('Texture01', 'shadow01_forest')])
+    assert not j.get('materials') and not any(m['primitives'] for m in j.get('meshes', []))
