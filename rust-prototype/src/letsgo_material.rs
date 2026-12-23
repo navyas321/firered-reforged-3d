@@ -4317,13 +4317,19 @@ mod picture_turn_tests {
         assert_eq!(turned_uv_transform(false, own), own);
     }
 
-    /// 4. Ground, cliff, rock, water, forest shadow, arena floor and the sky are tiled or not told by a picture: left as written.
+    /// The sky dome's picture has a bottom (its clouds) and top (deep blue), counted from the bottom like every Let's Go model's: read as
+    /// written, the clouds stood overhead and the horizon was deep blue.
+    #[test]
+    fn the_sky_dome_is_turned_like_every_lets_go_model() {
+        assert!(turn_of("FieldObjectShader", KIND_SKY, "cloud01_btl_sky|cloud01_btl_sky", "letsgo/battle/btl_sky.glb", &Upright::default()));
+    }
+
+    /// 4. Ground, cliff, rock, water, forest shadow and arena floor are tiled: left as written.
     #[test]
     fn ground_cliff_rock_water_and_sky_are_left_as_written() {
         for (shader, kind) in [
             ("FieldGroundShader01", 0), ("FieldCliffShader01", 0), ("FieldCliffShader02", 0), ("FieldRockShader", 0), ("FieldRockShader02", 0),
             ("FieldWaterShader01", KIND_WATER), ("FieldWaterShader02", KIND_WAVE), ("FieldForestShadowShader", 0), ("FieldBattleShader01", 0),
-            ("FieldObjectShader", KIND_SKY),
         ] {
             assert!(!turn_of(shader, kind, "x|x", "letsgo/viridian_5.glb", &Upright::default()), "{shader} kind {kind}");
         }

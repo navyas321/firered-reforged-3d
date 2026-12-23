@@ -3014,6 +3014,10 @@ mod tests {
     /// A made gym or cave is fought in its arena with no sky over it.
     #[test]
     fn only_an_arena_under_the_open_sky_has_the_sky() {
+        let ringed = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_grass": { "path": "grass.glb", "far": "ring.glb" } }));
+        let of = |set| stage_scenes(&ringed, "btl_N_grass", set).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(of(FarSet::Outdoor), ["grass.glb", "ring.glb", "sky.glb"], "the arena's far ring stands where its sky does");
+        assert_eq!(of(FarSet::Cave), ["grass.glb"]);
         let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb" } }));
         let of = |set| stage_scenes(&stages, "btl_N_cave", set).map(String::as_str).collect::<Vec<_>>();
         assert_eq!(of(FarSet::Outdoor), ["cave.glb", "sky.glb"]);
