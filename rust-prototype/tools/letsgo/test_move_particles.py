@@ -492,3 +492,9 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
         assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
                                  'world': True, 'dies': True, 'inherit': True}, tag
+
+
+def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
+    draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)])).get('draw')
+    assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
+    assert draw(3) is None                                                                # not known: faces the eye
