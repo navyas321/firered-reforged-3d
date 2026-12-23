@@ -1,0 +1,60 @@
+"""Let's Go's move timeline read into the move form (moves/FORM.md), on made-up timelines: nothing here is from either game."""
+import struct
+
+from moves import lg
+
+
+def f(x):
+    return struct.unpack('<I', struct.pack('<f', x))[0]
+
+
+def record(start, end, track, op, words=(), text=None, text_size=256):
+    body = (text.encode().ljust(text_size, b'\0') if text else b'') + struct.pack('<%dI' % len(words), *[w & 0xFFFFFFFF for w in words])
+    return struct.pack('<IIII', start, end, track, op << 16) + body
+
+
+def timeline(*records):
+    return b'SESD' + struct.pack('<III', 3, 0, 200) + b''.join(records) + struct.pack('<I', 0xFFFFFFFF)
+
+
+def test_an_attack_motion_is_the_users_clip_at_its_frame():
+    move = lg.read(timeline(record(30, 30, 10, 0x14, (0, 41))), 7)
+    assert (move['move'], move['game'], move['rate'], move['end']) == (7, 'letsgo', 60, 200)
+    assert move['steps'] == [{'at': 30, 'to': 30, 'do': 'attack_motion', 'who': 0, 'motion': 41}]
+
+
+def test_a_camera_gives_whom_it_looks_from_its_place_and_its_time():
+    words = (1, 5, f(280), f(80), f(400), f(0), f(30), f(0), f(0), 100, 1, 1, 1, 0, 3, 1, 1, 1, 1, 1, 1)
+    move = lg.read(timeline(record(21, 27, 0x70000A, 0x24, words)), 7)
+    assert move['steps'] == [{'at': 21, 'to': 27, 'do': 'camera_to', 'who': 1, 'node': 5, 'pos': [280.0, 80.0, 400.0],
+                              'look': [0.0, 30.0, 0.0], 'fov': 0.0, 'rate': 100, 'ease': 3, 'variant': 0x70}]
+
+
+def test_a_particle_carries_its_handle_and_its_place_is_bound_to_it():
+    place = (1, 5, f(0), f(10), f(0), 100, 0, 0, 1, 1, 0, 0, 1, 1, 0)
+    move = lg.read(timeline(record(49, 84, 12, 0x36, (0, 0, 2, 6, 0), text='data:/bin/battle/waza/particle/ew999/ew999_hit.ptcl'),
+                            record(49, 49, 12, 0x3a, place),
+                            record(49, 49, 12, 0x3e, (f(0.5), f(0.5), f(0.5), 1, 0))), 999)
+    assert move['steps'] == [
+        {'at': 49, 'to': 84, 'do': 'particle', 'handle': 12, 'file': 'ew999_hit.ptcl'},
+        {'at': 49, 'to': 49, 'do': 'particle_place', 'handle': 12, 'who': 1, 'node': 5, 'pos': [0.0, 10.0, 0.0], 'rate': 100, 'ease': 0},
+        {'at': 49, 'to': 49, 'do': 'particle_scale', 'handle': 12, 'scale': [0.5, 0.5, 0.5], 'relative': 1, 'ease': 0}]
+
+
+def test_an_unnamed_record_is_counted_and_never_guessed():
+    move = lg.read(timeline(record(5, 5, 1, 0x78, (1, 1, 0, 0, 0, 0)), record(9, 9, 1, 0x78, (1, 1, 0, 0, 0, 0))), 1)
+    assert move['steps'] == [] and move['unread'] == [{'code': '0x78', 'count': 2, 'frames': [5, 9]}]
+    assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
+
+
+def test_a_step_named_only_likely_says_so_in_the_counts():
+    move = lg.read(timeline(record(50, 85, 8, 0x2a, (f(0), f(1), f(5), 1, 1, 1))), 1)
+    assert move['steps'] == [{'at': 50, 'to': 85, 'do': 'camera_shake', 'srate': 0.0, 'erate': 1.0, 'dec': 5.0, 'axis': 1, 'who': 1}]
+    assert move['counts'] == {'read': 1, 'likely': 1, 'unread': 0}
+
+
+def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
+    move = lg.read(timeline(record(1, 1, 0, 0x70, (7,), text='Play_SE_made', text_size=64),
+                            record(2, 2, 11, 0x55, (f(-60), f(180), f(0), 1, 0))), 1)
+    assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'sound', 'cue': 'Play_SE_made'},
+                             {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
