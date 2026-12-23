@@ -23,6 +23,8 @@ def parts(kind, length):
         return [('phone_body', (-0.16, 0.16, 0.55, 0.95, 0.0, 0.08)), ('phone_hand', (-0.14, 0.14, 0.82, 0.9, 0.08, 0.14))]
     if kind == 'floor_switch':      # a pressure plate in its rim, low enough to walk on
         return [('switch_rim', (-0.36, 0.36, 0.0, 0.03, -0.36, 0.36)), ('switch_plate', (-0.26, 0.26, 0.03, 0.06, -0.26, 0.26))]
+    if kind == 'kerb':      # a ledge's hop on paving: a low stone edge across its cell
+        return [('stone', (a, b, 0.0, 0.1, -0.09, 0.09))]
     if kind == 'floor_arrow':      # a painted arrow on the floor, its head north
         shaft = [('arrow_paint', (-0.09, 0.09, 0.0, 0.014, -0.02, 0.36))]
         return shaft + [('arrow_paint', (-w, w, 0.0, 0.014, z, z + 0.1)) for w, z in ((0.3, -0.12), (0.2, -0.22), (0.1, -0.32))]

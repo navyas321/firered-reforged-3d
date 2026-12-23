@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 42
+MADE = 43
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
 # floor: drawn as it stands it is a pale sheet over the whole forest
@@ -2070,6 +2070,11 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
             way, turn = hop
             if steps_down(zone, (x, z), way):
+                continue
+            if 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':      # the lip is soil and grass: paving wears a low kerb
+                made = pieces.by_rule('kerb')
+                out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
                 continue
             lip = (outdoor or zone.get('kind') == 'cave') and dress('town').get('edges', {}).get('l' if outdoor else 'c', {})
             if lip and lip.get('model'):
