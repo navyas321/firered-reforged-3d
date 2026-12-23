@@ -42,6 +42,8 @@ pub struct Step {
     pub power_from: f32,
     pub power_to: f32,
     pub toward: usize,
+    /// A special turn's spot (1: the middle of the other side).
+    pub spot: u32,
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
@@ -572,8 +574,9 @@ impl Made {
                     out.turn[who] = mixed(out.turn[who], to);
                 }
                 // To face the Pokemon the step names, from where the two stand (nothing to do where they stand across from each other).
-                "turn_to" if s.toward.min(1) != who => {
-                    let other = s.toward.min(1);
+                // (A special turn to spot 1 faces the other side's middle: in a single battle, the other Pokemon.)
+                what @ ("turn_to" | "turn_special") if (what == "turn_to" && s.toward.min(1) != who) || (what == "turn_special" && s.spot == 1) => {
+                    let other = if what == "turn_to" { s.toward.min(1) } else { 1 - who };
                     let (from, to) = (anchor(who, 0), anchor(other, 0).pos);
                     // Where the two have got to by now.
                     let [x, z] = [0, 2].map(|i| to[i] + out.offset[other][i] - from.pos[i] - out.offset[who][i]);
