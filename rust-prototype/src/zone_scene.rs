@@ -138,6 +138,12 @@ fn leaf_ready(event: On<bevy::scene::SceneInstanceReady>, leaves: Query<&ZoneLea
 #[derive(Component)]
 pub(super) struct LeafNode(AnimationNodeIndex);
 
+/// The way the drawn zone's light travels, where the player stands on a made zone.
+#[derive(Resource, Default)]
+pub(super) struct ZoneSun(pub Option<Vec3>);
+
+pub(super) fn zone_sun() {}
+
 /// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
 const AT_DOOR: f32 = 1.2;
 
@@ -324,6 +330,29 @@ mod tests {
         swing(&mut run_out, node, false, 1.0);
         let turned = run_out.animation(node).unwrap();
         assert!(turned.speed() == -1. && turned.seek_time() < 1.0 && turned.seek_time() > 0.99, "{}", turned.seek_time());
+    }
+
+    /// FORM.md's `toward.shadow`: the game has one sun, and on a made zone its light travels the way the zone's file says, the light
+    /// Let's Go casts its shadows with. A zone that says none keeps the hour's sun.
+    #[test]
+    fn the_sun_on_a_made_zone_travels_the_way_the_zone_says() {
+        use crate::{daynight_scene, presentation};
+        let travels = |zone: &'static str| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.init_resource::<ZoneSun>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<&Transform, With<presentation::SceneSun>>().single(w).unwrap().forward().as_vec3()
+        };
+        let says = travels(r#"{"toward": {"shadow": [0.39, -0.82, -0.42]}}"#);
+        assert!(says.distance(Vec3::new(0.39, -0.82, -0.42).normalize()) < 0.01, "as the file says: {says}");
+        let down = travels(r#"{"toward": {"shadow": [0, -1, 0]}}"#);
+        assert!(down.distance(Vec3::NEG_Y) < 0.01, "a room's is straight down: {down}");
+        let silent = travels("{}");
+        assert!(silent.distance(says) > 0.05 && silent.distance(down) > 0.05 && silent.y < 0., "none said: the hour's: {silent}");
     }
 
     /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.
