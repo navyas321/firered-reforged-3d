@@ -29,7 +29,7 @@ pub(super) fn draw(
     zones: Option<Res<ZoneScenes>>,
     screen: Res<super::battle_screen::Screen>,
     time: Res<Time>,
-    mut kit: ResMut<super::models::Kit>,
+    mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,

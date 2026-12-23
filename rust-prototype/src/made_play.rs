@@ -530,3 +530,38 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     }
 }
 
+/// How much a luminance of 50, the most a move asks, adds to the bloom's strength. A stand-in: the game's scale is not read.
+const GLARE_AT_50: f32 = 0.4;
+
+/// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
+/// settings there is none to change.
+pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res<super::battle_screen::Screen>, mut cameras: Query<&mut Bloom>, mut own: Local<Option<Bloom>>) {
+    let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
+    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| m.seen_by(l.side).glare(m.frame(l.turn, l.t))));
+    for mut bloom in &mut cameras {
+        let Some((share, luminance, threshold)) = set else {
+            if let Some(was) = own.take() {
+                *bloom = was;
+            }
+            continue;
+        };
+        let was = own.get_or_insert_with(|| bloom.clone()).clone();
+        bloom.intensity = was.intensity + share * (luminance / 50. * GLARE_AT_50 - was.intensity);
+        bloom.prefilter.threshold = was.prefilter.threshold + share * (threshold - was.prefilter.threshold);
+        bloom.composite_mode = BloomCompositeMode::Additive;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_stands_at_the_models_own_point_of_its_name() {
+        let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
+        assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
+        assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
+        let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
+        assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
+    }
+}
