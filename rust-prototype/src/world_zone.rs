@@ -112,6 +112,15 @@ pub struct Zone {
     pub joins: Vec<Join>,
     #[serde(default)]
     pub spots: Vec<Spot>,
+    /// FireRed's other layouts of the place, by FireRed's name for each (the Trainer Tower's `doubles` and `knockout`): the same size.
+    #[serde(default)]
+    pub forms: std::collections::BTreeMap<String, Form>,
+}
+
+/// One other layout of a zone: its cells, written as the zone's own.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Form {
+    pub cells: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -282,6 +291,14 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        for (name, form) in &self.forms {
+            let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
+            if (shaped.width(), shaped.height()) != (map.width(), map.height()) {
+                return Err(format!("Zone {}: the form {name} is not of its size", self.zone));
+            }
+            map.alt_layouts.push(crate::AltLayout { name: name.clone(), id: 0, tiles: shaped.tiles, cells: shaped.cells, behaviors: shaped.behaviors,
+                terrains: shaped.terrains, encounter_types: shaped.encounter_types });
+        }
         Ok(map)
     }
 }

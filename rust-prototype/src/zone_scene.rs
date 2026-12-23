@@ -69,7 +69,13 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 // The zone's own moving materials (FORM.md), for its model.
-                let model = format!("models/{zone}.glb");
+                let mut model = format!("models/{zone}.glb");
+                // A place showing another of its layouts is drawn by that layout's own model, where the maker made one.
+                let mut placed = placed;
+                if let Some(shaped) = m.layout_showing().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file()) {
+                    placed.iter_mut().filter(|p| p.file == model).for_each(|p| p.file = shaped.clone());
+                    model = shaped;
+                }
                 let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
                     super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
                 });
@@ -538,6 +544,24 @@ mod tests {
         set(&mut app, [false, false]);
         assert_eq!(stood(&mut app, "bars"), [false], "open: it is gone");
         assert_eq!(stood(&mut app, "post"), [true], "a gate that names no cell is an ordinary piece");
+    }
+
+    /// A floor showing another of its layouts is drawn by that layout's model.
+    #[test]
+    fn a_place_in_another_layout_is_drawn_by_that_layouts_model() {
+        use crate::presentation;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            std::fs::write(world.join("models").join("pallet@doubles.glb"), b"fixture").unwrap();
+            let mut cells = pallet.cells.clone();
+            cells[0] ^= 0x0400;
+            pallet.alt_layouts.push(firered_native_prototype::AltLayout { name: "doubles".into(), id: 1, tiles: pallet.tiles.clone(), cells,
+                behaviors: pallet.behaviors.clone(), terrains: Vec::new(), encounter_types: pallet.encounter_types.clone() });
+            assert!(pallet.set_layout_named(Some("doubles")));
+        });
+        let w = app.world_mut();
+        let models: Vec<String> = w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w)
+            .filter_map(|r| r.0.path().map(|p| p.to_string())).filter(|p| p.contains("models/")).collect();
+        assert!(models.len() == 1 && models[0].contains("pallet@doubles.glb"), "{models:?}");
     }
 
     /// D-1539: a thing on a cell that holds furniture stands on the model's top there, not inside it on the floor; what hangs well above

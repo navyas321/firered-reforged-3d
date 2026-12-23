@@ -483,6 +483,23 @@ fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result
     Ok(())
 }
 
+/// What the layer stands stands in every form of the place.
+fn stand_things_on_forms(map: &mut Map, layer: &Layer) -> Result<(), String> {
+    fn swap(map: &mut Map, alt: &mut crate::AltLayout) {
+        std::mem::swap(&mut map.tiles, &mut alt.tiles);
+        std::mem::swap(&mut map.cells, &mut alt.cells);
+        std::mem::swap(&mut map.behaviors, &mut alt.behaviors);
+    }
+    let mut forms = std::mem::take(&mut map.alt_layouts);
+    for alt in &mut forms {
+        swap(map, alt);
+        stand_things(map, layer)?;
+        swap(map, alt);
+    }
+    map.alt_layouts = forms;
+    Ok(())
+}
+
 /// FireRed's nurses and clerks talk across a counter (MB_COUNTER), and a zone's cells only say blocked: the blocked cell between such a
 /// person and a walked cell two away is a counter.
 fn counters(map: &mut Map) {
@@ -792,10 +809,16 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
-        (new.terrains, new.alt_layouts, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
+        (new.terrains, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
+        // The zone's forms are the place's other layouts, under FireRed's numbers (a script sets one by number or by name).
+        new.alt_layouts = std::mem::take(&mut map.alt_layouts);
+        for alt in &mut new.alt_layouts {
+            alt.id = place.alt_layouts.iter().find(|a| a.name == alt.name).map_or(0, |a| a.id);
+        }
         (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
         stand_things(&mut new, layer)?;
+        stand_things_on_forms(&mut new, layer)?;
         counters(&mut new);
         let turned = place.npcs.iter().map(|n| n.local_id).chain(layer.faces.keys().filter_map(|k| k.strip_prefix("npc:")?.parse().ok())).filter_map(|id| {
             let event = format!("npc:{id}");
@@ -1693,5 +1716,29 @@ mod tests {
         let mut data = actors::Data::source();
         laid.lay_actors(&mut data);
         assert!(data.maps["safari_meadow"].objects.is_empty() && data.maps["safari_meadow"].script.is_empty());
+    }
+
+    /// FORM.md's `forms`: the Trainer Tower's floors take another layout by the script; the zone's form is that layout, by FireRed's name
+    /// and number, with what the layer stands on it, and the first layout comes back.
+    #[test]
+    fn a_zones_form_is_the_places_other_layout() {
+        let mut floor = zone("mt", &["....", "....", "...."]);
+        floor.forms.insert("doubles".into(), crate::world_zone::Form { cells: vec!["....".into(), ".##.".into(), "....".into()] });
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower", "stands": [[3, 0]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "doubles", "id": 366, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut map = world.map("tower").clone();
+        let walked = |m: &Map| [Cell(1, 1), Cell(3, 0)].map(|c| m.terrain_walkable(c));
+        assert_eq!(walked(&map), [true, false]);
+        assert!(map.set_layout_named(Some("doubles")));
+        assert_eq!((walked(&map), map.layout_showing()), ([false, false], Some("doubles")));
+        assert!(map.set_layout_named(None));
+        assert_eq!(walked(&map), [true, false]);
+        assert!(map.set_layout(366), "by FireRed's number too");
+        assert_eq!(walked(&map), [false, false]);
     }
 }
