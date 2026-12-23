@@ -268,6 +268,11 @@ fn read_stages(manifest: &serde_json::Value) -> Stages {
     stages
 }
 
+/// The scenes of an arena's battle: the arena and, under an open sky only, the sky (never a sky in a room or under the ground).
+fn stage_scenes<'a>(stages: &'a Stages, name: &str, _set: FarSet) -> impl Iterator<Item = &'a String> {
+    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter().chain(&stages.sky)
+}
+
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.files.is_empty()
 }
@@ -913,8 +918,7 @@ pub(super) fn update(
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
         } else if let (None, Some(name)) = (state.world, arena) {
-            let file = stages.files.get(&name).or_else(|| stages.files.values().next());
-            for file in file.into_iter().chain(&stages.sky) {
+            for file in stage_scenes(&stages, &name, set) {
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
             }
@@ -2950,6 +2954,17 @@ mod tests {
         assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass", "btl_N_road"]).as_deref(), Some("btl_N_road"), "the ground's is not made");
         assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass"]).as_deref(), Some("btl_N_grass"), "out of doors never the walls");
         assert_eq!(arena("MAP_TYPE_INDOOR", 0, false, &["btl_N_grass"]), None, "a room takes its far set, never grass");
+    }
+
+    /// A made gym or cave is fought in its arena with no sky over it.
+    #[test]
+    fn only_an_arena_under_the_open_sky_has_the_sky() {
+        let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb" } }));
+        let of = |set| stage_scenes(&stages, "btl_N_cave", set).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(of(FarSet::Outdoor), ["cave.glb", "sky.glb"]);
+        for set in [FarSet::Room, FarSet::Cave] {
+            assert_eq!(of(set), ["cave.glb"]);
+        }
     }
 
     /// A stage whose scene is not in yet holds the reveal; once it is, the reveal goes on.
