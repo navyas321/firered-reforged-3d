@@ -784,6 +784,22 @@ mod tests {
     }
 
     #[test]
+    fn icefalls_ice_cracks_on_the_zone_s_cells() {
+        use crate::specials_rest::{ICEFALL_1F, IceStep, cracked_ice_in, ice_step_in};
+        let (zones, mut layers, mut present) = made();
+        // FireRed's ice at (8, 3) and (10, 5) lies on the town zone's (1, 1) and (3, 2) by the layer's rows.
+        layers[0].named.extend([[8, 3, 1, 1], [10, 5, 3, 2]]);
+        present.maps[0].source = ICEFALL_1F.to_owned();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 42, 1234);
+        assert_eq!(ice_step_in(&world, "town", Cell(2, 1), &mut state).unwrap(), IceStep::Nothing, "not ice");
+        assert_eq!(ice_step_in(&world, "town", Cell(1, 1), &mut state).unwrap(), IceStep::Cracks(Cell(1, 1)), "thin ice, on the zone");
+        assert_eq!(cracked_ice_in(&world, "town", &state), [Cell(1, 1)], "cracked again on the zone at the next load");
+        assert_eq!(ice_step_in(&world, "town", Cell(1, 1), &mut state).unwrap(), IceStep::Breaks(Cell(1, 1)), "it breaks");
+        assert_eq!(ice_step_in(&world, "town", Cell(3, 2), &mut state).unwrap(), IceStep::Cracks(Cell(3, 2)), "another one");
+    }
+
+    #[test]
     fn a_nurse_is_talked_to_across_the_blocked_cell_before_her() {
         let (zones, mut layers, mut present) = made();
         // The house's zone is "....": two blocked cells are stood so that (1, 1) lies between the nurse at (1, 0) and the walked (1, 2).

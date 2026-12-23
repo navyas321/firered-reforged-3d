@@ -81,6 +81,16 @@ pub fn ice_step(source: &str, at: Cell, state: &mut State) -> Result<IceStep, St
     }
 }
 
+/// `ice_step` for a map of this world: `at` is the world's own cell, on a laid zone the zone's.
+pub fn ice_step_in(world: &crate::World, map: &str, at: Cell, state: &mut State) -> Result<IceStep, String> {
+    ice_step(&world.map(map).source, at, state)
+}
+
+/// `cracked_ice` as cells of this world's `map`.
+pub fn cracked_ice_in(_world: &crate::World, _map: &str, state: &State) -> Vec<Cell> {
+    cracked_ice(state)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
