@@ -368,3 +368,12 @@ def test_the_case_names_what_is_hidden_under_a_holder():
     place = {"npcs": [{"local_id": 1, "at": [31, 13]}], "hidden_items": [{"at": [31, 13]}, {"at": [2, 2]}]}
     layer = {"cells": {"npc:1": [1, 1], "hidden:31,13": [2, 2], "hidden:2,2": [3, 3]}}
     assert close.underfoot(place, layer, ["npc:1"]) == {"hidden:31,13": "npc:1"}
+
+
+def test_no_wall_is_laid_that_shuts_something_behind_it_for_good():
+    """The rule for every wall: what is reached from a way of the place with all open is still reached once the wall stands."""
+    one = case("cut", floor("...", "#.#"), {"cells": {"npc:9": [1, 1]}}, {"warp:0,0": (0, 0), "warp:2,0": (2, 0)}, {"npc:9": []})
+    one["never"] = {("warp:0,0", "warp:2,0"), ("warp:2,0", "warp:0,0")}
+    left = close.widen([one])
+    assert not one["layer"].get("blocked")
+    assert any("for good" in why for _, _, why in left)

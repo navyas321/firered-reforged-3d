@@ -350,6 +350,29 @@ def _lost(case, layer, was=()):
     return out
 
 
+def _orphans(case, before, after, was):
+    """THE rule for every wall: with all open (the case's gate, trees, lines and holders gone), what the plan reached from a way before the
+    walls is still reached after them: every way from every way FireRed joins to it, every thing from some way. -> what is not."""
+    walls = [{tuple(b["cell"]) for b in layer.get("blocked", [])} for layer in (before, after)]
+    if walls[1] <= walls[0]:
+        return set()
+    full = case["floor"] | set(was) | _shut(case, before) | _shut(case, after)
+    pads, never = case.get("pads", ()), case.get("never", ())
+    at = {way: set().union(set(), *(({c} & full) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & full) for c in cells)) for way, cells in case["ways"].items()}
+    far = [{way: _flood(full - shut, cells, pads) for way, cells in at.items()} for shut in walls]
+    out = set()
+    for a in at:
+        for b in at:
+            if a != b and "never" in case and (a, b) not in never and not ((b, a) in never and b not in case["connected"].get(a, ())) and any(_touches(c, far[0][a]) for c in at[b]) and not any(_touches(c, far[1][a]) for c in at[b]):
+                out.add(b)
+    for i in case["things"]:
+        if i not in case["ways"] and i in before.get("cells", {}):
+            reached = [any(_touches(tuple(layer["cells"][i]), region) for region in far[k].values()) for k, layer in enumerate((before, after))]
+            if reached[0] and not reached[1]:
+                out.add(i)
+    return out
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
@@ -357,13 +380,23 @@ def widen(cases):
         before = copy.deepcopy(case["layer"])
         was = {tuple(before["cells"][i]) for i in case["people"]}
         had = _lost(case, before, was)
-        out += [(case["place"], case["kind"], why) for why in widen_one(case)]
-        for ident, who in case.get("under", {}).items():
-            case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
-        if _lost(case, case["layer"], was) - had:  # a leak left is better than a thing shut that FireRed reaches
+        # walls first; where one would shut something for good, the gate takes every cell (it opens with its flag); else the leak stays
+        first = set()
+        for attempt in (case, dict(case, never=(), fr_shut=lambda cell: None)):
+            why = widen_one(attempt)
+            for ident, who in case.get("under", {}).items():
+                case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
+            orphaned = _orphans(case, before, case["layer"], was)
+            lost = _lost(case, case["layer"], was) - had
+            if not orphaned and not lost and (not first or case["layer"] != before):
+                out += [(case["place"], case["kind"], one) for one in why]
+                break
+            first = first or set(orphaned or {i for _, i in lost})
             case["layer"].clear()
-            case["layer"].update(before)
-            out.append((case["place"], case["kind"], "not widened: it would shut what FireRed reaches"))
+            case["layer"].update(copy.deepcopy(before))
+        else:
+            what = sorted(first)[:3]
+            out.append((case["place"], case["kind"], "not widened: it would shut what FireRed reaches, left open (%s for good)" % ", ".join(what)))
     return out
 
 
