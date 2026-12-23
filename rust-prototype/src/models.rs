@@ -6769,6 +6769,20 @@ mod tests {
         let doors = super::door_cells_on(scenery, &world);
         assert_eq!(doors.keys().collect::<Vec<_>>(), ["route1"]);
     }
+    /// The import's berth is FireRed's harbour: a zone's ship is found in the zone's own pieces.
+    #[test]
+    fn a_made_zone_takes_no_berth_of_fireds_map() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1"] {
+            scenery.berths.insert(id.to_string(), super::Berth { scene: 0, at: [0.; 2], length: 1., depth: 1., top: 1. });
+        }
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!(scenery.berths.keys().collect::<Vec<_>>(), ["route1"]);
+    }
     /// The entries that name a scene of FireRed's drawing by its number must not fall on a zone's scene of the same number.
     #[test]
     fn a_made_zone_takes_no_entry_that_names_a_scene_of_fireds_drawing() {
