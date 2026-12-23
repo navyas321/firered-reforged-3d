@@ -4,10 +4,13 @@ usage: python import_letsgo_battle.py <Let's Go RomFS root> <out assets dir> [st
 Stages are centred on the battle origin at 0.01 scale; battle.json lists them with the
 FireRed map ids that use each one. btl_N_* are the full trainer-battle arenas; btl_F_*
 are only rings meant to surround the overworld, so they are not used.
+
+Made: the arenas of STAGES, and every other arena Let's Go's ground names (arenas.py): a place of the made world is fought in its own.
+One of those others that cannot be made is said and left out; the rest are made.
 """
 import os, sys, json, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb
+import arenas, gfpak, bntx, gf2glb, stopped
 
 STAGES = {
     'btl_N_grass': ['route1', 'route2', 'route22', 'viridian_forest'],
@@ -39,9 +42,16 @@ def main(romfs, out, only=()):
             print(name, convert_stage(romfs, name, os.path.join(dst_dir, name + '.glb')))
         return
     manifest = {}
-    for name, maps in STAGES.items():
+    named = sorted(set(arenas.read(romfs).values()) - set(STAGES))
+    for name, maps in list(STAGES.items()) + [(name, []) for name in named]:
         dst = os.path.join(dst_dir, name + '.glb')
-        info = convert_stage(romfs, name, dst)
+        try:
+            info = convert_stage(romfs, name, dst)
+        except Exception as e:
+            if name in STAGES or stopped.not_the_maps(e):
+                raise
+            print('battle: %s not made: %s: %s' % (name, type(e).__name__, e))
+            continue
         manifest[name] = dict(path='letsgo/battle/%s.glb' % name, maps=maps,
                               sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info)
         print(name, info)

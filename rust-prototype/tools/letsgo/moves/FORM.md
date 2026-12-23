@@ -25,8 +25,7 @@ A reader passes over keys and kinds it does not know.
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
 - `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
-  the lower number: Brilliant Diamond's camera of the same move is that one (where the two differ, 112 matched in 37 of 57 and 113 in 14
-  of 58). What makes Let's Go take the other is not in the files.
+  the lower number (of two cameras numbered 112 and 113, the nearer: see below). What makes Let's Go take the other is not in the files.
 - A key the game's record does not give is left out.
 
 | `do` | keys | what |
@@ -50,7 +49,7 @@ A reader passes over keys and kinds it does not know.
 | `damage` | who | the moment the HP bar moves |
 | `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
 | `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
-| `camera_pos` | pos, look, fov, ease, relative | the camera goes to a spot |
+| `camera_pos` | pos, look, fov, ease, relative | the camera goes to a spot; `relative` with no shot before it: beside the battle's own |
 | `camera_reset` | ease, all | back to the battle's view |
 | `camera_shake` | srate, erate, dec, axis, who | the camera shakes |
 | `camera_twist` | twist | the camera rolls |
@@ -68,6 +67,8 @@ A reader passes over keys and kinds it does not know.
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
+| `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading, off until seen) |
+| `model_mode` | handle, `mode`, `on` | how a model is drawn (a reading, off until seen; the player does nothing for it) |
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays; a state is a motion named after the model, held in its .glb (`states`: model to motions, in the .glb's order) |
@@ -76,6 +77,7 @@ A reader passes over keys and kinds it does not know.
 | `tint_particles` | colour, alpha, reset | every particle of the move is multiplied by it from that step, gliding over its frames; `reset`: back to none (a reading) |
 | `shadow_visible` | who, visible | whether that Pokemon casts its shadow |
 | `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
+| `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step, gliding over its frames, until the next; `reset`: back to the game's own (a reading; how strong a luminance looks is a stand-in) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
@@ -116,7 +118,7 @@ not give, or the reader does not know in that game, is left out.
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
-| `distorts` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1); it is given no picture and so draws nothing |
+| `distorts`, `bend` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1): its picture is an offset map, `bend` its strength across and down |
 | `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright |
 | `path` | Let's Go: the emitter moves of itself, `[frame, x, y, z]` keys from its start (its `EAET` part) |
 | `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |
@@ -144,4 +146,13 @@ Let's Go's pairs are (112,113), (110,111), (20,21), (10,13), (22,23); records of
 (112,113), 188 pairs: 80 identical, 51 `camera_to`. Of those 51, the second differs in: pos z 37, pos x 32, pos y 17, look y 13,
 look z 13, fov 7, look x 5, node 4, ease 3, to 2; it stands nearer in 26, farther in 12, as far in 13; lower in 11, higher in 6;
 it is never mirrored as a rule (same side of x in all 51). No field of a record says which plays: the choice is the game's code's.
-The player takes the lower.
+The player takes the lower, but of two cameras numbered 112 and 113 the nearer one: a stand-in. One shot of Let's Go's film (Jump
+Kick) fits the near camera; against it, Brilliant Diamond's camera of the same move matched 112 more often than 113. Of the game's 354 moves,
+22 hold such camera pairs: 113 is the nearer in 14, the farther in 7, both ways in 1.
+
+What the files do say: (20,21) is mirrored (angles and places with their signs turned; one particle file of 21 is the 20 one's
+name with `_Reverse`), and moves hold 20/21 beside 110 to 113, so the side is the pair (20,21) and the hundreds are not the side.
+Reading, off until `'side'` is in `lg.CONFIRMED`: 20 plays when the player's side uses the move, 21 when the foe's does (`user` 0
+and 1 on the steps, in place of `variant`). (110,111) stand mostly on whom the user is (`who` 0), (112,113) mostly on the
+target (`who` 1), and neither mirrors: a thing of the Pokemon shown (its size is the likeliest) that no field of the record names
+and whose direction the files do not settle: the second stands nearer about twice as often as farther, not always.

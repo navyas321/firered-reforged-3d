@@ -112,11 +112,19 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
     def read(romfs, world, say):
         with open(os.path.join(world, 'index.json'), 'w') as f:
             json.dump(dict(format=1, zones=[], areas={}), f)
+        sets = {name: dict(directed=[dict(toward=[0, -1, i])] * 4, shadow=dict(toward=[0, -1, i])) for i, name in enumerate(('default', 'dungeon', 'room'))}
+        with open(os.path.join(world, 'lights.json'), 'w') as f:
+            json.dump(dict(format=1, sets=sets), f)
 
     steps = (read, lambda world, data: 'laid', stage.added, lambda romfs, world, work, log: None, stage.dress)
     assert stage.make('romfs', out, say=lambda line: None, steps=steps, second='made/up') == []
     world = os.path.join(out, 'world')
     assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['tanoby_ruins_monean_chamber.json']
+    with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:
+        zone = json.load(f)
+    # caves-in-daylight: an added cave is lit as a cave, not as a room
+    assert (zone['kind'], zone['light'], zone['light_level']) == ('cave', 'dungeon', 0.3)
+    assert zone['toward'] == dict(directed=[[0, -1, 1]] * 4, shadow=[0, -1, 1])
     assert dressed == [('tanoby_ruins_monean_chamber', 'ruin_room')]
 
 

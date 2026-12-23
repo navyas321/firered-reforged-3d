@@ -220,6 +220,7 @@ def test_a_distorting_material_draws_no_picture_of_its_own():
     assert bd_particles.emitter('made', system(), {'_Distortion': 1.0})['distorts'] is True
     assert 'distorts' not in bd_particles.emitter('made', system(), {'_Distortion': 0.0})
     assert 'distorts' not in bd_particles.emitter('made', system())
+    assert bd_particles.emitter('made', system(), {'_Distortion': 1.0, '_DistortionStrengthX': 0.2, '_DistortionStrengthY': 0.1})['bend'] == [0.2, 0.1]
 
 
 def test_a_mesh_particles_mesh_is_held_in_our_space():
@@ -244,3 +245,43 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     floats = {'_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 1.0}
     assert bd_particles.multiplied(floats) == ['_Texture1']          # an added layer is not read
     assert bd_particles.multiplied({}) == []
+
+
+def primitive_file(points, uvs, indices):
+    """A made-up FRES of one model of one mesh, holding only what the reader asks: its vertex list, its mesh, its buffers."""
+    base, rlt = 0x400, 0x300
+    b = bytearray(base)
+    b[:8] = b'FRES    '
+    struct.pack_into('<I', b, 0x18, rlt)
+    struct.pack_into('<Q', b, 0x28, 0x40)                                       # the models
+    b[0x40:0x44] = b'FMDL'
+    struct.pack_into('<Q', b, 0x40 + 0x30, 0x100)                               # its shapes
+    b[0x100:0x104] = b'FSHP'
+    struct.pack_into('<QQ', b, 0x100 + 0x18, 0x140, 0x200)                      # vertex list, mesh
+    b[0x140:0x144] = b'FVTX'
+    struct.pack_into('<Q', b, 0x140 + 0x10, 0x1a0)                              # attributes
+    struct.pack_into('<QQ', b, 0x140 + 0x38, 0x1d0, 0x1e0)                      # buffer sizes, strides
+    struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 2, 1, 0, len(points))        # the buffer's place, past the indices
+    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', 0x0512, 12))):
+        text = 0x280 + 8 * k
+        struct.pack_into('<H', b, text, len(name))
+        b[text + 2:text + 2 + len(name)] = name
+        struct.pack_into('<Q', b, 0x1a0 + 16 * k, text)
+        struct.pack_into('>H', b, 0x1a0 + 16 * k + 8, form)
+        struct.pack_into('<HH', b, 0x1a0 + 16 * k + 12, at, 0)
+    struct.pack_into('<I', b, 0x1d0, 16 * len(points))
+    struct.pack_into('<I', b, 0x1e0, 16)
+    struct.pack_into('<IIII', b, 0x200 + 0x20, 0, 3, 1, len(indices))           # face buffer, triangles, two bytes, how many
+    struct.pack_into('<QIIII', b, rlt + 0x10 + 24, 0, base, 0, 0, 0)            # the second section: the buffers
+    faces = struct.pack('<%dH' % len(indices), *indices).ljust(8, b'\0')
+    verts = b''.join(struct.pack('<3f2e', *p, *u) for p, u in zip(points, uvs))
+    return bytes(b) + faces + verts
+
+
+def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
+    data = primitive_file([(100.0, 0.0, 0.0), (0.0, 100.0, 50.0), (0.0, 0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [0, 1, 2])
+    mesh, = lg_particles.primitives(data)
+    assert mesh == {'pos': [[100.0, 0.0, 0.0], [0.0, 100.0, 50.0], [0.0, 0.0, 0.0]], 'uv': [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                    'tris': [0, 1, 2]}
+    assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
+    assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []

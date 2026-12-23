@@ -76,3 +76,44 @@ def tops(triangles, cells, heights):
                 if on and on[2] > found.get((x, z), -math.inf):
                     found[x, z] = on[2]
     return [[x, z, round(h * 100)] for (x, z), h in sorted(found.items(), key=lambda i: (i[0][1], i[0][0]))]
+
+
+# D-1561: what a camera may pass through: water, sky, and the tufts and grass cards one walks in. A walked cell's own ground is no solid either.
+THIN = ('FieldWater', 'FieldGrassShader', 'FieldEncGrassShader')
+
+
+def _over(x, z, corners):
+    """Whether the triangle's ground outline reaches into the cell (x, z), a hair in from its sides (a face on the line between two cells is in one)."""
+    points = [(p[0], p[2]) for p in corners]
+    square = [(x + dx, z + dz) for dx in (0.02, 0.98) for dz in (0.02, 0.98)]
+    axes = [(1, 0), (0, 1)] + [(points[i - 1][1] - points[i][1], points[i][0] - points[i - 1][0]) for i in range(3)]
+    for ax, az in axes:
+        if not ax and not az:
+            continue
+        mine, cell = [ax * a + az * b for a, b in points], [ax * a + az * b for a, b in square]
+        if max(mine) < min(cell) or min(mine) > max(cell):
+            return False
+    return True
+
+
+def solids(cells, heights, triangles):
+    """[[x, z, height in hundredths of a cell]], in reading order: the highest point of anything solid standing over each cell, where it is more
+    than a tenth of a cell above the floor. `triangles`: (shader, three (x, y, z) in cells). Over a walked cell ('.') the ground is the floor
+    itself and counts for nothing; a shut cell's floor is the zone's walked level, so a cliff's flat top there is solid."""
+    walked = [heights[z][x] / 100 if heights else 0.0 for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.']
+    level = max(set(walked), key=walked.count) if walked else 0.0
+    found = {}
+    for shader, corners in triangles:
+        if shader.startswith(THIN):
+            continue
+        ground = shader.startswith('FieldGroundShader')
+        top = max(p[1] for p in corners)
+        xs, zs = [p[0] for p in corners], [p[2] for p in corners]
+        for z in range(max(0, math.floor(min(zs))), min(len(cells), math.floor(max(zs)) + 1)):
+            for x in range(max(0, math.floor(min(xs))), min(len(cells[z]), math.floor(max(xs)) + 1)):
+                on_walked = cells[z][x] == '.'
+                floor = (heights[z][x] / 100 if heights else 0.0) if on_walked else level
+                if (on_walked and ground) or top <= floor + 0.1 or top <= found.get((x, z), -math.inf) or not _over(x, z, corners):
+                    continue
+                found[x, z] = top
+    return [[x, z, round(h * 100)] for (x, z), h in sorted(found.items(), key=lambda i: (i[0][1], i[0][0]))]

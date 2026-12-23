@@ -17,8 +17,8 @@ pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to 
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
 pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py", "import_sound.py", "import_item_icons.py"];
 /// What Let's Go's import makes, on the drive at once: the scenery and rooms (3,247 MiB) and the models (1,478 MiB) of a 1.3.3 install. An update
-/// holds the same in the work folder, as a copy of what the game has.
-const LETSGO_MADE: u64 = (3_247 + 1_478) << 20;
+/// holds the same in the work folder, as a copy of what the game has. The 180: the arenas made since (about 5 MiB each).
+const LETSGO_MADE: u64 = (3_247 + 1_478 + 180) << 20;
 /// Over the parts: what is made grows a little with a version, and Windows keeps writing beside Setup.
 const LETSGO_SPARE: u64 = 1 << 30;
 
@@ -4536,6 +4536,12 @@ mod tests {
         assert!(unwound.is_err());
         assert!(!work.exists(), "the work folder was left behind");
         assert!(!note.exists(), "its note was left behind");
+    }
+
+    #[test]
+    fn every_arena_counts_on_the_drive() {
+        // 35 arenas more than the four the 3,247 + 1,478 MB were measured with, about 5 MB each (measured on those four)
+        assert_eq!(LETSGO_MADE, (3_247 + 1_478 + 180) << 20);
     }
 
     #[test]
