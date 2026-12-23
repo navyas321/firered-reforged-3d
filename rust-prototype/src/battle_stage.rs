@@ -145,6 +145,8 @@ pub(super) struct Stages {
     scenes: HashMap<String, Handle<Scene>>,
     by_map: HashMap<String, String>,
     sky: Option<Handle<Scene>>,
+    /// The list of arenas looked for, named in the log when there is none.
+    looked: std::path::PathBuf,
 }
 #[derive(Component)]
 pub(super) struct StagePart;
@@ -240,7 +242,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     let mut stages = Stages::default();
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/battle/battle.json");
-    if let Some(manifest) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+    stages.looked = path.clone();
+    if let Some(manifest) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
         for (name, entry) in manifest.as_object().into_iter().flatten() {
             let Some(file) = entry["path"].as_str() else { continue };
             let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.to_owned()));
@@ -2780,8 +2783,30 @@ pub(super) fn hud_style(
     }
 }
 
+/// Why the battle now starting is drawn on the flat panel; None: it has its 3D stage.
+fn flat_reason(_p: &Preferences, _stages: &Stages) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
+    /// 2.0.0: a battle on a made zone is staged while the battle's files are there (a map of the files' list or not), and when it is drawn
+    /// flat the log says why.
+    #[test]
+    fn a_battle_is_flat_only_for_a_reason_the_log_names() {
+        let mut p = super::Preferences::load(std::env::temp_dir().join(format!("fr3d-flat-reason-{}.ini", std::process::id())));
+        p.battle_3d = true;
+        let mut stages = super::Stages { looked: std::path::PathBuf::from("assets/letsgo/battle/battle.json"), ..Default::default() };
+        let why = super::flat_reason(&p, &stages).expect("no arena files: flat");
+        assert!(why.contains("battle.json") && why.contains("Setup"), "{why}");
+        stages.scenes.insert("btl_N_grass".into(), Default::default());
+        assert!(super::enabled(&p, &stages), "a made zone is in no file's list and has its stage still");
+        assert_eq!(super::flat_reason(&p, &stages), None);
+        p.battle_3d = false;
+        let why = super::flat_reason(&p, &stages).expect("the player's choice");
+        assert!(why.contains("3D BATTLE STAGE"), "{why}");
+    }
+
     /// Beat 6 on the made lab: the rival's battle stands on the lab's own floor, from whichever cell of his line RED is stopped on. It runs
     /// where FR3D_WORLD_ZONES names a made world with layers.
     #[test]
