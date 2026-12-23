@@ -119,7 +119,7 @@ def test_every_zone_is_made_and_a_finished_one_is_not_made_again(tmp_path, monke
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B'] and worn.is_file()
 
 
-def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, colors=None):
+def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, colors=None, alpha=None):
     """One triangle of one material of `shader`, its normal's y `up` and its vertex colour's red `red`, made into a zone."""
     names = [name for _, name in maps]
     data = b''
@@ -132,6 +132,10 @@ def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, col
     settings = [dict(name='m', shader=shader, switches=switches or {}, values=values or {}, colors=colors or {}, render={},
                      maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
     pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', **{name: (10 * k + 10, 90, 40, 255) for k, name in enumerate(names)}))
+    for name in names if alpha else ():
+        card = Image.new('RGBA', (8, 8), (90, 90, 80, 255))
+        card.putalpha(Image.frombytes('L', (8, 8), bytes(alpha)))
+        card.save(tmp_path / 'tex' / (name + '.png'))
     j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])
     return j, rows
 
@@ -1106,6 +1110,62 @@ def test_a_cave_s_hop_on_flat_ground_wears_let_s_go_s_cave_lip(tmp_path, monkeyp
     with open(make_zone.DRESS, encoding='utf-8') as f:
         lip = json.load(f)['edges']['c']
     assert lip['from'] == 'r004d0101' and lip['material'].startswith('cliff001') and lip['tall'] <= 0.5
+
+
+def test_a_ledge_s_hop_on_paving_wears_a_low_kerb_and_no_soil_lip(tmp_path, monkeypatch):
+    """Seen wrong (Pewter's and Viridian's streets): the ledge lip's soil and grass teeth lay across the paving. A hop on paved ground is a low
+    kerb of stone; on grass it keeps Let's Go's lip."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(f=edge('fence', 2), l=edge('lip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(
+        blocked=[dict(cell=c, what='fence') for c in ([1, 2], [3, 2])], acts=[dict(cell=c, behavior=0x3B) for c in ([1, 2], [3, 2])])))
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    monkeypatch.setattr(pieces, 'by_rule', lambda kind, length=1: ('pieces/%s.glb' % kind, set(), 0, True))
+    zone = dict(zone='z', kind='town', source=dict(pack='made/up'), cells=['.' * 5] * 5, heights=[[100] * 5 for _ in range(5)],
+                floor=['abaaa'] * 5, floor_kinds=dict(a='grass', b='tile'))
+    made, _ = make_zone.make_things(make_zone.asked_of(str(tmp_path), 'z'), zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert sorted((r['model'], r['at'], r['turn']) for r in made) == [('pieces/kerb.glb', [1.5, 1.0, 2.5], 0), ('pieces/lip.glb', [3.5, 1.0, 2.5], 0)], made
+    low = made_gates.parts('kerb', 1)
+    assert all(y0 == 0.0 and y1 <= 0.12 and x1 - x0 == 1.0 for _, (x0, x1, y0, y1, _, _) in low), low
+
+
+def test_a_blended_card_whose_picture_is_soft_is_blended_not_cut(tmp_path):
+    """Seen wrong (Route 2's path, Cinnabar's gym front): grey stones with hard edges in the dirt. Let's Go blends their card by its picture's
+    alpha, which is nearly nowhere whole; cut at a half it stood solid. A card whose picture is whole where it is drawn stays a cut-out."""
+    def mode(name, alpha):
+        make_zone.WRITTEN.clear()
+        here = tmp_path / name
+        here.mkdir()
+        j, _ = draws(here, 'FieldObjectShader', [('Texture01', name)], values={'BlendMode': 5}, alpha=alpha)
+        return j['materials'][0]['alphaMode']
+    assert mode('roadstone', [60] * 49 + [0] * 14 + [255]) == 'BLEND'
+    assert mode('plant', [255] * 40 + [0] * 24) == 'MASK'
+
+
+def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeypatch):
+    """Seen wrong (Silph's ground floor): the slate tiles lay half again as pale as Let's Go's, by about the tint of each tile's swatch on the
+    room's second picture. That sheet is written multiplied by itself; a sheet of marks (mostly white) is as it was."""
+    (tmp_path / 'hall').mkdir()
+    maps = [('Texture01', 'slate'), ('Texture02', 'tints')]
+    blend = dict(values={'TextureBlendType': 2, 'Tex02_UV': 1}, switches={'TextureBlend': True})
+    seen = make_zone.tint_sheet
+    monkeypatch.setattr(make_zone, 'tint_sheet', lambda path: True)      # the fixture's pictures are of one colour
+    j, _ = draws(tmp_path / 'hall', 'FieldObjectShader_room', maps, **blend)
+    at = j['materials'][0]['extras']['lg']['tex'][2]
+    assert j['images'][j['textures'][at]['source']]['name'] == 'tints__twice'
+    with Image.open(tmp_path / 'hall' / 'tex' / 'tints__twice.png') as im:
+        assert im.getpixel((0, 0)) == (20 * 20 // 255, 90 * 90 // 255, 40 * 40 // 255, 255)
+    swatches = Image.new('RGBA', (64, 64))
+    swatches.putdata([(100 + 2 * x, 100 + 2 * y, 150, 255) for y in range(64) for x in range(64)])
+    marks = Image.new('RGBA', (64, 64), (255, 255, 255, 255))
+    marks.paste(swatches.crop((0, 0, 64, 16)), (0, 0))
+    cut = swatches.copy()
+    cut.putalpha(100)
+    for name, picture, expected in (('tints', swatches, True), ('marks', marks, False), ('cut', cut, False), ('one', Image.new('RGBA', (64, 64), (40, 40, 40, 255)), False)):
+        picture.save(tmp_path / (name + '.png'))
+        assert seen(str(tmp_path / (name + '.png'))) is expected, name
 
 
 def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):

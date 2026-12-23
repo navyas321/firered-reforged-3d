@@ -681,12 +681,25 @@ def test_an_emitter_without_depth_test_says_so():
     assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
 
 
-def test_a_half_turn_at_birth_holds_its_move():
-    # Crunch (242): the lower jaw's emitters start turned half way round, which is not read, so both rows of teeth point down.
-    half = lg_particles.emitter('made', block(floats=[(0x708, 3.14159)]))
-    assert half['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+def test_a_half_turn_at_birth_turns_the_card_half_way_round():
+    # Changed: this held the move. Crunch (242): the lower jaw's teeth are the upper's picture, born turned half way round about
+    # the line of sight. The hold took Hyper Fang too, which was seen right, so the turn is played: the card's turn at birth.
+    for turn in (3.14159, -3.14159):
+        teeth = lg_particles.emitter('made', block(floats=[(0x708, turn)]))
+        assert teeth['rotation'] == 3.1416 and 'unread' not in teeth
     for floats in ([], [(0x708, 0.7854)], [(0x700, 1.5708), (0x708, 3.14159)]):
-        assert 'unread' not in lg_particles.emitter('made', block(floats=floats))
+        e = lg_particles.emitter('made', block(floats=floats))
+        assert 'rotation' not in e and 'unread' not in e
+
+
+def test_a_half_turn_the_player_cannot_give_holds_its_move():
+    # The player turns a mesh about the upright and does not turn a card stretched along its flight at all.
+    for drawn in ({'mesh': {}}, {'draw': 'stretched'}):
+        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+    for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}):
+        assert 'unread' not in lg_particles.half_turned({'rotation': 3.1416, **drawn})
+    assert 'unread' not in lg_particles.half_turned({'mesh': {}})
 
 
 def test_brilliant_diamonds_material_with_its_depth_test_off_says_so():

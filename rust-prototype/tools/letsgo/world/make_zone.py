@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 42
+MADE = 45
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
 # floor: drawn as it stands it is a pale sheet over the whole forest
@@ -181,7 +181,41 @@ def blends(name):
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
 
 
+def soft_card(path):
+    """Whether what a picture draws is hardly anywhere whole: under a fifth of its pixels with any alpha are solid (Route 2's stones: 2%)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        counts = im.convert('RGBA').getchannel('A').histogram()
+    drawn = sum(counts[1:])
+    return drawn > 0 and sum(counts[250:]) * 5 < drawn
+
+
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
+
+
+def tint_sheet(path):
+    """Whether a second picture is a sheet of tints: solid all over, many colours and mostly no white (Silph's floor swatches; a dirt sheet is
+    mostly white)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        pixels = list(im.convert('RGBA').resize((64, 64), Image.NEAREST).getdata())
+    return all(p[3] >= 250 for p in pixels) and len(set(pixels)) >= 16 and sum(min(p[:3]) >= 250 for p in pixels) * 2 < len(pixels)
+
+
+def twice(texdir, name):
+    """The name of `name`'s picture multiplied by itself, written beside it."""
+    from PIL import Image, ImageChops
+    made = name + '__twice'
+    with Image.open(os.path.join(texdir, name + '.png')) as im:
+        rgb = im.convert('RGB')
+        out = ImageChops.multiply(rgb, rgb)
+        out.putalpha(im.convert('RGBA').getchannel('A'))
+    out.save(os.path.join(texdir, made + '.png'))
+    return made
 
 
 def flat_white(path):
@@ -421,7 +455,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         trim = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (trim and shader.startswith('FieldObjectShader') and lg['kind'] == gf2glb.KIND_PLAIN and switches.get('TextureBlend')
                 and values.get('TextureBlendType') in (1, 2) and values.get('Tex02_UV') == 1):
-            lg['tex'][2] = texture(trim['picture'], wraps_of(trim['sampler']))
+            picture = trim['picture']
+            # a room's sheet of tints shows twice as strong in Let's Go as one multiply of it (Silph's slate, read off its pictures)
+            if values['TextureBlendType'] == 2 and shader == 'FieldObjectShader_room' and tint_sheet(os.path.join(pictures.texdir, picture + '.png')):
+                picture = twice(pictures.texdir, picture)
+            lg['tex'][2] = texture(picture, wraps_of(trim['sampler']))
             if values['TextureBlendType'] == 1:
                 lg['mix'] = 4
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
@@ -449,7 +487,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         if light:      # light laid over the room: added (letsgo_material::lg_blend), its black adds nothing; it casts no shadow
             lg.update(blend='add', blend5=False, no_cast=1)
             out['alphaMode'] = 'BLEND'
-        elif mask and blends(s['name']):
+        elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
+                       and soft_card(os.path.join(pictures.texdir, first + '.png'))):
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'
@@ -2070,6 +2109,11 @@ def made_blocked(rows, zone, pieces, log, hops=None):
         if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
             way, turn = hop
             if steps_down(zone, (x, z), way):
+                continue
+            if 'floor' in zone and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'tile':      # the lip is soil and grass: paving wears a low kerb
+                made = pieces.by_rule('kerb')
+                out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                files.update([made[0], *made[1]])
                 continue
             lip = (outdoor or zone.get('kind') == 'cave') and dress('town').get('edges', {}).get('l' if outdoor else 'c', {})
             if lip and lip.get('model'):
