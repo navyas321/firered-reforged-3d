@@ -557,6 +557,12 @@ pub fn top(folder: &Path, zone: &str, cell: Cell) -> Option<f32> {
     Some(said[2].as_f64()? as f32 / 100.)
 }
 
+/// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
+pub fn light_level(folder: &Path, zone: &str) -> Option<f32> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?["light_level"].as_f64().map(|level| level as f32)
+}
+
 /// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
 pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;

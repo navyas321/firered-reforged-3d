@@ -311,7 +311,7 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
 
 /// The way the drawn zone's light travels, where the player stands on a made zone.
 #[derive(Resource, Default)]
-pub(super) struct ZoneSun(pub Option<Vec3>, pub bool);
+pub(super) struct ZoneSun(pub Option<Vec3>, pub bool, pub Option<f32>);
 
 /// Reads the zone's light when the zone the player stands in changes.
 pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>) {
@@ -327,6 +327,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor;
+    sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }
 
