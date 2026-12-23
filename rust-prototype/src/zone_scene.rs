@@ -132,7 +132,11 @@ const TRIES: u8 = 3;
 
 /// The cells of a sea strip (a zone's frame, the zone lying at `at`) that lie in none of the drawn zones `zones` (where each lies,
 /// its width and height, in the place's frame).
-pub(super) fn outside_zones(cells: Vec<(i32, i32)>, _at: Cell, _zones: &[(Cell, i32, i32)]) -> Vec<(i32, i32)> {
+pub(super) fn outside_zones(mut cells: Vec<(i32, i32)>, at: Cell, zones: &[(Cell, i32, i32)]) -> Vec<(i32, i32)> {
+    cells.retain(|&(x, z)| {
+        let (x, z) = (x + at.0, z + at.1);
+        !zones.iter().any(|&(from, width, height)| x >= from.0 && z >= from.1 && x < from.0 + width && z < from.1 + height)
+    });
     cells
 }
 
@@ -335,10 +339,21 @@ pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Fi
 #[derive(Component)]
 pub(super) struct ZoneAppears(Vec<When>);
 
-pub(super) fn show_appearing(session: Res<super::persistence::Session>, mut pieces: Query<(&ZoneAppears, &mut Visibility)>) {
+pub(super) fn show_appearing(session: Res<super::persistence::Session>, s: Res<Simulation>, mut pieces: Query<(&ZoneAppears, &mut Visibility)>) {
+    use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE};
     let events = &session.state.events;
+    let map = s.world.map(&s.game.map);
+    // What an ice cell is now: a cell no script has changed is whole.
+    let ice = |cell: Cell| match map.cell(cell) & 0x3ff {
+        CRACKED_ICE => "cracked",
+        ICE_HOLE => "broken",
+        _ => "whole",
+    };
     for (appears, mut visible) in &mut pieces {
-        let on = appears.0.iter().all(|w| w.holds(&|flag| events.flag_get(flag), &|var| events.var_get(var).ok()));
+        let on = appears.0.iter().all(|w| match (w.cell, w.ice.as_deref()) {
+            (Some(cell), Some(state)) => ice(cell) == state,
+            _ => w.holds(&|flag| events.flag_get(flag), &|var| events.var_get(var).ok()),
+        });
         visible.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

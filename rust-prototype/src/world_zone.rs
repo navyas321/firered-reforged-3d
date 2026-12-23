@@ -645,6 +645,9 @@ struct Piece {
 /// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct When {
+    /// The ice cell whose state `ice` names (`whole`, `cracked` or `broken`): the zone's own cell in the file, the place's once read.
+    pub cell: Option<Cell>,
+    pub ice: Option<String>,
     pub flag: Option<u16>,
     pub set: Option<bool>,
     pub var: Option<u16>,
@@ -721,7 +724,10 @@ pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
         return Ok(Vec::new());
     }
     let pieces: Pieces = parsed(&list)?;
-    Ok(pieces.shown.into_iter().map(|p| (placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), p.shown_when)).collect())
+    Ok(pieces.shown.into_iter().map(|p| {
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        (at, p.shown_when.into_iter().map(|w| When { cell: w.cell.map(|c| c.offset(offset)), ..w }).collect())
+    }).collect())
 }
 
 #[cfg(test)]
