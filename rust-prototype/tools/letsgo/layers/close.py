@@ -130,11 +130,12 @@ def widen_one(case):
     now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
     floor = case["floor"] - set(now)
-    groups = []
-    for way in sorted(ways):
-        if not any(way in g for g in groups):
-            groups.append(set(case["connected"][way]) | {way})
-    cells = [set().union(*(ways.get(w, set()) for w in g)) for g in groups]
+    allowed = {way: frozenset(case["connected"][way]) | {way} for way in ways}
+    groups = sorted(set(allowed.values()), key=sorted)
+    members = [sorted(way for way in ways if allowed[way] == g) for g in groups]
+    cells = [set().union(*(ways[w] for w in g)) for g in members]
+    # what lies apart: ways neither of which FireRed reaches from the other (one way only, a ledge, stays joined)
+    apart = [set().union(*(ways[w] for w in ways if w not in g and not allowed[w] & set(members[i])), set()) for i, g in enumerate(groups)]
     at_ways = set().union(*cells) if cells else set()
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
     stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]}
@@ -145,13 +146,13 @@ def widen_one(case):
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
     left, more = [], set()
     for i, mine in enumerate(cells):
-        others = set().union(*(c for j, c in enumerate(cells) if j != i)) if len(cells) > 1 else set()
+        others = apart[i] - mine
         got = cut(floor - more, mine, others, weight)
         if got is None:
-            left.append("no cells part %s from the other ways" % ", ".join(sorted(groups[i])))
+            left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
         for ident, reaching in sorted(case["things"].items()):  # what FireRed keeps from this side and Let's Go already has beyond the gap
-            if groups[i] & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+            if set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
                 continue
             x, y = layer["cells"][ident]
             beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
@@ -185,7 +186,7 @@ def widen_one(case):
         if ident in case["people"] or ident.startswith(("trigger", "warp")):
             continue
         at = tuple(layer["cells"][ident])
-        own = [i for i, g in enumerate(groups) if g & reaching]
+        own = [i for i, g in enumerate(members) if set(g) & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
         elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
         if _touches(at, region) and not _touches(at, elsewhere):

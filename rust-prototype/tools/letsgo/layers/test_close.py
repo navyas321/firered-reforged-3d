@@ -141,3 +141,10 @@ def test_where_nothing_of_the_layer_holds_it_what_firered_has_for_good_parts_the
     assert sorted(tuple(b["cell"]) for b in one["layer"]["blocked"]) == [(4, 0), (4, 1), (4, 2)]
     open_ground = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, fr_shut=lambda c: None)
     assert close.widen([open_ground]) == [("town", "cut", "nothing of the layer holds it")] and "blocked" not in open_ground["layer"]
+
+
+def test_a_way_reached_one_way_only_does_not_stop_the_others_being_parted():
+    """Below a ledge: FireRed gets from the second way to the first and not back. The third way alone is shut off."""
+    one = case("cut", floor("....."), {"trees": [[2, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0), "warp:4,0": (4, 0)}, {},
+               connected={"warp:0,0": {"warp:0,0"}, "warp:1,0": {"warp:1,0", "warp:0,0"}, "warp:4,0": {"warp:4,0"}})
+    assert close.widen([one]) == []
