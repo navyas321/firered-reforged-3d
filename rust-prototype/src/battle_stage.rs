@@ -2434,6 +2434,16 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     exit.write(AppExit::Success);
 }
 
+/// Whether a battle may be fought on the field of `map`.
+pub(super) fn on_the_field(_map: &firered_native_prototype::Map) -> bool {
+    true
+}
+
+/// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
+pub(super) fn made_arena(map: &firered_native_prototype::Map, _surfing: bool, by_map: &HashMap<String, String>, _made: impl Fn(&str) -> bool) -> Option<String> {
+    Some(by_map.get(&map.id).cloned().unwrap_or_else(|| "btl_N_grass".into()))
+}
+
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
 /// outdoor one under a roof of rock).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2827,6 +2837,35 @@ mod tests {
     }
 
     use super::*;
+
+    /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
+    #[test]
+    fn a_made_zone_s_battle_is_never_on_its_floor() {
+        let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
+        assert!(on_the_field(&map), "an old map's battle stands on the field as before");
+        map.heights = vec![0.];
+        assert!(!on_the_field(&map));
+    }
+
+    #[test]
+    fn a_made_zone_s_battle_is_fought_in_the_arena_of_its_place() {
+        let by_map: std::collections::HashMap<String, String> = [("viridian".to_string(), "btl_N_tokiwa".to_string())].into();
+        let arena = |id: &str, kind: &str, surfing: bool, made: &[&str]| {
+            let mut map = firered_native_prototype::Map::empty(id, vec![".".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
+            made_arena(&map, surfing, &by_map, |n| made.contains(&n))
+        };
+        let few = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa"];
+        let all = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa", "btl_N_sea", "btl_N_cave"];
+        assert_eq!(arena("viridian", "MAP_TYPE_TOWN", false, &few).as_deref(), Some("btl_N_tokiwa"), "the place's own");
+        assert_eq!(arena("cerulean", "MAP_TYPE_TOWN", false, &few).as_deref(), Some("btl_N_road"));
+        assert_eq!(arena("route9", "MAP_TYPE_ROUTE", false, &few).as_deref(), Some("btl_N_grass"));
+        assert_eq!(arena("route19", "MAP_TYPE_ROUTE", true, &all).as_deref(), Some("btl_N_sea"), "on the water");
+        assert_eq!(arena("route19", "MAP_TYPE_ROUTE", true, &few).as_deref(), Some("btl_N_grass"), "the sea's is not made yet");
+        assert_eq!(arena("mt_moon_1f", "MAP_TYPE_UNDERGROUND", false, &all).as_deref(), Some("btl_N_cave"));
+        assert_eq!(arena("mt_moon_1f", "MAP_TYPE_UNDERGROUND", false, &few), None, "the cave's far set, never grass under rock");
+        assert_eq!(arena("home", "MAP_TYPE_INDOOR", false, &all), None, "a room's far set");
+    }
     use bevy::ecs::system::RunSystemOnce;
 
     /// BUG-4aaecb82: at the catch's click (the real beats, stepped to it) the ball model's meshes are drawn with a copy of their material
