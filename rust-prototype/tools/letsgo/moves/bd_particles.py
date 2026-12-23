@@ -365,7 +365,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         if combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
-            for k in ('colour_2', 'colour_2_low'):
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain'):    # the first alpha alone
                 e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
