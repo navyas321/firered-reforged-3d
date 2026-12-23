@@ -952,6 +952,7 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
         let ramps: Vec<usize> = match kind {
             KIND_TREE => [1, 3, 4].into_iter().filter_map(slot).collect(),
             KIND_CHAR => slot(3).into_iter().collect(),
+            _ if own_shading(lg) > 1.5 => [3, 4].into_iter().filter_map(slot).collect(),
             _ => Vec::new(),
         };
         for t in ramps {
@@ -1142,6 +1143,9 @@ pub(super) fn swap(
         let tex = got;
         lg_images.seen.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
         lg_images.shown.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
+        if own_shading(lg) > 1.5 {
+            lg_images.clamp.extend([&tex[3], &tex[4]].into_iter().flatten().map(|t| t.id()));      // the two ramps are read clamped
+        }
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
                 lg_images.clamp.insert(t.id());
@@ -1220,7 +1224,7 @@ pub(super) fn swap(
                     light_ref: LIGHT_REF,
                     shadow: v4(&lg["shadow"], 1.),
                     rim_color: v4(&lg["rim_color"], 1.),
-                    rim: v4(&lg["rim"], soil_mask(lg)),
+                    rim: v4(&lg["rim"], own_shading(lg)),
                     base: v4(&lg["base_color"], 1.),
                     deep: v4(&lg["deep_color"], 1.),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
@@ -1551,7 +1555,7 @@ fn soil_mask(lg: &serde_json::Value) -> f32 {
 
 /// 2.0.0: what `rim.w` carries for a made world's material: 1 its soil layer's mask (soil_mask), 2 Let's Go's object shading (`toon`).
 fn own_shading(lg: &serde_json::Value) -> f32 {
-    soil_mask(lg)
+    if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
 }
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
