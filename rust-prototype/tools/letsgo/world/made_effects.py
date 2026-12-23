@@ -3,8 +3,6 @@ writes them (`effects`), and their particle files read by the reader the moves' 
 import json
 import os
 
-import lg_particle
-
 from .zones import CELL
 
 LIST = 9                              # the placement list that holds them
@@ -43,6 +41,7 @@ def make(romfs, world, log=print):
     """world/effects.json: {"effects": {name: {"emitters": the made moves' form of a particle file (moves/FORM.md, "Particle files"),
     each with its set's name}}, "not_made": [names]}, for every effect a zone places; their pictures under world/effects, which an
     emitter's `picture.file` is said from."""
+    import lg_particle
     import import_letsgo_effects      # the reader and the maker's steps the moves' effects use: need the tool folder on the path
     from moves import lg_particles, made
     out_dir = os.path.join(world, 'effects')
