@@ -1749,7 +1749,8 @@ pub(super) fn hold_rooms(s: Res<super::Simulation>, server: Res<AssetServer>, mu
         return;
     }
     at.clone_from(&s.game.map);
-    art.hold(&server, &mut materials, &rooms_wanted(&s.world, &s.game.map));
+    // D-1494: every room is wanted, as 1.4.0 held them: a room's floor and walls came out black when its materials were made at the door.
+    art.hold(&server, &mut materials, &s.world.maps.iter().map(|m| m.source.clone()).collect());
 }
 /// A box written by the room import: `lo` and `hi`, in cells, in the piece's own frame.
 fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
