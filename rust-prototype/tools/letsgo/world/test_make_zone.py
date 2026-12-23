@@ -2537,8 +2537,39 @@ def test_a_door_two_cells_deep_is_one_door():
     assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]
 
 
-def test_let_s_go_s_forest_shade_card_is_not_drawn(tmp_path):
-    """Viridian Forest's floor was a pale grey sheet: its shade card (white, at the trees' height) was drawn as it stands."""
+def test_let_s_go_s_forest_shade_card_only_casts_its_shadow(tmp_path):
+    """Viridian Forest's floor was a pale grey sheet with its shade card drawn as it stands, and as bright as a lawn with it left out: the card
+    hangs at the trees' height to shade the floor in flecks, so it is written as a cut-out that only casts (the game: letsgo_material::only_casts)."""
     (tmp_path / 'wood').mkdir()
     j, _ = draws(tmp_path / 'wood', 'FieldForestShadowShader', [('Texture01', 'shadow01_forest')])
-    assert not j.get('materials') and not any(m['primitives'] for m in j.get('meshes', []))
+    assert [m['extras']['lg'].get('caster') for m in j['materials']] == [1] and j['materials'][0]['alphaMode'] == 'MASK', j['materials']
+    assert any(m['primitives'] for m in j['meshes'])
+
+
+def test_a_cave_of_our_own_wears_let_s_go_s_litter_on_free_cells():
+    """A FireRed-only cave was one even floor and bare wall feet. Let's Go's own floor-rock spots lie on some cells beside the rock, its second
+    floor patch on some inner floor: never under a door or a thing, never over the rock, the same cells every run. Walking is not changed."""
+    cells = ['#' * 16] + ['#' + '.' * 14 + '#'] * 10 + ['#' * 16]
+    zone = dict(zone='isle_cave', kind='cave', width=16, height=12, cells=cells, doors=[dict(id='isle_cave:door:0', cells=[[1, 1], [2, 1]])])
+    litter = dict(spot=('pieces/spot.glb', 0.01), patch=('pieces/patch.glb', 0.01, (4, 2)))
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb', litter=litter)
+    busy = {(x, 10) for x in range(1, 15)}
+    out = make_zone.dressed(zone, dress, busy=busy)
+    spots = [(int(p['at'][0]), int(p['at'][2])) for p in out if p['model'] == 'pieces/spot.glb']
+    patches = [p['at'] for p in out if p['model'] == 'pieces/patch.glb']
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    beside = {(x, z) for x, z in open_ if x in (1, 14) or z in (1, 10)}
+    assert spots and set(spots) <= beside - busy - {(1, 1), (2, 1)} and len(spots) == len(set(spots)) and len(spots) < len(beside) / 2
+    assert patches
+    for x, _, z in patches:      # its footprint: four cells by two about its middle, all inner floor
+        under = {(cx, cz) for cx in range(int(x) - 2, int(x) + 2) for cz in range(int(z) - 1, int(z) + 1)}
+        assert under <= open_ - beside - busy
+    assert out == make_zone.dressed(zone, dress, busy=busy)
+    bare_dress = dict(floor=dress['floor'], wall=dress['wall'])
+    assert [p for p in out if p['model'] not in ('pieces/spot.glb', 'pieces/patch.glb')] == make_zone.dressed(zone, bare_dress)
+
+
+def test_the_cave_dress_names_let_s_go_s_litter():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['cave']['litter'] == {'from': 'r004d0101', 'spot': 'rockmask02_r004d01', 'patch': 'grd007_r004d01'}
