@@ -319,6 +319,11 @@ impl Laid {
         }
     }
 
+    /// Whether two cells of `place` lie on one ground: not so across two grids that stand apart (`join_cut`).
+    pub fn one_ground(&self, place: &str, a: Cell, b: Cell) -> bool {
+        !self.stacked.contains(place) || self.file_at(place, a).0 == self.file_at(place, b).0
+    }
+
     /// The zone a laid place stands on: what its model and pieces are named by.
     pub fn zone_of(&self, place: &str) -> Option<&str> {
         self.layers.iter().find(|l| l.firered == place).map(|l| l.zone.as_str())
