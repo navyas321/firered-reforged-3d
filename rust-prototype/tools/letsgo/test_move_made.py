@@ -104,3 +104,24 @@ def test_a_listed_move_with_an_unread_record_is_made_of_what_reads_and_names_the
     out = json.load(open(tmp_path / 'made' / '5.json'))
     assert out['move']['unread'] == [{'code': 'SomethingNobodyReads', 'count': 1, 'frames': [4]}] and out['move']['steps'] == []
     assert not (tmp_path / 'made' / '6.json').exists()
+
+
+def test_only_a_whole_move_goes_on_the_widened_list():
+    def move(*steps, unread=()):
+        return {'steps': [dict(do=do, **more) for do, more in steps], 'unread': [{'code': c, 'count': 1, 'frames': [0]} for c in unread]}
+
+    hit = [('camera_to', {}), ('particle', {'file': 'a'}), ('knock_back', {}), ('motion', {'motion': 16}), ('damage', {}), ('sound', {})]
+    files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
+    assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
+    assert made.lacks(move(('turn_to', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step motion', 'step turn_to', 'unread 0x37x']
+    assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
+        'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+
+    # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
+    def read(number, game):
+        if number == 4:
+            raise OSError('no such file')
+        return move(*hit, unread=['0x99'] if number == 2 else []), files, {}
+
+    assert made.whole_list(range(1, 6), {1, 2}.__contains__, {2, 3, 4}.__contains__, read) == ([1], [3])

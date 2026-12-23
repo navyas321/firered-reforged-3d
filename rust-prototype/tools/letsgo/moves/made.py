@@ -92,6 +92,54 @@ def split(numbers, lets_go_has, diamond_has):
     return lg_list, bd_list, ours
 
 
+# What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
+PLAYED = frozenset('camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
+                   'particle_turn_to particle_follow particle_shake particle_stop model model_place model_move model_scale model_turn '
+                   'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others turn scale tint move_to move_pos '
+                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back'.split())
+STOOD_IN = frozenset(('damage', 'sound'))
+# Records with nothing to show.
+NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
+
+
+def lacks(move, files, models):
+    """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
+    out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
+    for step in move['steps']:
+        do = step['do']
+        if do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)):
+            out.add('step ' + do)
+        if do == 'model' and step['file'] not in models:
+            out.add('a model not made')
+        if do != 'particle':
+            continue
+        if step['file'] not in files:
+            out.add('a particle system does not read')
+        for e in files.get(step['file'], ()):
+            if e.get('travels') and not e.get('per_unit'):
+                out.add('fires as it travels, spacing unknown')
+            if e.get('shape') in ('mesh', 'donut'):
+                out.add('born on a ' + e['shape'])
+    return sorted(out)
+
+
+def whole_list(numbers, lets_go_has, diamond_has, read):
+    """(Let's Go's, Brilliant Diamond's) moves Setup's list takes once it is widened: each game's own (`split`) that are whole.
+    `read(number, game)` gives (move, files, models), game 'lgpe' or 'bdsp'; one that does not read keeps our look."""
+    lists = split(numbers, lets_go_has, diamond_has)
+    out = []
+    for game, own in zip(('lgpe', 'bdsp'), lists):
+        whole = []
+        for n in own:
+            try:
+                if not lacks(*read(n, game)):
+                    whole.append(n)
+            except Exception as e:
+                print('  move not read:', n, type(e).__name__, e)
+        out.append(whole)
+    return tuple(out)
+
+
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
