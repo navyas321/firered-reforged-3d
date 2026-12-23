@@ -222,6 +222,8 @@ PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos cam
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
 STOOD_IN = frozenset(('damage',))
+# Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
+PLAYS_CHILDREN = False
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
@@ -304,6 +306,8 @@ def lacks(move, files, models, states=None):
                 out.add('fires as it travels, spacing unknown')
             if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
+            if 'born_of' in e and not PLAYS_CHILDREN:
+                out.add('a child emitter is not played')
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:
         out.add('none of its effects are in the game')
