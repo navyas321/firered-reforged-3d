@@ -135,7 +135,26 @@ const TRIES: u8 = 3;
 #[derive(Component)]
 pub(super) struct Neighbour;
 
-pub(super) fn hold_plain_neighbours() {}
+#[derive(Component)]
+pub(super) struct HeldPlain;
+
+/// A neighbour's mesh that still wears the file's plain material is on no camera's layer until `letsgo_material::swap` has
+/// dressed it (walked toward over an edge, with no darkness to wait behind, it stood there as a flat plain thing). One
+/// that has become the place stood on is drawn as it is: ground walked on is never missing.
+pub(super) fn hold_plain_neighbours(mut c: Commands, plain: super::scenery_loaded::UnswappedMeshes, held: Query<(Entity, Has<super::letsgo_material::LgSeen>, Has<super::letsgo_material::LgUnswappable>), With<HeldPlain>>,
+    parents: Query<&ChildOf>, near: Query<(), With<Neighbour>>) {
+    let beside = |e: Entity| std::iter::successors(Some(e), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| near.contains(e));
+    for (entity, dressed, never) in &held {
+        if dressed || never || !beside(entity) {
+            c.entity(entity).try_remove::<(HeldPlain, RenderLayers)>();
+        }
+    }
+    for (entity, ..) in &plain {
+        if !held.contains(entity) && beside(entity) {
+            c.entity(entity).try_insert((HeldPlain, RenderLayers::none()));
+        }
+    }
+}
 
 /// Whether `entity` is (under) a zone's model or piece drawn for the place tagged `tag`.
 pub(super) fn in_zone(entity: Entity, parents: &Query<&ChildOf>, pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, tag: u64) -> bool {
@@ -212,6 +231,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
                 }).into_iter().map(|(at, cells)| (Vec3::from(at), cells)).collect();
+                // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
+                let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
@@ -230,6 +251,11 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if beside {
+                            root.insert(Neighbour);
+                        } else {
+                            root.remove::<Neighbour>();
+                        }
                         if let Some(thing) = thing {
                             root.insert(thing);
                         }
@@ -252,6 +278,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if beside {
+                        root.insert(Neighbour);
+                    }
                     if let Some(thing) = thing {
                         root.insert(thing);
                     }
