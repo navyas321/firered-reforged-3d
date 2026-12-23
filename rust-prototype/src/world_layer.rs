@@ -1142,7 +1142,7 @@ mod tests {
         let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
         for coord in &oaks {
             let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
-            let end = laid.walk(&world, "pallet", 3, approach, oak, pallet.elevation(oak)).and_then(|way| way.last().copied());
+            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).and_then(|way| way.last().copied());
             if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
                 missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
             }
@@ -1237,7 +1237,7 @@ mod tests {
                     continue;
                 }
             };
-            let Some(&beside) = path(3, approach, oak).last() else {
+            let Some(&beside) = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default().last() else {
                 wrong.push(format!("{player:?}: Oak's approach is not found"));
                 continue;
             };
