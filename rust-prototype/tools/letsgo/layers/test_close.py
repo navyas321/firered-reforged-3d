@@ -65,3 +65,15 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     place = {"tiles": ["a"], "cells": [0], "npcs": [], "signs": [], "coords": [], "warps": []}
     assert close.lay(str(tmp_path), {"town": place}) == []
     assert '[3,1]' in (tmp_path / "layers" / "z.json").read_text()
+
+
+def test_a_person_who_holds_a_way_stands_in_its_narrowest_cell():
+    """Snorlax on a road Let's Go made a cell wider: no wall is made on FireRed's open road, he is moved into the gap."""
+    room = floor("....#..",
+                 ".......",
+                 "....#..")
+    layer = {"firered": "town", "zone": "z", "cells": {"npc:1": [2, 1]}}
+    case = dict(place="town", kind="flute", layer=layer, floor=room - {(2, 1)}, sources={(0, 0)}, sinks={(6, 0)}, kept=set(), people=["npc:1"])
+    assert close.widen([case]) == [] and layer["cells"]["npc:1"] in ([3, 1], [4, 1])
+    wide = dict(case, floor=floor(".......", ".......", "......."), layer={"firered": "town", "zone": "z", "cells": {"npc:1": [2, 1]}})
+    assert close.widen([wide]) == [("town", "flute")] and wide["layer"]["cells"]["npc:1"] == [2, 1], "one person cannot fill three cells"

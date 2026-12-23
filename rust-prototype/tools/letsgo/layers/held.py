@@ -307,7 +307,8 @@ def leaks(maps, zones, layers, gates, cases=None):
                         kept |= set(near[:1])
                 if cases is not None and over:
                     lines = {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind}
-                    cases.append({"place": name, "kind": kind, "layer": layer, "floor": set(ground), "sources": {c for c in ours if c in ground} | {
+                    people = sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"])
+                    cases.append({"people": people, "place": name, "kind": kind, "layer": layer, "floor": set(ground), "sources": {c for c in ours if c in ground} | {
                         (x + dx, y + dy) for x, y in ours for dx, dy in STEPS if (x + dx, y + dy) in ground}, "sinks": over, "kept": kept - over,
                         "lines": lines, "gate": gate_needs(name)})
     return out
