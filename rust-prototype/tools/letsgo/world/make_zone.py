@@ -1365,6 +1365,34 @@ def repeat_of(triangles_, material):
 TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
 
 
+def commonest_cluster(faces):
+    """The faces of one cluster (triangles that share a corner) of `faces` (as one_tree() lists them), of the shape most often found among those low and at least a cell wide (a bush: not a stray leaf,
+    not a column of them)."""
+    at, root = {}, list(range(len(faces)))
+
+    def find(n):
+        while root[n] != n:
+            root[n] = root[root[n]]
+            n = root[n]
+        return n
+    for n, f in enumerate(faces):
+        for p in f[4]:
+            key = tuple(round(c, 2) for c in p)
+            if key in at:
+                root[find(n)] = find(at[key])
+            else:
+                at[key] = n
+    clusters = {}
+    for n, f in enumerate(faces):
+        clusters.setdefault(find(n), []).append(f)
+    size = lambda c: tuple(round(max(p[i] for f in c for p in f[4]) - min(p[i] for f in c for p in f[4]), 1) for i in range(3))
+    shapes = {}
+    for cluster in clusters.values():
+        shapes.setdefault(size(cluster), []).append(cluster)
+    bushes = [v for k, v in shapes.items() if k[1] <= 1.5 and max(k[0], k[2]) >= 1] or list(shapes.values())      # low and a cell wide
+    return max(bushes, key=len)[0]
+
+
 def one_tree(model, trunk, crown):
     """(a model of one tree alone, the middle of its trunk in cells (x, z), its lowest height) from a forest merged into one mesh: the first trunk
     (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it; None where there is none."""
@@ -1402,8 +1430,8 @@ def one_tree(model, trunk, crown):
     points = [p for f in one for p in f[4]]
     mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
     one += [f for f in faces if f[3] == index.get(crown) and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
-    if trunk == crown:      # a clump of one material (Viridian Forest's canopy): the start's own faces are among those near it
-        one = [f for i, f in enumerate(one) if (f[0], f[1], f[2]) not in [(g[0], g[1], g[2]) for g in one[:i]]]
+    if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
+        one = commonest_cluster(trunks)
     kept = {}
     for mesh_, poly, face, *_ in one:
         kept.setdefault((mesh_, poly), []).extend(face)
