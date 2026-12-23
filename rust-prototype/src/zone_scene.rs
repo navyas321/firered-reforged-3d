@@ -870,6 +870,32 @@ mod tests {
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed");
     }
 
+    /// FORM.md's `water` says who draws the water, nothing else: surfing, fishing and the water's wild Pokemon answer the same on a zone
+    /// that holds its water as on one that does not.
+    #[test]
+    fn a_zone_that_holds_its_water_is_surfed_and_fished_as_before() {
+        use firered_native_prototype::{Cell, fishing, surfable_behavior};
+        let readers = |json: &'static str| {
+            let (app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::write(world.join("models").join("pallet.json"), json).unwrap();
+            });
+            let world = &app.world().resource::<crate::Simulation>().world;
+            let map = world.map("pallet");
+            let mut said = Vec::new();
+            for y in 0..map.height() as i32 {
+                for x in 0..map.width() as i32 {
+                    let at = Cell(x, y);
+                    let fished = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].map(|way| fishing::can_fish(world, "pallet", at, way, 3));
+                    said.push((map.water(at), surfable_behavior(map.behavior(at)), map.encounter_type(at), fished));
+                }
+            }
+            said
+        };
+        let (held, laid) = (readers(r#"{"pieces": [], "water": 1}"#), readers(r#"{"pieces": []}"#));
+        assert!(held.iter().any(|c| c.0 && c.1 && c.2 != 0) && held.iter().any(|c| c.3.contains(&true)), "the made-up Pallet has water to surf, fish and meet on");
+        assert_eq!(held, laid);
+    }
+
     /// FORM.md's `sea` of `models/<zone>.json`: the sides that end in water with nothing past them; the game carries its water sheet
     /// on there, and over the corner where two of them meet.
     #[test]
