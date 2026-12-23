@@ -2634,8 +2634,8 @@ pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: R
 
 /// A made place's battle stands on a Let's Go arena with no roof and, under one, no far ring and no sky (battle_stage::stage_scenes):
 /// what is past it is that arena's dark, never the field's sky.
-pub(super) fn open_arena_under_a_roof(_closed_over: bool, _made: bool, _scene_up: bool) -> bool {
-    false
+pub(super) fn open_arena_under_a_roof(closed_over: bool, made: bool, scene_up: bool) -> bool {
+    closed_over && made && scene_up
 }
 pub(super) fn sky(
     mut c: Commands,
@@ -2663,7 +2663,9 @@ pub(super) fn sky(
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
-        let want = outside_at(black_round(indoor, super::battle_stage::scene_up(&battle, &director), super::battle_stage::world_battle()), cave, look.sky());
+        let up = super::battle_stage::scene_up(&battle, &director);
+        let dark = cave || open_arena_under_a_roof(indoor, !map.heights.is_empty(), up);
+        let want = outside_at(black_round(indoor, up, super::battle_stage::world_battle()), dark, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
