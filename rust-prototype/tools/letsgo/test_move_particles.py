@@ -285,3 +285,33 @@ def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
                     'tris': [0, 1, 2]}
     assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
+
+
+def vfxb(parent, child):
+    """A made-up particle file of one set with one emitter that has one child emitter, holding only what the reader asks."""
+    none, head = 0xffffffff, 0x20
+    first, second = 0x100, 0x100 + head + lg_particles.BLOCK
+    whole = second + head + lg_particles.BLOCK
+    b = bytearray(0x40 + whole)
+    b[:4] = b'VFXB'
+
+    def section(at, tag, size, kid):
+        b[at:at + 4] = tag
+        struct.pack_into('<IIIIIIH', b, at + 4, size, kid, none, none, head, 0, 0)
+
+    section(0x40, b'ESET', whole, first)
+    for at, size, kid, name, block_ in ((0x40 + first, whole - first, second - first, b'trailing', parent), (0x40 + second, whole - second, none, b'trail', child)):
+        section(at, b'EMTR', size, kid)
+        b[at + head:at + head + lg_particles.BLOCK] = block_
+        b[at + head + 0x10:at + head + 0x10 + len(name)] = name
+    return bytes(b)
+
+
+def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_takes_over():
+    parent, child = block(ints=[(0x8b8, 20)]), block(ints=[(0x7f8, 60), (0x808, 4)], bytes_=[(0x7da, 1), (0x7de, 1)])
+    one, two = lg_particles.read(vfxb(parent, child))
+    assert (one['name'], two['name']) == ('trailing', 'trail') and 'born_of' not in one
+    # it goes on as long as its parent's particle lives
+    assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation', 'colour']} and (two['every'], two['duration']) == (5, 20)
+    plain = lg_particles.read(vfxb(parent, block(ints=[(0x7f8, 100)])))[1]
+    assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}

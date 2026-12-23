@@ -2309,6 +2309,42 @@ mod tests {
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
     }
 
+    /// A particle that flies along +x at a tenth of a metre a frame, and its child emitter.
+    fn parent_and(child: &str) -> Made {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":20,"push":10,"direction":[1,0,0],"size":[1,1,1],"colour":[[0,1,0,0]]},CHILD]}}"#;
+        Made::parse(&text.replace("CHILD", child)).expect("the made-up move reads")
+    }
+
+    /// Where the child's particles are along x at a frame, in order.
+    fn trail_at(m: &Made, frame: f32) -> Vec<f32> {
+        let mut out: Vec<f32> = m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 1).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
+        out.sort_by(f32::total_cmp);
+        out
+    }
+
+    #[test]
+    fn a_child_emitter_is_born_where_its_parent_particle_is_as_it_goes() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":0},"count":1,"every":5,"duration":20,"life":30,"size":[1,1,1]}"#);
+        assert_eq!(trail_at(&m, 15.), [0., 0.5, 1., 1.5]);
+        // Its particles outlive the parent's, which is gone at 20 and bears no more.
+        assert_eq!(trail_at(&m, 25.), [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
+    fn a_child_emitter_starts_at_its_share_of_the_parents_life() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":1},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
+        assert!(trail_at(&m, 19.).is_empty());
+        assert_eq!(trail_at(&m, 30.), [2.]);
+    }
+
+    #[test]
+    fn a_child_emitter_takes_its_parents_colour_where_it_says_so() {
+        let of = |child: &str| parent_and(child).sprites(5., anchor).into_iter().find(|s| s.emitter == 1).expect("a child").rgba;
+        assert_eq!(of(r#"{"born_of":{"emitter":0,"inherit":["colour"]},"count":1,"life":30,"size":[1,1,1]}"#)[..3], [1., 0., 0.]);
+        assert_eq!(of(r#"{"born_of":{"emitter":0},"count":1,"life":30,"size":[1,1,1]}"#)[..3], [1., 1., 1.]);
+    }
+
     #[test]
     fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
         let m = Made::parse(

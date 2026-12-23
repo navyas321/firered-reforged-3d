@@ -326,3 +326,11 @@ def test_a_slot_whose_picture_the_file_does_not_name_is_said():
     struct.pack_into('<Q', block, lg_particle.SLOT_ID, 7)
     struct.pack_into('<Q', block, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 8)
     assert lg_particle.unnamed(bytes(block), {8: 'here'}) == [(0, 7)]
+
+
+def test_a_child_emitter_holds_its_move_where_the_player_does_not_play_it(monkeypatch):
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    monkeypatch.setattr(made, 'PLAYS_CHILDREN', False, raising=False)
+    assert made.lacks(move, {'a.ptcl': [{}, {'born_of': {'emitter': 0}}]}, {}) == ['a child emitter is not played']
+    monkeypatch.setattr(made, 'PLAYS_CHILDREN', True, raising=False)
+    assert made.lacks(move, {'a.ptcl': [{}, {'born_of': {'emitter': 0}}]}, {}) == []
