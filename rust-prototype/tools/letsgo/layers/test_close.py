@@ -99,7 +99,7 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     import held
     (tmp_path / "zones").mkdir()
     (tmp_path / "layers").mkdir()
-    (tmp_path / "zones" / "z.json").write_text('{"zone": "z"}')
+    (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": []}')
     (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}}')
 
     def leaks(maps, zones, layers, gates, cases):
@@ -112,3 +112,17 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     assert '[3,1]' in (tmp_path / "layers" / "z.json").read_text()
 
 
+
+
+def test_the_cells_beside_a_trigger_line_are_named_on_the_line_s_own_side():
+    """A scene starts a cell past FireRed's line: moved by the event's offset that cell is a table, and the nearest walked one is across the line."""
+    place = {"tiles": ["..."] * 3, "cells": [0] * 9, "coords": [{"at": [1, 1]}]}
+    layer = {"cells": {"trigger:1,1": [3, 3]}, "triggers": [{"events": ["trigger:1,1"], "cells": [[3, 3], [4, 3]]}], "named": []}
+    walked = floor(".......", ".......", ".......", ".......", "...##..", ".......")
+    close.approach(layer, place, walked)
+    near = {(n[0], n[1]): (n[2], n[3]) for n in layer["named"]}
+    assert near[(1, 2)][1] > 3 and near[(1, 2)] in walked, "below the line stays below it"
+    assert near[(1, 0)] == (3, 2) and near[(0, 1)] == (2, 3)
+    was = [list(n) for n in layer["named"]]
+    close.approach(layer, place, walked)
+    assert layer["named"] == was, "named once"

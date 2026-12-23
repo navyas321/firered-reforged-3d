@@ -202,6 +202,29 @@ def widen(cases):
     return [(case["place"], case["kind"], why) for case in cases for why in widen_one(case)]
 
 
+def approach(layer, place, walked):
+    """The FireRed cells beside each trigger line, named on the plan's cell the same side of the line: a scene starts there (the
+    game finds a FireRed cell by the nearest named one, and a shut cell snaps to the nearest walked one, which may lie across the line)."""
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    lines = {(x, y) for x, y in (t["at"] for t in place.get("coords", []))}
+    have = {(n[0], n[1]) for n in layer.get("named", [])}
+    for t in place.get("coords", []):
+        ident = "trigger:%d,%d" % tuple(t["at"])
+        if ident not in layer.get("cells", {}):
+            continue
+        px, py = layer["cells"][ident]
+        shut = {tuple(c) for line in layer.get("triggers", []) if ident in line["events"] for c in line["cells"]} | {(px, py)}
+        for dx, dy in STEPS:
+            x, y = t["at"][0] + dx, t["at"][1] + dy
+            if (x, y) in lines or (x, y) in have or not (0 <= x < width and 0 <= y < height) or (place["cells"][y * width + x] >> 10) & 3:
+                continue
+            side = [c for c in walked - shut if (c[0] - px) * dx + (c[1] - py) * dy > 0]
+            if side:
+                to = min(side, key=lambda c: (abs(c[0] - px - dx) + abs(c[1] - py - dy), c[1], c[0]))
+                layer.setdefault("named", []).append([x, y, to[0], to[1]])
+                have.add((x, y))
+
+
 def lay(world, maps):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import held
@@ -226,6 +249,10 @@ def lay(world, maps):
     for case in cases:
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
     left = widen(cases)
+    for layer in layers:
+        rows = zones[layer["zone"]]["cells"]
+        shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        approach(layer, maps[layer["firered"]], {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - shut)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, separators=(",", ":"))
