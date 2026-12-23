@@ -1270,6 +1270,24 @@ mod tests {
         assert!(turn(0, 2).abs() < 1e-5);
     }
 
+    /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
+    #[test]
+    fn a_particle_told_to_turn_itself_faces_the_way_it_travels() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},{step}
+                  {{"at":0,"to":40,"do":"particle_move","handle":1,"pos":[400,0,0],"relative":0}}]}},
+                  "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1],"follows":true}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let plain = made("").sprites(20., anchor)[0].pos;
+        let turning = made(r#"{"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1},"#).sprites(20., anchor)[0].pos;
+        // The emitter travels sideways (+x): what it pushes out goes further that way, no longer the way the user faces (-z).
+        assert!(turning[0] > plain[0] + 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+    }
+
     #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {
