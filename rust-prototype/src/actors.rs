@@ -47,7 +47,7 @@ fn removed(object: &Object, state: &mut State) {
         state.events.flag_set(object.flag);
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Coord {
     pub at: Cell,
     pub elevation: u8,
@@ -558,6 +558,8 @@ struct Task {
     /// A walk the game itself makes, not a script's movement: this many more steps the way the person faces, at
     /// walking pace (a trainer walking up to the player, trainer_see.c). None for a script's movement.
     native: Option<u8>,
+    /// The game's own walk that turns (a laid zone's scripted walk, world_layer.rs): one step each of these, before `native`'s.
+    way: std::collections::VecDeque<Cell>,
     /// MOVEMENT_ACTION_CUT_TREE is playing: the tree's cut (24 frames of its animation, then 32 of blinking, event_object_movement.c 7163-7189).
     cut: bool,
     /// The step is a jump (MOVEMENT_ACTION_JUMP_2_*): the person is lifted over it (`crate::jump_rise`).
@@ -797,6 +799,7 @@ impl Actors {
                 jump: false,
                 hop: false,
                 locked: false,
+                way: Default::default(),
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -809,11 +812,31 @@ impl Actors {
             }
         }
     }
+    /// The person `id` (255: the player) walks `way`, a step each, at walking pace: what stands in for a script's movement on a laid zone.
+    pub fn apply_way(&mut self, id: u16, way: Vec<Cell>, game: &Game) {
+        let id = id as u8 as u16;
+        self.last_moving = id;
+        let task = |from: Cell| Task { pc: 0, remaining: 0, duration: 0, from, to: from, native: Some(0), way: way.into(), cut: false, jump: false, hop: false, locked: false };
+        if id == 0xff {
+            if self.player.is_none() {
+                self.player = Some(task(game.position));
+            }
+        } else if let Some(a) = self.actors.iter_mut().find(|a| a.object.local_id == id && a.present && a.task.is_none()) {
+            a.task = Some(task(a.at));
+        }
+    }
+    /// Where the person `id` (255: the player) stands, for a walk that begins there.
+    pub fn stands(&self, id: u16, game: &Game) -> Option<Cell> {
+        match id as u8 {
+            0xff => Some(game.position),
+            id => self.actors.iter().find(|a| a.object.local_id == u16::from(id) && a.present).map(|a| a.at),
+        }
+    }
     /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false, hop: false, locked: false });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), way: Default::default(), cut: false, jump: false, hop: false, locked: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -1309,10 +1332,13 @@ fn step(
     // The game's own walk (a trainer walking up): a step at walking pace (MOVEMENT_ACTION_WALK_NORMAL's 16 frames)
     // while steps are left, then done.
     if let Some(n) = t.native {
-        if n == 0 {
+        if let Some(d) = t.way.pop_front() {
+            *face = d;
+        } else if n == 0 {
             return Ok(true);
+        } else {
+            t.native = Some(n - 1);
         }
-        t.native = Some(n - 1);
         t.jump = false;
         t.hop = false;
         t.from = *at;
@@ -2044,7 +2070,7 @@ mod tests {
         // MOVEMENT_ACTION_JUMP_SPECIAL_DOWN (0x46, include/constants/event_object_movement.h 158): no script of the game uses it and
         // the runner does not build it. The step reads it from the archive's own bytes.
         let pc = scripts.bytes.iter().position(|&b| b == 0x46).expect("a 0x46 byte in the script archive") as u32;
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let error = step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap_err();
         assert_eq!(error, "Unported original movement action 0x46");
@@ -2057,7 +2083,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
@@ -2084,7 +2110,7 @@ mod tests {
         let scripts = Scripts::source();
         for (label, face) in [("Movement_JumpInPlaceDown", SOUTH), ("Movement_JumpInPlaceUp", NORTH), ("Movement_JumpInPlaceLeft", WEST), ("Movement_JumpInPlaceRight", EAST)] {
             let pc = scripts.labels[label];
-            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
             let (mut at, mut turned) = (Cell(5, 5), if face == SOUTH { NORTH } else { SOUTH });
             let (mut frames, mut lifts) = (0, Vec::new());
             while !step(&mut t, &scripts, &mut at, &mut turned, SOUTH, Cell(0, 0)).unwrap() {

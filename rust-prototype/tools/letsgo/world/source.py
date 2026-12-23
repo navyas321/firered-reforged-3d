@@ -99,6 +99,10 @@ def warps(romfs, lists=None):
             shape = _child(b, w, 7) if 7 in w else {}
             rows.append(dict(at=(here['at'][0], here['at'][2]), yaw=here['yaw'] + flat.number(b, shape, 4), size=(flat.number(b, shape, 6), flat.number(b, shape, 8)),
                              to=names.get(flat.code(b, w, 1)), arrive=(flat.number(b, w, 2), flat.number(b, w, 4)), face=flat.number(b, w, 5)))
+            # A warp's row may name the model of its door's leaf, which stands where the row's transform says.
+            leaf = next((s.replace('\\', '/').rsplit('/', 1)[-1] for s in _strings(b, row) if s.endswith('.gfbmdl')), None)
+            if leaf:
+                rows[-1]['leaf'] = dict(model=leaf, at=tuple(here['at']), turn=here['yaw'])
         for row in (flat.vector(b, record[25]) if 25 in record else []):      # a warp pad: a door one steps on
             w = _child(b, flat.table(b, row), 0)
             here = transform(b, _child(b, w, 0))
@@ -170,6 +174,8 @@ def rows(b, record, number):
             out.append(None)
             continue
         here['strings'] = _strings(b, row)
+        # A row's version mark (field 10 of its transform): a condition's hash, of which spots.EEVEE_ONLY is the other game's.
+        here['mark'] = struct.unpack_from('<Q', b, place[10])[0] if 10 in place else None
         here['size'], here['turn'] = None, 0.0
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0

@@ -59,3 +59,20 @@ def stand(model, material, uv, height):
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
     return dict(textures=model['textures'], materials=model['materials'], bones=[BONE], groups=[dict(bone=0, mesh=0)],
                 meshes=[dict(polys=[dict(material=material, faces=faces)], attrs=attrs, data=bytes(data))])
+
+
+def tops(triangles, cells, heights):
+    """[[x, z, height in hundredths of a cell]] of every shut cell ('#') over whose middle the model has a flat face from 0.1 to 1.5 cells above
+    the floor: the highest one. A thing FireRed has in that cell stands there (on the table), not inside it."""
+    found = {}
+    for material, corners, uv in triangles:
+        xs, zs = [p[0] for p in corners], [p[2] for p in corners]
+        for z in range(max(0, int(min(zs))), min(len(cells), int(max(zs)) + 1)):
+            for x in range(max(0, int(min(xs))), min(len(cells[z]), int(max(xs)) + 1)):
+                if cells[z][x] != '#':
+                    continue
+                floor = heights[z][x] / 100 if heights else 0.0
+                on = surface([(material, corners, uv)], x + 0.5, z + 0.5, floor + 0.1, floor + 1.5)
+                if on and on[2] > found.get((x, z), -math.inf):
+                    found[x, z] = on[2]
+    return [[x, z, round(h * 100)] for (x, z), h in sorted(found.items(), key=lambda i: (i[0][1], i[0][0]))]

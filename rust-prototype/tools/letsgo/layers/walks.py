@@ -32,6 +32,7 @@ SIZE = {name: size for size, names in SIZES.items() for name in names.split()}
 class Found(NamedTuple):
     walks: list  # {"actor", "movement", "label", "kind", "ends": [(from, to)]}
     named: list  # other cells the scripts name
+    tiles: dict = {}  # {cell: the shut bits the scripts' set-tile commands give it}
 
 
 class Laid(NamedTuple):
@@ -58,7 +59,8 @@ def kind(walked):
     return "straight" if len(set(walked)) == 1 else "turn"
 
 
-def _explore(field, entry, player, talked, templates, grid, walks, named, seen):
+def _explore(field, entry, player, talked, templates, grid, walks, named, seen, left=None, tiles=None):
+    """`left`: a list that takes where the people stand at each way out of the script."""
     data = bytes(field["bytes"])
     names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
     start = dict(templates)
@@ -82,6 +84,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen):
 
             after = pc + 1 + SIZE[name]
             if name in ("end", "gotostd", "returnram", "endram"):
+                if left is not None:
+                    left.append(at)
                 break
             if name == "return":
                 if not stack:
@@ -122,6 +126,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen):
                 named.add(cell)
             elif name in ("setmetatile", "opendoor", "closedoor"):
                 named.add((arg(0), arg(2)))
+                if tiles is not None and name == "setmetatile":
+                    tiles.setdefault((arg(0), arg(2)), set()).add(arg(6))
             elif name in ("applymovement", "applymovementat"):
                 who = arg(0)
                 who = talked if who == LAST_TALKED and talked is not None else known.get(who, who)
@@ -140,6 +146,12 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen):
             pc = after
 
 
+# Where the ferry puts the player ashore (seagallop.c sSeag): no warp tile of the map, so no way in of its own.
+FERRY = dict({"%s_island_harbor" % n: (8, 5) for n in ("one", "two", "three", "four", "five", "six", "seven")},
+             vermilion_city=(23, 32), cinnabar_island=(21, 7), navel_rock_harbor=(8, 5), birth_island_harbor=(8, 5))
+FACING = {"MOVEMENT_TYPE_FACE_UP": (0, -1), "MOVEMENT_TYPE_FACE_DOWN": (0, 1), "MOVEMENT_TYPE_FACE_LEFT": (-1, 0), "MOVEMENT_TYPE_FACE_RIGHT": (1, 0)}
+
+
 def read(place, field):
     """Every walk list the place's scripts play: from its triggers, from beside each person and sign, then the scripts only the map starts (from its ways in)."""
     labels = field["labels"]
@@ -154,20 +166,59 @@ def read(place, field):
     entries = [(c.get("script"), [tuple(c["at"])], None) for c in place.get("coords", [])]
     entries += [(n.get("script"), beside(n["at"]), n["local_id"]) for n in place.get("npcs", [])]
     entries += [(s.get("script"), beside(s["at"]), None) for s in place.get("signs", [])]
-    for script, players, talked in entries:
-        if script in labels:
-            for player in players:
-                _explore(field, labels[script], player, talked, templates, grid, walks, named, seen)
     own = str(place.get("source")) + "_"
-    for label, offset in sorted(labels.items(), key=lambda item: item[1]):
-        rest = label[len(own):] if label.startswith(own) else ""
-        first = rest.split("_")[0]
-        if (first == "EventScript" or ("Scene" in first and "_" not in rest)) and offset not in seen:
-            for w in place.get("warps", []):
-                _explore(field, offset, tuple(w["at"]), None, templates, grid, walks, named, seen)
+    ways = [tuple(w["at"]) for w in place.get("warps", [])]
+
+    def sweep(templates, walks, seen):
+        for script, players, talked in entries:
+            if script in labels:
+                for player in players:
+                    _explore(field, labels[script], player, talked, templates, grid, walks, named, seen)
+        for label, offset in sorted(labels.items(), key=lambda item: item[1]):
+            rest = label[len(own):] if label.startswith(own) else ""
+            first = rest.split("_")[0]
+            if (first == "EventScript" or ("Scene" in first and "_" not in rest)) and offset not in seen:
+                for way in ways + [FERRY[place["id"]]] if place.get("id") in FERRY else ways:
+                    _explore(field, offset, way, None, templates, grid, walks, named, seen)
+
+    sweep(templates, walks, seen)
+
+    def startless():
+        return [key for key, walk in walks.items() if walk["steps"] and not walk["ends"]]
+
+    def fill(found):
+        for key in startless():
+            walks[key]["ends"] |= found.get(key, {"ends": set()})["ends"]
+
+    # What else sets a start, tried only for a walk the templates give none: the map's transition script puts people elsewhere,
+    if startless() and own + "OnTransition" in labels:
+        left = []
+        _explore(field, labels[own + "OnTransition"], (0, 0), None, templates, grid, {}, set(), set(), left)
+        for moved in {tuple(sorted(at.items())) for at in left}:
+            found = {}
+            sweep(templates | {k: v for k, v in moved if k != PLAYER}, found, set())
+            fill(found)
+    # and a trainer who saw the player from afar walked up to him before his script spoke.
+    for n in place.get("npcs", []):
+        way, sight = FACING.get(n.get("movement")), int(n.get("trainer_sight") or 0)
+        if not (startless() and way and n.get("script") in labels):
+            continue
+        for far in range(2, sight + 1):
+            found = {}
+            at = lambda k: (n["at"][0] + way[0] * k, n["at"][1] + way[1] * k)
+            _explore(field, labels[n["script"]], at(far), n["local_id"], templates | {n["local_id"]: at(far - 1)}, grid, found, named, set())
+            for key in (key for key in walks if key in found):
+                if walks[key].get("approach") or not walks[key]["ends"]:
+                    walks[key]["ends"] |= found[key]["ends"]
+                    walks[key]["approach"] = True
     by_offset = {offset: label for label, offset in labels.items()}
     out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"])} for (who, movement), w in sorted(walks.items())]
-    return Found(out, sorted(named))
+    tiles = {}  # every script of the map, the ones only loading it plays too
+    for label, offset in sorted(labels.items(), key=lambda item: item[1]):
+        first = label[len(own):].split("_")[0] if label.startswith(own) else ""
+        if first in ("EventScript", "OnLoad", "OnTransition", "OnResume") or ("Scene" in first and label[len(own):] == first):  # scripts, not movements or texts
+            _explore(field, offset, (0, 0), None, templates, grid, {}, named, set(), tiles=tiles)
+    return Found(out, sorted(named), tiles)
 
 
 RANK = {"warp": 0, "sign": 1, "trigger": 2}
@@ -210,6 +261,14 @@ def _walks(start, steps, walked):
     return True
 
 
+THIN_ICE = {0x26, 0x27}  # MB_THIN_ICE, MB_CRACKED_ICE: the step callback cracks these cells, no script names them
+
+
+def cracking(place):
+    width = len(place["tiles"][0])
+    return {(i % width, i // width) for i, b in enumerate(place.get("behaviors", ())) if b in THIN_ICE}
+
+
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
     events, walked, faults = anchors.events(place), zone["walked"], []
@@ -243,6 +302,15 @@ def lay(found, place, zone, plan, rows=()):
                 faults.append("%s: %s cannot be reached from %s" % (label, b, a))
             if {"from": list(a), "to": list(b)} not in ends:
                 ends.append({"from": list(a), "to": list(b)})
-        out.append(dict(walk, ends=ends))
-    named = [[c[0], c[1], *z] for c in found.named for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
+        laid = dict(walk, ends=ends)
+        lines_of = {}  # the trigger cells by what they run on: one line's
+        for c in place.get("coords", []):
+            lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
+        for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
+            sides = {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in triggers if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
+            if walk["actor"] != PLAYER and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
+                laid["beside"] = list(sides.pop())  # he comes to the player: his end from the player's cell, wherever on the line that is
+                break
+        out.append(laid)
+    named = [[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
     return Laid(out, named, sorted(set(faults)))

@@ -126,11 +126,13 @@ def place(x, z, y=0.0, yaw=0.0):
     return out
 
 
-def warp(x, z, to, arrive, size=(100.0, 50.0), face=0.0):
-    """A row of placement list 4; `to` is a zone's name."""
+def warp(x, z, to, arrive, size=(100.0, 50.0), face=0.0, strings=()):
+    """A row of placement list 4; `to` is a zone's name; `strings` the files the row names (a door's leaf)."""
     w = {0: place(x, z), 1: U64(code(to)), 2: F(arrive[0]), 4: F(arrive[1]), 7: {6: F(size[0]), 7: F(100), 8: F(size[1])}}
     if face:
         w[5] = F(face)
+    for i, text in enumerate(strings):
+        w[11 + i] = text
     return {0: w}
 
 

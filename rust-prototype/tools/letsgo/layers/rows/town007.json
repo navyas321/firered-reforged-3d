@@ -1,1 +1,3 @@
-{"zone": "town007", "firered": "celadon", "rows": []}
+{"zone": "town007", "firered": "celadon", "rows": [
+  {"event": "sign:16,31", "cell": [18, 37], "why": "Let's Go's spot for it lies on the near side of the tree; FireRed keeps it behind"}
+]}
