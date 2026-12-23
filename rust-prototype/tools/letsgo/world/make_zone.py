@@ -26,6 +26,7 @@ import goes_on  # noqa: E402
 import make_materials  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
+import stand  # noqa: E402
 
 PICTURES = 'pictures'
 UNITS = 100.0                                   # Let's Go units in one cell
@@ -354,6 +355,50 @@ def worn(data):
     return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
 
 
+def triangles(model, origin):
+    """(material, corners in the zone's cells, first picture coordinates) of every triangle of a source model."""
+    ox, oz = origin
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        _, cols = gf2glb.decoded(mesh)
+        if 0 not in cols or 3 not in cols:
+            continue
+        for poly in mesh['polys']:
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                corners = [placed(model['bones'], group['bone'], cols[0][v][:3]) for v in f[t:t + 3]]
+                yield (poly['material'], [(p[0] / UNITS - ox, p[1] / UNITS, p[2] / UNITS - oz) for p in corners],
+                       [cols[3][v][:2] for v in f[t:t + 3]])
+
+
+def make_things(asked, model, materials, pictures, origin, world, log):
+    """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone (stand.py)."""
+    out, files = [], set()
+    for thing in asked:
+        x, z = thing['cell']
+        found = None
+        if thing['what'] == 'stand' and model:
+            found = stand.surface(triangles(model, origin), thing['of'][0] + 0.5, thing['of'][1] + 0.5)
+        if not found:
+            log('world: nothing to make a %s of at %s' % (thing['what'], thing['cell']))
+            continue
+        data, _ = zone_glb(stand.stand(model, *found), materials, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uri), data)
+        files.update([uri], worn(data))
+        out.append(dict(model=uri, at=[x + 0.5, 0, z + 0.5], turn=0, scale=[1, 1, 1]))
+    return out, files
+
+
+def asked_of(world, zone):
+    """The things layers/<zone>.json asks to be made, or none."""
+    path = os.path.join(world, 'layers', zone + '.json')
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        return json.load(f).get('made', [])
+
+
 def place(zone, pieces, log):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files = [], set()
@@ -388,7 +433,8 @@ def make_world(romfs, world, work, log=print):
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now."""
     zones = zones_of(world)
-    held = {name: hashlib.sha256(json.dumps(zone, sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
+    asked = {name: asked_of(world, name) for name in zones}
+    held = {name: hashlib.sha256(json.dumps([zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
     sources = {}
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
@@ -414,6 +460,9 @@ def make_world(romfs, world, work, log=print):
                 if missing:
                     log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
             placed_, used = place(zones[name], pieces, log)
+            things, theirs = make_things(asked[name], model if key else None, materials if key else None, pictures if key else None,
+                                         zones[name]['origin'], world, log)
+            placed_, used = placed_ + things, used | theirs
             if placed_:
                 write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
                 files.update(['models/%s.json' % name], used)
