@@ -1876,7 +1876,9 @@ fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     cmd.args(["-u", "-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
         .current_dir(repo(work).join("rust-prototype"))
         .env("PYTHONUTF8", "1")
-        .env("PYTHONDONTWRITEBYTECODE", "1");
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        // The moves' own sounds (tools/letsgo/moves/wwise.py): made only where the decoder lies.
+        .env("FR3D_VGMSTREAM", work.join("importer/vgmstream/vgmstream-cli.exe"));
     cmd
 }
 
@@ -2408,7 +2410,7 @@ fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
     Ok(kept)
 }
 
-/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures and models) from the game's effects folder
+/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures, models and sounds) from the game's effects folder
 /// `old` into the work copy `new` that replaces it. Returns how many moves were kept.
 fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
     let copy = |from: &Path, rel: &Path| -> Result<(), String> {
@@ -2425,7 +2427,7 @@ fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
             kept += 1;
         }
     }
-    for folder in ["made/pictures", "made/models"] {
+    for folder in ["made/pictures", "made/models", "made/sounds"] {
         for path in entries(folder) {
             let Some(name) = path.file_name().filter(|n| n.to_string_lossy().starts_with("bd-")) else { continue };
             copy(&path, &Path::new(folder).join(name))?;
