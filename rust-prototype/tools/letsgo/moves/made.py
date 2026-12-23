@@ -384,10 +384,23 @@ def own_clip(step, steps):
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 
-def lacks(move, files, models, states=None):
+def black_part(models, held, materials):
+    """Whether one of the move's `models` has a part that names a black colour, no picture and no edge light: the game can only be
+    adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if ((m.get('shader') or '').startswith('Fx') and not m['switches'].get('Tex01Enable') and not m['switches'].get('FresnelEnable')
+                    and max(m['colors'].get('ConstantColor01', (1, 1, 1))[:3]) < 0.01):
+                return True
+    return False
+
+
+def lacks(move, files, models, states=None, black=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
+    if black:
+        out.add('a black part with no picture')
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
@@ -695,7 +708,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
-        if gated and lacks(made['move'], made['files'], made['models'], made['states']):
+        if gated and lacks(made['move'], made['files'], made['models'], made['states'],
+                           black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
