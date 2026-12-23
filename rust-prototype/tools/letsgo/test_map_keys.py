@@ -303,13 +303,14 @@ def test_a_top_level_statement_moves_the_global_digest(tmp_path):
     assert map_keys.global_digest(copy) != base
 
 
-def test_a_pass_after_import_map_moves_the_global_digest(tmp_path):
+def test_a_pass_after_import_map_moves_the_pass_digest_and_not_the_make(tmp_path):
     """F2: water_then_walls runs over the made files after import_map: a map it is not run for would keep the old files."""
     copy = _copy(tmp_path)
-    base = map_keys.global_digest(copy)
+    base, make = map_keys.pass_digest(copy), map_keys.global_digest(copy)
     # Changed 12-22 (keeping()): the passes run inside `with stopped.keeping(out)`, so the added line takes that block's indentation.
     _edit(copy, 'import_letsgo_field', "        step('water pass')\n", "        step('water pass')\n        _changed_for_the_test = 1\n")
-    assert map_keys.global_digest(copy) != base, 'water_then_walls changed and no key moved: a stale map'
+    assert map_keys.pass_digest(copy) != base, 'water_then_walls changed and the pass digest stands: a stale map'
+    assert map_keys.global_digest(copy) == make, 'a change in the passes alone moved the make key: every map would be made again'
 
 
 def test_the_crown_search_moves_the_global_digest(tmp_path):
