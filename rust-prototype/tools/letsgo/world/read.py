@@ -160,7 +160,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
-            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'])) else {}),
+            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
             'light': light_of(kind), 'toward': directions(lights['sets'][light_of(kind)]),
             'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}

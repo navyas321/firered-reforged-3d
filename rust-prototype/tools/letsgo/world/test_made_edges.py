@@ -150,4 +150,66 @@ def test_the_last_houses_shops_pillars_and_cliff_feet_are_named_and_a_stall_s_go
     assert wall_kinds.of(place('secondary/sevii_islands_45', 0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9), ['######']) == ['rrrrrr']
     assert wall_kinds.of(place('secondary/sevii_islands_45', 0x30a), ['#']) == ['w']
     assert wall_kinds.of(place('secondary/sevii_islands_67', 0x310, 0x313), ['##']) == ['tt']
-    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x2a0, 0x2ab, 0x2b3, 0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc), ['########']) == ['????????']
+    # the stall's goods were '?' until the order to stand them as a stall (R15), each tile the thing that looks like it: crate 'm', pot 'o',
+    # flower tub 'n', pole 'i'
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x2a0, 0x2ab, 0x2b3, 0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc), ['########']) == ['mmmioino']
+
+
+def test_a_run_of_cells_takes_the_longest_lengths_that_cover_it_and_a_corner_where_two_open_sides_meet():
+    """One straight length repeated looked made: the run's shape chooses its pieces (lengths 4, 2 and 1, and Let's Go's own corner)."""
+    cells = [(x, 0) for x in range(8)]
+    open_ = {(x, 1) for x in range(8)} | {(8, 0)}      # open to the south along it, and to the east at its end
+    got = made_edges.shaped(cells, open_, [4, 2, 1], corner=True)
+    corners = [p for p in got if p[3] == 'corner']
+    assert corners == [((7.5, 0.5), 0, 1.0, 'corner')]      # south and east of the last cell: one corner, facing both
+    assert sorted((p[0], p[3]) for p in got if p[3] != 'corner') == [((2.0, 1), 4), ((5.0, 1), 2), ((6.5, 1), 1)]
+    assert all(p[2] == 1.0 for p in got), 'no length is squeezed'
+    plain = made_edges.shaped(cells, open_, [4, 2, 1], corner=False)
+    assert not [p for p in plain if p[3] == 'corner'] and sum(p[3] for p in plain if p[1] == 0) == 8
+    assert [(p[1], p[3]) for p in made_edges.shaped([(2, 2)], {(3, 2), (2, 1)}, [1], corner=True)] == [(90, 'corner')]      # east and north
+
+
+def cliff_model():
+    """An L of cliff: six cells of south face on z = 5 that turn north at x = 6 into three cells of east face; one short piece elsewhere."""
+    def quad(a, b, c, d, n):
+        return [(p, n) for p in (a, b, c, a, c, d)]
+    corners = []
+    for i in range(6):
+        corners += quad((i, 0, 5), (i + 1, 0, 5), (i + 1, 1, 5), (i, 1, 5), (0, 0, 1))
+    for k in range(3):
+        corners += quad((6, 0, 5 - k), (6, 0, 4 - k), (6, 1, 4 - k), (6, 1, 5 - k), (1, 0, 0))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in corners)
+    mesh = dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)
+    return dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+
+
+def at_cells(model):
+    def placed(bone, point, direction=False):
+        return list(point) if direction else [c / 100 for c in point]
+    return placed
+
+
+def test_several_different_lengths_and_the_outer_corner_are_cut_from_let_s_go_s_own():
+    model = cliff_model()
+    found = made_edges.straights(model, at_cells(model), 'cliff0', 2, 3)
+    assert len(found) == 3 and len({f[1][0] for f in found}) == 3, 'three lengths from three places'
+    assert made_edges.straight(model, at_cells(model), 'cliff0', 2)[1] == found[0][1]
+    cut, middle = made_edges.corner(model, at_cells(model), 'cliff0')
+    assert middle == (5.5, 0, 4.5)      # the cell the two faces meet in
+    assert sum(len(p['faces']) for m in cut['meshes'] for p in m['polys']) // 3 == 4      # its south face and its east face
+    lone = dict(model, meshes=[dict(model['meshes'][0], polys=[dict(material=0, faces=list(range(36)))])])
+    assert made_edges.corner(lone, at_cells(lone), 'cliff0') is None, 'a straight wall has no corner'
+
+
+def test_a_wall_s_length_is_cut_from_both_its_materials_floor_to_top_and_never_from_the_top_trim_alone():
+    model = cliff_model()
+    attrs = model['meshes'][0]['attrs']
+    trim = [(x, y, 5) for x0 in range(6) for x, y in ((x0, 2.5), (x0 + 1, 2.5), (x0 + 1, 2.7), (x0, 2.5), (x0 + 1, 2.7), (x0, 2.7))]
+    mesh = dict(polys=[dict(material=1, faces=list(range(len(trim))))], attrs=attrs, data=b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in trim))
+    model = dict(model, materials=model['materials'] + [dict(name='frame01', shader='FieldObjectShader')], meshes=model['meshes'] + [mesh],
+                 groups=model['groups'] + [dict(bone=0, mesh=1)])
+    found = made_edges.straights(model, at_cells(model), ('cliff0', 'frame0'), 2, 40, tall=3.0, foot=0)
+    assert found and all(at[1] <= 0 for _, at in found), 'no length made of the trim alone'
+    worn = {p['material'] for m in found[0][0]['meshes'] for p in m['polys']}
+    assert worn == {0, 1}, 'the wall and the trim above it in one length'

@@ -2133,6 +2133,7 @@ impl Player {
     fn start_move_cues(&mut self, made: Option<&firered_native_prototype::made_move::Made>, move_id: &str, turn: u8, side: usize, target: usize, delay: f32) {
         match made.and_then(|m| m.own_sounds(turn).map(|theirs| (m, theirs))) {
             Some((m, theirs)) => {
+                m.wave_lines(move_id, turn).iter().for_each(|line| eprintln!("{line}"));
                 self.start_own_cues(theirs, delay);
                 // The voice the move asks for beside them; our own cues carry their own cries.
                 for (at, who) in m.cries(turn) {
@@ -3055,7 +3056,7 @@ pub(super) fn run(
         d.player.begin(opening_beats);
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
-        d.player.release = release_times(&catalog, &screen, on, man);
+        d.player.release = release_times(&catalog, &screen, on, man.or(Some(super::models::player_key(session.state.girl, |k| catalog.has(k)))));
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -3116,7 +3117,7 @@ pub(super) fn run(
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
-        d.player.release = release_times(&catalog, &screen, on, lesson.flatten());
+        d.player.release = release_times(&catalog, &screen, on, lesson.flatten().or(Some(super::models::player_key(session.state.girl, |k| catalog.has(k)))));
         if d.player.attack_release.is_empty() {
             d.player.attack_release = catalog.attack_releases();
         }
@@ -3204,7 +3205,10 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
         Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
         Ask::EffectAt(number, pan) => sounds.effect_number_at(number, pan),
         Ask::PanOf(number, pan) => sounds.set_effect_pan(number, pan),
-        Ask::Wave(path) => sounds.wave(&path),
+        Ask::Wave(path) => {
+            eprintln!("[move-sound] playing {}", path.rsplit(['/', '\\']).next().unwrap_or(&path));
+            sounds.wave(&path)
+        }
     }
     Ok(())
 }

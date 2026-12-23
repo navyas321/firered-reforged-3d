@@ -213,3 +213,167 @@ def test_where_only_a_thing_s_own_cell_parts_the_ways_the_gate_takes_it_and_the_
     one["ways"] = {"warp:0,0": {(0, 0), (1, 0)}, "warp:4,0": {(3, 0), (4, 0)}}
     assert close.widen([one]) == []
     assert [c for g in one["layer"]["gates"][1:] for c in g["cells"]] == [[2, 0]] and one["layer"]["cells"]["npc:1"] == [3, 0]
+
+
+def test_no_wall_is_built_that_shuts_something_for_good():
+    """Cerulean Cave: two passages to two places; a wall on the one its holder does not stand in would keep that place shut for ever."""
+    room = floor(".......",
+                 ".######",
+                 ".......")
+    one = case("flute", room, {"cells": {"npc:1": [3, 0]}}, {"warp:0,1": (0, 1), "warp:6,0": (6, 0), "warp:6,2": (6, 2)}, {}, people=["npc:1"])
+    left = close.widen([one])
+    assert "blocked" not in one["layer"] and left and "a gap of" in left[0][2] and one["layer"]["cells"]["npc:1"] == [3, 0]
+
+
+def test_bare_ground_a_wall_shuts_in_is_no_loss_but_a_thing_on_it_is():
+    """Route 12: the wall on the rest of the gap leaves a corner nobody can walk to. The holder takes the cell the corner hangs on
+    where something stands there."""
+    room = floor("...",
+                 "...",
+                 "...") | {(1, 3)}
+    ways = {"warp:0,1": (0, 1), "warp:2,1": (2, 1)}
+    bare = case("flute", room, {"cells": {"npc:1": [1, 0]}}, ways, {}, people=["npc:1"])
+    bare["ways"] = {"warp:0,1": {(0, 0), (0, 1), (0, 2)}, "warp:2,1": {(2, 0), (2, 1), (2, 2)}}
+    assert close.widen([bare]) == [] and bare["layer"]["cells"]["npc:1"] == [1, 0] and [1, 2] in [b["cell"] for b in bare["layer"]["blocked"]]
+    held = case("flute", room, {"cells": {"npc:1": [1, 0], "hidden:1,3": [1, 3]}}, ways, {}, people=["npc:1"])
+    held["ways"] = bare["ways"]
+    assert close.widen([held]) == [] and held["layer"]["cells"]["npc:1"] == [1, 2], "he stands where the item behind stays reached"
+
+
+def test_ways_firered_never_joins_in_the_place_are_walled_apart_where_nothing_holds_them():
+    """Route 16's west half: the upper lane and the lower one meet only through other places; Let's Go's ground joins them."""
+    apart = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, never={("warp:0,0", "warp:6,0")})
+    assert close.widen([apart]) == []
+    shut = {tuple(b["cell"]) for b in apart["layer"]["blocked"]}
+    assert len(shut) == 2 or len(shut) == 3
+    assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)} and {b["what"] for b in apart["layer"]["blocked"]} == {"wall"}
+    joined = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, never=set())
+    assert close.widen([joined]) == [("town", "cut", "nothing of the layer holds it")]
+
+
+def test_a_later_guard_s_line_lies_behind_the_earlier_one():
+    """Route 23: with a badge missing the player walked on to the next guards' lines, which FireRed has beyond this one."""
+    one = case("badge2", floor("......."), {"triggers": [{"events": ["trigger:5,0"], "cells": [[5, 0]]}], "cells": {"trigger:5,0": [5, 0], "trigger:2,0": [3, 0]}},
+               {"the south join": (0, 0), "warp:6,0": (6, 0)}, {"trigger:2,0": ["warp:6,0"]}, lines={"trigger:5,0"})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for line in one["layer"]["triggers"] for c in line["cells"]}
+    assert not close._flood(floor(".......") - shut, {(0, 0)}) & {(3, 0)}
+
+
+def test_a_cell_read_as_firered_s_wall_that_is_the_only_way_is_the_gate_s_not_a_wall():
+    """Seafoam B3F: the plan's cell stands for one FireRed has shut, and it is the way on once the gate is open."""
+    one = case("cardkey", floor("......."), {"gates": [{"cells": [[0, 9]], "model": None, "make": "barrier"}], "cells": {}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey", fr_shut=lambda c: "wall")
+    assert close.widen([one]) == [] and "blocked" not in one["layer"] and len(one["layer"]["gates"]) == 2
+
+
+def test_a_widening_that_would_shut_what_firered_reaches_is_not_made():
+    """Route 16 and Pewter: the wall went in and a thing FireRed reaches with the gate shut could be reached no more."""
+    one = case("cut", floor(".......", "#####.#"), {"trees": [[5, 1]], "cells": {"npc:2": [5, 0]}, "walks": [{"actor": 2, "kind": "straight"}]},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": ["warp:0,0"]})
+    left = close.widen([one])
+    assert one["layer"]["trees"] == [[5, 1]] and "blocked" not in one["layer"]
+    assert any("FireRed reaches" in why for _, _, why in left)
+
+
+def test_a_wall_keeps_together_what_firered_joins():
+    """Route 12: the fewest cells would part the gate house's door from the north end too, which FireRed walks between."""
+    open_ = floor(".#####.", ".#####.", ".......", ".......", ".......", ".......")
+    south = {"s%d" % x: (x, 5) for x in range(7)}
+    one = case("cut", open_, {"cells": {}}, dict(south, north=(0, 0), door=(6, 0)), {})
+    top = {"north", "door"}
+    one["connected"] = {w: (top if w in top else set(south)) for w in one["ways"]}
+    one["never"] = {p for a in top for b in south for p in ((a, b), (b, a))}
+    close.widen([one])
+    shut = {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    far = close._flood(open_ - shut, {(0, 0)}, ())
+    assert (6, 0) in far and (3, 5) not in far
+
+
+def test_a_walking_person_is_moved_with_his_walks():
+    """Pewter's guide: he stands on the wrong side of the line and walks from where he stands."""
+    walk = {"actor": 7, "kind": "turn", "ends": [{"from": [5, 0], "to": [0, 0]}]}
+    short = {"actor": 7, "kind": "short", "ends": [{"from": [5, 0], "to": [5, 1]}]}
+    one = case("cut", floor(".......", "....#.."), {"trees": [[3, 0]], "cells": {"npc:7": [5, 0]}, "walks": [walk, short]},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:7": ["warp:0,0"]})
+    assert close.widen([one]) == []
+    cell = one["layer"]["cells"]["npc:7"]
+    assert cell[0] <= 3 and cell != [5, 0]
+    assert walk["ends"] == [{"from": cell, "to": [0, 0]}] and short["ends"] == [{"from": cell, "to": [cell[0], cell[1] + 1]}]
+
+
+def test_another_guard_s_line_stays_on_the_side_firered_reaches_it_from():
+    """Route 23: the badge walls put the lower guard's line behind them, and FireRed walks to it."""
+    open_ = floor(".......", ".......")
+    one = case("cut", open_, {"trees": [[2, 0]], "cells": {"trigger:9,9": [3, 0]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"trigger:9,9": ["warp:0,0"]})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    far = close._flood(open_ - shut, {(0, 0)}, ())
+    assert (6, 0) not in far and (3, 0) in far
+
+
+def test_a_guard_s_own_line_is_not_a_thing_the_widening_shuts():
+    """Pewter, Saffron: the guard's line is where one is stopped, so every widening read as shutting it and none was made."""
+    one = case("badge", floor("..."), {"cells": {"trigger:1,0": [1, 0]}, "triggers": [{"events": ["trigger:1,0"], "cells": [[1, 0]]}]},
+               {"warp:0,0": (0, 0)}, {"trigger:1,0": ["warp:0,0"]})
+    one["lines"] = {"trigger:1,0"}
+    assert close._lost(one, one["layer"]) == set()
+
+
+def test_a_kept_walk_goes_through_the_zone_s_own_doors():
+    """Cerulean Cave: two ways joined only by the cave's own stairs."""
+    open_ = floor("..#..")
+    assert close._walk(open_, {(0, 0)}, {(4, 0)}, ()) == set()
+    assert close._walk(open_, {(0, 0)}, {(4, 0)}, (), [((1, 0), (3, 0))]) == {(0, 0), (1, 0), (3, 0), (4, 0)}
+
+
+def test_a_wall_out_of_doors_is_the_place_s_tree_on_land_and_rock_in_water():
+    """Route 12: the second passage gets a standing wall of the place's own tree or rock."""
+    layer = {"blocked": [{"cell": [0, 0], "what": "wall"}, {"cell": [1, 0], "what": "wall"}, {"cell": [2, 0], "what": "fence"}]}
+    close.own_walls(layer, {"kind": "route", "cells": [".~."]})
+    assert [b["what"] for b in layer["blocked"]] == ["tree", "rock", "fence"]
+    inside = {"blocked": [{"cell": [0, 0], "what": "wall"}]}
+    close.own_walls(inside, {"kind": "room", "cells": ["..."]})
+    assert inside["blocked"][0]["what"] == "wall"
+
+
+def test_one_pair_firered_never_joins_does_not_wall_two_sides():
+    """Pewter: a door cell read as never joined made walls of the guide's line, and Route 3 was shut for good."""
+    one = case("cut", floor("......."), {"trees": [[5, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0), "the east join": (4, 0)}, {})
+    one["connected"] = {"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0", "the east join"}, "the east join": {"warp:6,0", "the east join"}}
+    one["never"] = {("warp:0,0", "the east join"), ("the east join", "warp:0,0")}
+    close.widen([one])
+    assert not one["layer"].get("blocked")
+
+
+def test_the_cell_a_moved_holder_stood_on_is_floor_again():
+    """Route 16: the Snorlax moved aside, his old cell read as still shut, and the wall that closes his second passage was undone."""
+    one = case("flute", floor("..#."), {"cells": {"npc:1": [0, 1], "hidden:3,0": [3, 0]}}, {"warp:0,0": (0, 0)}, {"hidden:3,0": ["warp:0,0"]})
+    one["people"] = ["npc:1"]
+    assert close._lost(one, one["layer"], {(2, 0)}) == set()
+
+
+def test_what_is_hidden_under_a_holder_goes_where_he_goes():
+    """Route 16: the LEFTOVERS lie under the Snorlax; left where he stood, the wall beside him was undone."""
+    one = case("flute", floor(".......", "#####.#"), {"cells": {"npc:1": [5, 1], "hidden:5,1": [5, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+               {"hidden:5,1": ["warp:0,0"]})
+    one["people"], one["under"] = ["npc:1"], {"hidden:5,1": "npc:1"}
+    assert close.widen([one]) == []
+    cells = one["layer"]["cells"]
+    assert cells["hidden:5,1"] == cells["npc:1"] != [5, 1]
+
+
+def test_the_case_names_what_is_hidden_under_a_holder():
+    place = {"npcs": [{"local_id": 1, "at": [31, 13]}], "hidden_items": [{"at": [31, 13]}, {"at": [2, 2]}]}
+    layer = {"cells": {"npc:1": [1, 1], "hidden:31,13": [2, 2], "hidden:2,2": [3, 3]}}
+    assert close.underfoot(place, layer, ["npc:1"]) == {"hidden:31,13": "npc:1"}
+
+
+def test_no_wall_is_laid_that_shuts_something_behind_it_for_good():
+    """The rule for every wall: what is reached from a way of the place with all open is still reached once the wall stands."""
+    one = case("cut", floor("...", "#.#"), {"cells": {"npc:9": [1, 1]}}, {"warp:0,0": (0, 0), "warp:2,0": (2, 0)}, {"npc:9": []})
+    one["never"] = {("warp:0,0", "warp:2,0"), ("warp:2,0", "warp:0,0")}
+    left = close.widen([one])
+    assert not one["layer"].get("blocked")
+    assert any("for good" in why for _, _, why in left)

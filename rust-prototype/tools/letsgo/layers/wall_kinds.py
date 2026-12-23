@@ -1,6 +1,6 @@
 """What FireRed draws on each blocked cell of a place Let's Go lacks, for the maker (the zone's `walls`, world/FORM.md), from FireRed's own lists
 of its metatiles by kind (world.json): 't' tree, 'b' round bush or hedge, 'f' fence, 's' sign, 'r' stone (rock, cliff, wall), 'h' a building's
-front, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
+front, 'm' 'o' 'n' 'i' a market stall's crates, pots, flower tub and poles, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
 
 LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
 METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
@@ -49,7 +49,26 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_45', m): 'h' for m in (0x284, 0x30b, 0x2c3, 0x2a8, 0x2a9, 0x2aa, 0x2ab, 0x2b0, 0x2b3, 0x2b8, 0x2ba, 0x2bb, 0x2f0, 0x2f2, 0x28b, 0x28c, 0x2fd, 0x2ff, 0x310, 0x313, 0x30d, 0x30e, 0x30f)},
              **{('secondary/sevii_islands_45', m): 'r' for m in (0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9)},
              **{('secondary/sevii_islands_45', m): 'w' for m in (0x30a,)},
-             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)}}
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)},
+             # a market stall's goods, each by what its tile draws: crates 'm', pots 'o', a flower tub 'n', the poles of its awning 'i'
+             **{('secondary/sevii_islands_123', m): 'm' for m in (0x2a0, 0x2ab, 0x2b3)}, **{('secondary/sevii_islands_123', m): 'o' for m in (0x2b9, 0x2bc)},
+             ('secondary/sevii_islands_123', 0x2bb): 'n', **{('secondary/sevii_islands_123', m): 'i' for m in (0x2b8, 0x2ba)}}
+
+
+# FireRed's path tiles by tileset (secondary numbers from 0), looked at in FireRed's own pictures on the walked ground of the open-air places
+# Let's Go lacks: sand (whole, its edges and corners over grass) and dirt. A tile more than half grass is grass.
+PATHS = {'primary/general': {0x0dc, 0x0e4, 0x0d4, 0x0db, 0x0dd, 0x0d5, 0x0e3, 0x0e5, 0x0d3, 0x1e6, 0x1e5, 0x1e7, 0x102, 0x103, 0x104, 0x105,
+                             0x0d9, 0x0d1, 0x0e1, 0x0da, 0x0d0, 0x0fe, 0x0e2, 0x0d8, 0x0ff, 0x0d2, 0x0e0},
+         'secondary/sevii_islands_123': {0x11a, 0x11b, 0x117, 0x11c},
+         'secondary/fuchsia_city': {0x0ba, 0x0b0, 0x0b1, 0x0ae, 0x0af}}
+SECONDARY = 640      # the first metatile number of a map's second tileset
+
+
+def path(place, index):
+    """Whether FireRed draws a path on cell `index` of the place."""
+    mid, tilesets = place['cells'][index] & METATILE, place.get('tilesets') or ()
+    second = mid >= SECONDARY
+    return len(tilesets) > second and mid - SECONDARY * second in PATHS.get(tilesets[second], ())
 
 
 def of(place, cells):

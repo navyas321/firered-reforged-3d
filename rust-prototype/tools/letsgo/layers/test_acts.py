@@ -120,3 +120,32 @@ def test_no_land_is_made_of_ground_bare_land_or_the_shore():
     assert acts.land(bare, ["~" * 8] * 6, {}) == ([], [])
     place = sea({(1, 1): 0x02})
     assert acts.land(place, ["." * 8] * 6, {}) == ([], [])
+
+
+def test_an_islet_that_would_reach_past_the_zone_is_brought_inside_it_whole():
+    """Route 21 north: 14 of its 36 grass cells fell off the zone's edge. Every one is laid."""
+    place = sea({(0, 1): 0x02, (1, 1): 0x02, (2, 1): 0x02}, [{"local_id": 1, "at": [2, 1]}])
+    land, grass = acts.land(place, ["~" * 8] * 6, {"npc:1": (0, 3)})
+    assert sorted(grass) == [[0, 3], [1, 3], [2, 3]] == sorted(land)
+
+
+def test_a_thing_firered_has_on_dry_land_never_stands_on_water():
+    """Route 12: a fisher anchored onto the sea beside his pier goes to the nearest free walked cell; a swimmer stays."""
+    place = sea({(1, 1): 0, (2, 1): 0}, [{"local_id": 1, "at": [1, 1]}, {"local_id": 2, "at": [5, 5]}, {"local_id": 3, "at": [2, 1]}])
+    rows = ["~" * 8] * 5 + [".." + "~" * 6]
+    cells = {"npc:1": (4, 4), "npc:2": (6, 5), "npc:3": (1, 5)}
+    acts.ashore(place, cells, rows, {(0, 5), (1, 5)})
+    assert cells == {"npc:1": (0, 5), "npc:2": (6, 5), "npc:3": (1, 5)}
+
+
+def test_firered_s_currents_and_waterfall_lie_on_the_zone_s_water_as_they_lie_in_its_own():
+    """Seafoam: the made floors had no current at all. FireRed's water, stretched over the zone's, says each water cell's way."""
+    place = sea({}, [])
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    place["behaviors"] = [{(0, 0): 0x52, (1, 0): 0x50, (0, 1): 0x13}.get((i % width, i // width), 0) for i in range(width * height)]
+    place["terrains"] = [2 if (i % width, i // width) in {(0, 0), (1, 0), (0, 1), (1, 1)} else 0 for i in range(width * height)]
+    rows = ["    "] + [" ~~~~", " ~~~~", " ~~~.", " ~~~~"]
+    got = {(x, z): way for x, z, way in acts.currents(place, rows)}
+    assert got[(1, 1)] == got[(2, 2)] == "north" and got[(3, 1)] == got[(4, 2)] == "east" and got[(1, 3)] == got[(2, 4)] == "waterfall"
+    assert (4, 4) not in got and (4, 3) not in got, "still water has no way, and nothing lies on ground"
+    assert acts.currents(dict(place, behaviors=[0] * width * height), rows) == []

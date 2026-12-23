@@ -1113,6 +1113,12 @@ pub(super) fn portraits_for_team(
     let mut keys: Vec<String> = session.state.party.iter().map(|m| if m.is_egg { "egg".to_string() } else { models::pokemon_key(&session.data, m) }).collect();
     let extra = welcome.stage_keys(catalog.as_deref(), title.open);
     keys.extend(extra.iter().cloned());
+    // The player's own picture is the save's: drawn again when a girl's game follows a boy's, or his hers.
+    let girl = catalog.as_deref().is_some_and(|c| models::player_key(session.state.girl, |k| c.has(k)) == models::GIRL);
+    if portraits.girl != girl {
+        portraits.girl = girl;
+        portraits.redraw = true;
+    }
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
     if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {
         return;

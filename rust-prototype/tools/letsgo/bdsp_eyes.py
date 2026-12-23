@@ -20,7 +20,11 @@ BD-23  A USE_LAYER1 material is baked at rest into one picture: the colour pictu
 BD-24  A node CusAnimVis_<renderer> at the idle's first frame with x -0.01 hides that renderer's mesh (written lg_hidden); 0 shows it.
 BD-9'' The alpha mode of a material is read from the material itself, as Unity draws it (material_alpha_mode): the blend state the material holds
        (_SrcBlend, _DstBlend, with _BlendMode as a cross-check). No picture's pixels decide it.
-       Eye blinking, the eye01 clip and _blinkProcess are not made: the eyes stay at their resting frame (as Let's Go's importer's first release).
+BD-26  A material blinks if and only if BD's own eye01 clip moves a UV translate node of it to a shut cell that differs from its rest. eye01
+       steps an eye sheet through its cells (two columns, four rows), ten frames each with one in-between frame: open, half, shut, ... The third
+       hold is the shut one (kinds 152 to 386, 218 eye materials: two rows from the open one). The step is written as lg.eye_closed; a baked
+       eye (BD-23) is baked a second time at the shut translates and stacked under the open one. The rhythm is the game's (_blinkProcess is not
+       read).
 """
 import math
 import struct
@@ -85,6 +89,56 @@ def rest_scalar(node_pos):
 def rest_uv(node_pos, base):
     """A UV translate's base at rest: the node's base plus (-100 x, 100 y)."""
     return (base[0] - node_pos[0] * UV_UNITS, base[1] + node_pos[1] * UV_UNITS)
+
+
+# ---- BD-26: the blink ----
+
+BD_SHUT_HOLD = 2      # the eye01 clip holds open, half, shut (as Let's Go's does): the third hold is the shut cell
+GUTTER = 4            # rows between the open and the shut cell of a baked eye, so a smaller mip level of one takes none of the other's colour
+
+
+def shut_frame(frames):
+    """The first frame of eye01 at which a node holds the shut eye: `frames` is its local position at every frame; None where it holds fewer
+    than three values."""
+    holds = []      # [value, first frame, frames]
+    for i, v in enumerate(frames):
+        key = tuple(round(c, 6) for c in v)
+        if not holds or holds[-1][0] != key:
+            holds.append([key, i, 1])
+        else:
+            holds[-1][2] += 1
+    held = [first for _, first, n in holds if n > 1]      # a single frame is the step from one cell to the next, not a cell
+    return held[BD_SHUT_HOLD] if len(held) > BD_SHUT_HOLD else None
+
+
+def shut_hold(frames):
+    """A node's value at the shut eye (shut_frame), or None."""
+    i = shut_frame(frames)
+    return None if i is None else frames[i]
+
+
+def closed_step(rest, shut):
+    """The glTF UV shift from the open picture to the shut one, of a sheet eye's UV translate at rest and at the shut hold (both as rest_uv
+    gives them; glTF v runs down, so V turns); None where the two are one."""
+    du, dv = shut[0] - rest[0], shut[1] - rest[1]
+    return None if abs(du) < 1e-6 and abs(dv) < 1e-6 else (du, -dv + 0.0)
+
+
+def stacked_uv(uv, height, gutter=GUTTER):
+    """A glTF UV of the open cell, in the stacked picture of two cells `height` rows high."""
+    return (uv[0], uv[1] * height / (2 * height + gutter))
+
+
+def stack_cells(open_, shut, gutter=GUTTER):
+    """(the picture holding `open_` above `shut` with `gutter` rows between them, each half repeating its own cell's edge row; the glTF UV step
+    from a texel of the open cell to the same one of the shut)."""
+    if (open_.W, open_.H) != (shut.W, shut.H):
+        raise ValueError('%s: cells differ: %d x %d open, %d x %d shut' % (open_.name, open_.W, open_.H, shut.W, shut.H))
+    W, H = open_.W, open_.H
+    above, below = gutter // 2, gutter - gutter // 2
+    px = list(open_.px) + list(open_.px[-W:]) * above + list(shut.px[:W]) * below + list(shut.px)
+    total = 2 * H + gutter
+    return Pic(open_.name, W, total, px, (1, 1), open_.filt), (0.0, (H + gutter) / total)
 
 
 # ---- BD-23: the bake ----

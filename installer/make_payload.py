@@ -241,7 +241,14 @@ def letsgo_files():
     0.7.6 copied only *.py and Setup's import ran without the table (BL-3135)."""
     out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
     # ... and the move modules, which keep their folder (moves/).
-    files = [PROTO / line for line in out.splitlines() if line and ('/' not in line[len('tools/letsgo/'):] or line.startswith('tools/letsgo/moves/'))]
+    # ... and the world stage's two folders (world/, layers/ with its rows), but not their tests or the made-up example world.
+    def travels(path):
+        if '/' not in path or path.startswith('moves/'):
+            return True
+        parts = path.split('/')
+        return parts[0] in ('world', 'layers') and 'example' not in parts and not parts[-1].startswith(('test_', 'conftest'))
+
+    files = [PROTO / line for line in out.splitlines() if line and travels(line[len('tools/letsgo/'):])]
     files = [f for f in files if not f.name.startswith('render_')]
     if not any(f.name == 'import_all.py' for f in files):
         raise SystemExit('make_payload: git lists no tools/letsgo/import_all.py: run from the repository')
@@ -276,6 +283,8 @@ ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-rel
 # The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
 # constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
 PROTO_DATA = ('people-models.json', 'master-trainers.json') + ROOM_DATA
+# The game's made data the importers read from beside them (rust-prototype/data in the staged folder).
+IMPORTER_DATA = ('world.json', 'core.json', 'field.json')
 
 
 def letsgo_released_files():
@@ -316,9 +325,9 @@ def stage_import_tools():
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)
-    shutil.copy2(game_data.data_file('world.json', PROTO), data / 'world.json')
-    # The Let's Go Pokemon importer takes its kinds, Pokedex numbers and sizes from core.json.
-    shutil.copy2(game_data.data_file('core.json', PROTO), data / 'core.json')
+    # The world stage lays FireRed's maps and field events on Let's Go's zones; the Pokemon importer takes its kinds from core.json.
+    for name in IMPORTER_DATA:
+        shutil.copy2(game_data.data_file(name, PROTO), data / name)
     # The project's own symbol tables (BL-2990), made from pret's public symbol map by tools/make_symbols.py.
     symbols = data / 'symbols'
     symbols.mkdir(parents=True)

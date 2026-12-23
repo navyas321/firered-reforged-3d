@@ -1457,6 +1457,7 @@ fn main() {
         .add_systems(Update, presentation::animate_water)
         .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
+        .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
@@ -1470,6 +1471,7 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(made_material::glow_plugin())
         .add_plugins(made_light::plugin())
         .add_systems(Startup, made_light::setup)
         .add_systems(Update, made_light::apply.after(made_play::draw))
@@ -1679,6 +1681,7 @@ fn main() {
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
         .add_systems(Update, made_play::pose.after(made_play::draw))
+        .add_systems(Update, made_play::glow.before(letsgo_material::swap))
         // The screen's feedback of a made move (feedback.rs).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
         .add_systems(Startup, feedback::setup)
@@ -1927,6 +1930,8 @@ fn input(
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
+    // (optional: the screens' own tests run this system with no catalog)
+    catalog: Option<Res<models::Catalog>>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1971,9 +1976,9 @@ fn input(
                 // V-8 (0.9.0 C-2): every new game, Story or Free play, begins where FireRed's does, in the player's
                 // room upstairs, as the intro import says (Session::begin).
                 *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, welcome.intro());
-                // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
-                // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
-                welcome.open(false, session.state.rng.next16());
+                // S-3: a Story game begins with Oak's welcome, which names the player and the rival; BOY or GIRL is asked where both
+                // models are installed (Y-7). Its draw is FireRed's Random() for an empty player name.
+                welcome.open(welcome_screen::two_models(|key| catalog.as_ref().is_some_and(|c| c.has(key))), session.state.rng.next16());
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {

@@ -128,7 +128,8 @@ def test_without_brilliant_diamond_s_files_the_second_dress_is_said_to_be_left_o
 
 def test_setup_s_screen_reads_one_plain_line_before_each_step(tmp_path):
     ran, said = [], []
-    stage.make('romfs', game(tmp_path), say=lambda line: (said.append(line), ran.append(('said', line))), steps=fakes(ran))
+    # with Brilliant Diamond's files: without them the fifth line says so instead (test_the_fifth_step_says_when_there_is_no_brilliant_diamond)
+    stage.make('romfs', game(tmp_path), say=lambda line: (said.append(line), ran.append(('said', line))), steps=fakes(ran), second='made/up')
     lines = [line for line in said if line in stage.SCREEN]
     assert lines == list(stage.SCREEN) and len(lines) == 5
     # each stands before its step
@@ -144,7 +145,8 @@ def test_a_step_is_not_started_without_the_memory_it_needs(tmp_path, monkeypatch
     with pytest.raises(SystemExit) as stop:
         stage.make('romfs', game(tmp_path), say=lambda line: None, steps=fakes(ran))
     assert [step for step, _ in ran] == ['read', 'lay']
-    assert str(stop.value) == ('world: not enough memory to go on (about 1.0 GB can still be given, 3 GB is needed): '
+    # "ran out of memory" is what Setup's stop message looks for (installer/src/install.rs): without it a player is told the files are bad
+    assert str(stop.value) == ('world: the PC ran out of memory to go on (about 1.0 GB can still be given, 3 GB is needed): '
                                'close other programs (a browser, a game) and run Setup again')
 
 
@@ -162,3 +164,117 @@ def test_the_maker_stops_between_two_zones_when_the_memory_runs_low(tmp_path, mo
     with pytest.raises(SystemExit):
         stage.make('romfs', game(tmp_path), say=said.append, steps=(read, lay, add, two_zones, dress))
     assert [line.split()[1] for line in said if ' made (' in line] == ['a', 'b']
+
+
+def test_a_list_of_zones_makes_and_dresses_those_alone_and_reads_and_lays_all(tmp_path):
+    """The places that differ from the line, made again: the world is read and laid whole, only the named zones are made and dressed."""
+    ran = []
+    read, lay, add, _, _ = fakes(ran)
+
+    def make(romfs, world, work, log, only=None):
+        ran.append(('make', only))
+
+    def dress(second, world, say, only=None):
+        ran.append(('dress', only))
+        return []
+    out = game(tmp_path)
+    assert stage.make('romfs', out, say=lambda line: None, steps=(read, lay, add, make, dress), only=['town004', 'road001']) == []
+    assert ran == [('read', 'world'), ('lay', 'data'), ('added', 'data'), ('make', ['town004', 'road001']), ('dress', ['town004', 'road001'])]
+
+
+def test_the_command_line_takes_the_list_and_names_a_zone_it_does_not_know(tmp_path):
+    assert stage.arguments(['romfs', 'out']) == ('romfs', 'out', None, None)
+    assert stage.arguments(['romfs', 'out', 'bd', '--only', 'a,b']) == ('romfs', 'out', 'bd', ['a', 'b'])
+    assert stage.arguments(['--only', 'a', 'romfs', 'out']) == ('romfs', 'out', None, ['a'])
+    with pytest.raises(SystemExit):
+        stage.arguments(['romfs'])
+
+
+# the same words as the switch's branch has (the game reads the world only with this mark)
+def test_the_world_is_marked_whole_only_when_the_run_went_through(tmp_path):
+    out = game(tmp_path)
+    mark = os.path.join(out, 'world', 'whole')
+    stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+    assert os.path.isfile(mark)
+
+    def stops(world, data, say):
+        assert not os.path.exists(mark), 'taken away before anything of the world is written anew'
+        raise MemoryError()
+    steps = list(fakes([]))
+    steps[2] = stops
+    with pytest.raises(MemoryError):
+        stage.make('romfs', out, say=lambda line: None, steps=tuple(steps))
+    assert not os.path.exists(mark)
+
+
+def fake_bd(monkeypatch, opened):
+    """A made-up Brilliant Diamond game file: what open_game was handed, and every path asked of it written where asked."""
+    import sys
+    import types
+
+    class Game:
+        def materialize(self, paths, folder):
+            for path in paths:
+                dest = os.path.join(folder, *path.split('/'))
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                open(dest, 'wb').close()
+
+    def open_game(game_file, keys, update_nsp=None):
+        opened.append((game_file, keys, update_nsp))
+        return Game()
+    monkeypatch.setitem(sys.modules, 'bdsp_nsp', types.SimpleNamespace(open_game=open_game, NspError=ValueError))
+
+
+def test_the_dress_reads_the_player_s_game_file_where_setup_hands_it(tmp_path, monkeypatch):
+    opened = []
+    fake_bd(monkeypatch, opened)
+    monkeypatch.setenv('FR3D_BD_GAME', 'game.nsp')
+    monkeypatch.setenv('FR3D_BD_KEYS', 'keys')
+    fetch = stage.bd_files(None, str(tmp_path), say=lambda line: None)
+    path = fetch('a/bundle')
+    assert os.path.isfile(path) and path.startswith(str(tmp_path)) and path.endswith(os.path.join('Environments', 'a', 'bundle'))
+    assert opened == [('game.nsp', 'keys', None)]
+
+
+def test_a_dressed_world_is_marked_and_one_without_brilliant_diamond_is_not(tmp_path, monkeypatch):
+    fake_bd(monkeypatch, [])
+    monkeypatch.delenv('FR3D_BD_GAME', raising=False)
+    mark = tmp_path / 'dressed'
+    mark.write_text('')
+    said = []
+    assert stage.dress(None, str(tmp_path), said.append) == []
+    assert not mark.exists() and 'no Brilliant Diamond files' in said[0]
+    monkeypatch.setenv('FR3D_BD_GAME', 'game.nsp')
+    monkeypatch.setenv('FR3D_BD_KEYS', 'keys')
+    assert stage.dress(None, str(tmp_path), said.append) == []
+    assert mark.exists() and not (tmp_path / '.bd').exists()
+
+
+def test_the_fifth_step_says_when_there_is_no_brilliant_diamond(tmp_path, monkeypatch):
+    monkeypatch.delenv('FR3D_BD_GAME', raising=False)
+    said = []
+    stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([]))
+    assert "world: step 5 of 5: The added places keep Let's Go's look (no Brilliant Diamond files)" in said
+
+
+def test_the_mark_is_written_after_the_last_step(tmp_path):
+    out = game(tmp_path)
+    mark = os.path.join(out, 'world', 'whole')
+
+    def dress(second, world, say):
+        assert not os.path.exists(mark), 'the last step runs with no mark standing'
+        return []
+    steps = fakes([])[:4] + (dress,)
+    stage.make('romfs', out, say=lambda line: None, steps=steps)
+    assert os.path.isfile(mark)
+
+
+def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path, monkeypatch):
+    out = game(tmp_path)
+    records = os.path.join(out, 'world', '.made')
+    os.makedirs(records)
+    for name in ('a', 'b', 'c'):
+        open(os.path.join(records, name + '.json'), 'w').close()
+    monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', 'a,c,gone')
+    stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+    assert os.listdir(records) == ['b.json']

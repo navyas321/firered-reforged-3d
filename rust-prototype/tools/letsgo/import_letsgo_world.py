@@ -1,6 +1,8 @@
 """Setup's stage for the made world (group letsgo_world, installer/recipes/letsgo_world): the reader, then the layers, then the maker.
 
-    python import_letsgo_world.py <Let's Go's files (romfs)> <assets/letsgo> [<Brilliant Diamond's files (romfs)>]
+    python import_letsgo_world.py <Let's Go's files (romfs)> <assets/letsgo> [<Brilliant Diamond's files (romfs)>] [--only <zone,zone>]
+
+With --only the world is read and laid whole and only the named zones are made and dressed: what differs from the line, made again.
 
 Writes <assets/letsgo>/world (world/FORM.md). The layers lay FireRed on the zones, so they read FireRed's own data folder beside `assets`
 (world.json, field.json). NOT YET IN SETUP: it runs once it stands in import_all.STAGES and its group in _order.json.
@@ -40,7 +42,7 @@ NEEDS = 3 << 30
 def room():
     free = par.free_commit()
     if free < NEEDS:
-        raise SystemExit('world: not enough memory to go on (about %.1f GB can still be given, %d GB is needed): '
+        raise SystemExit('world: the PC ran out of memory to go on (about %.1f GB can still be given, %d GB is needed): '
                          'close other programs (a browser, a game) and run Setup again' % (free / (1 << 30), NEEDS >> 30))
 
 
@@ -57,9 +59,9 @@ def layers(world, data):
     return lay.lay(world, data, read=None)      # the zones are there: the reader ran
 
 
-def maker(romfs, world, work, log):
+def maker(romfs, world, work, log, only=None):
     import make_zone
-    make_zone.make_world(romfs, world, work, log=log)
+    make_zone.make_world(romfs, world, work, log=log, only=only, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
 
 
 # FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
@@ -107,17 +109,58 @@ def added(world, data, say):
         say('world: %s: %s' % (name, found[0]))
 
 
-def dress(second, world, say):
-    """The added places' second dress from Brilliant Diamond's unpacked files `second` (world/sinnoh_dress.py). Returns the places that failed."""
-    if not second:
+ENVIRONMENTS = 'Data/StreamingAssets/AssetAssistant/Environments'
+
+
+def bd_files(second, work, say):
+    """Brilliant Diamond's rooms for the dress: a function from a bundle's name to its file, or None without them. `second`: the unpacked files.
+    Else the player's own game file, where Setup hands it (FR3D_BD_GAME, FR3D_BD_UPDATE, FR3D_BD_KEYS: Setup unpacks nothing for the world): only
+    the bundles the dress asks for are written, under `work`."""
+    if second:
+        return lambda bundle: os.path.join(second, *ENVIRONMENTS.split('/'), *bundle.split('/'))
+    game_file, keys = os.environ.get('FR3D_BD_GAME'), os.environ.get('FR3D_BD_KEYS')
+    if not (game_file and keys):
+        return None
+    import bdsp_nsp
+    try:
+        game = bdsp_nsp.open_game(game_file, keys, update_nsp=os.environ.get('FR3D_BD_UPDATE') or None)
+    except (bdsp_nsp.NspError, OSError) as e:
+        say('world: your Brilliant Diamond files could not be read (%s)' % type(e).__name__)
+        return None
+
+    def fetch(bundle):
+        path = ENVIRONMENTS + '/' + bundle
+        game.materialize([path], work)
+        return os.path.join(work, *path.split('/'))
+    return fetch
+
+
+def dress(second, world, say, only=None):
+    """The added places' second dress from Brilliant Diamond (world/sinnoh_dress.py). `<world>/dressed` says it was done (Setup makes the world
+    again for a player who adds Brilliant Diamond later). Returns the places that failed."""
+    mark, work = os.path.join(world, 'dressed'), os.path.join(world, '.bd')
+    if os.path.exists(mark):
+        os.remove(mark)
+    fetch = bd_files(second, work, say)
+    if not fetch:
         say('world: no Brilliant Diamond files given: the added places keep Let\'s Go\'s floor and walls')
         return []
+    try:
+        refused = dress_zones(fetch, world, say, only)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    with open(mark, 'w') as f:
+        f.write('')
+    return refused
+
+
+def dress_zones(fetch, world, say, only):
     import sinnoh_dress
     opened = {}
 
     def open_bundle(bundle):
         import bdsp_unity
-        files = bdsp_unity.Bundles([os.path.join(second, 'Data', 'StreamingAssets', 'AssetAssistant', 'Environments', *bundle.split('/'))])
+        files = bdsp_unity.Bundles([fetch(bundle)])
         return files, collections.Counter(bdsp_unity.cab_of(o.assets_file.name) for o in files.of_type('Transform')).most_common(1)[0][0]
 
     def scene(bundle):
@@ -128,6 +171,8 @@ def dress(second, world, say):
     refused = []
     for file in sorted(os.listdir(os.path.join(world, 'zones')) if os.path.isdir(os.path.join(world, 'zones')) else []):
         name = os.path.splitext(file)[0]
+        if only is not None and name not in only:
+            continue
         try:
             with open(os.path.join(world, 'zones', file), encoding='utf-8') as f:
                 if json.load(f).get('source'):
@@ -141,15 +186,26 @@ def dress(second, world, say):
     return refused
 
 
-# what a player reads on Setup's screen while the world is made: one line as each step starts, in the steps' order
-SCREEN = ("Reading the world from your Let's Go",
-          "Putting FireRed's people, doors and events into it",
-          "Building the places FireRed has and Let's Go lacks",
-          "Making the models and pictures of every place",
-          "Dressing the added places from your Brilliant Diamond")
+# what a player reads on Setup's screen while the world is made: one line as each step starts (install.rs reads "world: step " and "world: place "), in the steps' order
+SCREEN = ("world: step 1 of 5: Reading the world from your Let's Go",
+          "world: step 2 of 5: Putting FireRed's people, doors and events into it",
+          "world: step 3 of 5: Building the places FireRed has and Let's Go lacks",
+          "world: step 4 of 5: Making the models and pictures of every place",
+          "world: step 5 of 5: Dressing the added places from your Brilliant Diamond")
+UNDRESSED = "world: step 5 of 5: The added places keep Let's Go's look (no Brilliant Diamond files)"
 
 
-def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None):
+def forget(world, areas):
+    """The places an update's recipe row names (`areas`: zone names with commas; installer/src/install.rs `world_areas`) are made again: their
+    records go. The maker takes every other place a record holds as it is, unless its zone file, what the layers ask of it or make_zone.MADE
+    changed."""
+    for name in filter(None, (areas or '').split(',')):
+        record = os.path.join(world, '.made', name + '.json')
+        if os.path.isfile(record):
+            os.remove(record)
+
+
+def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
     be made."""
     read_zones, lay_layers, add_places, make_models, dress_places = steps
@@ -173,6 +229,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     add_places(world, data, say)
     say(SCREEN[3])
+    forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []
 
     def log(line):
@@ -186,18 +243,29 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     work = os.path.join(world, '.work')
     os.makedirs(work, exist_ok=True)
     try:
-        make_models(romfs, world, work, log)
+        make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    say(SCREEN[4])
+    say(SCREEN[4] if second or os.environ.get('FR3D_BD_GAME') else UNDRESSED)
     room()
-    refused += [name for name in dress_places(second, world, say) if name not in refused]
+    refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
     with open(mark, 'w') as f:
         f.write('')
     return refused
 
 
-if __name__ == '__main__':
-    if len(sys.argv) not in (3, 4):
+def arguments(argv):
+    """(Let's Go's files, assets/letsgo, Brilliant Diamond's files or None, the zones of --only or None)."""
+    argv, only = list(argv), None
+    if '--only' in argv:
+        at = argv.index('--only')
+        only = [name for name in argv[at + 1].split(',') if name] if at + 1 < len(argv) else []
+        del argv[at:at + 2]
+    if len(argv) not in (2, 3) or only == []:
         raise SystemExit(__doc__)
-    sys.exit(stopped.EXIT_STOPPED if make(sys.argv[1], sys.argv[2], say=lambda line: print(line, flush=True), second=(sys.argv + [None])[3]) else 0)
+    return argv[0], argv[1], (argv + [None])[2], only
+
+
+if __name__ == '__main__':
+    romfs, out, second, only = arguments(sys.argv[1:])
+    sys.exit(stopped.EXIT_STOPPED if make(romfs, out, say=lambda line: print(line, flush=True), second=second, only=only) else 0)
