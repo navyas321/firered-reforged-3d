@@ -29,3 +29,13 @@ def test_a_face_away_from_the_banks_ends_or_not_going_on_into_the_land_is_left(t
     path = wall(tmp_path, kept)
     before = ends(path)
     assert shore.square_ends(path, [EDGE]) == 0 and ends(path) == before
+
+
+def test_an_update_makes_the_maps_the_rule_reaches_again():
+    """The mend changes made files, so it has a row. Its 47 maps: the rule run over a copy of each made map's scenes."""
+    import json
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'a-cliff-face-ends-on-the-banks-line.json')
+    with open(path, encoding='utf-8') as f:
+        row = json.load(f)
+    assert len(row['areas']) == 47 and {'route12', 'route20', 'route23'} <= set(row['areas']) and row['at'] == '1.4.1'
