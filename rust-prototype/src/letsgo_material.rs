@@ -4329,6 +4329,18 @@ mod picture_turn_tests {
         assert!(lit.contains("if (lg.shadow.w > 1.5) {") && lit.contains("shade_tinted(out.color.rgb, pbr_input)"), "{lit}");
     }
 
+    /// material-parts (c): a made material that names a highlight picture and a light colour says `gleam` (make_zone: the colour and the
+    /// strength), and the shader adds it where the picture says, on the lit side.
+    #[test]
+    fn a_material_s_highlight_picture_is_added_in_its_light_colour_on_the_lit_side() {
+        assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
+        assert_eq!(gleam_of(&serde_json::json!({})), Vec4::ZERO);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert_eq!(shader.matches("+ gleam(in, pbr_input)").count(), 2, "on object shading and on the standard lighting");
+        let body = shader.split("fn gleam(").nth(1).expect("gleam").split("\n}\n").next().unwrap();
+        assert!(body.contains("lg.gleam.rgb * lg.gleam.w") && body.contains("t3_tex") && body.contains("t5_tex") && body.contains("l.open"), "{body}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]

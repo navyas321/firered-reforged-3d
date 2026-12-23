@@ -892,6 +892,23 @@ def test_a_material_that_carries_let_s_go_s_shade_tint_says_so(tmp_path):
     assert 'tint' not in said_of({})
 
 
+@pytest.mark.parametrize('shader, slot, at', [('FieldCliffShader02', 'HightlightMap', 3), ('FieldDefaultShader', 'HighlightMap', 5)])
+def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path, shader, slot, at):
+    def said_of(colours, values):
+        model = dict(textures=['wall', 'shine'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values=values, colors=colours)],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader=shader, switches={}, values=values, colors=colours, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={}), dict(slot=slot, picture='shine', sampler={})])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), shine=(90, 90, 90, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j, j['materials'][0]['extras']['lg']
+    j, lg = said_of({'lightColor': (0.1, 0.2, 0.3)}, {'HighrightMap_Val': 1.25})
+    assert lg['gleam'] == pytest.approx([0.1, 0.2, 0.3, 1.25])
+    assert j['images'][j['textures'][lg['tex'][at]]['source']]['name'] == 'shine'
+    assert said_of({'lightColor': (0.1, 0.2, 0.3)}, {})[1]['gleam'][3] == 1.0
+    assert 'gleam' not in said_of({}, {})[1]      # no colour of its own: nothing to add
+
+
 def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
     """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
     maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
