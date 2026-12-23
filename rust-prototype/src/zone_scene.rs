@@ -39,10 +39,15 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     let Some((folder, name)) = &zones.0 else { return };
     let mut shown = vec![(m.id.clone(), Cell::default())];
     shown.extend(m.joined.iter().cloned());
-    for (zone, offset) in shown {
-        // A laid zone goes by FireRed's id in the game; its files by its own name.
-        let made = laid.and_then(|l| l.zone_of(&zone)).unwrap_or(&zone);
-        match drawing(folder, made, offset) {
+    // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
+    let shown: Vec<(String, Cell)> = match laid {
+        Some(laid) => shown.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
+        None => shown,
+    };
+    // Two places of one zone are drawn by the same model: once.
+    let mut seen = std::collections::HashSet::new();
+    for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
+        match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 for p in placed {

@@ -735,7 +735,7 @@ fn main() {
     // With the zones on, a game that names no map starts where the made world says (its index).
     let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
         let (zone, cell) = made.start;
-        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_of(&zone).to_owned()), cell)
+        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_at(&zone, cell).to_owned()), cell)
     });
     let mut game = Game::new(
         &world,
