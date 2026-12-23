@@ -558,11 +558,11 @@ class Pieces:
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
 
-    def by_rule(self, kind):
+    def by_rule(self, kind, length=1):
         """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
-        key = ('by rule', kind)
+        key = ('by rule', kind) if length == 1 else ('by rule', kind, length)
         if key not in self.made:
-            shape, settings, folder = made_gates.own(kind, 1)
+            shape, settings, folder = made_gates.own(kind, length)
             data, _ = zone_glb(shape, settings, Pictures(self.world, folder), 'piece', {'piece': (0, 0, 1, 1)})
             shutil.rmtree(folder, ignore_errors=True)
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
@@ -995,6 +995,14 @@ def goods(zone, pieces, log):
         out += [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
         files |= {uri, *used}
         taken |= set(cells)
+    # two poles in a row carry the stall's cloth over the two rows behind them (FireRed's awning); it takes no cell
+    poles = sorted((z, x) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == 'i')
+    for (z, x), (other_z, other_x) in zip(poles[::2], poles[1::2]):
+        if z != other_z:
+            continue
+        uri, used, _, _ = pieces.by_rule('awning', other_x - x + 1)
+        out.append(dict(model=uri, at=[(x + other_x + 1) / 2, height(x, z), z - 0.25], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
     return out, files, taken
 
 
