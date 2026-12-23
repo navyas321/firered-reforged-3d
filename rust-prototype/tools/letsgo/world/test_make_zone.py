@@ -119,7 +119,7 @@ def test_every_zone_is_made_and_a_finished_one_is_not_made_again(tmp_path, monke
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B'] and worn.is_file()
 
 
-def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, colors=None):
+def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, colors=None, alpha=None):
     """One triangle of one material of `shader`, its normal's y `up` and its vertex colour's red `red`, made into a zone."""
     names = [name for _, name in maps]
     data = b''
@@ -132,6 +132,10 @@ def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0, col
     settings = [dict(name='m', shader=shader, switches=switches or {}, values=values or {}, colors=colors or {}, render={},
                      maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
     pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', **{name: (10 * k + 10, 90, 40, 255) for k, name in enumerate(names)}))
+    for name in names if alpha else ():
+        card = Image.new('RGBA', (8, 8), (90, 90, 80, 255))
+        card.putalpha(Image.frombytes('L', (8, 8), bytes(alpha)))
+        card.save(tmp_path / 'tex' / (name + '.png'))
     j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])
     return j, rows
 
@@ -163,7 +167,8 @@ def test_cull_mode_two_is_both_sides_and_a_cut_out_is_a_mask(tmp_path):
     j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'CullMode': 2.0})
     assert j['materials'][0]['doubleSided'] and 'alphaMode' not in j['materials'][0]
     j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'DiscardValuie': 0.3}, switches={'DiscardEnable': True})
-    assert (j['materials'][0]['alphaMode'], j['materials'][0]['alphaCutoff']) == ('MASK', 0.3) and j['materials'][0]['extras']['lg']['discard'] == 0.3
+    # the file's discard value is kept; the cut is written at the height the game draws it (0.35 at the least): one answer
+    assert (j['materials'][0]['alphaMode'], j['materials'][0]['alphaCutoff']) == ('MASK', 0.35) and j['materials'][0]['extras']['lg']['discard'] == 0.3
     assert not draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')])[0]['materials'][0]['doubleSided']
 
 
@@ -609,17 +614,209 @@ def box_of(path):
     return [f(p[i] for p in points) for i in range(3) for f in (min, max)], [m['name'] for m in j['materials']]
 
 
-def test_a_placed_object_s_picture_is_read_from_its_bottom_as_its_pack_counts_it(tmp_path, monkeypatch):
-    """BUG-ba92c067's rule in the maker: every model of the placed pack counts V from the bottom of its pictures, glTF from the top. Read as it
-    was, a made boulder was half the plain top of its picture, while the boulder the game draws from the kit was right."""
-    model = dict(textures=['rock'], materials=[dict(name='r', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+def placed_v(tmp_path, monkeypatch, shader):
+    """The V written for one material of `shader` of a model of the placed pack (the file's V is 0.75), and the material written."""
+    model = dict(textures=['leaf'], materials=[dict(name='r', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                  groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
-    settings = [dict(name='r', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])]
-    texdir = folder(tmp_path / 'tex', rock=(90, 90, 90, 255))
+    settings = [dict(name='r', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+    texdir = folder(tmp_path / 'tex', leaf=(90, 90, 90, 255))
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), texdir))
     uri = make_zone.Pieces('no romfs', str(tmp_path / 'world'), str(tmp_path)).piece('kairiki_rock.gfbmdl')[0]
     j, rows = read((tmp_path / 'world' / uri).read_bytes())
-    assert [tuple(r) for r in rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])] == [(0.25, 0.25)] * 3      # the file's (0.25, 0.75)
+    return rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])[0][1], j['materials'][0]
+
+
+def test_no_placed_material_is_turned_both_by_the_maker_and_by_the_game(tmp_path, monkeypatch):
+    """Pewter's bushes and flower beds were thin leaves with no flowers: every model of the placed pack counts V from the bottom of its
+    pictures, the maker wrote 1 - V, and the game turns most of those materials itself (letsgo_material::turned_family): turned twice, a leaf
+    card read the empty part of its picture. One turn each: the game's where it turns, the maker's where it does not. The game's list is read
+    from its own source, so the two never part."""
+    with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', 'letsgo_material.rs'), encoding='utf-8') as f:
+        rule = f.read().split('fn turned_family')[1].split('}')[0]
+    family = tuple(re.findall(r'"(\w+)"', rule))
+    assert len(family) == 6 and 'matches!(kind, 0 | KIND_TREE | KIND_BLEND2)' in rule
+    # every shader a material of the placed pack's made pieces wears, and the family's own
+    shaders = ['FieldObjectShader', 'FieldObjectShader_Emission', 'FieldObjectShader_room', 'FieldDefaultShader', 'FieldWindowShader',
+               'FieldTreeShader01', 'FieldTreeShader02', 'FieldTreeShader04', 'FieldTreeShader05', 'FieldEncGrassShader01', 'FieldGrassShader02',
+               'FieldCliffShader01', 'FieldGroundShader01', 'FieldRockShader', 'PokeDefaultShader']
+    for i, shader in enumerate(shaders):
+        (tmp_path / str(i)).mkdir()
+        v, material = placed_v(tmp_path / str(i), monkeypatch, shader)
+        kind = material['extras']['lg']['kind']
+        game = shader.startswith(family) and kind in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2)
+        maker = v == 0.25
+        assert maker != game and v in (0.25, 0.75), (shader, kind, v)
+
+
+def test_no_ground_is_drawn_over_a_walked_cell_that_has_its_ground_at_the_walk(tmp_path):
+    """Route 23 (11,28): the player was not drawn: the collision is flat grass where the model also draws a terrace's cliff top two cells up, in
+    a neighbour's model or the zone's own. A walked cell that has ground at its walk height wears none above it; the cells of every zone of the
+    area count, whichever model is made."""
+    def flat(x, y, z):      # one triangle over the middle of cell (x, z), at height y
+        return [(100 * x + 10, y, 100 * z + 10), (100 * x + 90, y, 100 * z + 10), (100 * x + 50, y, 100 * z + 90)]
+    faces = [(0, flat(0, 0, 0)), (1, flat(0, 200, 0)),      # walked, ground at the walk: the top goes
+             (0, flat(1, 0, 0)), (1, flat(1, 200, 0)),      # not walked: kept
+             (1, flat(2, 200, 0)),                          # walked, no ground at the walk: kept (nothing else would be there)
+             (0, flat(3, 0, 0)), (2, flat(3, 200, 0))]      # a tree's crown over a walked cell: kept
+    data, idx = b'', {}
+    for material, corners in faces:
+        for c in corners:
+            data += struct.pack('<3f', *c)
+    for i, (material, _) in enumerate(faces):
+        idx.setdefault(material, []).extend(range(3 * i, 3 * i + 3))
+    shaders = ('FieldGroundShader01', 'FieldCliffShader01', 'FieldTreeShader02')
+    model = dict(textures=['rock'], materials=[dict(name=n, shader=n, maps=[('Texture01', 0), ('GroundTex01', 0)], switches={}, values={}, colors={}) for n in shaders],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=m, faces=f) for m, f in idx.items()], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    settings = [dict(name=n, shader=n, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})]) for n in shaders]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    zones = {'A': dict(area='area01', origin=[0, 0], cells=['.#'], heights=[[0, 0]]),
+             'B': dict(area='area01', origin=[2, 0], cells=['..'], heights=[[0, 0]]),
+             'C': dict(area='area02', origin=[1, 0], cells=['.'], heights=[[0]])}
+    walk = make_zone.walk_of(zones, zones['A'])
+    assert walk == {(0, 0): 0, (2, 0): 0, (3, 0): 0}
+    data, _ = make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 1)}, walk=walk)
+    j, rows = read(data)
+    drawn = sorted((round(min(p[0] for p in tri)), round(tri[0][1])) for mesh in j['meshes'] for prim in mesh['primitives']
+                   for tri in zip(*[iter(rows(prim['attributes']['POSITION'])[i[0]] for i in rows(prim['indices']))] * 3))
+    assert drawn == [(0, 0), (1, 0), (1, 2), (2, 2), (3, 0), (3, 2)]
+
+
+def sheets(*faces):
+    """A model of triangles, each (shader, cell x, cell z, height) over the middle of its cell."""
+    shaders = sorted({f[0] for f in faces})
+    data, idx = b'', {}
+    for i, (shader, x, z, y) in enumerate(faces):
+        for c in ((100 * x + 10, y, 100 * z + 10), (100 * x + 90, y, 100 * z + 10), (100 * x + 50, y, 100 * z + 90)):
+            data += struct.pack('<3f2f', *c, 0.0, 0.0)
+        idx.setdefault(shaders.index(shader), []).extend(range(3 * i, 3 * i + 3))
+    return dict(textures=['rock'], materials=[dict(name=n, shader=n, maps=[('Texture01', 0), ('GroundTex01', 0)], switches={}, values={}, colors={}) for n in shaders],
+                groups=[dict(bone=0, mesh=0)], bones=[part()],
+                meshes=[dict(polys=[dict(material=m, faces=f) for m, f in idx.items()], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)])
+
+
+def test_a_cliff_over_a_neighbour_s_walked_cell_is_left_out_where_the_neighbour_s_model_draws_its_ground(tmp_path):
+    """road020's walked cells stood hidden under road020_2's cliffs: the model that draws the cliff has no ground there; the zone that walks the
+    cell has. The owner's model is asked."""
+    mine = sheets(('FieldCliffShader01', 0, 0, 200), ('FieldCliffShader01', 1, 0, 200))
+    theirs = sheets(('FieldGroundShader01', 0, 0, 0))
+    zones = {'a': dict(area='area01', origin=[0, 0], cells=['..'], heights=[[0, 0]], source=dict(pack='area01/a')),
+             'b': dict(area='area01', origin=[0, 0], cells=['..'], heights=[[0, 0]], source=dict(pack='area01/b'))}
+    walk = make_zone.walk_of(zones, zones['a'])
+    asked = []
+    below = make_zone.owners_ground(mine, walk, zones, 'a', lambda source: asked.append(source['pack']) or theirs)
+    assert below == {(0, 0)} and asked == ['area01/b']
+    settings = [dict(name=m['name'], shader=m['shader'], switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])
+                for m in mine['materials']]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    data, _ = make_zone.zone_glb(mine, settings, pictures, 'a', {'a': (0, 0, 2, 1)}, walk=walk, below=below)
+    j, rows = read(data)
+    assert [min(p[0] for p in rows(m['primitives'][0]['attributes']['POSITION'])) > 1 for m in j['meshes']] == [True]      # cell 1's alone
+
+
+def test_a_water_cell_under_a_bank_is_shut_unless_the_way_by_water_would_be_cut():
+    """A surfing player went into the shore bank Let's Go draws over its water's collision. Such a cell is shut; never where that cuts a way
+    (inside the zone, or off one of its edges), and a named cell stays: those are said."""
+    cells = ['~~~~~',
+             '~~~~~',
+             '~~#~~']
+    model = sheets(('FieldWaterShader01', 1, 0, -50), ('FieldGroundShader01', 1, 0, 0),      # a bank half a cell over its water
+                   ('FieldGroundShader01', 3, 0, -45),                                       # the water's bed or lip, under or at the surface
+                   ('FieldGroundShader01', 4, 1, 100))
+    zone = dict(zone='z', origin=[0, 0], cells=cells, doors=[], spots=[])
+    under = make_zone.under_a_bank(zone, list(make_zone.triangles(model, (0, 0))), model)
+    assert under == {(1, 0), (4, 1)}
+    rows, kept = make_zone.shut_water(cells, under, set())
+    assert rows == ['~#~~~', '~~~~#', '~~#~~'] and not kept
+    # a channel one cell wide: shutting its cell would cut it, so it stays
+    rows, kept = make_zone.shut_water(['~~~'], {(1, 0)}, set())
+    assert rows == ['~~~'] and kept == [[(1, 0)]]
+    # of a bank only the cells a way needs stay; the rest of it is shut
+    assert make_zone.shut_water(['~~~', '~~#'], {(1, 0), (1, 1)}, set()) == (['~~~', '~##'], [[(1, 0)]])
+    # the only way off an edge stays; a named cell stays
+    assert make_zone.shut_water(['##', '~#', '##'], {(0, 1)}, set()) == (['##', '~#', '##'], [[(0, 1)]])
+    assert make_zone.shut_water(['~~', '~~'], {(0, 0)}, {(0, 0)}) == (['~~', '~~'], [])
+
+
+def test_the_bank_is_left_out_over_a_water_cell_that_cannot_be_shut(tmp_path):
+    """The water cells a way needs, or a layer names, stay open under their bank: the bank's ground is left out over those cells alone, so a
+    surfer is seen there; its water stays, and the bank beside them."""
+    model = sheets(('FieldWaterShader01', 0, 0, -50), ('FieldGroundShader01', 0, 0, 40), ('FieldGroundShader01', 1, 0, 100),
+                   ('FieldGroundShader01', 2, 0, -45), ('FieldTreeShader02', 0, 0, 200))
+    settings = [dict(name=m['name'], shader=m['shader'], switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])
+                for m in model['materials']]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    data, _ = make_zone.zone_glb(model, settings, pictures, 'a', {'a': (0, 0, 3, 1)}, banks={(0, 0): -0.5})
+    j, rows = read(data)
+    drawn = sorted((int(min(p[0] for p in tri)), round(tri[0][1], 2)) for mesh in j['meshes'] for prim in mesh['primitives']
+                   for tri in zip(*[iter(rows(prim['attributes']['POSITION'])[i[0]] for i in rows(prim['indices']))] * 3))
+    assert drawn == [(0, -0.5), (0, 2.0), (1, 1.0), (2, -0.45)]
+    zone = dict(cells=['~~~'])
+    surfaces = {}
+    assert make_zone.under_a_bank(zone, list(make_zone.triangles(model, (0, 0))), model, surfaces) == {(0, 0), (1, 0)}
+    assert surfaces == {(0, 0): -0.5, (1, 0): 0.0}
+
+
+def game_source(name):
+    """The game's own source (the tests of one answer read its rules from it, so the maker's and the game's never part)."""
+    with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', name), encoding='utf-8') as f:
+        return f.read()
+
+
+def test_the_second_coordinates_are_written_as_the_file_has_them_by_every_maker(tmp_path, monkeypatch):
+    """One answer: the game's shader reads the second set as the file has it and turns it itself where a picture is read from its bottom (the
+    tree's ramp: 1 - uv_b.y). The maker turned it too for the placed pack's models, never for an area's."""
+    data = b''
+    for x, z in ((0, 0), (100, 0), (0, 100)):
+        data += struct.pack('<3f3f2f2f', x, 0.0, z, 0.0, 1.0, 0.0, 0.25, 0.75, 0.25, 0.75)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    for i, shader in enumerate(('FieldObjectShader', 'FieldTreeShader02', 'FieldGroundShader01', 'FieldRockShader', 'PokeDefaultShader')):
+        model = dict(textures=['leaf'], materials=[dict(name='r', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='r', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+        (tmp_path / str(i)).mkdir()
+        texdir = folder(tmp_path / str(i) / 'tex', leaf=(90, 90, 90, 255))
+        monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), texdir))
+        uri = make_zone.Pieces('no romfs', str(tmp_path / str(i) / 'world'), str(tmp_path / str(i))).piece('tree.gfbmdl')[0]
+        j, rows = read((tmp_path / str(i) / 'world' / uri).read_bytes())
+        attributes = j['meshes'][0]['primitives'][0]['attributes']
+        assert [tuple(r) for r in rows(attributes['TEXCOORD_1'])] == [(0.25, 0.75)] * 3, shader
+
+
+def test_the_maker_writes_no_blend_or_cut_the_game_answers_otherwise(tmp_path):
+    """One answer for a material's blend and its cut's height: where the game decides (water is never cut into holes; BlendMode 5 is blended on
+    the laid-on cards, water, foam and flame; a cut is at the file's discard value between 0.35 and 0.6) the maker writes what the game does."""
+    rule = game_source('letsgo_material.rs')
+    assert 'matches!(kind, KIND_BLEND2 | KIND_WATER | KIND_WAVE | KIND_FIRE)' in rule
+    assert 'kind == KIND_WATER && matches!(mode, AlphaMode::Mask(_))' in rule
+    assert 'clamp(0.0, 0.6).max(if discard > 0. { 0.35 }' in rule
+    cases = [(shader, values, switches) for shader in ('FieldGroundShader01', 'FieldObjectShader', 'FieldGrassShader02', 'FieldWaterShader01',
+                                                       'FieldWaterShader02', 'FieldTreeShader02')
+             for values, switches in (({}, {'DiscardEnable': True}), ({'DiscardValuie': 0.2}, {'DiscardEnable': True}),
+                                      ({'DiscardValuie': 0.9}, {'DiscardEnable': True}), ({'BlendMode': 5}, {}))]
+    for i, (shader, values, switches) in enumerate(cases):
+        (tmp_path / str(i)).mkdir()
+        j, _ = draws(tmp_path / str(i), shader, [('Texture01', 'sheet')], values=values, switches=switches)
+        for material in j['materials']:
+            lg, mode = material['extras']['lg'], material.get('alphaMode')
+            kind, discard = lg['kind'], lg.get('discard', 0.0)
+            game = mode
+            if kind == gf2glb.KIND_WATER and game == 'MASK':
+                game = 'BLEND'
+            if lg.get('blend5') and kind in (gf2glb.KIND_BLEND2, gf2glb.KIND_WATER, gf2glb.KIND_WAVE, 9):
+                game = 'BLEND'
+            assert mode == game, (shader, values, kind, mode)
+            if mode == 'MASK' and discard > 0:
+                assert material['alphaCutoff'] == pytest.approx(min(max(discard, 0.35), 0.6)), (shader, values, material['alphaCutoff'])
+
+
+def test_the_game_reads_the_maker_s_sides_and_shadows_and_answers_neither_again(tmp_path):
+    """Two more answers with one place each. Both sides: the maker's (the game reads doubleSided off the file and sets none). Shadows: the
+    maker's switches, each of which the game reads."""
+    drawn = game_source('letsgo_material.rs')
+    assert not re.search(r'\.double_sided\s*=[^=]|cull_mode\s*=[^=]', drawn)
+    switched = game_source('world_material.rs')
+    assert 'v["lg"]["no_cast"]' in switched and 'v["lg"]["no_receive"]' in switched and 'lg["caster"]' in drawn
 
 
 def test_a_beam_a_barrier_and_a_counter_let_s_go_lacks_are_made_by_rule_along_their_cells(tmp_path):
@@ -1106,6 +1303,62 @@ def test_a_cave_s_hop_on_flat_ground_wears_let_s_go_s_cave_lip(tmp_path, monkeyp
     with open(make_zone.DRESS, encoding='utf-8') as f:
         lip = json.load(f)['edges']['c']
     assert lip['from'] == 'r004d0101' and lip['material'].startswith('cliff001') and lip['tall'] <= 0.5
+
+
+def test_a_ledge_s_hop_on_paving_wears_a_low_kerb_and_no_soil_lip(tmp_path, monkeypatch):
+    """Seen wrong (Pewter's and Viridian's streets): the ledge lip's soil and grass teeth lay across the paving. A hop on paved ground is a low
+    kerb of stone; on grass it keeps Let's Go's lip."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(f=edge('fence', 2), l=edge('lip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(
+        blocked=[dict(cell=c, what='fence') for c in ([1, 2], [3, 2])], acts=[dict(cell=c, behavior=0x3B) for c in ([1, 2], [3, 2])])))
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    monkeypatch.setattr(pieces, 'by_rule', lambda kind, length=1: ('pieces/%s.glb' % kind, set(), 0, True))
+    zone = dict(zone='z', kind='town', source=dict(pack='made/up'), cells=['.' * 5] * 5, heights=[[100] * 5 for _ in range(5)],
+                floor=['abaaa'] * 5, floor_kinds=dict(a='grass', b='tile'))
+    made, _ = make_zone.make_things(make_zone.asked_of(str(tmp_path), 'z'), zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert sorted((r['model'], r['at'], r['turn']) for r in made) == [('pieces/kerb.glb', [1.5, 1.0, 2.5], 0), ('pieces/lip.glb', [3.5, 1.0, 2.5], 0)], made
+    low = made_gates.parts('kerb', 1)
+    assert all(y0 == 0.0 and y1 <= 0.12 and x1 - x0 == 1.0 for _, (x0, x1, y0, y1, _, _) in low), low
+
+
+def test_a_blended_card_whose_picture_is_soft_is_blended_not_cut(tmp_path):
+    """Seen wrong (Route 2's path, Cinnabar's gym front): grey stones with hard edges in the dirt. Let's Go blends their card by its picture's
+    alpha, which is nearly nowhere whole; cut at a half it stood solid. A card whose picture is whole where it is drawn stays a cut-out."""
+    def mode(name, alpha):
+        make_zone.WRITTEN.clear()
+        here = tmp_path / name
+        here.mkdir()
+        j, _ = draws(here, 'FieldObjectShader', [('Texture01', name)], values={'BlendMode': 5}, alpha=alpha)
+        return j['materials'][0]['alphaMode']
+    assert mode('roadstone', [60] * 49 + [0] * 14 + [255]) == 'BLEND'
+    assert mode('plant', [255] * 40 + [0] * 24) == 'MASK'
+
+
+def test_a_room_s_sheet_of_tints_is_multiplied_twice_as_strong(tmp_path, monkeypatch):
+    """Seen wrong (Silph's ground floor): the slate tiles lay half again as pale as Let's Go's, by about the tint of each tile's swatch on the
+    room's second picture. That sheet is written multiplied by itself; a sheet of marks (mostly white) is as it was."""
+    (tmp_path / 'hall').mkdir()
+    maps = [('Texture01', 'slate'), ('Texture02', 'tints')]
+    blend = dict(values={'TextureBlendType': 2, 'Tex02_UV': 1}, switches={'TextureBlend': True})
+    seen = make_zone.tint_sheet
+    monkeypatch.setattr(make_zone, 'tint_sheet', lambda path: True)      # the fixture's pictures are of one colour
+    j, _ = draws(tmp_path / 'hall', 'FieldObjectShader_room', maps, **blend)
+    at = j['materials'][0]['extras']['lg']['tex'][2]
+    assert j['images'][j['textures'][at]['source']]['name'] == 'tints__twice'
+    with Image.open(tmp_path / 'hall' / 'tex' / 'tints__twice.png') as im:
+        assert im.getpixel((0, 0)) == (20 * 20 // 255, 90 * 90 // 255, 40 * 40 // 255, 255)
+    swatches = Image.new('RGBA', (64, 64))
+    swatches.putdata([(100 + 2 * x, 100 + 2 * y, 150, 255) for y in range(64) for x in range(64)])
+    marks = Image.new('RGBA', (64, 64), (255, 255, 255, 255))
+    marks.paste(swatches.crop((0, 0, 64, 16)), (0, 0))
+    cut = swatches.copy()
+    cut.putalpha(100)
+    for name, picture, expected in (('tints', swatches, True), ('marks', marks, False), ('cut', cut, False), ('one', Image.new('RGBA', (64, 64), (40, 40, 40, 255)), False)):
+        picture.save(tmp_path / (name + '.png'))
+        assert seen(str(tmp_path / (name + '.png'))) is expected, name
 
 
 def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
@@ -1898,7 +2151,8 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
     assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
     assert make_zone.floored(cells, taken)[2] == '#...#'
-    assert make_zone.mounds(zone, 'cave', Pieces(), lambda line: None) == ([], set(), set())
+    # (a kind whose dress names no rocks: every cave kind names some now, so a room is asked)
+    assert make_zone.mounds(zone, 'room', Pieces(), lambda line: None) == ([], set(), set())
 
 
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
@@ -2477,8 +2731,78 @@ def test_a_door_two_cells_deep_is_one_door():
     assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]
 
 
-def test_let_s_go_s_forest_shade_card_is_not_drawn(tmp_path):
-    """Viridian Forest's floor was a pale grey sheet: its shade card (white, at the trees' height) was drawn as it stands."""
+def test_let_s_go_s_forest_shade_card_only_casts_its_shadow(tmp_path):
+    """Viridian Forest's floor was a pale grey sheet with its shade card drawn as it stands, and as bright as a lawn with it left out: the card
+    hangs at the trees' height to shade the floor in flecks, so it is written as a cut-out that only casts (the game: letsgo_material::only_casts)."""
     (tmp_path / 'wood').mkdir()
     j, _ = draws(tmp_path / 'wood', 'FieldForestShadowShader', [('Texture01', 'shadow01_forest')])
-    assert not j.get('materials') and not any(m['primitives'] for m in j.get('meshes', []))
+    assert [m['extras']['lg'].get('caster') for m in j['materials']] == [1] and j['materials'][0]['alphaMode'] == 'MASK', j['materials']
+    assert any(m['primitives'] for m in j['meshes'])
+
+
+def test_a_cave_of_our_own_wears_let_s_go_s_litter_on_free_cells():
+    """A FireRed-only cave was one even floor and bare wall feet. Let's Go's own floor-rock spots lie on some cells beside the rock, its second
+    floor patch on some inner floor: never under a door or a thing, never over the rock, the same cells every run. Walking is not changed."""
+    cells = ['#' * 16] + ['#' + '.' * 14 + '#'] * 10 + ['#' * 16]
+    zone = dict(zone='isle_cave', kind='cave', width=16, height=12, cells=cells, doors=[dict(id='isle_cave:door:0', cells=[[1, 1], [2, 1]])])
+    litter = dict(spot=('pieces/spot.glb', 0.01), patch=('pieces/patch.glb', 0.01, (4, 2)))
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb', litter=litter)
+    busy = {(x, 10) for x in range(1, 15)}
+    out = make_zone.dressed(zone, dress, busy=busy)
+    spots = [(int(p['at'][0]), int(p['at'][2])) for p in out if p['model'] == 'pieces/spot.glb']
+    patches = [p['at'] for p in out if p['model'] == 'pieces/patch.glb']
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    beside = {(x, z) for x, z in open_ if x in (1, 14) or z in (1, 10)}
+    assert spots and set(spots) <= beside - busy - {(1, 1), (2, 1)} and len(spots) == len(set(spots)) and len(spots) < len(beside) / 2
+    assert patches
+    for x, _, z in patches:      # its footprint: four cells by two about its middle, all inner floor
+        under = {(cx, cz) for cx in range(int(x) - 2, int(x) + 2) for cz in range(int(z) - 1, int(z) + 1)}
+        assert under <= open_ - beside - busy
+    assert out == make_zone.dressed(zone, dress, busy=busy)
+    bare_dress = dict(floor=dress['floor'], wall=dress['wall'])
+    assert [p for p in out if p['model'] not in ('pieces/spot.glb', 'pieces/patch.glb')] == make_zone.dressed(zone, bare_dress)
+
+
+def test_the_cave_dress_names_let_s_go_s_litter():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['cave']['litter'] == {'from': 'r004d0101', 'spot': 'rockmask02_r004d01', 'patch': 'grd007_r004d01'}
+
+
+def test_a_cave_s_boulders_are_the_single_rocks_in_let_s_go_s_merged_rock_meshes():
+    """Let's Go names no single boulder in most caves: each is a run of faces sharing corners inside a rock mesh of many. A rock is one about a
+    cell wide that stands up; a slab of floor rock and a flat card are none."""
+    data, faces = b'', []
+
+    def rock(x, z, wide, high):      # a pyramid: four corners, four faces
+        nonlocal data
+        at = len(data) // 12
+        for c in ((x, 0, z), (x + wide, 0, z), (x, 0, z + wide), (x + wide / 2, high, z + wide / 2)):
+            data += struct.pack('<3f', *c)
+        faces.extend(at + i for i in (0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1))
+    rock(100, 100, 100, 80)       # a boulder
+    rock(500, 500, 140, 150)      # a taller one
+    rock(1000, 1000, 2000, 300)   # a slab of rock many cells wide
+    rock(3000, 100, 100, 5)       # a flat card
+    model = dict(materials=[dict(name='cliff002')], textures=[], groups=[dict(bone=0, mesh=0)], bones=[dict(part(), name='cave_iwa_group')],
+                 meshes=[dict(polys=[dict(material=0, faces=faces)], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    found = make_zone.boulders(model)
+    assert [(middle, low) for _, middle, low in found] == [((5.7, 5.7), 0.0), ((1.5, 1.5), 0.0)]      # the tallest first
+    assert [len(cut['meshes'][0]['polys'][0]['faces']) for cut, _, _ in found] == [12, 12]
+    assert make_zone.boulders(dict(model, bones=[dict(part(), name='floor')])) == []
+
+
+def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    for kind, donor in (('cave', 'r010d0101'), ('cave_moon', 'r004d0101'), ('cave_diglett', 'r011d0101'), ('mountain', 'r023d0101'), ('cave_cerulean', 't004d0103')):
+        assert kinds[kind]['lone'] == {'from': donor, 'boulder': True}, kind
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which):
+            self.low['pieces/%s%d.glb' % (zone, which)] = 0.0
+            return 'pieces/%s%d.glb' % (zone, which), set(), 1.0, False
+    rows, _, taken = make_zone.mounds(dict(zone='isle_cave', cells=['#####', '#...#', '#.#.#', '#...#', '#####']), 'cave', Pieces(), print)
+    assert taken == {(2, 2)} and [r['model'] for r in rows] == ['pieces/r010d01014.glb']
