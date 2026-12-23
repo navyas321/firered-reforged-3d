@@ -215,7 +215,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     print('bdsp: %d variants to make' % len(units), flush=True)
     if done[0]:
         print('bdsp: %d of them made whole by the run that stopped' % done[0], flush=True)
-    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress))
+    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress,
+                               peak_line=lambda u: 'bdsp:%s_%s_%s' % (u['v']['kind'], u['v']['form'], u['v']['normal']['Sex'])))
     for u in units:      # in the variants' own order, made now or before
         made = stood[u['v']['key']] or next(new)
         per_kind[made['key']] = made['looks']
