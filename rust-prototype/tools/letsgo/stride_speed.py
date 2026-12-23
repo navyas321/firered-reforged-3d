@@ -661,6 +661,8 @@ def import_fields(path, label='', recorded=None):
     plays its recorded clip speeds), and says so. `recorded` = the entry's clip_speed [Idle, Walk, Run] (see choose_hop_over)."""
     try:
         return measure_glb(path, recorded=recorded)
+    except MemoryError:
+        raise
     except Exception as e:  # one model must not stop the import of the others
         print('%s: stride speed not measured (%s)' % (label, str(e)[:100] or type(e).__name__), flush=True)
         return {}

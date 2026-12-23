@@ -418,7 +418,7 @@ def _own_folder_first():
             sys.path.remove(here)
 
 
-def _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=None):
+def _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=None, again_name=None):
     """run_ordered(again_alone=True): the run, then each unit that ran out of memory once more, alone in a new process."""
     late = []      # (place handed out, unit)
 
@@ -430,7 +430,7 @@ def _again_alone(func, units, n, started, finished, initializer, initargs, memor
     results = run_ordered(_Caught(func), units, n, started, done, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line=peak_line)
     for i, unit in sorted(late, key=lambda x: x[0]):
         # the unit is (folder, map, ...) or (map, ...): named for the log
-        name = unit_key(unit) if unit_key else ' '.join([gate or 'unit'] + [x for x in unit[:2] if isinstance(x, str) and os.sep not in x and '/' not in x])
+        name = again_name(unit) if again_name else unit_key(unit) if unit_key else ' '.join([gate or 'unit'] + [x for x in unit[:2] if isinstance(x, str) and os.sep not in x and '/' not in x])
         print('%s ran out of memory: made again alone' % name, flush=True)
         place = next(j for j, u in enumerate(units) if u is unit)
         try:
@@ -449,7 +449,7 @@ def memory_line(peak_line, unit, peak):
 
 
 def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False, again_alone=False,
-                peak_line=None):
+                peak_line=None, again_name=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -468,10 +468,11 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`).
     `peak_line(unit)` (memory only): the unit's name in a "field memory:" line, said as each unit ends; it changes nothing the gate decides.
     `again_alone`: a unit that runs out of memory does not end the run: the others go on, then it is made once more, alone in a new process;
-    `finished` is called for it then. It must leave its files as they were before it (stopped.Guard does). Out of memory again: MemoryError."""
+    `finished` is called for it then. It must leave its files as they were before it (stopped.Guard does). Out of memory again: MemoryError.
+    `again_name(unit)`: what the log and that error call the unit (the gate's figures are not by it)."""
     units = list(units)
     if again_alone:
-        return _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line)
+        return _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh, peak_line, again_name)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
         got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh, peak_line=peak_line)

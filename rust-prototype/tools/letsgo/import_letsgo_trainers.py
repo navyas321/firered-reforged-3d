@@ -128,6 +128,8 @@ def make_person(job):
             try:
                 rider_pack = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', player['rider'] + '.gfpak')
                 motions, sea = ride_rule.rider(rider_pack, src)
+            except MemoryError:
+                raise
             except Exception as e:
                 raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (player['rider'], str(e) or type(e).__name__))
             battle.update(motions)
@@ -137,6 +139,8 @@ def make_person(job):
             try:
                 bike_motions, bike = bike_rule.rider_clips(romfs, ROOT, motions, sea, src)
                 battle.update(bike_motions)
+            except MemoryError:
+                raise
             except Exception as e:
                 lines.append("people: no bicycle look for RED (%s): the BICYCLE keeps FireRed's refusal line" % (str(e) or type(e).__name__))
         try:
@@ -146,6 +150,9 @@ def make_person(job):
                 raise
             info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True, files=files), stand=True, battle_clips=battle, files=files)
             lines.append('%s clips by name: %s' % (key, info['clips']))
+    except MemoryError:
+        if os.path.exists(tmp): os.remove(tmp)
+        raise
     except Exception as e:
         if os.path.exists(tmp): os.remove(tmp)
         return dict(key=key, entry=None, lines=lines, error=e)
