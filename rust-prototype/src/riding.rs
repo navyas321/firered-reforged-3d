@@ -378,3 +378,20 @@ mod turn_tests {
         assert_eq!(a, 0.);
     }
 }
+
+#[cfg(test)]
+mod room_view_tests {
+    use super::*;
+
+    /// Let's Go's camera in Rocket Hideout and Silph Co. is measured from its pictures: 48 degrees down from 9 cells; a house's from 26
+    /// and 6.
+    #[test]
+    fn the_hideout_and_silph_are_seen_from_let_s_go_s_steep_far_camera() {
+        let seen = |place: &str| view_of(place, Some(true)).map(|v| (v.pitch.to_degrees().round(), v.boom));
+        for place in ["rocket_hideout_b1f", "rocket_hideout_b4f", "rocket_hideout_elevator", "silph_co_1f", "silph_co_11f"] {
+            assert_eq!(seen(place), Some((48., 9.)), "{place}");
+        }
+        assert_eq!(seen("pallet_town_players_house_1f"), Some((26., 6.)));
+        assert_eq!(seen("celadon_city_condominiums_1f"), Some((26., 6.)));
+    }
+}

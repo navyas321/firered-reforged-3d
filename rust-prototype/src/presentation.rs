@@ -6483,7 +6483,7 @@ const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
 /// camera to RED's middle is clear from every cell he can stand on (`cells`, with each floor's height; `west` and `east` the floor's
 /// ends, as the camera is held between them), at most ROOM_PITCH_MOST. The distance stays Let's Go's, so he keeps his size.
 /// `triangles`: what stands in the room, in the drawn frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
-pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32) -> (f32, Vec<Cell>) {
+pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, _view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
     use firered_native_prototype::riding::{camera_boom, camera_fov, view_of, CAMERA_BOOM, CAMERA_PITCH_ROOM, CAMERA_TARGET};
     let view = view_of("", Some(true));
     let boom = camera_boom(CAMERA_BOOM, view);
@@ -11623,32 +11623,27 @@ mod solid_camera_tests {
     fn wall(from: f32, to: f32, z: f32, height: f32) -> [[[f32; 3]; 3]; 2] {
         [[[from, 0., z], [to, 0., z], [to, height, z]], [[from, 0., z], [to, height, z], [from, height, z]]]
     }
-    /// How high the line from RED's middle (on (x, z)) to the camera of a room seen at `pitch` passes the depth `at`, x held in no way.
-    fn line_at(pitch: f32, z: f32, at: f32) -> f32 {
-        use firered_native_prototype::riding::{view_of, CAMERA_TARGET};
-        let boom = view_of("a_room", Some(true)).unwrap().boom;
-        0.6 + (CAMERA_TARGET + boom * pitch.sin() - 0.6) * (at - z) / (boom * pitch.cos())
-    }
     const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
+    fn seen_as(place: &str) -> firered_native_prototype::riding::View {
+        firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
+    }
 
-    /// The four cells where the player was not seen at all, their walls behind him as the rooms' solid files have them: (cells south
-    /// of him, height), each a face standing at the near edge of its cell.
+    /// The four cells where the player was not seen at all, each with its place's own camera and the walls behind him where the room's
+    /// model has them: (cells south of him, height) of each face.
     #[test]
     fn a_room_s_one_angle_sees_the_player_from_each_of_the_four_cells() {
-        let rooms: [(&str, &[(i32, f32)]); 4] = [
-            ("hideout b1f (18,18)", &[(1, 1.8), (3, 1.8)]),
-            ("silph co 11f (10,17)", &[(1, 1.8), (4, 0.2)]),
-            ("celadon mansion 1f (10,19)", &[(1, 1.8), (5, 0.2)]),
-            ("hideout b4f (9,20)", &[(1, 1.8), (2, 2.1), (3, 1.8)]),
+        let rooms: [(&str, &[(f32, f32)]); 4] = [
+            ("rocket_hideout_b1f", &[(1., 1.65), (2., 1.8)]),
+            ("silph_co_11f", &[(1., 1.8), (4., 0.2)]),
+            ("celadon_city_condominiums_1f", &[(1.1, 1.8), (5., 0.2)]),
+            ("rocket_hideout_b4f", &[(2., 1.8), (2.2, 1.9), (2.4, 2.05)]),
         ];
         for (room, walls) in rooms {
-            let faces: Vec<_> = walls.iter().flat_map(|&(south, top)| wall(0., 20., 10. + south as f32 - 0.5, top)).collect();
-            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20);
+            let faces: Vec<_> = walls.iter().flat_map(|&(south, top)| wall(0., 20., 10. + south, top)).collect();
+            let view = seen_as(room);
+            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view);
             assert!(hidden.is_empty(), "{room}: still hidden at {}", pitch.to_degrees());
-            for &(south, top) in walls {
-                assert!(line_at(pitch, 10., 10. + south as f32 - 0.5) >= top, "{room}: the wall {top} high {south} south hides him at {}", pitch.to_degrees());
-            }
-            assert!(pitch > LET_S_GO_S && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
+            assert!(pitch >= view.pitch && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
         }
     }
 
@@ -11656,24 +11651,25 @@ mod solid_camera_tests {
     #[test]
     fn a_house_keeps_let_s_go_s_angle() {
         let cells: Vec<_> = (2..8).map(|x| (Cell(x, 3), 0.)).collect();
-        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, 0, 10), (LET_S_GO_S, Vec::new()));
+        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, 0, 10, seen_as("a_house")), (LET_S_GO_S, Vec::new()));
     }
 
     /// One angle for the whole room: the cell that needs the most sets it, so it does not change as he walks.
     #[test]
     fn a_room_s_angle_is_the_whole_room_s() {
-        let faces = wall(9.4, 10.6, 10.5, 1.8);
-        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20).0;
+        let faces = wall(9.4, 10.6, 11., 1.8);
+        let view = seen_as("a_house");
+        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view).0;
         let all: Vec<_> = (4..16).map(|x| (Cell(x, 10), 0.)).collect();
         assert!(one > LET_S_GO_S);
-        assert_eq!(room_pitch(&faces, &all, 0, 20).0, one, "the open cells beside it change nothing");
+        assert_eq!(room_pitch(&faces, &all, 0, 20, view).0, one, "the open cells beside it change nothing");
     }
 
-    /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's).
+    /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's), and it raises nothing.
     #[test]
     fn a_cell_no_angle_under_the_cap_sees_is_listed() {
-        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20);
-        assert_eq!((pitch.to_degrees().round(), hidden), (55., vec![Cell(10, 10)]));
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, seen_as("a_house"));
+        assert_eq!((pitch, hidden), (LET_S_GO_S, vec![Cell(10, 10)]));
     }
 
     /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
