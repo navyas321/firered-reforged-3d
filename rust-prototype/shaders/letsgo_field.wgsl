@@ -202,8 +202,10 @@ const F_T5: u32 = 32u;
 const F_LOWERED: u32 = 64u;
 // 2.0.0: a made world's water, drawn from its material's own numbers (letsgo_material::own_water, water_params).
 const F_OWN_WATER: u32 = 128u;
-// Let's Go's scroll speeds as picture widths a second (a reading: their unit is not in its files).
-const WATER_RATE: f32 = 1.0;
+// Let's Go's scroll speeds (letsgo_material::WATER_RATE and BAND_RATE, readings): the sheet's as cells a second, its picture over
+// six cells; the white band's as picture widths a second.
+const WATER_RATE: f32 = 0.16666667;
+const BAND_RATE: f32 = 1.0;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -587,7 +589,7 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     var white = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65), c.a);
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
-        let t = globals.time * WATER_RATE;
+        let t = globals.time * BAND_RATE;
         let a1 = textureSample(t0_tex, t0_smp, in.uv + lg.scroll_b.xy * t).a;
         let a2 = textureSample(t0_tex, t0_smp, in.uv + lg.scroll_b.zw * t).a;
         var va = 1.0;

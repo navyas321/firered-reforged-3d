@@ -1214,8 +1214,8 @@ pub(super) fn swap(
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
             flags |= F_CARD;
         }
-        // A made world's water reads Let's Go's own numbers into the fields it has no other use for (`water_params`).
-        let water = (kind == KIND_WATER && own_water(lg) != 0).then(|| water_params(lg));
+        // A made world's water reads Let's Go's own numbers into fields it has no other use for (`water_fields`).
+        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
         let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1226,12 +1226,12 @@ pub(super) fn swap(
                     discard,
                     light_ref: LIGHT_REF,
                     shadow: v4(&lg["shadow"], 1.),
-                    rim_color: water.map_or_else(|| v4(&lg["rim_color"], 1.), |(_, _, l)| Vec4::new(l[0], l[1], l[2], 1.)),
-                    rim: water.map_or_else(|| v4(&lg["rim"], own_shading(lg)), |(_, f, _)| Vec4::new(f[0], f[1], f[2], own_shading(lg))),
+                    rim_color,
+                    rim,
                     base: v4(&lg["base_color"], 1.),
                     deep: v4(&lg["deep_color"], 1.),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
-                    scroll_b: water.map_or_else(|| Vec4::new(sc(4), sc(5), sc(6), sc(7)), |(b, _, _)| b),
+                    scroll_b,
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., 0., ground_mix(lg)),
                     stripe: Vec4::ZERO,
@@ -1559,7 +1559,9 @@ pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3])
 /// The three fields a made world's water gives a second meaning (`water_params`): `[rim_color, rim, scroll_b]` as given for every
 /// other material; the material's kind and its own water say which meaning they hold.
 fn water_fields(kind: u32, lg: &serde_json::Value, fields: [Vec4; 3]) -> [Vec4; 3] {
-    let _ = kind;
+    if kind != KIND_WATER || own_water(lg) == 0 {
+        return fields;
+    }
     let (scroll_b, f, l) = water_params(lg);
     [Vec4::new(l[0], l[1], l[2], 1.), Vec4::new(f[0], f[1], f[2], fields[1].w), scroll_b]
 }
@@ -1589,7 +1591,8 @@ pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_c
 /// Where the white band's picture is read `t` seconds on: its two layers, each by its own speed.
 #[allow(dead_code)]
 pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    (water_uv(uv, [speeds[0], speeds[1]], t), water_uv(uv, [speeds[2], speeds[3]], t))
+    let at = |u: f32, v: f32| [uv[0] + u * t * BAND_RATE, uv[1] + v * t * BAND_RATE];
+    (at(speeds[0], speeds[1]), at(speeds[2], speeds[3]))
 }
 
 /// The white band's see-through: the stronger of its two layers, times the vertex's own.
@@ -1598,8 +1601,11 @@ pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
     a1.max(a2) * vertex
 }
 
-/// Let's Go's scroll speeds, taken as picture widths a second (a reading: their unit is not in its files).
-const WATER_RATE: f32 = 1.0;
+/// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
+/// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
+const WATER_RATE: f32 = 1. / 6.;
+/// The same for the white band's two speeds, taken as picture widths a second (0.25: a wave passes in four seconds). A reading.
+const BAND_RATE: f32 = 1.0;
 
 /// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
 /// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
