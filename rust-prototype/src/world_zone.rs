@@ -231,9 +231,13 @@ impl Zone {
         }
         let index = |c: Cell| (c.0 >= 0 && c.1 >= 0 && (c.0 as usize) < width && (c.1 as usize) < height).then(|| c.1 as usize * width + c.0 as usize);
         let (mut cells, mut behaviors, mut encounters, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for row in &self.cells {
+        for (y, row) in self.cells.iter().enumerate() {
             let mut line = String::new();
-            for c in row.chars() {
+            for (x, c) in row.chars().enumerate() {
+                // A ledge jumps two cells: with a cell there that is not walked, it is a wall.
+                let step = match c { '^' => Some((0, -1)), 'v' => Some((0, 1)), '>' => Some((1, 0)), '<' => Some((-1, 0)), _ => None };
+                let landing = step.and_then(|(dx, dy): (i64, i64)| self.cells.get(usize::try_from(y as i64 + dy).ok()?)?.chars().nth(usize::try_from(x as i64 + dx).ok()?));
+                let c = if landing.is_some_and(|l| !matches!(l, '.' | ' ')) { '#' } else { c };
                 let (word, behavior, encounter, tile) = match c {
                     '.' => (LAND, 0, 0, '.'),
                     '#' => (LAND | BLOCKED, 0, 0, 'X'),
