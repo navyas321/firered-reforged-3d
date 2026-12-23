@@ -155,3 +155,25 @@ def test_a_person_set_on_the_near_side_does_not_drag_the_line_across_the_way_in(
     plan = anchors.Anchored({"npc:1": (0, 4), "npc:2": (6, 5), "warp:7,1": (7, 1), "trigger:2,3": (1, 4), "trigger:3,3": (2, 4), "trigger:4,3": (3, 4)}, {}, [])
     got = lines.lay(fr, zone([], walked=walked), plan, wall({2, 3, 4}), (0, 7), (0, 7))
     assert got[0]["cells"] == [(4, 3), (5, 3)]
+
+
+def test_a_line_firered_has_beyond_another_is_laid_beyond_it():
+    """Route 23: the Soul badge's line was laid before the Rainbow badge's, and its guard was walked up to without the earlier badge."""
+    guards = [{"at": [x, 0], "type": "trigger", "script": s} for x, s in ((3, "A"), (6, "B"))]
+    fr = place(npcs=[npc(1, (9, 0))], coords=guards)
+    road = {(x, 0) for x in range(12)} | {(x, 1) for x in range(4, 9)}
+    z = zone([], walked=road)
+    plan = anchors.Anchored({"npc:1": (11, 0), "trigger:3,0": (7, 0), "trigger:6,0": (2, 0)}, {}, [])
+    got = {line["events"][0]: line["cells"] for line in lines.lay(fr, z, plan, {(x, 0) for x in range(10)}, (0, 0), (0, 0))}
+    assert min(x for x, _ in got["trigger:6,0"]) > max(x for x, _ in got["trigger:3,0"])
+
+
+def test_a_boulder_that_no_cell_can_place_as_firered_did_shuts_nothing_more_than_his():
+    """The Warden's house: Let's Go's room has no cell that shuts the ball alone, and the boulder stayed across the way to the Warden."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (6, 6), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(3, (5, 6), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")])
+    fr_walked = {c for c in room() if c != (6, 5)}
+    z = zone([], walked=wall({5}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6), "npc:3": (5, 3)}, {}, [])
+    lines.lay(fr, z, plan, fr_walked, (0, 7), (0, 7))
+    cut = lines._parted(z["walked"], None, {plan.cells["npc:3"]}, (0, 7), {"npc:1": (6, 1), "npc:2": (1, 6)})
+    assert "npc:1" not in cut and plan.cells["npc:3"] not in (plan.cells["npc:1"], plan.cells["npc:2"], (0, 7))
