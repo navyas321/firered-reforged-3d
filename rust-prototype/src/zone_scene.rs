@@ -105,6 +105,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let sky = firered_native_prototype::world_zone::light(folder, &zone).as_deref() == Some("default");
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
@@ -134,6 +135,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if sky {
+                        root.insert(UnderSky);
+                    }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.

@@ -1061,9 +1061,9 @@ pub(super) fn swap(
     p: Res<Preferences>,
     mut lg_images: ResMut<LgImages>,
     fade_buffer: Res<FadeBuffer>,
-    (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
+    (shading, look, mut owners, under): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>, Query<(), With<super::zone_scene::UnderSky>>),
     mut glb: ResMut<GlbTextures>,
-    mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
+    mut cache: Local<HashMap<(AssetId<StandardMaterial>, bool), (Handle<FieldMaterial>, u32, u32)>>,
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("letsgo_swap");
@@ -1071,10 +1071,12 @@ pub(super) fn swap(
     // its textures would stay.
     *tick += 1;
     if *tick % 120 == 0 {
-        cache.retain(|id, _| standard.get(*id).is_some());
+        cache.retain(|(id, _), _| standard.get(*id).is_some());
     }
     for (entity, material, extras, material_name) in &meshes {
-        if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
+        // A piece's material is shared by every zone that places it, under a roof or not: one field material for each.
+        let sky = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| under.contains(e));
+        if let Some((handle, kind, flags)) = cache.get(&(material.0.id(), sky)) {
             put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
             if field.get(handle).is_some_and(|m| lights_only(m.base.alpha_mode)) {
@@ -1127,7 +1129,6 @@ pub(super) fn swap(
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
         let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
-        let sky = false;
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
@@ -1253,7 +1254,7 @@ pub(super) fn swap(
         if kind == KIND_CHAR {
             owners.0.insert(handle.id(), path.to_string());
         }
-        cache.insert(material.0.id(), (handle.clone(), kind, flags));
+        cache.insert((material.0.id(), sky), (handle.clone(), kind, flags));
         put_field_material(&mut c, entity, handle);
         card_shadow(&mut c, entity, flags);
         if light {
