@@ -4837,13 +4837,15 @@ pub(super) struct EyeStep {
     by: Vec2,
     open: Handle<Mesh>,
     shut: Option<Handle<Mesh>>,
+    /// No shut copy could be made of this part, and that has been said.
+    warned: bool,
 }
 /// A mesh part looked at once for an `eye_closed`.
 #[derive(Component)]
 pub(super) struct EyeScanned;
 impl EyeStep {
     fn new(by: Vec2, open: Handle<Mesh>) -> Self {
-        EyeStep { by, open, shut: None }
+        EyeStep { by, open, shut: None, warned: false }
     }
 }
 
@@ -4871,6 +4873,11 @@ fn set_eyes(step: &mut EyeStep, mesh: &mut Mesh3d, meshes: &mut Assets<Mesh>, sh
     if shut {
         if step.shut.is_none() {
             step.shut = meshes.get(&step.open).and_then(|m| shifted(m, step.by)).map(|m| meshes.add(m));
+            if step.shut.is_none() && !step.warned {
+                step.warned = true;
+                let why = if meshes.get(&step.open).is_none() { "its mesh is not held in memory" } else { "its picture coordinates are not two floats" };
+                eprintln!("models: eyes stay open: {why}");
+            }
         }
         if let Some(h) = &step.shut {
             if mesh.0 != *h {
@@ -5223,6 +5230,32 @@ mod tests {
         }
     }
     use super::bow_clip_frame;
+
+    /// A part as a loaded model brings it (the material's extras as the maker writes them beside its mesh) is found and blinks.
+    #[test]
+    fn a_part_with_the_makers_extras_is_found_and_blinks() {
+        use super::{eye_scan, sleep_eyes, Character, EyeStep, Role};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, (eye_scan, sleep_eyes).chain());
+        let eye = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[2.5f32, -0.9], [3.4, -0.9], [2.5, -0.8]]);
+        let open = app.world_mut().resource_mut::<Assets<Mesh>>().add(eye);
+        let extras = bevy::gltf::GltfMaterialExtras { value: r#"{"lg":{"kind":8,"eye_closed":[1.0,-0.5]}}"#.into() };
+        let mut character = Character::new("ivysaur", Role::Battle(0));
+        character.ready = true;
+        let part = app.world_mut().spawn((extras, Mesh3d(open.clone()))).id();
+        let root = app.world_mut().spawn(character).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        app.update();
+        assert!(app.world().get::<EyeStep>(part).is_some(), "the part is found by its extras");
+        let seed = root.to_bits();
+        let at = (0..1200u32).map(|f| f as f32 / 120.).find(|&t| firered_native_prototype::sleep_look::blinking(t, seed)).unwrap();
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(at + 0.001));
+        app.update();
+        assert_ne!(app.world().get::<Mesh3d>(part).unwrap().0, open, "it blinks");
+    }
 
     /// A sleeping battler's eye state is closed, and it is open again the moment it wakes: through the system that runs in the game,
     /// on a model whose eye part carries the importer's closed step. Closed, the eye's picture coordinates sit the step along (the

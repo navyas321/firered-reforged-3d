@@ -398,6 +398,7 @@ def _wrap(c, mode):
 CURRENT_PACK = None
 # The pack's closed-eye steps by eye material name (eye_steps.py): written into each eye material's extras for the sleeping look.
 CURRENT_EYE_STEPS = {}
+CURRENT_EYE_CLOSED = {}      # the clip's own closed translate by eye material name (Pokemon; eye_steps.shut_step)
 # The pack's masked flames' slide by mask material name (flame_mask.slide_rates), and whether the pictures' V is flipped (the translate's sign follows).
 CURRENT_SLIDE = {}
 CURRENT_FLIP_V = True
@@ -1095,13 +1096,14 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     shiny_out: also write the shiny model there, from this one call (the pack read, its pictures unpacked and the model measured once);
     a failure in it is returned as `shiny_error`, the plain model standing. measured: what the plain model's measuring gave ({shape, scale,
     lift}), for the call that writes the shiny one: taken when the shiny model is of the same shape, else it is measured itself."""
-    global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_SLIDE, CURRENT_FLIP_V
+    global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_EYE_CLOSED, CURRENT_SLIDE, CURRENT_FLIP_V
     given = dict(scale=scale, texdir=texdir, clips=clips, target_height=target_height, flip_v=flip_v, size_rule=size_rule,
                  walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m)
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
     CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack), people=os.path.basename(pack).startswith('tr')) if os.path.basename(pack).startswith(('pm', 'tr')) else {}
+    CURRENT_EYE_CLOSED = eye_steps.closed_steps(files, gfpak.name_hashes(pack), absolute=True) if os.path.basename(pack).startswith('pm') else {}
     CURRENT_SLIDE = flame_mask.slide_rates(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
     CURRENT_FLIP_V = flip_v
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
@@ -1212,6 +1214,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 continue
             step = CURRENT_EYE_STEPS.get(mat['name'])      # a Pokemon's and a person's: the game blinks both
             if step and ex['kind'] == KIND_CHAR:
+                closed = CURRENT_EYE_CLOSED.get(mat['name'])
+                if closed:
+                    laid = (mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0))
+                    step = eye_steps.shut_step(step, closed, laid, (tu, tv))
                 # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
                 # Go's translate runs the other way (the UVs below are written 1 - v when flipped).
                 ex['eye_closed'] = [step[0], -step[1] if flip_v else step[1]]
