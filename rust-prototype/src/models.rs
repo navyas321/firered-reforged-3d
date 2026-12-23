@@ -1286,6 +1286,12 @@ impl Scenery {
         self.sea_edges.retain(|id, _| kept(id));
         self.sea_reach.retain(|id, _| kept(id));
         self.door_panels.retain(|id, _| kept(id));
+        // These name a scene by its number: a zone's scene of the same number is another thing.
+        self.gone_with.retain(|k, _| kept(&k.0));
+        self.layouts.retain(|k, _| kept(&k.0));
+        self.while_shut.retain(|k, _| kept(&k.0));
+        self.rides_ship.retain(|id, _| kept(id));
+        self.leaving_ships.retain(|id| kept(id));
     }
     /// C32 (map-seam-lines): the ground of a map the game draws (`own_ground`) meets every neighbour's ground at their shared edge, sample for
     /// sample, and the drawn grid and the ground stood on are one grid. Once the levels and ramps are in, each such map takes its level into its
@@ -2683,8 +2689,13 @@ pub(super) fn give_meshes(
 }
 
 /// `Game::door_cells` of the install in the assets folder (its scenery manifest's door records).
-pub(super) fn door_cells_of_install() -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
-    load_scenery().door_cells()
+pub(super) fn door_cells_of_install(world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+    door_cells_on(load_scenery(), world)
+}
+fn door_cells_on(mut scenery: Scenery, world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+    // The import's records hold FireRed's cells: a zone of the made world has cells of its own, as the drawing does (`keep_to`).
+    scenery.keep_to(world);
+    scenery.door_cells()
 }
 fn load_scenery() -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -6743,6 +6754,43 @@ mod tests {
         assert_eq!(scenery.own_ground.iter().collect::<Vec<_>>(), ["route1"]);
         assert_eq!(scenery.heights.keys().collect::<Vec<_>>(), ["route1"]);
         assert_eq!(scenery.scenes.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The import's door records hold FireRed's cells: a zone of the made world has its own, so none is taken for it.
+    #[test]
+    fn a_made_zone_takes_no_door_cell_of_fireds_map() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1"] {
+            scenery.door_panels.insert(id.to_string(), super::DoorPanels { scene: 0, records: Vec::new() });
+        }
+        let doors = super::door_cells_on(scenery, &world);
+        assert_eq!(doors.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The entries that name a scene of FireRed's drawing by its number must not fall on a zone's scene of the same number.
+    #[test]
+    fn a_made_zone_takes_no_entry_that_names_a_scene_of_fireds_drawing() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1"] {
+            scenery.gone_with.insert((id.to_string(), 1), (id.to_string(), "OBJ".to_string()));
+            scenery.layouts.insert((id.to_string(), 1), "LAYOUT".to_string());
+            scenery.while_shut.insert((id.to_string(), 1), (firered_native_prototype::Cell(1, 1), 1));
+            scenery.rides_ship.insert(id.to_string(), vec![1]);
+            scenery.leaving_ships.insert(id.to_string());
+        }
+        super::fit_scenery(&mut scenery, &world);
+        let of = |mut ids: Vec<&String>| { ids.retain(|id| *id == "pallet" || *id == "route1"); ids.len() };
+        assert_eq!(of(scenery.gone_with.keys().map(|k| &k.0).collect()), 1, "gone_with");
+        assert_eq!(of(scenery.layouts.keys().map(|k| &k.0).collect()), 1, "layouts");
+        assert_eq!(of(scenery.while_shut.keys().map(|k| &k.0).collect()), 1, "while_shut");
+        assert_eq!(of(scenery.rides_ship.keys().collect()), 1, "rides_ship");
+        assert_eq!(of(scenery.leaving_ships.iter().collect()), 1, "leaving_ships");
     }
     /// The same scenery on a world with no zone is left as the import made it.
     #[test]

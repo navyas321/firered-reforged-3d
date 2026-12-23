@@ -247,6 +247,186 @@ fn a_gate_a_script_opens_on_a_made_up_zone_is_shut_again_on_entering() {
     assert!(!open(&app), "shut again on entering");
 }
 
+/// A gate that opens by beaten trainers (the Rocket Hideout's barrier, GRUNT_12: trainer 362) on a made zone: the map's own OnLoad shuts it
+/// on the zone's cells while he stands, and leaves it walked once he is beaten.
+#[test]
+fn a_barrier_on_a_made_zone_is_shut_until_its_trainer_is_beaten() {
+    let (mut app, id) = rig_on("RocketHideout_B1F");
+    made_world(&mut app, firered_native_prototype::made_grids::laid(world(), &[&id], Cell(1, 1)));
+    enter_again(&mut app);
+    let walked = |app: &App| {
+        let m = app.world().resource::<Simulation>().world.map(&id);
+        [(20, 19), (21, 19), (20, 20), (21, 20)].map(|(x, y)| m.terrain_walkable(Cell(x + 1, y + 1)))
+    };
+    assert_eq!(walked(&app), [false; 4], "shut while the grunt stands");
+    set_flag(&mut app, 0x500 + 362);
+    enter_again(&mut app);
+    assert_eq!(walked(&app), [true; 4], "open once he is beaten");
+}
+
+/// Seafoam's B3F on a made zone: the current runs while its boulders are away and is stopped, by FireRed's own script and flags, once
+/// both lie in it.
+#[test]
+fn seafoam_s_current_on_a_made_zone_stops_when_its_boulders_are_in() {
+    let (mut app, id) = rig_on("SeafoamIslands_B3F");
+    let fire_red = world().map(&id).clone();
+    let by = Cell(1, 1);
+    let currents = |behaviors: &[u16]| {
+        use firered_native_prototype::world_layer::Current;
+        let width = fire_red.width() as i32;
+        behaviors.iter().enumerate().filter_map(|(i, b)| {
+            let way = match b {
+                0x50 => Current::East,
+                0x51 => Current::West,
+                0x52 => Current::North,
+                0x53 => Current::South,
+                0x13 => Current::Waterfall,
+                _ => return None,
+            };
+            Some((i as i32 % width + by.0, i as i32 / width + by.1, way))
+        }).collect::<Vec<_>>()
+    };
+    let stopped = fire_red.alt_layouts.iter().find(|a| a.name == "current_stopped").expect("the stopped layout");
+    let (running, left) = (currents(&fire_red.behaviors), currents(&stopped.behaviors));
+    assert!(left.len() < running.len());
+    let laid = firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &|l| (l.currents, l.currents_stopped) = (running.clone(), left.clone()));
+    made_world(&mut app, laid);
+    let pushing = |app: &App| {
+        let m = app.world().resource::<Simulation>().world.map(&id);
+        (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| firered_native_prototype::surf::current_direction(m.behavior(*c)).is_some()).count()
+    };
+    // (The boulders' flags hide them: set, neither has come down.)
+    for flag in [0x046, 0x047] {
+        set_flag(&mut app, flag);
+    }
+    // (FLAG_STOPPED_SEAFOAM_B3F_CURRENT: the rig's first entry had no flag, so both boulders lay in the current and it was stopped)
+    app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x2D2);
+    enter_again(&mut app);
+    assert_eq!(pushing(&app), running.len(), "no boulder in: the current runs");
+    for flag in [0x046, 0x047] {
+        app.world_mut().resource_mut::<Session>().state.events.flag_clear(flag);
+    }
+    enter_again(&mut app);
+    assert_eq!(pushing(&app), left.len(), "both in: stopped");
+}
+
+/// Lance's room, Mt. Ember and the Trainer Tower's lobby on made zones: the gates their variables open (FireRed's own scripts).
+#[test]
+fn the_variable_s_gates_of_lance_ember_and_the_tower_work_on_made_zones() {
+    let by = Cell(1, 1);
+    let walked = |app: &App, id: &str, x: i32, y: i32| app.world().resource::<Simulation>().world.map(id).terrain_walkable(Cell(x + by.0, y + by.1));
+    let enter_with = |source: &str, var: u16, value: u16| {
+        let (mut app, id) = rig_on(source);
+        // (the made grid walks Mt. Ember's door, as Let's Go's zone does: the layer's gate on it is what is shut there)
+        let door = |l: &mut firered_native_prototype::world_layer::Layer| if source == "MtEmber_Exterior" {
+            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![Cell(42 + by.0, 39 + by.1)], model: None, at: [0.; 3], turn: 0. });
+        };
+        made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &door));
+        app.world_mut().resource_mut::<Session>().state.events.var_set(var, value).unwrap();
+        enter_again(&mut app);
+        (app, id)
+    };
+    for (value, open) in [(0, true), (4, false)] {
+        let (app, id) = enter_with("PokemonLeague_LancesRoom", 0x4068, value);
+        assert_eq!(walked(&app, &id, 6, 14), open, "Lance's way in at {value}");
+    }
+    for (value, open) in [(0, false), (4, true)] {
+        let (app, id) = enter_with("MtEmber_Exterior", 0x4076, value);
+        assert_eq!(walked(&app, &id, 42, 39), open, "Mt. Ember's cave at {value}");
+    }
+    // The lobby's is a temporary variable: OnTransition puts the player's x in it (FireRed's cell, whatever the zone's), so only one who steps out
+    // of the elevator (FireRed's (17, 8)) finds the barrier open: he walks two down through it and it shuts.
+    // (This ran the OnLoad script by hand with the variable set; the map's own OnFrame table takes that value first and clears it, so the script
+    // then found 0. The real way in runs both, in FireRed's order.)
+    let (mut app, id) = enter_with("TrainerTower_Lobby", 0x400D, 0);
+    assert!(!walked(&app, &id, 17, 10), "shut for one who did not come by the elevator");
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    sim.game.position = Cell(17 + by.0, 8 + by.1);
+    sim.game.warps += 1;
+    let mut opened = false;
+    for _ in 0..900 {
+        key(&mut app, None);
+        opened |= walked(&app, &id, 17, 10);
+    }
+    let at = app.world().resource::<Simulation>().game.position;
+    assert_eq!((opened, walked(&app, &id, 17, 10), at), (true, false, Cell(17 + by.0, 10 + by.1)), "opened for him, walked down, shut again");
+}
+
+/// FORM.md's `gates`, each kind of them, on a zone that walks the gate's cells as Let's Go's ground does: shut and opened by FireRed's own
+/// layout, script and flag or variable.
+#[test]
+fn each_kind_of_gate_is_shut_and_opened_by_firered_s_own_condition_on_a_made_zone() {
+    let by = Cell(1, 1);
+    // (place, FireRed cell, what FireRed's script reads, its value in the second state, walked before, walked after)
+    let rows: [(&str, (i32, i32), u16, u16, bool, bool); 7] = [
+        ("VermilionCity_Gym", (5, 6), 0x264, 1, false, true),          // the electric beams, both switches found
+        ("CinnabarIsland_Gym", (17, 9), 0x267, 1, false, true),        // a quiz's barrier
+        ("PokemonLeague_LoreleisRoom", (6, 2), 0x4B8, 1, false, true), // a League door
+        // The counter the errand takes away: the cell is shut in FireRed's own layout too (its script only draws it), so never walked.
+        ("ViridianCity_Mart", (1, 4), 0x829, 1, false, false),
+        ("SilphCo_3F", (20, 12), 0x27D, 1, false, true),               // a card key's door (open in the layout, shut by the script)
+        ("PokemonMansion_1F", (31, 18), 0x26C, 1, true, false),        // a switch's gate, shut by the switch
+        ("VictoryRoad_1F", (12, 14), 0x4064, 100, false, true),        // a rock barrier a boulder's switch lifts
+    ];
+    let mut wrong = Vec::new();
+    for (source, (x, y), id_, value, before, after) in rows {
+        let (mut app, id) = rig_on(source);
+        let cell = Cell(x + by.0, y + by.1);
+        let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
+            l.open.push(cell);
+            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![cell], model: None, at: [0.; 3], turn: 0. });
+        };
+        made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
+        let walked = |app: &App| app.world().resource::<Simulation>().world.map(&id).terrain_walkable(cell);
+        enter_again(&mut app);
+        let first = walked(&app);
+        if id_ >= 0x4000 {
+            app.world_mut().resource_mut::<Session>().state.events.var_set(id_, value).unwrap();
+        } else {
+            set_flag(&mut app, id_);
+        }
+        // (the room's own layout afresh, as FireRed loads it)
+        made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
+        enter_again(&mut app);
+        let then = walked(&app);
+        if (first, then) != (before, after) {
+            wrong.push(format!("{source}: walked {first} then {then}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A gate's cell no script names (the path check's wider cells, layers/close.py) shuts and opens with the gate.
+#[test]
+fn a_gate_s_unnamed_cell_shuts_and_opens_with_the_gate() {
+    let (mut app, id) = rig_on("RocketHideout_B1F");
+    let by = Cell(1, 1);
+    let (named, plain) = (Cell(20 + by.0, 19 + by.1), Cell(21 + by.0, 19 + by.1));
+    let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
+        l.named.retain(|n| (n[2], n[3]) != (plain.0, plain.1));
+        l.open.extend([named, plain]);
+        l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![named, plain], model: None, at: [0.; 3], turn: 0. });
+    };
+    made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
+    enter_again(&mut app);
+    let walked = |app: &App| [named, plain].map(|c| app.world().resource::<Simulation>().world.map(&id).terrain_walkable(c));
+    assert_eq!(walked(&app), [false; 2], "shut while the grunt stands");
+    set_flag(&mut app, 0x500 + 362);
+    enter_again(&mut app);
+    assert_eq!(walked(&app), [true; 2], "open once he is beaten");
+}
+
+/// A script's cell the layer does not name stays as the zone has it.
+#[test]
+fn a_script_s_cell_with_no_name_is_not_set() {
+    let (mut app, id) = rig_on("RocketHideout_B1F");
+    let by = Cell(1, 1);
+    made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &|l| l.named.retain(|n| (n[0], n[1]) != (20, 19))));
+    enter_again(&mut app);
+    let m = app.world().resource::<Simulation>().world.map(&id);
+    assert_eq!([(20, 19), (21, 19)].map(|(x, y)| m.terrain_walkable(Cell(x + by.0, y + by.1))), [true, false]);
+}
+
 fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);

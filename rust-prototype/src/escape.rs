@@ -127,6 +127,25 @@ mod tests {
         game
     }
 
+    /// The same path on made zones (FireRed's events `BY` cells further on grids of their own): the way in saves the cell in front
+    /// of the zone's own mouth, and DIG and the ESCAPE ROPE inside both go back to that cell.
+    #[test]
+    fn dig_and_the_escape_rope_go_back_to_the_made_zone_s_door() {
+        const BY: Cell = Cell(1, 1);
+        let world = crate::made_grids::laid(&world(), &["route4", "mt_moon_1f"], BY);
+        let data = Data::source();
+        let front = Cell(19, 6).offset(BY);
+        let game = walk_through(&world, "route4", front);
+        assert_eq!(game.map, "mt_moon_1f", "through the made mouth");
+        assert_eq!(game.escape_warp, Some(("route4".to_string(), front)));
+        let mut state = State::new(&data, 7, 3);
+        let back = Ok(Destination { map: "route4".into(), cell: front });
+        assert_eq!(dig(&world, &game, &state), back);
+        assert!(state.bag.add(&data, &mut state.events, data.ids["ITEM_ESCAPE_ROPE"], 1));
+        assert_eq!(use_rope(&data, &world, &game, &mut state), back);
+        assert!(world.map("route4").terrain_walkable(front), "he lands on a walked cell of the zone");
+    }
+
     /// Overworld_ResetStateAfterTeleport and ...DigEscRope: leaving by either clears the Cycling Road and Route 16's scene.
     #[test]
     fn an_escape_leaves_the_cycling_road() {

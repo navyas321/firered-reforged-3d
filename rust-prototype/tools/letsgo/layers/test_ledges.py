@@ -54,3 +54,9 @@ def test_no_ledge_takes_the_only_cell_a_thing_on_a_shut_cell_is_reached_from():
     one_side = ROOM - {(4, 1), (4, 2), (4, 3), (5, 2)}  # the thing on (4, 2) has floor west of it alone
     got, _ = ledges.lay(fr({(2, 2), (3, 2)}), [((0, 0), (0, 0))], one_side, {}, (0, 0), [(4, 2)])
     assert got and (3, 2) not in got, "the cell a thing on a shut cell is met from stays floor"
+
+
+def test_the_ways_into_a_zone_are_its_own_doors_and_joins_not_where_its_doors_lead():
+    """Mt. Moon B2F: the doors' arrivals (cells of the floor above) stood in as ways in, and a ledge sealed a grunt and a Star Piece away."""
+    zone = {"doors": [{"cells": [[0, 3]], "arrive": [50, 50]}], "joins": [{"side": "north", "to": "other"}]}
+    assert ledges.ways_in(zone, {(0, 3), (1, 0), (2, 0), (3, 1)}) == [(0, 3), (1, 0), (2, 0)]
