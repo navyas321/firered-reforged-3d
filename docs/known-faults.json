@@ -72,6 +72,7 @@
     {"id": "triggers-missed-when-slow", "area": "Game", "sees": "When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "audio-not-firered", "area": "Game", "sees": "Some music and sounds still differ from FireRed's.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "help-screens", "area": "Game", "sees": "The HELP system does not open on your team's list, the OPTION panel or the naming screen.", "since": "1.4.0", "kind": "fault", "in_readme": false},
+    {"id": "quest-log-colour", "area": "Game", "sees": "The quest log's recap plays in colour where FireRed's is black and white.", "since": "1.4.0", "kind": "fault", "in_readme": false},
     {"id": "outdoor-many-trees-slow", "area": "Game", "sees": "Outdoor places with many trees run slower.", "since": "1.3.3", "kind": "fault", "in_readme": false},
     {"id": "egg-test-not-finished", "area": "Game", "sees": "Breeding and Egg hatching may still have faults.", "since": "1.3.3", "kind": "fault", "in_readme": false},
     {"id": "closes-at-gym-or-route1", "area": "Game", "sees": "The game may still close by itself at a Gym battle or as you walk into Route 1.", "since": "1.3.3", "kind": "fault", "in_readme": false},
