@@ -594,6 +594,53 @@ pub fn light_level(folder: &Path, zone: &str) -> Option<f32> {
     serde_json::from_str::<serde_json::Value>(&text).ok()?["light_level"].as_f64().map(|level| level as f32)
 }
 
+/// FORM.md's `fog` of `zones/<zone>.json`: the colour, the distances from the eye it grows over, and the box it fills (zone cells and height).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Fog {
+    pub colour: [f32; 3],
+    pub near: f32,
+    pub far: f32,
+    #[serde(rename = "box")]
+    pub space: FogBox,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct FogBox {
+    pub at: [f32; 3],
+    pub half: [f32; 3],
+}
+
+impl Fog {
+    /// Whether the point of the zone's own grid (the game's numbers, a cell's middle whole) is inside the box.
+    pub fn holds(&self, _x: f32, _z: f32) -> bool {
+        false
+    }
+}
+
+/// The zone's fog, None where it says none.
+pub fn fog(_folder: &Path, _zone: &str) -> Option<Fog> {
+    None
+}
+
+#[cfg(test)]
+mod fog_tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_s_fog_fills_its_box() {
+        let dir = crate::TestPath::new(format!("zone-fog-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("t.json"), r#"{"fog":{"colour":[0.5,0.25,0.75],"near":9.5,"far":100,"box":{"at":[12,0,10],"half":[12,10,10]}}}"#).unwrap();
+        std::fs::write(dir.join("zones").join("n.json"), "{}").unwrap();
+        let said = fog(&dir, "t").expect("a fog");
+        assert_eq!((said.colour, said.near, said.far), ([0.5, 0.25, 0.75], 9.5, 100.));
+        // (the form's cell c covers c to c + 1; the game's cell x is centred on x, half a cell before it)
+        assert!(said.holds(0., 0.) && said.holds(23., 19.) && !said.holds(24., 0.) && !said.holds(0., 20.) && !said.holds(-1., 0.));
+        assert_eq!((fog(&dir, "n"), fog(&dir, "none")), (None, None));
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+}
+
 /// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
 pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;

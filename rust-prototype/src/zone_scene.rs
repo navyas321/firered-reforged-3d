@@ -386,6 +386,13 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     *read = zone;
 }
 
+/// The fog about the player, where he stands in a zone's fog box.
+#[derive(Resource, Default)]
+pub(super) struct ZoneFog(pub Option<firered_native_prototype::world_zone::Fog>);
+
+/// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
+pub(super) fn zone_fog(_c: Commands, _fog: Res<ZoneFog>, _camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>) {}
+
 /// The healing machine's steps on the player its model came with.
 #[derive(Component)]
 pub(super) struct MachineNodes(Vec<AnimationNodeIndex>);
@@ -477,6 +484,29 @@ mod tests {
         let zones = ZoneScenes(Some((dir.to_path_buf(), "w".into())));
         assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data)), [7].into_iter().collect());
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The camera takes the zone's fog while the player is in it and gets its own back when he has left.
+    #[test]
+    fn a_zone_s_fog_is_on_the_camera_while_he_stands_in_it() {
+        use bevy::pbr::{DistanceFog, FogFalloff};
+        let mut app = App::new();
+        app.init_resource::<ZoneFog>().add_systems(Update, zone_fog);
+        let own = DistanceFog { color: Color::WHITE, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() };
+        let camera = app.world_mut().spawn((super::super::SceneCamera, own)).id();
+        let bare = app.world_mut().spawn(super::super::SceneCamera).id();
+        let seen = |app: &App, e: Entity| app.world().get::<DistanceFog>(e).map(|f| (f.color, format!("{:?}", f.falloff)));
+        let before = seen(&app, camera);
+        app.world_mut().resource_mut::<ZoneFog>().0 = Some(firered_native_prototype::world_zone::Fog {
+            colour: [0.5, 0.25, 0.75], near: 9.5, far: 100., space: firered_native_prototype::world_zone::FogBox { at: [0.; 3], half: [1.; 3] } });
+        app.update();
+        app.update();
+        let want = Some((Color::srgb(0.5, 0.25, 0.75), format!("{:?}", FogFalloff::Linear { start: 9.5, end: 100. })));
+        assert_eq!((seen(&app, camera), seen(&app, bare)), (want.clone(), want));
+        app.world_mut().resource_mut::<ZoneFog>().0 = None;
+        app.update();
+        app.update();
+        assert_eq!((seen(&app, camera), seen(&app, bare)), (before, None));
     }
 
     #[derive(Resource)]
