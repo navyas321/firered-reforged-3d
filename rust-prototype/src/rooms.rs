@@ -1472,6 +1472,16 @@ impl Shell {
         let (inside_x, inside_z) = (x > b[0] && x < b[2], z > b[1] && z < b[3]);
         (self.sides[0].is_some() && inside_x && z < b[1]) || (self.sides[1].is_some() && inside_z && x < b[0]) || (self.sides[2].is_some() && inside_z && x > b[2])
     }
+    /// DESIGN-CENTERS-1222 card 1 (`shell-is-the-wall`): a room's own side is its wall. Of `standing_walls`' result, the boxes a side covers beyond the box
+    /// are not drawn, and neither is a box it raised against the north side from inside (its north face on that side's edge): that one is no raised box any
+    /// more, so what hangs there hangs on the side's own plane. FireRed's cells stay blocked: the plan is not touched.
+    pub fn own_walls(&self, drawn: Vec<WallBox>, raised: Vec<Rect>) -> (Vec<WallBox>, Vec<Rect>) {
+        let foot = |r: &Rect| {
+            self.sides[0].is_some() && self.bounds.is_some_and(|b| (r.lo[1] - (b[1] - 0.5)).abs() < 0.05 && r.centre()[0] + 0.5 > b[0] && r.centre()[0] + 0.5 < b[2])
+        };
+        let (gone, raised): (Vec<Rect>, Vec<Rect>) = raised.into_iter().partition(foot);
+        (drawn.into_iter().filter(|b| !self.covers_wall(b.rect) && !gone.contains(&b.rect)).collect(), raised)
+    }
 }
 
 /// BUG-45abca52: on which outer sides of the room (n, e, s, w) `wall` stands: floor lies before it on the inner side and none beyond it,
@@ -4333,6 +4343,27 @@ mod tests {
         assert!(s.covers_wall(Rect::of_cell(Cell(5, 0))), "the north wall's cell");
         assert!(!s.covers_wall(Rect::of_cell(Cell(-1, 5))) && !s.covers_wall(Rect::of_cell(Cell(13, 5))), "no west or east file: those strips stay");
         assert!(!s.covers_wall(Rect::of_cell(Cell(5, 6))), "a wall inside the room stays");
+    }
+
+    /// DESIGN-CENTERS-1222 card 1: in the Viridian Center, with its own north side, no block of the game stands in the wall's foot row, the monitor hangs on
+    /// the side's plane, and a room without a shell is left as it was.
+    #[test]
+    fn a_rooms_own_side_is_its_wall_and_no_block_of_the_games_stands_before_it() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "ViridianCity_PokemonCenter_1F").expect("the room");
+        let p = plan(m);
+        let s = Shell::of(&serde_json::json!({"shell": {"floor": {"path": "f.glb", "box": [[0, 1], [15, 9]]}, "sides": {"N": {"path": "n.glb"}}}}));
+        let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
+        // (inside the box: the west and east strips beyond it stay, this entry has no file for those sides)
+        let row_one = |b: &WallBox| (b.rect.centre()[1] - 1.).abs() < 0.3 && b.height == WALL_HIGH && (0. ..15.).contains(&(b.rect.centre()[0] + 0.5));
+        assert!(walls.iter().any(row_one), "without the shell the game's own blocks stand in row 1");
+        let (shown, raised_left) = s.own_walls(walls.clone(), raised.clone());
+        assert!(!shown.iter().any(row_one), "a block still stands before the room's own wall: {:?}", shown.iter().filter(|b| row_one(b)).map(|b| b.rect).collect::<Vec<_>>());
+        let monitor = p.pieces.iter().find(|q| q.class == Class::Wall && q.cells.contains(&Cell(7, 1))).expect("the monitor");
+        let hung = on_wall_face(&shown, monitor.front, on_raised_face(&raised_left, monitor.front, monitor.rect));
+        assert_eq!(hung.lo[1], 0.5, "the monitor hangs on the box's north edge");
+        let (same, same_raised) = Shell::default().own_walls(walls.clone(), raised.clone());
+        assert_eq!((same.len(), same_raised.len()), (walls.len(), raised.len()), "a room with no shell is left as it was");
     }
 
     #[test]

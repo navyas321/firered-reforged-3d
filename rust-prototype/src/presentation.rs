@@ -4170,6 +4170,11 @@ fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
         piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: Some(0.) }).observe(super::scene_anim::ready);
     }
 }
+fn no_shadow_on_a_side(event: On<bevy::scene::SceneInstanceReady>, mut c: Commands, children: Query<&Children>) {
+    for child in children.iter_descendants(event.entity) {
+        c.entity(child).try_insert((NotShadowCaster, NotShadowReceiver));
+    }
+}
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
     use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
     // rooms-shut-doors: what a switch has opened is not drawn any longer.
@@ -4184,6 +4189,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     for (side, scene) in look.shell_sides.iter().enumerate() {
         let (Some(scene), Some(b)) = (scene, look.shell.bounds) else { continue };
         let mut e = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+        // Let's Go's own wall material neither casts nor takes a shadow (DESIGN-CENTERS-1222 card 1).
+        e.observe(no_shadow_on_a_side);
         // A side the camera comes to stand behind is cut as furniture is.
         let (at, w, d) = match side {
             0 => (Vec3::new(mx, 0., b[1] - 0.5), b[2] - b[0], 0.2),
@@ -4339,8 +4346,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
     let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
     let (drawn, raised) = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, &plan));
-    // O6: a side of the room's own shell stands in place of that side's strip.
-    let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
+    // O6: a side of the room's own shell stands in place of that side's strip, and of the foot-row blocks raised against it (DESIGN-CENTERS-1222 card 1).
+    let (drawn, raised) = look.shell.own_walls(drawn, raised);
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
