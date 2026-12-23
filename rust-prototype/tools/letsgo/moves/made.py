@@ -107,7 +107,8 @@ def lacks(move, files, models):
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     for step in move['steps']:
         do = step['do']
-        if do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)):
+        if do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
+                do == 'turn_special' and step.get('spot') == 1):
             out.add('step ' + do)
         if do == 'model' and step['file'] not in models:
             out.add('a model not made')

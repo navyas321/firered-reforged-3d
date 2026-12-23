@@ -39,7 +39,7 @@ A reader passes over keys and kinds it does not know.
 | `move_back`, `move_back_all` | who, ease | back to its place |
 | `turn_to` | who, toward | turns to face |
 | `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
-| `turn_special` | | a turn whose numbers are not read |
+| `turn_special` | who, spot | turns to face a special spot. Spot 1 is taken for the middle of the other side (a reading: the moves that have it, GROWL, ACID, EARTHQUAKE, HEAT WAVE and the like, hit that whole side); any other spot's place is not known |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
 | `shake` | who, srate, erate, sdec, edec, axis | the body shakes: strength at start and end, how it dies down |
 | `visible`, `visible_others`, `visible_all`, `shadow_visible` | who, visible | hidden and shown |
