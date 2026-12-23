@@ -1929,6 +1929,11 @@ impl Game {
     }
     /// TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a record and a warp opens the door first (Task_DoorWarp
     /// begins, its case 0 in this frame); false where the cell ahead is no such door. The grid's step and the free body's both ask it.
+    /// Where the door sequence under way has the door that covers a cell of `has`: FireRed moves a door only as he walks in
+    /// (Task_DoorWarp) or out (Task_ExitDoor); one he merely stands by is shut.
+    pub fn door_moving(&self, _has: &dyn Fn(Cell) -> bool) -> door_anim::Door {
+        door_anim::Door::Closed
+    }
     pub(crate) fn try_door_warp(&mut self, world: &World) -> bool {
         let ahead = self.position.offset(NORTH);
         let m = world.map(&self.map);
@@ -5763,3 +5768,71 @@ mod data_file_tests {
 mod puzzle_tests;
 #[cfg(test)]
 mod rules_parity;
+
+#[cfg(test)]
+mod door_moving_tests {
+    use super::*;
+
+    #[test]
+    fn a_door_moves_only_while_he_walks_in_or_out() {
+        let world = World::load(&game_data("world.json")).unwrap();
+        let mut g = Game::new(&world);
+        let door = Cell(3, 4);
+        let has = |c: Cell| c == door;
+        assert_eq!(g.door_moving(&has), door_anim::Door::Closed, "nothing under way");
+        let mut entering = door_anim::Entering::new(door_anim::DoorSound::Normal);
+        entering.door = door_anim::Door::Open;
+        g.door_warp = Some(DoorWarp { cell: door, entering, walked: false });
+        assert_eq!(g.door_moving(&has), door_anim::Door::Open, "walking in");
+        assert_eq!(g.door_moving(&|_| false), door_anim::Door::Closed, "another door");
+        g.door_warp = None;
+        let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
+        exiting.door = door_anim::Door::Opening(3);
+        g.door_exit = Some(DoorExit { map: g.map.clone(), cell: door, out: Cell(3, 5), exiting });
+        assert_eq!(g.door_moving(&has), door_anim::Door::Opening(3), "walking out");
+    }
+
+    /// A laid zone has its door as an arrow warp on the cell before it: the same two sequences run there, the door tile north of him.
+    #[test]
+    fn a_door_moves_only_as_he_walks_a_laid_door_in_and_out() {
+        let mut world = World::load(&game_data("world.json")).unwrap();
+        let tile = Cell(6, 7);
+        let step = tile.offset(SOUTH);
+        let way = world.map("pallet").warps.iter().find(|w| w.at == tile).unwrap().clone();
+        let town = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        let i = step.1 as usize * town.width() + step.0 as usize;
+        town.behaviors[i] = 0x64;
+        town.warps.push(Warp { at: step, map: way.map.clone(), to: way.to, source_index: town.warps.len(), to_indoor: None });
+        town.door_faces.push(SOUTH);
+        town.warp_doors.push(step);
+        let house = world.maps.iter_mut().find(|m| m.id == way.map).unwrap();
+        let mut mat = Cell::default();
+        for w in house.warps.iter_mut().filter(|w| w.map == "pallet") {
+            (w.to, mat) = (step, w.at);
+        }
+        let has = |c: Cell| c == step;
+        let mut g = Game::new(&world, "pallet");
+        (g.position, g.facing) = (step, NORTH);
+        let (mut shown, mut into, mut ticks) = (Vec::new(), false, 0);
+        while g.map == "pallet" && ticks < 200 {
+            g.tick(&world, Input { direction: Some(NORTH), run: false, interact: false });
+            shown.push(g.door_moving(&has));
+            into |= g.map == "pallet" && g.position == tile;
+            ticks += 1;
+        }
+        assert_eq!(g.map, way.map, "the way was taken");
+        assert!(into && shown.contains(&door_anim::Door::Open), "it opens and he walks into it: {into} {shown:?}");
+        assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
+        (g.position, g.facing, g.motion, g.door_sounds) = (mat, SOUTH, None, Vec::new());
+        let (mut shown, mut ticks) = (Vec::new(), 0);
+        while (g.map != "pallet" || g.door_exit.is_some() || g.motion.is_some()) && ticks < 200 {
+            g.screen_held = false;
+            g.tick(&world, Input { direction: (g.map != "pallet").then_some(SOUTH), run: false, interact: false });
+            shown.push(g.door_moving(&has));
+            ticks += 1;
+        }
+        assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.facing), ("pallet", step, false, SOUTH), "out, before the door");
+        assert!(shown.contains(&door_anim::Door::Open), "the door opens to let him out: {shown:?}");
+        assert_eq!(g.door_sounds.len(), 1, "one door sound coming out");
+    }
+}
