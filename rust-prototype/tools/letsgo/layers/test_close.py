@@ -458,3 +458,14 @@ def test_a_thing_on_land_a_gate_moves_to_its_side_stays_on_land():
     assert close.widen([one]) == []
     at = tuple(one["layer"]["cells"]["npc:2"])
     assert at not in one["water"] and at[0] > 3, at
+
+
+def test_a_thing_a_gate_moves_is_never_put_on_floor_ringed_by_ledges():
+    """Celadon Gym: a widened cut gate moved a trainer onto a cell with a ledge on every side."""
+    one = case("cut", ROOM, {"trees": [[3, 1]], "cells": {"npc:2": [0, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+               {"npc:2": ["warp:6,0"]}, ledges={(5, 1), (4, 0), (4, 2)}, water=set())
+    assert close.widen([one]) == []
+    at = tuple(one["layer"]["cells"]["npc:2"])
+    beside = {(at[0] + dx, at[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))} & ROOM
+    shut = {tuple(c) for c in one["layer"]["trees"]}
+    assert at not in one["ledges"] and beside - one["ledges"] - shut, at
