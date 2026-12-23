@@ -1,10 +1,11 @@
 //! `--scene <list>#<id>,<id>,...` or `<list>#@<file of ids>`: story scenes played one after another in one game start. A scene is PLAYED
 //! when a script of it has run, ended, and the screen has stayed still; its picture is written (`<id>.png`) and a line logged, and PAGE
-//! DOWN builds the next (also at any time, to leave a scene). One that is not over within `FRAMES` frames is named with the command it
+//! DOWN builds the next (also at any time, to leave a scene). One in which nothing moves for `QUIET` frames (or past `CAP`) is named with the command it
 //! stands at, pictured and left by itself. Both go to `scenes-played` beside the list.
 
-/// The frames a scene has: at 60 a second, ten minutes, for a battle played by hand.
-pub(super) const FRAMES: u32 = 36_000;
+/// The frames in which nothing of a scene moves before it is stuck: a minute at 60 a second. FireRed's longest wait of a script (a delay,
+/// a long walk) is some seconds; the rest of the minute is for who presses the keys.
+pub(super) const QUIET: u32 = 3_600;
 /// The frames a scene has at the most, a battle and all.
 pub(super) const CAP: u32 = 36_000;
 /// The frames with no script, battle or line before a scene that ran is over.
@@ -15,6 +16,7 @@ const LEAVE: u32 = 10;
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence, state_maker, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 /// What one frame of the game shows the chain.
@@ -51,6 +53,8 @@ pub(super) struct Chain {
     at: usize,
     limit: u32,
     frames: u32,
+    quiet: u32,
+    mark: u64,
     still: u32,
     started: bool,
     /// The scene is over and waits for PAGE DOWN.
@@ -102,13 +106,15 @@ impl Chain {
             return asked;
         }
         self.frames += 1;
+        self.quiet = if f.battle || f.mark != self.mark { 0 } else { self.quiet + 1 };
+        self.mark = f.mark;
         self.started |= f.ready && f.script;
         self.still = if self.started && f.ready && !f.script && !f.busy { self.still + 1 } else { 0 };
         if self.still >= STILL {
             self.over = true;
             self.played += 1;
             asked.ended = Some((id.clone(), format!("{id}: played")));
-        } else if f.next || self.frames >= self.limit {
+        } else if f.next || self.quiet >= self.limit || self.frames >= CAP {
             let how = if f.next { "left" } else { "stuck" };
             let at = if !self.started { "never started" } else if f.at.is_empty() { "no script" } else { f.at };
             self.stuck += 1;
@@ -126,7 +132,7 @@ impl Chain {
 
     fn leave(&mut self) {
         self.at += 1;
-        (self.frames, self.still, self.started, self.over) = (0, 0, false, false);
+        (self.frames, self.quiet, self.still, self.started, self.over) = (0, 0, 0, false, false);
         if self.at < self.ids.len() {
             self.leaving = LEAVE;
         }
@@ -150,7 +156,7 @@ impl Scenes {
         let out = std::path::Path::new(&file).parent().unwrap_or(std::path::Path::new(".")).join("scenes-played");
         std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         let first = format!("{file}#{}", ids[0]);
-        Ok((Self { chain: Chain::new(ids, FRAMES), file, out }, first))
+        Ok((Self { chain: Chain::new(ids, QUIET), file, out }, first))
     }
 
     fn log(&self, line: &str) {
@@ -176,12 +182,26 @@ pub(super) fn drive(
 ) {
     let Some(scenes) = running.0.as_mut() else { return };
     let at = field.standing_at();
+    // What moves in the scene: its people are asked about only while its script holds them (a place's wanderers would never be still).
+    let mark = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&at, format!("{:?}", s.game.dialogue), s.game.position.0, s.game.position.1).hash(&mut h);
+        if field.active() {
+            for a in &field.actors.actors {
+                let id = a.object.local_id;
+                field.actors.displayed(id).map(|(p, _)| (id, (p[0] * 4.) as i32, (p[1] * 4.) as i32)).hash(&mut h);
+            }
+        }
+        h.finish()
+    };
     let asked = scenes.chain.frame(Frame {
         ready: !field.entering() && !s.dirty,
         script: field.active() || field.sighting() || battle.active,
         busy: field.entering() || s.game.script_locked || s.game.dialogue.is_some(),
         next: keys.just_pressed(KeyCode::PageDown),
         at: &at,
+        battle: battle.active,
+        mark,
     });
     if let Some((id, line)) = asked.ended {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(scenes.out.join(format!("{id}.png"))));
