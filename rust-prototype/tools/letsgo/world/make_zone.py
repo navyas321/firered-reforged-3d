@@ -879,9 +879,18 @@ def dressed(zone, dress, taken=()):
         low = every - set(mine) if edge['top'] else open_ | wet
         if not edge['model']:
             continue
-        for (x, z), turn, scale in made_edges.through(mine, edge['length']) if edge.get('line') else made_edges.along(mine, low, edge['length']):
+        if edge.get('lengths'):      # the run's shape chooses: corners, and the longest length that fits, a different cut from place to place
+            stood = []
+            for (x, z), turn, scale, which in made_edges.shaped(mine, low, list(edge['lengths']), bool(edge.get('corner'))):
+                cuts = [edge['corner']] if which == 'corner' else edge['lengths'][which]
+                uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
+                stood.append(((x, z), turn, scale, uri, lift))
+        else:
+            stood = [((x, z), turn, scale, edge['model'], edge.get('lift', 0)) for (x, z), turn, scale in
+                     (made_edges.through(mine, edge['length']) if edge.get('line') else made_edges.along(mine, low, edge['length']))]
+        for (x, z), turn, scale, uri, lift in stood:
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
-            out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1], dress=True))
+            out.append(dict(model=uri, at=[x, round(h + lift, 4), z], turn=turn, scale=[scale, 1, 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c == '#' and (x, z) not in worn_as and (x, z) not in taken and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -1036,6 +1045,12 @@ def kind_dress(romfs, world, work, kind):
             if 'from' not in asked:      # ground alone: what stands there is another rule's (a building's front)
                 edges[letter] = dict(model=None, length=1, top=asked['top'])
                 continue
+            if 'lengths' in asked:      # pieces by the run's shape
+                made, theirs = edge_shapes(romfs, world, work, asked)
+                if made:
+                    edges[letter] = dict(made, top=asked['top'])
+                    files |= theirs
+                continue
             found = edge_piece(romfs, world, work, asked)
             if found:
                 uri, theirs, level = found
@@ -1045,9 +1060,8 @@ def kind_dress(romfs, world, work, kind):
     return dict(floor={'ground': uris['floor']}, wall=uris['wall'], **extra), files
 
 
-def edge_piece(romfs, world, work, asked):
-    """(the piece's path, its files, the level it was cut at) of the straight length `asked` (a row of dress.json's `edges`) cut from its zone
-    (made_edges.straight), its middle at the piece's own; None where the world or the model has none."""
+def edge_source(romfs, world, work, asked):
+    """(model, settings, texture folder, placed in cells) of the zone a row of dress.json's `edges` cuts from, or None."""
     path = os.path.join(world, 'zones', asked['from'] + '.json')
     if not os.path.isfile(path):
         return None
@@ -1060,14 +1074,48 @@ def edge_piece(romfs, world, work, asked):
     def here(bone, point, direction=False):
         at = placed(model['bones'], bone, point, direction)
         return at if direction else [c / UNITS for c in at]
-    found = made_edges.straight(model, here, asked['material'], asked['length'])
-    if not found:
-        return None
-    cut, (mx, level, line) = found
-    data, _ = zone_glb(cut, settings, Pictures(world, texdir), 'piece', {'piece': (mx, line, 1, 1)})
+    return model, settings, texdir, here
+
+
+def edge_model(world, source, found):
+    """(the piece's path, its files, what to add to the floor's height) of one cut (model, (middle x, lowest y, middle z))."""
+    cut, (mx, level, mz) = found
+    data, _ = zone_glb(cut, source[1], Pictures(world, source[2]), 'piece', {'piece': (mx, mz, 1, 1)})
     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
     write(os.path.join(world, uri), data)
-    return uri, {uri, *worn(data)}, level
+    return uri, {uri, *worn(data)}, -level
+
+
+def edge_piece(romfs, world, work, asked):
+    """(the piece's path, its files, the level it was cut at) of the straight length `asked` (a row of dress.json's `edges`) cut from its zone
+    (made_edges.straight), its middle at the piece's own; None where the world or the model has none."""
+    source = edge_source(romfs, world, work, asked)
+    found = source and made_edges.straight(source[0], source[3], asked['material'], asked['length'])
+    if not found:
+        return None
+    uri, files, lift = edge_model(world, source, found)
+    return uri, files, -lift
+
+
+def edge_shapes(romfs, world, work, asked):
+    """(dict(model, lengths={length: [(path, lift)]}, corner=(path, lift) or None), files) for a row with `lengths`: up to `variants` cuts of
+    each length from different places, and the outer corner; (None, set()) where the world or the model has no length at all."""
+    source = edge_source(romfs, world, work, asked)
+    lengths, files, corner = {}, set(), None
+    for length in asked['lengths'] if source else []:
+        for found in made_edges.straights(source[0], source[3], asked['material'], length, asked.get('variants', 1)):
+            uri, theirs, lift = edge_model(world, source, found)
+            lengths.setdefault(length, []).append((uri, lift))
+            files |= theirs
+    if not lengths:
+        return None, set()
+    found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'])
+    if found:
+        uri, theirs, lift = edge_model(world, source, found)
+        corner = uri, lift
+        files |= theirs
+    model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner), files
 
 
 def footprint(model):

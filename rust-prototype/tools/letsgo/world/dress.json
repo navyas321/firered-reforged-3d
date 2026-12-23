@@ -9,8 +9,8 @@
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}}
   },
   "edges": {
-    "r": {"from": "road003", "material": "cliff0", "length": 4, "top": 1.0},
-    "w": {"from": "road001", "material": "rock", "length": 2, "top": 0},
+    "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
+    "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
     "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true},
     "f": {"from": "town001", "material": "fence01", "length": 2, "top": 0, "line": true},
     "s": {"from": "town001", "material": "signboard", "length": 1, "top": 0, "line": true},
