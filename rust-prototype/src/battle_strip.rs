@@ -553,41 +553,49 @@ pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, gr
 }
 
 /// The row centred in the room's largest free rectangle, along the way nearest `wanted` (the four ways of the grid) on which it fits.
+/// A room that cannot hold it there (a shallow floor whose one long stretch runs beside the rectangle, or out through the way in) is
+/// searched whole, nearest the rectangle's middle first.
 fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
     let free = |x: i32, z: i32| (ground.walkable)(x, z) && !(ground.solid)(x as f32, z as f32);
     let (x0, z0, x1, z1) = largest_free_rect(size.0, size.1, &free)?;
     let (cx, cz) = ((x0 + x1) as f32 / 2., (z0 + z1) as f32 / 2.);
-    // Candidate row middles on the half-metre grid inside the rectangle, nearest its middle first.
-    let mut spots: Vec<(f32, f32)> = Vec::new();
-    let mut z = z0 as f32;
-    while z <= z1 as f32 + 1e-3 {
-        let mut x = x0 as f32;
-        while x <= x1 as f32 + 1e-3 {
-            spots.push((x, z));
-            x += 0.5;
+    // Candidate row middles on the half-metre grid of a rectangle of cells, nearest the free rectangle's middle first.
+    let spots = |x0: i32, z0: i32, x1: i32, z1: i32| {
+        let mut spots: Vec<(f32, f32)> = Vec::new();
+        let mut z = z0 as f32;
+        while z <= z1 as f32 + 1e-3 {
+            let mut x = x0 as f32;
+            while x <= x1 as f32 + 1e-3 {
+                spots.push((x, z));
+                x += 0.5;
+            }
+            z += 0.5;
         }
-        z += 0.5;
-    }
-    spots.sort_by(|a, b| ((a.0 - cx).powi(2) + (a.1 - cz).powi(2)).total_cmp(&((b.0 - cx).powi(2) + (b.1 - cz).powi(2))));
+        spots.sort_by(|a, b| ((a.0 - cx).powi(2) + (a.1 - cz).powi(2)).total_cmp(&((b.0 - cx).powi(2) + (b.1 - cz).powi(2))));
+        spots
+    };
     let mut yaws: Vec<f32> = (0..4).map(|q| q as f32 * std::f32::consts::FRAC_PI_2).collect();
     let apart = |y: f32| (y - wanted + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     yaws.sort_by(|a, b| apart(*a).abs().total_cmp(&apart(*b).abs()));
-    for &scale in &ROOM_SQUEEZES {
-        for pass in &PASSES[..ROOM_PASSES] {
-            for &(x, z) in &spots {
-                let y = (ground.height)(x, z) + 0.025;
-                for &yaw in &yaws {
-                    // The row's middle (z 0.5 of the frame, between the people) on the spot.
-                    let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2. * scale);
-                    let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale };
-                    if fits_pass(frame, double, ground, pass) {
-                        return Some(frame);
+    let search = |spots: Vec<(f32, f32)>| {
+        for &scale in &ROOM_SQUEEZES {
+            for pass in &PASSES[..ROOM_PASSES] {
+                for &(x, z) in &spots {
+                    let y = (ground.height)(x, z) + 0.025;
+                    for &yaw in &yaws {
+                        // The row's middle (z 0.5 of the frame, between the people) on the spot.
+                        let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2. * scale);
+                        let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale };
+                        if fits_pass(frame, double, ground, pass) {
+                            return Some(frame);
+                        }
                     }
                 }
             }
         }
-    }
-    None
+        None
+    };
+    search(spots(x0, z0, x1, z1)).or_else(|| search(spots(0, 0, size.0 - 1, size.1 - 1)))
 }
 
 #[cfg(test)]
