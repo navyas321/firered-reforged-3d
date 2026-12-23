@@ -1921,3 +1921,35 @@ def test_altering_cave_and_dunsparce_tunnel_wear_their_caves_rock_and_the_safari
         assert {(x, 6) for x in range(8, 13)} | {(8, z) for z in (7, 8, 9)} | {(10, 8), (11, 7), (12, 9)} <= taken
     rows, _, taken = of('safari_secret_house')
     assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said
+
+
+def test_fire_red_s_ice_spikes_stand_as_made_cones_in_seafoam_s_rock(tmp_path, monkeypatch):
+    """Icefall's pointed ice (metatile 0x2a7: 1F (5,9), (5,10), (14,9); B1F (21,3), (21,5)): Let's Go has no icicle, so one is made by rule
+    and wears Seafoam's wall material; no rock of the mounds' rule stands in it."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r020d0101.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', ice=(150, 190, 230, 255))
+    colours = {}
+    model = dict(textures=['ice'], materials=[dict(name='rock', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
+    settings = [dict(name='rock', shader='FieldObjectShader', switches={}, values={}, colors=colours, render={}, maps=[dict(slot='Texture01', picture='ice', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    made = pieces.worn_rule('ice_spike', 'r020d0101', 'rock')
+    j, _ = read((tmp_path / made[0]).read_bytes())
+    assert [m['name'] for m in j['materials']] == ['rock']
+    assert pieces.worn_rule('ice_spike', 'r020d0101', 'no_such') is None
+    heights = [box[3] for _, box in make_zone.made_gates.parts('ice_spike', 1)]
+    assert max(heights) >= 1.2 and min(box[2] for _, box in make_zone.made_gates.parts('ice_spike', 1)) == 0.0
+
+    said = []
+
+    class Rows(make_zone.Pieces):
+        def worn_rule(self, kind, zone, material):
+            self.size['spike'] = [1.0, 1.0]
+            return 'spike', set(), 0, True
+    cells = ['#' * 30] * 30
+    for room, at in (('icefall_cave_1f', [(5, 9), (5, 10), (14, 9)]), ('icefall_cave_b1f', [(21, 3), (21, 5)])):
+        rows, _, taken = make_zone.furnished(dict(zone=room, width=30, height=30, cells=cells), Rows('', str(tmp_path), str(tmp_path)), said.append)
+        assert sorted((int(r['at'][0]), int(r['at'][2])) for r in rows) == sorted(at) and taken == set(at), room
+    assert not said

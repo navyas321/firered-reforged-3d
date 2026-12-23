@@ -747,6 +747,30 @@ class Pieces:
             self.made[key] = uri, worn(data), 0, True
         return self.made[key]
 
+    def worn_rule(self, kind, zone, material):
+        """A thing of our own shape (made_gates.parts) in the material `material` of the Let's Go zone `zone`, as part() gives one; None where
+        the world or the model holds none."""
+        key = ('worn by rule', kind, zone, material)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, settings, texdir = read_source(self.romfs, source, self.work)
+                index = {m['name']: i for i, m in enumerate(model['materials'])}.get(material)
+                if index is not None:
+                    k = repeat_of(triangles(model, (0, 0)), index)
+                    blocks = [(index, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(kind, 1)]
+                    data, _ = zone_glb(made_gates.built(kind, blocks, model['textures'], model['materials']), settings,
+                                       Pictures(self.world, texdir), 'piece', {'piece': (0, 0, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), 0, True
+        return self.made[key]
+
     def part(self, zone, word):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
@@ -1220,11 +1244,11 @@ def furnished(zone, pieces, log):
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
-            made = pieces.by_rule(kind, length)
+            made = pieces.worn_rule(kind, *row['of']) if 'of' in row else pieces.by_rule(kind, length)
         else:
             made = pieces.part(row['from'], row['part'])
         if not made:
-            log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row['part'], row['from']))
+            log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row.get('part') or row.get('rule'), row.get('from') or row['of'][0]))
             continue
         uri, used, _, _ = made
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
@@ -2151,6 +2175,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     room, room_files, filled = furnished(zone, pieces, log)
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
+                    rocks = [r for r in rocks if (int(r['at'][0]), int(r['at'][2])) not in filled]      # where a row's thing stands, no mound
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
                     taken = taken | stairwells(zone)
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
