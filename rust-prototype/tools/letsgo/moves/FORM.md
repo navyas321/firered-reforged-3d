@@ -24,7 +24,9 @@ A reader passes over keys and kinds it does not know.
 - `node`: the game's own number of the place on a Pokemon. `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
-- `variant`: Let's Go gives some steps twice at one frame with two numbers (112, 113); which setting each is for is not known.
+- `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
+  the lower number: Brilliant Diamond's camera of the same move is that one (where the two differ, 112 matched in 37 of 57 and 113 in 14
+  of 58). What makes Let's Go take the other is not in the files.
 - A key the game's record does not give is left out.
 
 | `do` | keys | what |
@@ -62,9 +64,53 @@ A reader passes over keys and kinds it does not know.
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
+| `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model |
+| `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
 ## What the form does not carry yet
 - A particle file's own emitters (how its particles are born, move and fade): the step says which file, when, where and how big.
 - The sense of `ease` curves, of `node` numbers and of `variant`.
+
+## Particle files
+A step `particle` names a file. What the file holds is read into
+`{"format": 1, "file": name, "game", "rate", "emitters": [emitter, ...]}` by `moves/lg_particles.py` and `moves/bd_particles.py`.
+Frames are the game's (`rate`), lengths the game's units, shares 0 to 1. The two games name their emitters alike. A key the file does
+not give, or the reader does not know in that game, is left out.
+
+| key | what |
+|---|---|
+| `name` | the emitter's name |
+| `delay`, `duration` | frames before it starts, frames it goes on firing |
+| `count`, `every` | so many particles, again every so many frames while it goes on (0: once) |
+| `rate` | Brilliant Diamond: particles a frame, where it fires steadily |
+| `travels`, `per_unit` | it fires by the distance it goes; particles a unit (Brilliant Diamond alone gives the spacing) |
+| `more_bursts` | Brilliant Diamond: `[[frame, count], ...]` after the first |
+| `loop` | Brilliant Diamond: it starts over |
+| `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |
+| `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
+| `speed` | units a frame outward from its shape |
+| `push`, `direction` | Let's Go: units a frame along `direction` |
+| `gravity` | Brilliant Diamond: units a frame a frame downwards |
+| `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
+| `turn_random` | Let's Go: each particle starts turned by up to this many radians |
+| `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
+| `follows` | the particles move with the emitter |
+| `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 |
+| `alpha`, `alpha_2` | `[[time, a], ...]` |
+| `grow` | `[[time, x, y, z], ...]`: the size's share over a life |
+
+The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
+
+### Not read yet, and what that looks like in play
+| what | game | in play |
+|---|---|---|
+| falling (gravity) and air drag | Let's Go; drag in both | sparks and water drops fly straight and even where they arc down and slow |
+| the angle all start with, and turning over a life | Let's Go | particles that should spin as they fly stand still |
+| the shape particles are born in (ball, box, cone, ring) | both (only its radius) | a ring or a cone looks like a ball of the same size |
+| how the picture is laid on (adding light or covering), and the shader's second and third picture | both | fire and flashes look flat and darker; no moving grain in flames |
+| the extra blocks of an emitter (random forces, pulls, fields: FRND, FSPN, FMAG, ...) | Let's Go | less jitter and swirl |
+| child emitters and emitters that start on another's particles | both | trails of sparks behind sparks are missing |
+| spacing of an emitter that fires as it travels | Let's Go | a trail may be thinner or thicker than the game's |
+| particles drawn as meshes | both | a flat picture where the game throws a solid shape |

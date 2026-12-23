@@ -4,6 +4,7 @@
 //! sweep and small hit shakes. The battle UI turns into a translucent overlay.
 use super::*;
 use firered_native_prototype::battle_camera;
+use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
@@ -152,6 +153,8 @@ pub(super) struct StageState {
     decided: bool,
     /// The frame of the strip of the world the battle stands on; None on the far stage.
     pub world: Option<Frame>,
+    /// FR3D_CAMERA_LOG: the battle's count so far (`camera_measure`).
+    measure: camera_measure::Log,
     started: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
@@ -207,6 +210,8 @@ pub(super) struct ArcTable {
     /// What the arc was measured over (the rise of the eye goes by it).
     pub range: f32,
     pub dist: Vec<f32>,
+    /// How far it went before the eye's speed cut it (BC-2): for the measuring run's log.
+    pub before_speed: f32,
 }
 
 #[derive(Default)]
@@ -1611,7 +1616,7 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     let far = battle_camera::far_end(range - near, |degrees| near + degrees <= room && dist_at.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
     let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
     let dist: Vec<f32> = dist_at.iter().take(keep).map(|m| m.1).collect();
-    let table = ArcTable { near, far, range, dist: battle_camera::raise_to_neighbours(&dist) };
+    let table = ArcTable { near, far, range, dist: battle_camera::raise_to_neighbours(&dist), before_speed: far };
     // BC-2: while the game waits the eye never moves more than 0.4 m a second, for every arc: one that starts at home as well as one that
     // starts past it (turned for RED), whose clock is the shortest (`half_secs`). Far back for a big Pokemon (a 4.5 m foe against a 0.25 m
     // one moved the eye about 0.67 m/s) the eye would move faster: then there is no arc, the eye stands at the arc's start and the
@@ -1622,7 +1627,7 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
         let far = table.far - battle_camera::ARC_STEP;
         let far = if far < battle_camera::ARC_LEAST { 0. } else { far };
         let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
-        table = ArcTable { near, far, range, dist: table.dist[..keep].to_vec() };
+        table = ArcTable { near, far, range, dist: table.dist[..keep].to_vec(), before_speed: table.before_speed };
     }
     table
 }
@@ -1737,6 +1742,13 @@ pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[
     }
 }
 
+/// FR3D_CAMERA_LOG: one line for a part of the battle that has ended.
+fn say_measured(state: &StageState, double: bool, part: &Option<String>, seen: camera_measure::Seen) {
+    let table = &state.arc.table;
+    let cause = camera_measure::stopped_by(table.near, table.far, table.range, battle_strip::arc_room(), table.before_speed);
+    eprintln!("{}", camera_measure::line(&state.measure.place, double, table.near, table.far, cause, part, seen));
+}
+
 /// Runs after presentation::animate and overrides the scene camera while a battle is on.
 pub(super) fn camera(
     p: Res<Preferences>,
@@ -1778,6 +1790,9 @@ pub(super) fn camera(
     // A new battle starts with no height kept from the last one's views.
     if !on {
         *latched = Default::default();
+        if let Some((part, seen)) = state.measure.end() {
+            say_measured(&state, layout.double, &part, seen);
+        }
     }
     if !on || p.menu {
         return;
@@ -1854,6 +1869,13 @@ pub(super) fn camera(
     let breath = if far > 0. { 0. } else { battle_camera::BREATH * 0.5 * (1. - (std::f32::consts::TAU * state.arc.t / battle_camera::BREATH_SECS).cos()) };
     let (eye, look) = arc_view(&state.arc.table, layout, degrees, breath, &subjects);
     let (mut eye, mut look) = (eye, look);
+    if camera_measure::on() {
+        let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
+        let part = camera_measure::part_of(moving, director.player.idle_or_done() || director.player.waiting_for_button());
+        if let Some((part, seen)) = state.measure.frame(dt, degrees, part) {
+            say_measured(&state, layout.double, &part, seen);
+        }
+    }
     if state.arc.mix < 1. && !state.arc.old.dist.is_empty() {
         // A new table's distances are eased in over half a second (BC-3).
         let (old_eye, old_look) = arc_view(&state.arc.old, layout, degrees, breath, &subjects);
@@ -2095,6 +2117,11 @@ pub(super) fn sync(
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
         battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
         battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
+        if camera_measure::on() {
+            if let Some(map) = s.world.maps.iter().find(|m| m.id == s.game.map) {
+                state.measure.place = format!("map {} cell ({:.0},{:.0}) {}", map.id, s.displayed.x, s.displayed.z, camera_measure::kind_of(map));
+            }
+        }
     }
     // The row is laid on the world once the opening's transition has covered the screen: before it the field shows, RED where he stands, so
     // nothing of him can be seen to move.
