@@ -8967,19 +8967,7 @@ def keyed_plan(out, romfs, named, maps_):
             print(f'field: no key for {m}: {e}', flush=True)
     held = [m for m in held if m in sources]
     result = map_keys.plan({m: old[m] for m in held}, {m: {'sources': sources[m]} for m in held}, global_digest=g,
-                           forced=[m for m in named if m in held], keyed=keyed, reach=r, passes=map_keys.pass_digest())
-    # passes-own-key: a map whose make stands and whose passes moved is put back as it was before them; with no such copy it is made again. A map
-    # carried from a stopped run has not had its passes and is already so.
-    stale = [m for m in result['passes'] if m not in carried['maps']]
-    put = goes_on.put_before(out, stale, old, maps_) if goes_on.on() else []
-    for m in stale:
-        result['kept'].remove(m)
-        if m not in put:
-            result['remake'].append(m)
-            result['why'][m] = 'the passes changed and there is no copy from before them'
-    if put:
-        map_keys.set_unpassed(out, set(carried['maps']) | set(put))
-        print(f'field key: {len(put)} maps keep their make, the passes run again', flush=True)
+                           forced=[m for m in named if m in held], keyed=keyed, reach=r)
     for m, why in sorted(result['why'].items()):
         print(f'field key: {m} made again: {why}', flush=True)
     print(f'field key: {len(result["kept"])} maps kept by their keys', flush=True)
@@ -8989,7 +8977,7 @@ def keyed_plan(out, romfs, named, maps_):
 def keep_made(out, romfs):
     """The maps a part just finished keep their keys at once (map_keys.keep_made), so a run that stops later does not lose them."""
     try:
-        for m in map_keys.keep_made(out, *key_globals(romfs, out), map_keys.pass_digest()):
+        for m in map_keys.keep_made(out, *key_globals(romfs, out)):
             print(f'field key: {m} is kept from here', flush=True)
     except Exception as e:  # noqa: BLE001
         if stopped.not_the_maps(e):
@@ -9004,14 +8992,12 @@ def passes_over(out, made):
         return made
     if goes_on.on():      # D-1454: the maps are whole here and the steps change their files: a copy to go on from after a stop inside them
         goes_on.snapshot(out)
-        goes_on.drop_before(out, carried)      # their files are about to change: a copy of an earlier make must not come back
     map_keys.set_unpassed(out, carried, passing=True)
     return None if made is None else sorted(set(made) | (set(carried) & set(held_entries(out))))
 
 
 def finish_keys(out, romfs, maps_, remade=()):
     """The run's keys (`write_keys`). Where that raises, every key is forgotten (none may claim a map is current), the run goes on and the next update goes by the rows."""
-    passed = map_keys.unpassed(out)['maps']
     try:
         write_keys(out, romfs, maps_, remade)
     except Exception as e:  # noqa: BLE001
@@ -9022,8 +9008,7 @@ def finish_keys(out, romfs, maps_, remade=()):
             map_keys.forget(out, map_keys.load(out))
         except Exception as e2:  # noqa: BLE001
             print(f'field: the old keys stay unread: {e2}', flush=True)
-    goes_on.keep_before(out, [m for m in passed if m not in {s for s, _, _ in stopped.STOPPED}], maps_)
-    goes_on.drop_snapshot(out)      # the steps after the maps have ended: the rest of the copy from before them goes
+    goes_on.drop_snapshot(out)      # the steps after the maps have ended: the copy from before them goes
 
 
 def write_keys(out, romfs, maps_, remade=()):
@@ -9043,16 +9028,15 @@ def write_keys(out, romfs, maps_, remade=()):
     for m in remade or ():      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
         if m not in done:
             entries.pop(m, None)
-    p = map_keys.pass_digest()
-    entries.update({m: map_keys.rekey(e, g, r, p) for m, e in entries.items() if m in done})
-    entries.update({m: map_keys.rekey(e, g, r, p) for m, e in map_keys.take_fragments(out).items()})
+    entries.update({m: map_keys.rekey(e, g, r) for m, e in entries.items() if m in done})
+    entries.update({m: map_keys.rekey(e, g, r) for m, e in map_keys.take_fragments(out).items()})
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'scenery.json')) else {}
     rows = plan()
     covered = [m for m in field_order(None)[0] if m in rows and m in maps_ and m in manifest]
     for m in covered:
         if m not in entries:
             try:
-                entries[m] = dict(map_keys.entry(map_sources(m, rows[m], maps_), ['*reach'], global_digest=g, reach=r), passes=p)
+                entries[m] = map_keys.entry(map_sources(m, rows[m], maps_), ['*reach'], global_digest=g, reach=r)
             except map_keys.Uncomputable as e:
                 print(f'field: no key for {m}: {e}', flush=True)
     broke = {m for m, _, _ in stopped.STOPPED}      # a stopped map is not whole: it holds no key, so the next run makes it again

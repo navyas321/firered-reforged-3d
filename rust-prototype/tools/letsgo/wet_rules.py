@@ -1677,7 +1677,6 @@ def _mix(rows, corners, ws, normal=False, floats=True):
 
 BED_DEPTH = 0.3   # W7e: the flat bed under a pond lies this far under its water: exactly where the bank faces (W8, SHORE_DOWN) end, so no slit stands between a bank's foot and the bed
 BED_FILE = '%s_bed.glb'
-BARE_UNDER = 0.5      # a dry sample with only water this far under the walked height is bare (the importer's WATER_UNDER)
 BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
 ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
 RIM = 0.3        # W7d: a bank wall's top may stand this far over the water and still be a rim in the pond (Pallet's north wall stands 0.25 over it): the cut takes it, water being on both sides
@@ -3249,39 +3248,6 @@ def basin_cells(files):
     return got
 
 
-def bare_by_the_water(fm, files, heights):
-    """BUG-0493bfb0 (Route 21's island: a black hole in a slab): the samples (row, column) of dry cells beside water that are no hole and over which
-    nothing but a bed lies. The water pass cuts ground at the water, and the importer's own look for bare ground ran before it."""
-    holes, res = heights.get('holes'), heights['res']
-    if not holes:
-        return []
-    tiles, grid = fm['tiles'], heights['grid']
-    w, h = len(tiles[0]), len(tiles)
-    layers, _ = harbour_rules.classes([f for f in files if not f.endswith('_bed.glb')], w, h, res)
-    by_water = {(x + dx, z + dz) for z, row in enumerate(tiles) for x, t in enumerate(row) if t == 'W' for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
-    return [(j, i) for j in range(h * res) for i in range(w * res)
-            if not int(holes[j][i]) and (i // res, j // res) in by_water and tiles[j // res][i // res] != 'W'
-            and not any(cls != 'water' or y >= grid[j][i] - BARE_UNDER for y, cls, _ in layers.get((j, i), ()))]
-
-
-def close_bare(out, mid, fm, log=print):
-    """Each sample `bare_by_the_water` names becomes a hole of the height file, so the game draws its ground there. The number of samples."""
-    entry = json.load(open(os.path.join(out, MANIFEST), encoding='utf-8'))[mid]
-    hpath = os.path.join(out, mid + '_height.json')
-    heights = json.load(open(hpath, encoding='utf-8'))
-    bare = bare_by_the_water(fm, [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']], heights)
-    if bare:
-        rows = [[str(int(c)) for c in r] for r in heights['holes']]
-        for j, i in bare:
-            rows[j][i] = '1'
-        heights['holes'] = [''.join(r) for r in rows]
-        with open(hpath + '.part', 'w', encoding='utf-8') as fh:
-            json.dump(heights, fh)
-        glb_stage.again(os.replace, hpath + '.part', hpath)
-        log('%s: wet rules: %d sample(s) of dry ground beside the water that nothing drew are the game\'s ground' % (mid, len(bare)))
-    return len(bare)
-
-
 @_reads_kept
 def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
@@ -3396,8 +3362,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None)
     if not got['raised'] and not water and not past and not bed and not decked:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        bare = close_bare(out, mid, fm, log)
-        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail or bool(bare)
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -3531,8 +3496,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None)
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        bare = close_bare(out, mid, fm, log)
-        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail or bool(bare)
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
@@ -3598,7 +3562,6 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None)
     with open(mpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1)
     glb_stage.again(os.replace, mpath + '.part', mpath)
-    close_bare(out, mid, fm, log)
     log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut, %d tree(s) taken with it (nothing but the '
         'water under them), %d kept on a water cell with ground at the foot, %d fill piece(s) set down again on the ground as the step left it'
         % (mid, len(got['raised']), len(water), cut, len(trees), len(stay), reseated)

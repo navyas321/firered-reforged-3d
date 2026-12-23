@@ -24,15 +24,11 @@ VERSION = 1      # the keys file format: a file of another version means every c
 GLOBAL_DATA = ('cave_ladders_left.json', 'field-footprints.json', 'ground_pictures.json', 'letsgo_kinds.json', 'letsgo_roots.json', 'room_rules.json')
 # The data files a map reads only its own part of (its `sources` hold that part).
 PER_MAP_DATA = ('world.json',)
-# The work done outside the trace (BUG map-cache review F2): the door pictures and the helper process of the crown search are part of a map's make, the
-# passes over the made files (water, borders, walls) run after it. passes-own-key: each has a digest of its own. A changed MAKE key makes the map
-# again; a changed PASS digest runs the passes again over the files kept from before them (goes_on.put_before).
-OUTSIDE_ROOTS = (('import_letsgo_field', 'export_door_pictures'), ('import_letsgo_field', 'hand_over_doors'), ('gf2glb', '_search_and_keep'))
-PASS_ROOTS = (('import_letsgo_field', 'water_then_walls'), ('import_letsgo_field', 'write_walls'), ('import_letsgo_field', 'in_whole_order'),
-              ('import_letsgo_field', 'over_neighbour_pass'),
-              # handed to the pool by name, which the walk over calls does not follow
-              ('import_letsgo_field', 'wet_unit'), ('import_letsgo_field', 'walls_unit'), ('import_letsgo_field', 'border_unit'),
-              ('import_letsgo_field', 'under_neighbour_unit'), ('late_bare', 'unit'), ('far_reach', 'unit'), ('wet_rules', 'apply'))
+# The work done outside the trace (BUG map-cache review F2): the passes over the made files, the walls, the door pictures and the helper process of
+# the crown search. They run over the maps made, so a skipped map never gets a new rule of them: their functions are in every key.
+OUTSIDE_ROOTS = (('import_letsgo_field', 'water_then_walls'), ('import_letsgo_field', 'write_walls'), ('import_letsgo_field', 'in_whole_order'),
+                 ('import_letsgo_field', 'over_neighbour_pass'), ('import_letsgo_field', 'export_door_pictures'), ('import_letsgo_field', 'hand_over_doors'),
+                 ('gf2glb', '_search_and_keep'))
 MAP_ROOT = ('import_letsgo_field', 'import_map')
 RECORDED = {}      # map -> the refs of the functions that ran for it, in this process (`traced` with no sink)
 
@@ -197,17 +193,6 @@ def global_digest(folder=HERE, romfs=None, out=None):
     return h.hexdigest()
 
 
-def pass_digest(folder=HERE):
-    """sha256 of the passes over the made maps: their functions' text and the constants and top-level statements of the modules they reach."""
-    h = hashlib.sha256(('v%d passes\n' % VERSION).encode())
-    try:
-        h.update(step_reach.constants_digest(list(PASS_ROOTS), folder).encode())
-        h.update(step_reach.named_digest(step_reach.call_path(list(PASS_ROOTS), folder), folder).encode())
-    except Exception as e:
-        raise Uncomputable('%s: %s' % (type(e).__name__, e))
-    return h.hexdigest()
-
-
 def sha(text):
     return hashlib.sha256(str(text).encode()).hexdigest()[:40]
 
@@ -233,13 +218,11 @@ def entry(sources, refs, folder=HERE, global_digest='', reach=''):
     return {'key': combine(sources_sha, funcs_sha, global_digest), 'refs': list(refs), 'reach': reach, 'sources': sources_sha, 'funcs': funcs_sha}
 
 
-def rekey(e, global_digest, reach=None, passes=None):
+def rekey(e, global_digest, reach=None):
     """The entry with its key made from its parts and the global inputs as they stand (the parts of a run do not know the final kit and door table)."""
     e = dict(e, key=combine(e['sources'], e['funcs'], global_digest))
     if reach is not None:
         e['reach'] = reach
-    if passes is not None:
-        e['passes'] = passes
     return e
 
 
@@ -273,11 +256,8 @@ def format_changed(out):
 
 def forget(out, mids, fragments=True):
     """The entries of `mids` taken out of maps.keys.json, and every <map>_key.json a stopped run left: called before a map is made again, so a map made
-    again (or stopped) never keeps the key of its old files (F4). Their copies from before the passes go with the keys. Nothing is written when there is
-    no keys file."""
-    import goes_on      # it reads this module
+    again (or stopped) never keeps the key of its old files (F4). Nothing is written when there is no keys file."""
     mids = set(mids)
-    goes_on.drop_before(out, mids)
     state = unpassed(out)
     if mids & set(state['maps']):
         set_unpassed(out, set(state['maps']) - mids, state['passing'])
@@ -315,13 +295,13 @@ def set_unpassed(out, mids, passing=False):
     glb_stage.again(os.replace, p + '.part', p)
 
 
-def keep_made(out, global_digest, reach, passes=None):
+def keep_made(out, global_digest, reach):
     """The key fragments of the maps just made put into maps.keys.json now, and the maps listed as not passed yet. Returns their names."""
     got = take_fragments(out)
     if not got:
         return []
     entries = load(out)
-    entries.update({m: rekey(e, global_digest, reach, passes) for m, e in got.items()})
+    entries.update({m: rekey(e, global_digest, reach) for m, e in got.items()})
     save(out, entries)
     set_unpassed(out, set(unpassed(out)['maps']) | set(got))
     return sorted(got)
@@ -336,13 +316,12 @@ def save(out, entries):
     glb_stage.again(os.replace, tmp, p)
 
 
-def plan(old, now, folder=HERE, global_digest='', forced=(), floor=True, keyed=(), reach='', passes=''):
+def plan(old, now, folder=HERE, global_digest='', forced=(), floor=True, keyed=(), reach=''):
     """The maps to make again. `old`: the entries the install holds; `now`: {map: {'sources': text}} for the maps the game has. A map is made again
     when it has no entry, when its key (from the refs its entry names, the new sources and the new global inputs) differs or cannot be told, or when a
     recipe row names it (`forced`): a row is a floor, unless the map is in `keyed` (every row that names it was written keyed: its change is in a function
     that already ran for the map) and the functions the make reaches are the same as when the map was made (`reach`: a function added is a new rule, which
-    no earlier make ran): then an equal key overrules the row. `floor` false lets an equal key overrule every row. `passes` (pass_digest): a kept map
-    whose entry names another is also listed in 'passes': its make stands, the passes run again. Returns {'remake', 'kept', 'why', 'passes'}."""
+    no earlier make ran): then an equal key overrules the row. `floor` false lets an equal key overrule every row. Returns {'remake', 'kept', 'why'}."""
     remake, kept, why = [], [], {}
     for mid in sorted(now):
         e = old.get(mid)
@@ -367,7 +346,7 @@ def plan(old, now, folder=HERE, global_digest='', forced=(), floor=True, keyed=(
             why[mid] = 'a row names it and the functions its make reaches are not the same (a new rule?)'
         else:
             kept.append(mid)
-    return {'remake': remake, 'kept': kept, 'why': why, 'passes': [m for m in kept if passes and old[m].get('passes') != passes]}
+    return {'remake': remake, 'kept': kept, 'why': why}
 
 
 def write_fragment(out, mid, e):
