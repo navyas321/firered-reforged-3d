@@ -2370,6 +2370,13 @@ fn pond_water_donor(map: &str) -> &str {
         other => other,
     }
 }
+/// 2.0.0: the water a zone's ponds wear: the map's own (or its donor's) where the install has the sheet, else the sea of Route 20 (the places FireRed has and the old
+/// import made no water for: the Sevii Islands' routes and towns).
+fn zone_water_donor<'a>(map: &'a str, scenes: &HashMap<String, Vec<String>>) -> &'a str {
+    let donor = pond_water_donor(map);
+    let made = scenes.get(donor).into_iter().flatten().any(|f| super::letsgo_material::water_file(f).is_some_and(|(m, _)| m == donor));
+    if made { donor } else { "route20" }
+}
 /// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
 /// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
 /// cells in it and no ripples. A map with ground (`terrain`) or an indoor one has none: its water is drawn by the ponds of its height file, or is a floor.
@@ -6602,8 +6609,9 @@ pub(super) fn keep_scenes(
 fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, zone: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in maps {
-        let donor = pond_water_donor(id);
-        if donor == id.as_str() {
+        let made_zone = zone(id);
+        let donor = if made_zone { zone_water_donor(id, scenes) } else { pond_water_donor(id) };
+        if donor == id.as_str() && !made_zone {
             continue;
         }
         for file in scenes.get(donor).into_iter().flatten() {
@@ -6934,10 +6942,11 @@ pub(super) fn rebuild(
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
             let ponds = super::zone_scene::water(s.world.map(&id));
-            spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, &id, "zone");
+            let donor = zone_water_donor(&id, &scenery.scenes);
+            spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
                 c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
-                         OuterFoam { map: pond_water_donor(&id).to_string() }, Transform::from_translation(origin())));
+                         OuterFoam { map: donor.to_string() }, Transform::from_translation(origin())));
             }
         }
         ORIGIN.with(|v| v.set(Vec3::ZERO));
@@ -7522,6 +7531,11 @@ mod tests {
         let ids = ["pallet".to_string()];
         assert_eq!(donor_water_files(&ids, &scenes, &|m| m == "pallet"), [own("bed"), own("foam"), own("water")]);
         assert!(donor_water_files(&ids, &scenes, &|_| false).is_empty(), "a map drawn by its own scenery asks for none of its own");
+        // Water the old import made no sheet for (Four Island): the sea of Route 20, or the zone's pond keeps the plain tint.
+        let sea = HashMap::from([("route20".to_string(), vec!["letsgo/route20_water.glb".to_string(), "letsgo/route20_bed.glb".to_string()])]);
+        let island = ["four_island".to_string()];
+        assert_eq!(donor_water_files(&island, &sea, &|_| true), ["letsgo/route20_bed.glb", "letsgo/route20_water.glb"]);
+        assert!(donor_water_files(&island, &sea, &|_| false).is_empty());
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
