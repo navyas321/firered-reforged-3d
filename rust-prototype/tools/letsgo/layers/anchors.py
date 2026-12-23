@@ -276,7 +276,7 @@ def on_furniture(place, at, fr_walked, cells, kept=()):
 
 COUNTER = 0x80  # MB_COUNTER: the person behind it is talked to across it
 SIDE_STEPS = {"south": (0, 1), "north": (0, -1), "east": (1, 0), "west": (-1, 0)}
-COUNTERS = ("counter", "showcase")  # words of Let's Go's part names that are one
+COUNTERS = ("counter", "showcase", "acecase")  # words of Let's Go's part names that are one
 
 
 def across_counters(place, cells, spots, walked, grid, furniture):
@@ -295,7 +295,7 @@ def across_counters(place, cells, spots, walked, grid, furniture):
     def serves(c, side):
         dx, dy = SIDE_STEPS[side]
         front = (c[0] + dx, c[1] + dy)
-        return at(c) != " " and (c not in counter or c in own) and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
+        return at(c) != " " and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
 
     out = {}
     for n in place.get("npcs", []):
@@ -307,7 +307,7 @@ def across_counters(place, cells, spots, walked, grid, furniture):
         if not ways or here is None:
             continue
         taken = {c for i, c in cells.items() if i != ident}
-        found = [((c, s), (not serves(c, s), c not in own, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        found = [((c, s), (c not in own, c in counter, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
                  for c in ((x2, y2) for y2 in range(len(grid)) for x2 in range(len(grid[y2]))) if c not in taken for s in SIDE_STEPS if serves(c, s)]
         if found:
             best = next(((here, s) for s in ways + list(SIDE_STEPS) if serves(here, s)), None) or min(found, key=lambda f: f[1])[0]

@@ -280,3 +280,17 @@ def test_a_piece_s_points_are_apart_and_low_enough_to_lie_on():
     stacked = [{"name": "made/book_1", "cells": [[2, 1]], "at": [2.6, 0.5, 1.5]}, {"name": "made/book_2", "cells": [[2, 1]], "at": [2.6, 0.6, 1.5]}]
     high = [{"name": "made/book_1", "cells": [[1, 1]], "at": [1.5, 1.46, 1.5]}, {"name": "made/book_2", "cells": [[2, 1]], "at": [2.5, 1.46, 1.5]}]
     assert anchors.on_points(fr, cells, stacked) == {} and anchors.on_points(fr, cells, high) == {}
+
+
+def test_a_showcase_two_deep_with_no_spot_behind_it_takes_him_inside_it():
+    """Celadon's fifth floor: the case is two cells deep and Let's Go's clerk stands a cell too far to be reached."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.##...#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    cells = {"npc:1": (6, 6)}
+    got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (4, 3)}], walked, grid, [{"name": "made/acecase01_1", "cells": [[2, 3], [3, 3]]}])
+    dx, dy = anchors.SIDE_STEPS[got["npc:1"]]
+    x, y = cells["npc:1"]
+    assert (x + dx, y + dy) in {(2, 3), (3, 3)} and (x + 2 * dx, y + 2 * dy) in walked, "across the case, one cell"

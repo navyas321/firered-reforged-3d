@@ -51,6 +51,12 @@ class Plan(NamedTuple):
     no_way: list  # made places that could not be laid: no way in to order their spots from
 
 
+def opened_of(place, field):
+    """What opens each cell the place's on-load script shuts (walks.opened), where it has one."""
+    label = "%s_OnLoad" % place.get("source")
+    return walks.opened(field, label, zone_form.fr_grid(place)[0]) if field and label in field["labels"] else {}
+
+
 def _door_faults(zones):
     """A door's two ends: it arrives on a walked cell of its zone, and that zone has a door back. A door out of the zones read is left alone."""
     faults = []
@@ -199,7 +205,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes, answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets")), shown)
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes, answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):

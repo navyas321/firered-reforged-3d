@@ -36,7 +36,7 @@ def together(piece, to, ground, pieces, taken):
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
 
 
-def lay(tiles, named, zone, walked, tilesets=None):
+def lay(tiles, named, zone, walked, tilesets=None, when=None):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
@@ -67,5 +67,11 @@ def lay(tiles, named, zone, walked, tilesets=None):
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
         else:
             gate["make"] = made(tilesets)
+        opens = []
+        for c in sorted(piece):
+            if (when or {}).get(c) and when[c] not in opens:
+                opens.append(when[c])
+        if opens:
+            gate["opens"] = opens
         out.append(gate)
     return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0]))
