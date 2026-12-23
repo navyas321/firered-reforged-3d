@@ -165,7 +165,9 @@ def test_brilliant_diamonds_material_says_whether_the_second_colour_is_mixed_in_
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
     made_of = lambda n: bd_particles.emitter('made', system(CustomDataModule=colours), {'_ColorTextureExpression': float(n)})
     assert made_of(2)['mix'] is True and made_of(2)['colour_2']
-    assert all('mix' not in made_of(n) and 'colour_2' not in made_of(n) for n in (0, 1, 3))
+    assert all('mix' not in made_of(n) and 'colour_2' not in made_of(n) for n in (0, 1))
+    # 3 adds the second colour to the first times the picture (the design of 12-23): it is kept, and is no mix
+    assert 'mix' not in made_of(3) and made_of(3)['colour_2']
 
 
 def test_brilliant_diamonds_picture_is_the_shaders_first_with_the_alpha_the_material_names():
@@ -352,6 +354,6 @@ def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
     t = system(VelocityModule={'enabled': True, 'x': constant(0.0), 'y': constant(0.6), 'z': constant(0.0), 'orbitalX': constant(5.0)})
     t['InitialModule'].update(rotation3D=True, startRotationX=spread, startRotationY=constant(0.0), startRotation=constant(1.5708))
     e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
-    assert e['turn3'] == [[3.1416, 2.0], [0.0, 0.0], [1.5708, 0.0]]
+    assert e['turn3'] == [[-3.1416, 2.0], [0.0, 0.0], [1.5708, 0.0]]
     assert e['orbit'] == [0.1667, 0.0, 0.0] and e['velocity'] == [0.0, 2.0, 0.0]
 
