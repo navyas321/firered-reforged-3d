@@ -178,7 +178,7 @@ pub(super) fn over_screens(
     welcome: Res<super::welcome_screen::WelcomeScreen>,
 ) {
     use super::help_system as h;
-    let waiting = battle.active && battle.battle.winner.is_none() && battle.learn.is_empty() && battle.use_next.is_none() && director.idle_or_done();
+    let waiting = battle.active && battle.battle.winner.is_none() && battle.learn.is_empty() && battle.use_next.is_none() && director.player.idle_or_done();
     // a battle that is not at the player's choice has no help, whatever is up
     if battle.active && !waiting {
         return;
