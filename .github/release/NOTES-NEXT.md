@@ -24,7 +24,7 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 ### Report a problem
 
-Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
 ### What's new in <version>
 
@@ -42,6 +42,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The game takes less memory: rooms, pictures and move effects are loaded only when they are needed.
 - Outdoor places run faster.
 - Walking onto a new map pauses less.
+- SEND IT opens the report page with everything already filled in: you only press Submit.
 - Outdoors, small things far from you cast no shadow until you come near.
 
 **Maps: ledges and banks**
@@ -55,6 +56,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: caves**
 
 - Where a cave's way in has no stone gate, there is now a black doorway in the rock.
+- The waterfall at Two Island's Cape Brink is water, not grass, and the two streams in the Ember Spa run down the rock.
 
 **Maps: trees**
 
@@ -219,6 +221,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Sevii Islands: Some shores have no foam along the water's edge.
 - Sevii Islands: On the Sevii Islands FireRed's rock steps are drawn as flat brown ground.
 - Sevii Islands: In Berry Forest the trees with yellow leaves are green like the rest.
+- Sevii Islands: On some maps (Berry Forest among them) the ground below a ledge still slopes up under the step, and feet sink into it.
 - Sevii Islands: At Sevault Canyon's cave gate a grey slab stands in the doorway.
 - Sevii Islands: At Sevault Canyon's cave gate a black tear runs down the gate's cliff.
 - Sevii Islands: At the Trainer Tower's landing your following Pokémon shows as a flat blue shape under the water.

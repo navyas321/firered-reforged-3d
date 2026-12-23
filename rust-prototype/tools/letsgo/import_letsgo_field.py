@@ -6475,6 +6475,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         built = sevii_built(fm, world_fit.building_boxes(building_tris), gate_cells)
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps, world_fit.building_plan(building_tris)))
         rock_cells = made_rock_cells(fm, built)
+        open_ = cave_plan.open_falls(fm, lambda x, z: terrain.sample(res, grid, x, z))     # FireRed's falling water, never lawn
+        if open_:
+            work = os.path.join(models.work, 'sevii')
+            os.makedirs(work, exist_ok=True)
+            entries_out.append(sevii_fall_sheet(out, mid, models, stand[0]['rec']['area'], open_, work))
+            log(f"{mid}: {len(open_)} waterfall(s) one walks round: a sheet of water on the cells")
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
@@ -8518,10 +8524,11 @@ def make_sevii(mid, fm, models, out, log=print):
         scenes += mine
         log(f"{mid}: {'' if len(shown) == 1 else lname + ' layout: '}{len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, "
             f"{len(holes)} hole(s) (SV-6)")
-    if falls:
-        sheet = sevii_fall_sheet(out, mid, models, area, falls, work)
+    faces = cave_plan.wall_falls(fm, ground, looks['wall_height'])      # FireRed's falling water, never bare rock
+    if falls or faces:
+        sheet = sevii_fall_sheet(out, mid, models, area, falls + faces, work)      # one file a map
         scenes.append(sheet)
-        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b)")
+        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b); {len(faces)} stream(s) down a rock face")
     if ponds:
         log(f"{mid}: {len(water)} water cell(s) in {len(ponds)} pond(s) on a bed under the water (SV-11)")
     return dict(scenes=scenes,
