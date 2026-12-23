@@ -2509,6 +2509,12 @@ mod tests {
     }
 
     #[test]
+    fn a_solid_picture_is_drawn_with_no_see_through() {
+        let of = |solid: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.25]]{solid}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert_eq!((of(r#","solid":true"#), of("")), (1., 0.25));
+    }
+
+    #[test]
     fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[

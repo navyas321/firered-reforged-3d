@@ -357,3 +357,14 @@ def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
     assert e['turn3'] == [[-3.1416, 2.0], [0.0, 0.0], [1.5708, 0.0]]
     assert e['orbit'] == [0.1667, 0.0, 0.0] and e['velocity'] == [0.0, 2.0, 0.0]
 
+
+def test_a_blend_is_read_from_its_pair_and_its_op():
+    def of(source, destination, op=0):
+        return bd_particles.emitter('made', system(), {'_SrcColor': float(source), '_DestColor': float(destination), '_BlendOpColor': float(op)})
+    for pair, word in (((5, 1), 'add'), ((5, 10), 'over'), ((5, 1, 2), 'subtract'), ((0, 3), 'multiply'), ((4, 1), 'screen')):
+        e = of(*pair)
+        assert (e['blend'], 'unread' in e, 'solid' in e, 'premultiplied' in e) == (word, False, False, False), pair
+    assert (of(1, 0)['blend'], of(1, 0)['solid']) == ('over', True)
+    assert (of(1, 10)['blend'], of(1, 10)['premultiplied']) == ('over', True)
+    assert (of(1, 1)['blend'], of(1, 1)['solid']) == ('add', True)
+    assert 'blend pair' in of(3, 10)['unread'] and 'blend pair' in of(5, 10, 2)['unread']
