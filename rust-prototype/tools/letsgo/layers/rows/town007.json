@@ -1,6 +1,3 @@
 {"zone": "town007", "firered": "celadon", "rows": [
-  {"event": "npc:11", "cell": [40, 41], "why": "Let's Go's way here is two cells wide where FireRed's one tree shuts it: the tree stands on its narrow place with one more beside it (CUT takes both)"},
-  {"block": [[41, 41]], "what": "iaigiri_tree", "with": "npc:11", "why": "Let's Go's way here is two cells wide where FireRed's one tree shuts it: the tree stands on its narrow place with one more beside it (CUT takes both)"},
-  {"event": "npc:9", "cell": [38, 44], "why": "Let's Go's spot for it lies on the near side of the tree; FireRed keeps it behind"},
   {"event": "sign:16,31", "cell": [18, 37], "why": "Let's Go's spot for it lies on the near side of the tree; FireRed keeps it behind"}
 ]}

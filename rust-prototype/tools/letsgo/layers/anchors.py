@@ -37,7 +37,8 @@ def events(place):
             if key == "warps" and str(e.get("map")).endswith("_center_2f"):  # the upper floors are left out of the game (the owner, 12-23)
                 continue
             if key != "coords" or e.get("type", "trigger") == "trigger":
-                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"))
+                more = {"on": (e.get("var"), e.get("var_value"))} if key == "coords" else {}  # what a trigger runs on
+                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"), **more)
     # FireRed takes a player only from a warp tile (lib.rs warp_tile): a warp with no such tile at its door is only arrived at.
     if "behaviors" in place and "tiles" in place:
         width = len(place["tiles"][0])
@@ -231,3 +232,42 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         else:
             unplaced.append(row["event"])
     return Anchored(cells, spot_of, unplaced)
+
+
+THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
+
+
+def _furniture(cells):
+    """The zone's free-standing shut cells: a block of `#` that touches neither the grid's edge nor what is outside (a table, not a wall)."""
+    shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == "#"}
+    out, todo = set(), set(shut)
+    while todo:
+        piece, edge = [todo.pop()], False
+        for x, z in piece:
+            for dx, dz in STEPS:
+                n = (x + dx, z + dz)
+                edge |= not (0 <= n[1] < len(cells) and 0 <= n[0] < len(cells[n[1]])) or cells[n[1]][n[0]] == " "
+                if n in todo:
+                    todo.discard(n)
+                    piece.append(n)
+        if not edge:
+            out |= set(piece)
+    return out
+
+
+def on_furniture(place, at, fr_walked, cells, kept=()):
+    """{event: cell}: the things FireRed has on furniture that were anchored to the floor, each on the zone's nearest free furniture cell
+    that can be stood beside. `at`: the anchored cells; `kept`: events a hand row placed."""
+    floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == "."}
+    free = [c for c in _furniture(cells) if any((c[0] + dx, c[1] + dz) in floor for dx, dz in STEPS)]
+    out = {}
+    for n in place.get("npcs", []):
+        ident, fr = "npc:%d" % n["local_id"], tuple(n["at"])
+        here = at.get(ident)
+        if ident in kept or here not in floor or fr in fr_walked or not str(n.get("graphics", "")).endswith(THINGS):
+            continue
+        taken = set(at.values()) | set(out.values())
+        near = sorted((c for c in free if c not in taken), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        if near:
+            out[ident] = near[0]
+    return out

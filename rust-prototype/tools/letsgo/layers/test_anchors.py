@@ -216,3 +216,15 @@ def test_ice_carries_one_the_way_one_stepped_and_puts_one_down_past_it():
     assert far[(4, 0)] == 1 and (2, 0) not in far, "one step on the ice slides to the floor past it, not stopping half way"
     far = anchors.distances({(x, 0) for x in range(3)}, (0, 0), _ledges(movers))
     assert (2, 0) in far and far[(2, 0)] == 1, "a wall ends the slide"
+
+
+def test_a_thing_firered_has_on_a_table_goes_on_the_rooms_table():
+    """The town map in the rival's home: FireRed has it on the table, Let's Go's spot for it is a floor cell beside one."""
+    cells = ["#########", "#.......#", "#.......#", "#...##..#", "#...##..#", "#.......#", "#########"]
+    here = place(npcs=[npc(1, (3, 3), graphics="OBJ_EVENT_GFX_TOWN_MAP"), npc(2, (2, 2)), npc(3, (5, 2), graphics="OBJ_EVENT_GFX_ITEM_BALL")])
+    at = {"npc:1": (2, 3), "npc:2": (6, 2), "npc:3": (6, 5)}
+    fr_walked = room(9, 7) - {(3, 3), (4, 3), (3, 4), (4, 4)}  # npc 1 on its table, the ball on the floor
+    assert anchors.on_furniture(here, at, fr_walked, cells, kept=()) == {"npc:1": (4, 3)}
+    assert anchors.on_furniture(here, at, fr_walked, cells, kept=("npc:1",)) == {}, "a row's cell stands"
+    walls_only = ["#########", "#.......#", "#.......#", "#.......#", "#.......#", "#.......#", "#########"]
+    assert anchors.on_furniture(here, at, fr_walked, walls_only, kept=()) == {}, "no table, no move: a wall is no table"
