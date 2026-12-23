@@ -1214,6 +1214,8 @@ pub(super) fn swap(
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
             flags |= F_CARD;
         }
+        // A made world's water reads Let's Go's own numbers into the fields it has no other use for (`water_params`).
+        let water = (kind == KIND_WATER && own_water(lg) != 0).then(|| water_params(lg));
         let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1224,12 +1226,12 @@ pub(super) fn swap(
                     discard,
                     light_ref: LIGHT_REF,
                     shadow: v4(&lg["shadow"], 1.),
-                    rim_color: v4(&lg["rim_color"], 1.),
-                    rim: v4(&lg["rim"], own_shading(lg)),
+                    rim_color: water.map_or_else(|| v4(&lg["rim_color"], 1.), |(_, _, l)| Vec4::new(l[0], l[1], l[2], 1.)),
+                    rim: water.map_or_else(|| v4(&lg["rim"], own_shading(lg)), |(_, f, _)| Vec4::new(f[0], f[1], f[2], own_shading(lg))),
                     base: v4(&lg["base_color"], 1.),
                     deep: v4(&lg["deep_color"], 1.),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
-                    scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
+                    scroll_b: water.map_or_else(|| Vec4::new(sc(4), sc(5), sc(6), sc(7)), |(b, _, _)| b),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., 0., ground_mix(lg)),
                     stripe: Vec4::ZERO,
@@ -1545,15 +1547,19 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
 /// colours; `rim.xyz` = the crest band's Min, Max and Strength; `rim_color` = the light colour. A made file from before these keys
 /// keeps about today's look: its third slide runs against the first, the nets add no light, and the crests are faint.
 pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3]) {
-    let _ = lg;
-    (Vec4::ZERO, [0.; 3], [0.; 3])
+    let numbers = |key: &str| -> Vec<f32> { lg[key].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect() };
+    let (scroll, nets, fleck, light) = (numbers("scroll"), numbers("net_color"), numbers("fleck"), numbers("light_color"));
+    let at = |list: &[f32], i: usize, or: f32| list.get(i).copied().unwrap_or(or);
+    let third = if nets.is_empty() { [-at(&scroll, 0, 0.), -at(&scroll, 1, 0.)] } else { [at(&scroll, 4, 0.), at(&scroll, 5, 0.)] };
+    (Vec4::new(third[0], third[1], at(&nets, 0, 0.), at(&nets, 1, 0.)),
+     [at(&fleck, 0, 0.6), at(&fleck, 1, 1.), at(&fleck, 2, 0.25)],
+     [at(&light, 0, 1.), at(&light, 1, 1.), at(&light, 2, 1.)])
 }
 
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
 #[allow(dead_code)]
 pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
-    let _ = (speed, t);
-    uv
+    [uv[0] + speed[0] * t * WATER_RATE, uv[1] + speed[1] * t * WATER_RATE]
 }
 
 /// The shader's water colour (`water_surface`, F_OWN_WATER): the two blues by the first net, each net's colour as light, white
@@ -1562,22 +1568,26 @@ pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
 #[allow(dead_code, clippy::too_many_arguments)]
 pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_colours: [f32; 2], crests: [f32; 2], fleck: [f32; 3],
                            light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4]) -> [f32; 4] {
-    let _ = (base, nets, net_colours, crests, fleck, light, sky, sky_weight, deep);
-    vertex
+    let [low, high, strength] = fleck;
+    let x = ((crests[0] * crests[1] - low) / (high - low).max(1e-4)).clamp(0., 1.);
+    let white = x * x * (3. - 2. * x) * strength;
+    let lit = |i: usize| {
+        let body = deep[i] + (base[i] - deep[i]) * nets[0] + nets[0] * net_colours[0] + nets[1] * net_colours[1] + white * light[i];
+        (body + (sky[i] - body) * sky_weight).clamp(0., 1.) * vertex[i]
+    };
+    [lit(0), lit(1), lit(2), vertex[3]]
 }
 
 /// Where the white band's picture is read `t` seconds on: its two layers, each by its own speed.
 #[allow(dead_code)]
 pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    let _ = (speeds, t);
-    (uv, uv)
+    (water_uv(uv, [speeds[0], speeds[1]], t), water_uv(uv, [speeds[2], speeds[3]], t))
 }
 
 /// The white band's see-through: the stronger of its two layers, times the vertex's own.
 #[allow(dead_code)]
 pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
-    let _ = (a1, a2);
-    vertex * 0.8
+    a1.max(a2) * vertex
 }
 
 /// Let's Go's scroll speeds, taken as picture widths a second (a reading: their unit is not in its files).
