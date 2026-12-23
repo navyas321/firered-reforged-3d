@@ -570,6 +570,7 @@ impl Made {
                 "fade_in" => fade[3] *= 1. - k,
                 "visible" => out.visible[who] = s.visible != 0,
                 "visible_others" => out.others = s.visible != 0,
+                "visible_all" => (out.visible, out.others) = ([s.visible != 0; 2], s.visible != 0),
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
                 "trainers" => out.trainers = s.visible != 0,
                 "gauge" => out.boxes[who] = s.visible != 0,
