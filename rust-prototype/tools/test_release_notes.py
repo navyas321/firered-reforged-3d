@@ -36,7 +36,7 @@ print('release notes and support: ok')
 # the form of the last notes. After the cut the file is gone and this part has nothing to read: the release's own notes are then NOTES.md, checked above.
 # The layout of a release page (design: the nine parts, always in this order): the title, then these headings. A page that puts them in another order drifts back to the
 # old layout unnoticed (the 1.3.1 page was rewritten for it); `layout_problem` names the first heading that is out of place, or None.
-LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', "### What's new in ", '### What you get',
+LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', "### What's new in ",
           '### Known problems')
 
 
@@ -52,10 +52,9 @@ def layout_problem(text):
     return None
 
 
-assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n') is None
-assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n'), 'Update before What you need'
-assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n'), 'a page with no Install'
-assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n'), 'What you get above What\'s new (owner 12-22: it stands under it)'
+assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### Known problems\n') is None
+assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What\'s new in 1\n### Known problems\n'), 'Update before What you need'
+assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### Known problems\n'), 'a page with no Install'
 assert layout_problem(read('.github/release/NOTES.md')) is None, 'NOTES.md: ' + str(layout_problem(read('.github/release/NOTES.md')))
 
 
@@ -100,12 +99,15 @@ for name in ('NOTES.md',):
 for name in ('README.md', '.github/release/NOTES.md', '.github/release/NOTES-NEXT.md'):
     if (root / name).exists():
         assert "what's coming" not in read(name).lower(), name + " has no What's coming part"
+for name in ('.github/release/NOTES.md', '.github/release/NOTES-NEXT.md'):
+    if (root / name).exists():
+        assert '### what you get' not in read(name).lower(), name + ': a release page has no part that lists the whole game again'
 
 if (root / '.github/release/NOTES-NEXT.md').exists():
     nxt = read('.github/release/NOTES-NEXT.md')
     assert nxt.startswith('## FireRed Reforged 3D <version> for Windows'), 'the next notes name <version> in their title'
     assert "### What's new in <version>" in nxt and '{MORE}' not in nxt, 'the next notes have their What\'s new section'
-    for heading in ('### Install', '### What you need', '### Update', '### Report a problem', '### What you get', '### Known problems'):
+    for heading in ('### Install', '### What you need', '### Update', '### Report a problem', '### Known problems'):
         assert heading in nxt, 'the next notes lack %r' % heading
     assert layout_problem(nxt) is None, layout_problem(nxt)
     assert style_problem(nxt) is None, style_problem(nxt)
