@@ -1252,6 +1252,27 @@ impl Scenery {
         if !enabled { return 0. }
         self.stood_at(map, x, z) + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
     }
+    /// The import's per-map drawing is of world.json's maps. In a made world (one with a zone) what it has for a map that is not there, or
+    /// that is a zone now, is dropped: a zone is drawn from its own files (zone_scene.rs) and stands on its own heights.
+    fn keep_to(&mut self, world: &firered_native_prototype::World) {
+        if world.maps.iter().all(|m| m.heights.is_empty()) {
+            return;
+        }
+        let firered: std::collections::HashSet<&str> = world.maps.iter().filter(|m| m.heights.is_empty()).map(|m| m.id.as_str()).collect();
+        let kept = |id: &str| firered.contains(id);
+        self.scenes.retain(|id, _| kept(id));
+        self.heights.retain(|id, _| kept(id));
+        self.own_ground.retain(|id| kept(id));
+        self.overlay.retain(|id| kept(id));
+        self.caves.retain(|id| kept(id));
+        self.doors.retain(|id, _| kept(id));
+        self.no_building.retain(|id, _| kept(id));
+        self.signs.retain(|id, _| kept(id));
+        self.blocks.retain(|id, _| kept(id));
+        self.sea_edges.retain(|id, _| kept(id));
+        self.sea_reach.retain(|id, _| kept(id));
+        self.door_panels.retain(|id, _| kept(id));
+    }
     /// C32 (map-seam-lines): the ground of a map the game draws (`own_ground`) meets every neighbour's ground at their shared edge, sample for
     /// sample, and the drawn grid and the ground stood on are one grid. Once the levels and ramps are in, each such map takes its level into its
     /// grid (`Heights::lift`) and is corrected by the harmonic correction of its edges (D-741, `Heights::harmonic`): an edge sample a neighbour
@@ -2347,6 +2368,7 @@ pub(super) fn indoor_flags_to_set(world: &firered_native_prototype::World, scene
 }
 /// The levels, ramps and edges of the drawn scenery, fitted to the world once it is there.
 fn fit_scenery(scenery: &mut Scenery, world: &firered_native_prototype::World) {
+    scenery.keep_to(world);
     let fit = {
         let caves = &scenery.caves;
         let heights = &scenery.heights;
@@ -2370,7 +2392,7 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
     fit_scenery(&mut scenery, &s.world);
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
-    for m in s.world.maps.iter().filter(|m| m.indoor) {
+    for m in s.world.maps.iter().filter(|m| m.indoor && m.heights.is_empty()) {
         let Some(stands) = rooms.stands_of(m) else { continue };
         built += 1;
         if !stands.is_empty() {
