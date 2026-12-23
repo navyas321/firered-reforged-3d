@@ -531,7 +531,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         && !lg_groups.is_empty()
         && plan.bdsp.is_some()
         && !bd_groups.is_empty()
-        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import;
+        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import
+        && !moves_only(bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).kinds.as_deref());
     let mut bd_beside_run = BdBeside::Off;
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
     let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
@@ -608,13 +609,15 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: {} is written on the models already made; no game file opened, no model made again", names(&bd_groups))
         } else if nothing {
             format!("Brilliant Diamond: {} changes nothing already made; noted, no model made again", names(&bd_groups))
+        } else if moves_only(kinds.as_deref()) {
+            format!("Brilliant Diamond: making {}: its moves alone, no Pokemon made again", names(&bd_groups))
         } else if let Some(k) = &kinds {
             format!("Brilliant Diamond: making {} for the kinds {}", names(&bd_groups), k.join(", "))
         } else {
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
-        bd_remade = !nothing;
-        if !nothing {
+        bd_remade = !nothing && !moves_only(kinds.as_deref());
+        if bd_remade {
             crate::goes_on::bd_begin(&plan.dir, &format!("{bd_sources:?}"));
         }
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
@@ -778,9 +781,18 @@ pub struct BdStep {
 
 fn bd_step(areas: Option<Vec<String>>, no_group: bool) -> BdStep {
     let refresh = areas.as_ref().is_some_and(|a| a.iter().any(|x| x == crate::notes::REFRESH_AREAS));
-    let kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    let mut kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    // "moves" stands in the list only when nothing else is to be made: a run for kinds makes the moves too.
+    if let Some(k) = kinds.as_mut().filter(|k| k.len() > 1) {
+        k.retain(|x| x != crate::notes::MOVES_AREAS);
+    }
     let import = !no_group && !kinds.as_ref().is_some_and(|k| k.is_empty());
     BdStep { kinds, import, refresh }
+}
+
+/// Whether the kinds `bd_step` gives say the moves alone.
+fn moves_only(kinds: Option<&[String]>) -> bool {
+    kinds.is_some_and(|k| k.len() == 1 && k[0] == crate::notes::MOVES_AREAS)
 }
 
 /// `bdsp_import.py --refresh-numbers`: the drawn size and the stride of each Brilliant Diamond model measured again on its own file, with Let's Go's
@@ -853,11 +865,19 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
 /// hactool); only then is the large share of free disk asked for. The keys are given by path to the importer, never logged or written.
 fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
-    let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
+    let moves_alone = moves_only(kinds);
+    let sources = |cmd: &mut std::process::Command| {
+        bd_sources(cmd, bd, &bdwork);
+        if moves_alone {
+            cmd.arg("--moves");
+        }
+    };
     // What both ways of making the models take: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
     let kinds_args = |cmd: &mut std::process::Command| {
         cmd.env("FR3D_LETSGO_GOES_ON", "1");
-        if let Some(kinds) = kinds {
+        if moves_alone {
+            cmd.arg("--moves");
+        } else if let Some(kinds) = kinds {
             cmd.arg(format!("--kinds={}", kinds.join(",")));
             cmd.arg("--no-balls");
         }
@@ -884,7 +904,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     };
     let result = match first {
         Ok(_) => {
-            cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
+            cx.activity(if moves_alone { "Making Brilliant Diamond's moves" } else { "Building Brilliant Diamond's Pokémon" }, Some(0.25));
             let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
             kinds_args(&mut cmd);
             cmd.arg(bdwork.join("romfs")).arg(dir.join("assets"));

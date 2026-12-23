@@ -569,6 +569,9 @@ pub const NO_AREAS: &str = "none";
 /// What a Brilliant Diamond row names when its change is written on the models already made (their numbers measured again, no game file opened):
 /// Setup runs the refresh for it and makes no kind again. Kept in the areas `to_make` returns, after the kinds.
 pub const REFRESH_AREAS: &str = "numbers";
+/// What a Brilliant Diamond row names when it changes only the moves played as that game made them: the stage runs for them alone
+/// (`bdsp_import.py --moves`) and reads no Pokemon.
+pub const MOVES_AREAS: &str = "moves";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
 pub const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 
@@ -612,8 +615,8 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         if row.areas.len() == 1 && row.areas[0] == NO_AREAS {
             continue;
         }
-        if r.group == "bdsp_pokemon" && row.areas.len() == 1 && row.areas[0] == REFRESH_AREAS {
-            areas.push(REFRESH_AREAS.to_string());
+        if r.group == "bdsp_pokemon" && row.areas.len() == 1 && (row.areas[0] == REFRESH_AREAS || row.areas[0] == MOVES_AREAS) {
+            areas.push(row.areas[0].clone());
             continue;
         }
         // Brilliant Diamond's areas are kinds: whole numbers; anything else makes the whole group.
