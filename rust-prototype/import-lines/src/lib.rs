@@ -331,6 +331,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 2.0.0 started without the made world (its files moved, or its stage did not finish): the line names it, though no note does.
+    #[test]
+    fn the_line_names_the_made_world_an_install_with_lets_go_lacks() {
+        let table: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
+        let dir = TestPath::new(format!("fr3d-world-line-{}", test_run_id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_notes(&dir, &table, &|g, _| whole(&table, g));
+        std::fs::remove_file(dir.join("letsgo/world/import.json")).unwrap();
+        let line = still_missing(&dir).expect("the world is missing");
+        assert!(line.contains("Let's Go's whole Kanto"), "{line}");
+        std::fs::remove_file(dir.join("letsgo/import.json")).unwrap();
+        assert_eq!(still_missing(&dir), None, "no Let's Go scenery: the world is the player's to add");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Rows instead of numbers (SETUP-BY-AREA 2.1, R4): a row added to the table has no number, so the frozen number in a note cannot say
     /// whether the import has it. The note's own list of row ids does.
     #[test]

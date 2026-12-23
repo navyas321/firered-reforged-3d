@@ -817,6 +817,21 @@ mod tests {
         }
     }
 
+    /// 2.0.0 on a 1.4.1 install, its other notes whole: the made world, which no note names and no file shows, is still found
+    /// missing, so an update makes it from the remembered files, also after a run that did not get to it.
+    #[test]
+    fn an_install_with_lets_go_and_no_world_is_behind_by_the_world() {
+        let dir = std::env::temp_dir().join(format!("fr3d-world-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let world = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_world").map(|(_, s, _)| s).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(world(&dir), State::NotAdded, "no Let's Go: nothing to add to");
+        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), "{}").unwrap();
+        assert!(matches!(world(&dir), State::CanBeImproved(rows) if rows.len() == 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// D-424: an import makes only the groups that are not current for the files it is handed.
     #[test]
     fn an_import_makes_only_what_is_not_current_for_its_files() {
