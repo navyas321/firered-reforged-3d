@@ -452,16 +452,23 @@ def test_a_trail_is_read_with_its_life_width_and_colours():
 
 
 def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_not_stretched():
-    t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
-    def of(said):
-        return bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(512, 512), said=said)
-    turned = of({(8, 1)})
-    assert (turned['sheet'], turned['quarter']) == ([8, 1], True) and 'unread' not in turned
-    as_said = of({(1, 8)})
-    assert as_said['sheet'] == [1, 8] and 'quarter' not in as_said and 'unread' not in as_said
-    for said in (None, set(), {(8, 1), (1, 8)}, {(4, 2)}):
-        assert 'sheet grid' in of(said)['unread'], said
-
+    said = {}
+    t = system(UVModule={'enabled': True, 'tilesX': 8, 'tilesY': 1})
+    bd_particles.grid_said(said, 'p', t, {'m_RenderMode': 1})
+    assert said == {}                                   # a stretched particle's says nothing of the picture
+    bd_particles.grid_said(said, 'p', t, {'m_RenderMode': 0})
+    assert said == {('p', 8): {(8, 1)}}
+    def settled(grids):
+        e = bd_particles.emitter('made', system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8}), renderer={'m_RenderMode': 1}, picture=(512, 512))
+        assert 'sheet grid' in e['unread'] and e['sheet'] == [1, 8]
+        e.update(picture={'across': 1, 'down': 8}, grid_of=['p', 1, 8])
+        bd_particles.settle({'a.ptcl': [e]}, grids)
+        assert 'grid_of' not in e
+        return e['picture'], 'unread' in e
+    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True}, False)
+    assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
+    for grids in ({}, {('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
+        assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
 
 def with_part(data, tag, body):
     """`vfxb`'s file with one plugin part on its first emitter."""
