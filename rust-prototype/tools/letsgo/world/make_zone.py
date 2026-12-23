@@ -759,7 +759,7 @@ def buildings(zone, zones, pieces, log=print):
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
         size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
-        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size]))
+        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id']))
         files |= {uri, *pictures}
         cells |= made_buildings.covered((x, z + south), [v * size for v in covers])
         made = leaf and pieces.piece(leaf[0], opens=True)
@@ -780,13 +780,13 @@ def dressed(zone, dress, taken=()):
     for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
         kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
-        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c == '#' and (x, z) not in taken and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
-                                turn=0, scale=[size, size, size]))
+                                turn=0, scale=[size, size, size], dress=True))
     return out
 
 
