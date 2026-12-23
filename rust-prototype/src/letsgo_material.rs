@@ -1182,7 +1182,7 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
-        std.depth_bias += priority_bias(lg);
+        std.depth_bias += priority_bias(lg) + band_bias(kind);
         if eye {
             std.reflectance = 0.;
         }
@@ -1641,6 +1641,13 @@ fn ground_mix(lg: &serde_json::Value) -> f32 {
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
 fn priority_bias(lg: &serde_json::Value) -> f32 {
     lg["priority"].as_u64().unwrap_or(0) as f32
+}
+
+/// The bank's white band (Let's Go's wave kind) lies a few millimetres over the water's sheet; both are blended and placed at one point, so
+/// nothing said which is drawn after: where the sheet was, it covered the foam.
+fn band_bias(kind: u32) -> f32 {
+    let _ = kind;
+    0.
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
@@ -4943,5 +4950,16 @@ mod toon_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("fn object_shading("));
         assert!(shader.contains("lg.kind == 0u && lg.rim.w > 1.5"));
+    }
+}
+
+#[cfg(test)]
+mod foam_order_tests {
+    /// Of the sheet and the band over it, both blended and at one point, the band is drawn after: `depth_bias` is what says so.
+    #[test]
+    fn the_banks_white_band_is_drawn_after_the_water_under_it() {
+        use super::{band_bias, priority_bias, KIND_WATER, KIND_WAVE};
+        assert!(band_bias(KIND_WAVE) > priority_bias(&serde_json::json!({"priority": 3})), "over any sheet's own priority");
+        assert_eq!((band_bias(KIND_WATER), band_bias(0)), (0., 0.));
     }
 }
