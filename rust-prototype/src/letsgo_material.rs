@@ -1061,9 +1061,9 @@ pub(super) fn swap(
     p: Res<Preferences>,
     mut lg_images: ResMut<LgImages>,
     fade_buffer: Res<FadeBuffer>,
-    (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
+    (shading, look, mut owners, under): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>, Query<(), With<super::zone_scene::UnderSky>>),
     mut glb: ResMut<GlbTextures>,
-    mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
+    mut cache: Local<HashMap<(AssetId<StandardMaterial>, bool), (Handle<FieldMaterial>, u32, u32)>>,
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("letsgo_swap");
@@ -1071,10 +1071,12 @@ pub(super) fn swap(
     // its textures would stay.
     *tick += 1;
     if *tick % 120 == 0 {
-        cache.retain(|id, _| standard.get(*id).is_some());
+        cache.retain(|(id, _), _| standard.get(*id).is_some());
     }
     for (entity, material, extras, material_name) in &meshes {
-        if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
+        // A piece's material is shared by every zone that places it, under a roof or not: one field material for each.
+        let sky = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| under.contains(e));
+        if let Some((handle, kind, flags)) = cache.get(&(material.0.id(), sky)) {
             put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
             if field.get(handle).is_some_and(|m| lights_only(m.base.alpha_mode)) {
@@ -1127,7 +1129,7 @@ pub(super) fn swap(
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
         let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
-        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([lg["cloud"].as_i64().unwrap_or(-1)]).collect();
+        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
             if let Some(f) = file {
@@ -1252,7 +1254,7 @@ pub(super) fn swap(
         if kind == KIND_CHAR {
             owners.0.insert(handle.id(), path.to_string());
         }
-        cache.insert(material.0.id(), (handle.clone(), kind, flags));
+        cache.insert((material.0.id(), sky), (handle.clone(), kind, flags));
         put_field_material(&mut c, entity, handle);
         card_shadow(&mut c, entity, flags);
         if light {
@@ -1564,6 +1566,28 @@ fn water_fields(kind: u32, lg: &serde_json::Value, fields: [Vec4; 3]) -> [Vec4; 
     }
     let (scroll_b, f, l) = water_params(lg);
     [Vec4::new(l[0], l[1], l[2], 1.), Vec4::new(f[0], f[1], f[2], fields[1].w), scroll_b]
+}
+
+/// Where the cloud picture is read for a place on the ground: the shader's `cloud_factor`.
+/// Let's Go's field shader lays `LightProjMap` along the directional light: across it `(z, 0, -x)` of the light's way, up it their cross,
+/// with no time in it (the program has none, and every material's and every field animation's translate is 0, so the shadows stand).
+/// `CLOUD_ACROSS` and `CLOUD_HIGH` are its `LightProjMapScaleU/V` (0.5) and 1 per 1000 of its units, a cell being 100 of them.
+#[allow(dead_code)]
+pub(super) fn cloud_uv(at: [f32; 3], travel: [f32; 3]) -> [f32; 2] {
+    let travel = Vec3::from(travel);
+    let right = Vec3::new(travel.z, 0., -travel.x);
+    let s = Vec3::new(CLOUD_ACROSS * at[0], CLOUD_HIGH * at[1] + 0.001, CLOUD_ACROSS * at[2]);
+    [1. + s.dot(right), 1. - s.dot(travel.cross(right))]
+}
+
+const CLOUD_ACROSS: f32 = 0.05;
+const CLOUD_HIGH: f32 = 0.1;
+
+/// How much of its lit colour a place keeps under the cloud: the shader's `cloud_factor`.
+#[allow(dead_code)]
+pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
+    let lit = |sun: f32| ambient + (1. - ambient) * sun;
+    lit(open.min(cloud)) / lit(open).max(1e-4)
 }
 
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
@@ -2556,6 +2580,31 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    #[test]
+    fn the_cloud_picture_lies_along_the_light_s_way() {
+        // The light travels down and north: right is (-0.8, 0, 0), up is (0, 0.64, -0.48).
+        let [u, v] = super::cloud_uv([20., 1., 10.], [0., -0.6, -0.8]);
+        assert!((u - 0.2).abs() < 1e-5 && (v - 1.17536).abs() < 1e-5, "{u} {v}");
+        // Nothing but the place and the light moves it: the same place reads the same texel.
+        assert_eq!(super::cloud_uv([20., 1., 10.], [0., -0.6, -0.8]), [u, v]);
+    }
+
+    #[test]
+    fn a_cloud_takes_the_sun_as_a_cast_shadow_does() {
+        // Four tenths of the light is the sky's.
+        for (cloud, open, kept) in [(1., 1., 1.), (0., 1., 0.4), (0.5, 1., 0.7), (0.5, 0., 1.), (0.5, 0.3, 1.), (0., 0.5, 0.4 / 0.7)] {
+            let got = super::cloud_shade(cloud, open, 0.4);
+            assert!((got - kept).abs() < 1e-5, "cloud {cloud} open {open}: {got}");
+        }
+    }
+
+    #[test]
+    fn the_shader_reads_the_cloud_picture_it_is_given() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("@binding(113) var cloud_tex") && shader.contains("textureSample(cloud_tex, cloud_smp,"));
+        assert!(shader.contains("out.color.rgb * cloud_factor(in, pbr_input)"));
+    }
 
     #[test]
     fn a_water_material_s_own_numbers_reach_the_shader() {

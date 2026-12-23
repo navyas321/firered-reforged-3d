@@ -208,6 +208,9 @@ def rows(b, record, number):
             box = _child(b, holder, 2)
             here['fog'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'near': flat.number(b, holder, 5),
                            'far': flat.number(b, holder, 6), 'colour': tuple(flat.number(b, holder, k) for k in (8, 9, 10))}
+        if number == 21 and 4 in holder:                    # a sound point: the event that starts it and, of a box (sort 2), half its sides
+            box = _child(b, holder, 2) if 1 in holder and flat.u32(b, holder[1]) == 2 else None
+            here['sound'] = {'event': flat.u32(b, holder[4]), 'half': box and tuple(flat.number(b, box, k) for k in (6, 7, 8))}
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
             here['type'] = flat.u32(b, holder[6]) if 6 in holder else 0

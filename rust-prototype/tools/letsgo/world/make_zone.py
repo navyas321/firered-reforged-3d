@@ -100,6 +100,11 @@ def placed(bones, bone, p, direction=False):
     return tuple(p)
 
 
+# (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
+# encoding one (its chain, deflated) took most of the minutes the models are made in
+WRITTEN = {}
+
+
 class Pictures:
     """The world's one folder of pictures: each written once under the name of its bytes and sampler."""
 
@@ -117,8 +122,11 @@ class Pictures:
         key = (name, json.dumps(sampler, sort_keys=True))
         if key not in self.made:
             data = self.source(name)
+            seen = data and (self.world, hashlib.sha256(data).digest(), key[1])
             if data is None:
                 self.made[key] = None
+            elif seen in WRITTEN and os.path.isfile(os.path.join(self.world, WRITTEN[seen])):
+                self.made[key] = WRITTEN[seen]
             else:
                 data = mips.picture(data, name)
                 uri = '%s/%s.ktx2' % (PICTURES, hashlib.sha256(data + key[1].encode()).hexdigest()[:24])
@@ -129,7 +137,7 @@ class Pictures:
                     with open(tmp, 'wb') as f:
                         f.write(data)
                     os.replace(tmp, into)
-                self.made[key] = uri
+                self.made[key] = WRITTEN[seen] = uri
         return self.made[key]
 
 
@@ -2045,6 +2053,14 @@ def undrawn(zone, drawn, layers):
     return [''.join(' ' if c == '.' and (x, z) not in drawn and (x, z) not in named else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
 
 
+BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room does not show
+
+
+def ground_drawn(model, origin):
+    """The cells a room's own model draws something under, its black backdrop not counted."""
+    return skirt.covered(t for t in triangles(model, origin) if not model['materials'][t[0]]['name'].startswith(BACKDROP))
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -2219,7 +2235,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if os.path.isfile(path):
                         with open(path, encoding='utf-8') as f:
                             layer = json.load(f)
-                    rows = undrawn(zone, skirt.covered(triangles(own, zone['origin'])), [layer] + layer.get('also', []))
+                    rows = undrawn(zone, ground_drawn(own, zone['origin']), [layer] + layer.get('also', []))
                     if rows != zone['cells']:
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zone, cells=rows)).encode())
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
