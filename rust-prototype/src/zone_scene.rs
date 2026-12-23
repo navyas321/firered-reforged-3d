@@ -61,8 +61,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 // The zone's own moving materials (FORM.md), for its model.
-                let model = format!("models/{zone}.glb");
-                let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
+                let model = format!("models/{made}.glb");
+                let clip = std::fs::read_to_string(folder.join("models").join(format!("{made}.anim.json"))).ok().and_then(|text| {
                     super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
                 });
                 for p in placed {
