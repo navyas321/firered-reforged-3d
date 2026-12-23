@@ -5,7 +5,7 @@
 use crate::world_zone::Side;
 use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1072,6 +1072,8 @@ fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Ce
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
+    // Zones with no start to walk on as they are made: theirs is chosen after their layer has opened its cells.
+    let shut_as_made: HashSet<String> = world.maps.iter().filter(|m| !m.terrain_walkable(m.spawn)).map(|m| m.id.clone()).collect();
     let shared = split_shared(&mut world, &mut layers, &mut heal)?;
     let parts = join_cut(&mut world, &mut layers, &mut heal);
     let mut laid = Laid { layers, parts, shared, ..Default::default() };
@@ -1110,6 +1112,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             let at = layer.cells.get(&event("sign", s.at)).copied().or_else(|| plan_cell(&known, s.at))?;
             map.in_bounds(at).then(|| crate::Sign { at, ..s.clone() })
         }).collect();
+        let shut_start = !map.terrain_walkable(map.spawn);
         // The grid, the ways and the heights are the zone's; nothing of FireRed's cells stays.
         (new.spawn, new.tiles, new.cells, new.behaviors, new.encounter_types) =
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
@@ -1136,7 +1139,11 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
         // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
-        if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
+        if shut_start {
+            if let Some(line) = crate::world_zone::started(&mut new) {
+                eprintln!("{line}");
+            }
+        } else if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
             let (at, width) = (new.spawn, new.width() as i32);
             let open = (0..new.cells.len() as i32).map(|i| Cell(i % width, i / width)).filter(|c| new.terrain_walkable(*c));
             if let Some(near) = open.min_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs()) {
@@ -1221,8 +1228,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     // The TOWN MAP and FLY are FireRed's own, by place id.
     world.town_map = present.town_map.clone();
     world.laid = Some(Arc::new(laid));
-    // (a start is chosen now, after every layer has opened and shut its cells)
-    crate::world_zone::start_all(&mut world);
+    // (a zone shut all over that no layer laid still has to start somewhere, or the check refuses the whole world)
+    world.maps.iter_mut().filter(|m| shut_as_made.contains(&m.id)).filter_map(crate::world_zone::started).for_each(|line| eprintln!("{line}"));
     world.validate()?;
     Ok(world)
 }
