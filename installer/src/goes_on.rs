@@ -69,6 +69,8 @@ struct Again {
     rooms: Vec<String>,
     /// Whole folders of pieces.
     folders: Vec<&'static str>,
+    /// Places of the world a newer row names: their records go. A row for every place adds none: the maker makes again what differs.
+    world: Vec<String>,
 }
 
 /// None: the kept folder was made for something else, and is not used.
@@ -96,6 +98,7 @@ fn again(table: &[Recipe], kept: &str, now: &str) -> Option<Again> {
             match group {
                 "letsgo_scenery" => named(&mut out.maps),
                 "letsgo_rooms" => named(&mut out.rooms),
+                "letsgo_world" if !whole => out.world.extend(row.areas.iter().cloned()),
                 // A row of these names no piece: their whole folder is made again.
                 "letsgo_people" | "letsgo_pokemon" => out.folders.push("models"),
                 "letsgo_effects" => out.folders.push("letsgo_effects"),
@@ -181,6 +184,9 @@ fn take_as(install: &Path, again: Option<Again>, into: &Path) -> bool {
                 } else {
                     let _ = std::fs::remove_file(rooms.join(RECORDS).join(format!("{name}.json")));
                 }
+            }
+            for name in &again.world {
+                let _ = std::fs::remove_file(scenery.join("world").join(RECORDS).join(format!("{name}.json")));
             }
             // The importer forgets these maps' keys itself, after it has put back what a stopped step changed (goes_on.py).
             if !again.maps.is_empty() && std::fs::write(scenery.join(REMAKE), serde_json::json!(again.maps).to_string()).is_err() {
@@ -485,12 +491,33 @@ mod tests {
     }
 
     fn table(rows: &[(&str, &str, &[&str])]) -> Vec<Recipe> {
-        let groups = ["letsgo_scenery", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "bdsp_pokemon"];
+        let groups = ["letsgo_scenery", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "bdsp_pokemon", "letsgo_world"];
         let recipes: Vec<_> = groups.iter().map(|g| {
             let rows: Vec<_> = rows.iter().filter(|r| r.0 == *g).map(|r| serde_json::json!({"id": r.1, "areas": r.2})).collect();
             serde_json::json!({"group": g, "folder": "f", "from": "x", "recipe": 1, "stages": ["s.py"], "rows": rows})
         }).collect();
         crate::notes::recipes_of(&serde_json::json!({"recipes": recipes}).to_string())
+    }
+
+    #[test]
+    fn a_newer_setup_s_world_rows_forget_the_places_they_name() {
+        let t = TestDir::new("goes-on-world");
+        let (install, work, scenery) = folders(&t);
+        let made = scenery.join("world/.made");
+        fs::create_dir_all(&made).unwrap();
+        for name in ["town001", "road001"] {
+            fs::write(made.join(format!("{name}.json")), b"{}").unwrap();
+        }
+        let old = table(&[("letsgo_world", "w1", &["all"])]);
+        let new = table(&[("letsgo_world", "w1", &["all"]), ("letsgo_world", "w2", &["road001"]), ("letsgo_world", "w3", &["all"])]);
+        let kept_stamp = stamp_of(&old, "game", &["a.py"], None, None);
+        begin(&work, &install, &kept_stamp);
+        keep(&work);
+        let a = again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"], None, None)).unwrap();
+        let next = t.path().join("next");
+        assert!(take_as(&install, Some(a), &next));
+        // The named place is made again; every other finished place is kept, a row for "all" too (the maker remakes what differs).
+        assert!(!next.join("letsgo/world/.made/road001.json").exists() && next.join("letsgo/world/.made/town001.json").is_file());
     }
 
     #[test]
@@ -508,7 +535,7 @@ mod tests {
         // A newer Setup names more maps: everything the older one asked for is still asked for.
         let now = stamp_of(&new, "game", &["a.py"], Some("pallet,route1"), None);
         let a = again(&new, &kept_stamp, &now).unwrap();
-        assert_eq!(a, Again { maps: vec!["route1".into()], rooms: vec!["bedroom".into()], folders: vec!["models"] });
+        assert_eq!(a, Again { maps: vec!["route1".into()], rooms: vec!["bedroom".into()], folders: vec!["models"], world: vec![] });
         let next = t.path().join("next");
         assert!(take_as(&install, Some(a), &next));
         assert_eq!(fs::read_to_string(next.join("letsgo").join(REMAKE)).unwrap(), r#"["route1"]"#);

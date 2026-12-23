@@ -1,5 +1,6 @@
 """A gate Let's Go's ground is walked round is widened to the gap, and things stand on their own side (close.py); made up."""
 import close
+import held
 
 
 def floor(*rows):
@@ -404,3 +405,47 @@ def test_a_door_takes_a_narrow_place_over_a_wide_one_of_fewer_cells():
     """Silph Co: a CARD KEY leaf in open floor beside a stood wall. A door is laid where the plan has walls beside it."""
     assert close.in_a_gap((2, 1), floor("#.#", "#.#", "#.#")) and close.in_a_gap((1, 1), floor("....", "#..#", "...."))
     assert not close.in_a_gap((3, 2), floor(*["........"] * 5))
+
+
+def test_ways_firered_joins_through_a_gate_house_are_one_side():
+    """Route 12: north and south meet only through the gate house, so Snorlax parts the west way alone; parting all three asked 11 cells of him."""
+    road = floor("####...",
+                 ".......",
+                 ".......",
+                 ".......",
+                 "####...")
+    ways = {"warp:5,0": (5, 0), "warp:5,4": (5, 4), "the west join": (0, 2)}
+    one = case("flute", road, {"cells": {"npc:1": [1, 2]}}, ways, {}, people=["npc:1"],
+               round={"warp:5,0": {"warp:5,4"}, "warp:5,4": {"warp:5,0"}})
+    assert close.widen([one]) == []
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"]["npc:1"])}
+    assert len(shut) == 3 and not close._flood(road - shut, {(0, 2)}) & {(5, 0), (5, 4)}
+    assert close._flood(road - shut, {(5, 0)}) & {(5, 4)}
+
+
+def test_a_gate_house_joins_the_two_doors_of_the_road():
+    road = {"warps": [{"at": [1, 1], "map": "made_gate_1f", "to": [0, 0]}, {"at": [2, 9], "map": "made_gate_1f", "to": [2, 0]},
+                      {"at": [8, 8], "map": "made_gate_1f", "to": [0, 2]}, {"at": [3, 3], "map": "made_house", "to": [0, 0]}]}
+    # the house's top corridor joins the first two doors; a wall row parts it from the third (Route 16's house: two corridors)
+    house = {"tiles": [[0] * 3] * 3, "cells": [0, 0, 0, 0x400, 0x400, 0x400, 0, 0, 0]}
+    assert held.round_ways(road, {"made_gate_1f": house, "made_house": house}) == {"warp:1,1": {"warp:2,9"}, "warp:2,9": {"warp:1,1"}}
+
+
+def test_no_wall_of_a_widened_gate_stands_where_a_door_is_walked_into_from():
+    """Route 16: a widened gate's trees stood on the cell before a house door."""
+    one = case("cut", ROOM, {"trees": [[3, 1]], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, steps={(3, 0)})
+    assert close.widen([one]) == []
+    assert (3, 0) not in {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+
+
+def test_a_door_gate_widened_onto_open_floor_is_a_barrier_there_not_a_door_leaf():
+    """Silph Co. 5F (31,7): a card door's leaf stood with floor on every side."""
+    layer = {"gates": [{"cells": [[3, 0]], "model": None, "make": "shutter"}], "cells": {}}
+    one = case("cardkey", ROOM, layer, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
+    room = floor(".......", ".......", ".......", ".......", ".......")
+    one["floor"] = room
+    one["ways"] = {"warp:0,2": {(0, 2)}, "warp:6,2": {(6, 2)}}
+    one["connected"] = {w: {w} for w in one["ways"]}
+    assert close.widen([one]) == []
+    made = {tuple(c): g["make"] for g in layer["gates"][1:] for c in g["cells"]}
+    assert made and all(make == "barrier" or close.in_a_gap(c, room) for c, make in made.items()), made
