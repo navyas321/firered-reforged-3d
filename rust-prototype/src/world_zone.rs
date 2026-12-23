@@ -441,6 +441,11 @@ impl Zone {
     }
 }
 
+/// A zone's place the world's own check would take: it starts on a walkable cell of its grid. -> what was wrong, for the log.
+fn started(_map: &mut Map) -> Option<String> {
+    None
+}
+
 /// The zones as a source of places. No file is opened here.
 pub struct ZonePlaces(pub Vec<Zone>);
 
@@ -1310,6 +1315,30 @@ mod tests {
         let meadow = world.map("meadow");
         assert!(meadow.terrain_walkable(meadow.spawn), "its one start is walkable");
         assert!(!meadow.terrain_walkable(Cell(1 - meadow.spawn.0, 0)), "the rest stays shut until the layer opens it");
+    }
+
+    /// No fault in one zone's data ends the game at start: a zone with no walked cell (and none its layer opens) is left out, with
+    /// the ways to it, and the others are the world.
+    #[test]
+    fn a_zone_with_no_walked_cell_is_left_out_of_the_world_and_the_rest_loads() {
+        let mut to_it = zone("good", &["..", ".."]);
+        to_it.doors = vec![serde_json::from_str(r#"{"id": "d", "cells": [[0, 0]], "to": "solid", "arrive": [0, 0], "face": "north"}"#).unwrap()];
+        let world = ZonePlaces(vec![to_it, zone("solid", &["##"])]).world(&|_, _| true).expect("the world is loaded");
+        assert_eq!(world.maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert!(world.maps[0].warps.is_empty(), "no way leads to what is not there");
+    }
+
+    /// A start outside the zone's grid, or on a blocked cell of a zone that has walked ones, is moved to a walked cell.
+    #[test]
+    fn a_start_outside_the_grid_or_blocked_is_moved_to_a_walked_cell() {
+        for spawn in [Cell(9, 9), Cell(-1, 0), Cell(0, 0)] {
+            let mut map = zone("z", &["#."]).map(&[]).unwrap();
+            map.spawn = spawn;
+            assert!(started(&mut map).is_some_and(|said| said.contains("z")), "{spawn:?} is named");
+            assert_eq!(map.spawn, Cell(1, 0));
+        }
+        let mut map = zone("z", &["#."]).map(&[]).unwrap();
+        assert_eq!(started(&mut map), None);
     }
 
     #[test]
