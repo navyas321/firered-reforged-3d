@@ -365,7 +365,7 @@ def test_a_gym_leader_stands_on_let_s_go_s_leader_spot_and_no_one_stands_in_a_se
     floor = {(x, y) for x in range(1, 7) for y in range(1, 5)}
     fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_BROCK")], tiles=[[0] * 8] * 6)
     cells = {"npc:1": (1, 3)}
-    assert anchors.leaders(fr, cells, spots, floor) == {"npc:1": "z:person:5"} and cells["npc:1"] == (4, 1)
+    assert anchors.leaders(fr, cells, spots, floor - {(4, 1)}) == {"npc:1": "z:person:5"} and cells["npc:1"] == (4, 1), "on his own shut cell, pressed from in front"
     grid = ["########", "#......#", "#......#", "#......#", "#......#", "########"]
     fr = place(npcs=[npc(2, (0, 3))], tiles=[[0] * 8] * 6)
     cells = {"npc:2": (1, 3)}

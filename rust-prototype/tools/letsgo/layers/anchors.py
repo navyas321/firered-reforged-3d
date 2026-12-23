@@ -333,7 +333,8 @@ LEADERS = ("_BROCK", "_MISTY", "_LT_SURGE", "_ERIKA", "_KOGA", "_SABRINA", "_BLA
 def leaders(place, cells, spots, walked):
     """A gym's leader stands on Let's Go's leader spot: a standing one that faces south, the northmost, where he is not on one already.
     Moves `cells`; -> {event: spot id}."""
-    own = sorted((s for s in spots if s["kind"] == "person" and not s.get("pose") and s.get("facing") == "south" and tuple(s["cell"]) in walked),
+    own = sorted((s for s in spots if s["kind"] == "person" and not s.get("pose") and s.get("facing") == "south"
+                  and {tuple(s["cell"]), (s["cell"][0], s["cell"][1] + 1)} & walked),  # his cell, or the one he is pressed from
                  key=lambda s: (s["cell"][1], s["cell"][0]))
     out = {}
     for n in place.get("npcs", []):
