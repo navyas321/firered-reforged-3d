@@ -1,0 +1,14 @@
+# The report relay. No secret stands in this file: the GitHub key is the Worker secret GITHUB_TOKEN (README.md).
+name = "firered-report-relay"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "PUT-THE-ID-FROM-STEP-2-HERE"
