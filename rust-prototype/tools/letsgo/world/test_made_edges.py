@@ -107,3 +107,11 @@ def test_the_sevii_houses_walls_and_roofs_a_center_s_and_rest_house_s_wall_a_pat
     assert wall_kinds.of(place('secondary/sevii_islands_123', 0x286, 0x287, 0x29f), ['###']) == ['hhh']
     assert wall_kinds.of(place('secondary/sevii_islands_67', 0x289, 0x299), ['##']) == ['hh']
     assert wall_kinds.of(place('secondary/fuchsia_city', 0x2cd, 0x19f, 0xd4, 0x207), ['####']) == ['hhgr']
+
+
+def test_a_center_s_and_a_mart_s_roof_and_wall_a_sevii_house_a_path_and_a_fence_post_are_named():
+    def place(second, *metatiles):
+        return dict(cells=list(metatiles), tilesets=['primary/general', second], behaviors=[0] * len(metatiles))
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x48, 0x49, 0x4a, 0x33, 0x41, 0x63), ['######']) == ['hhhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x291, 0x29b, 0x29c, 0x28a, 0x28b, 0x28c, 0x28d, 0x295), ['########']) == ['hhhhhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_45', 0xdc, 0xf8), ['##']) == ['gf']
