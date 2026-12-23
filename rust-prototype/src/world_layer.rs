@@ -162,7 +162,7 @@ pub fn read_what_holds(folder: &Path) -> Result<(Vec<Layer>, Vec<String>), Strin
     files.sort();
     let (mut layers, mut left) = (Vec::new(), Vec::new());
     for p in &files {
-        match crate::read_place_file(p).map_err(|e| e.to_string()).and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string())) {
+        match crate::read_place_file(p).map_err(|e| e.to_string()).and_then(|text| serde_json::from_str::<Layer>(&text).map_err(|e| e.to_string())) {
             Ok(layer) => layers.push(layer),
             Err(e) => left.push(format!("zone {} left out of the layers: {}: {e}", p.file_stem().unwrap_or_default().to_string_lossy(), p.display())),
         }
@@ -966,7 +966,7 @@ mod tests {
     fn a_layer_the_game_cannot_lay_is_named_and_left_out() {
         let (zones, layers, present) = made();
         let mut all = layers.clone();
-        all.push(serde_json::from_value(json!({"zone": "mt", "firered": "nowhere"})).unwrap());
+        all.push(serde_json::from_value(json!({"zone": "mr", "firered": "nowhere"})).unwrap());
         let (world, left) = lay_what_holds(zones, all, &present, &HashMap::new(), &HashMap::new());
         assert!(left.len() == 1 && left[0].contains("nowhere"), "{left:?}");
         assert!(world.unwrap().laid.is_some_and(|l| layers.iter().all(|row| l.layers.iter().any(|x| x.firered == row.firered))));

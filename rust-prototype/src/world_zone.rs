@@ -738,7 +738,7 @@ mod tests {
             ("ragged", file("ragged", "room", r#"".", "..""#, ""), "rows of one width"),
             ("flat", file("flat", "room", r#""..", "..""#, ""), "a height for every cell"),
             ("odd", file("odd", "room", r#"".?""#, ""), "no cell is written"),
-            ("sunk", file("sunk", "room", r##""##""##, ""), "no cell of it is walked"),
+            ("sunk", file("sunk", "room", r###""##""###, ""), "no cell of it is walked"),
             ("weedy", room("weedy", r#", "grass": [[5, 0]]"#), "grass outside"),
             ("walled", file("walled", "room", r##"".#""##, r#", "doors": [{"id": "walled:door:0", "cells": [[1, 0]], "to": "good", "arrive": [0, 0], "face": "north"}]"#), "neither walked nor water"),
             ("thrown", room("thrown", r#", "doors": [{"id": "thrown:door:0", "cells": [[1, 0]], "to": "good", "arrive": [9, 9], "face": "north"}]"#), "arrives past"),
