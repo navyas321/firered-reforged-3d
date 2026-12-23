@@ -61,3 +61,10 @@ def test_the_walks_and_the_lines_are_laid_with_the_places(tmp_path):
     made = json.loads((tmp_path / "lg" / "layers" / "made001.json").read_text(encoding="utf-8"))
     assert made["triggers"] == [{"events": ["trigger:1,2"], "cells": [[1, 2]]}] and [w["kind"] for w in made["walks"]] == ["still", "short", "turn"]
     assert "named" in made
+
+
+def test_a_rows_file_without_from_takes_the_places_first_way_into_the_table(tmp_path):
+    fr = {"id": "made_town", "warps": [{"at": [1, 1], "map": "made_cave"}, {"at": [2, 3], "map": "made_house"}], "connections": [{"direction": "up", "map": "made_road"}]}
+    assert plan.come_from(fr, {"made_house": "made002", "made_road": "made003"}) == "made_house"
+    assert plan.come_from(fr, {"made_road": "made003"}) == "made_road"
+    assert plan.come_from(fr, {}) is None

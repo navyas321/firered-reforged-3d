@@ -1,5 +1,5 @@
 """The alias table (design 2.0.0, section 2): "this FireRed place is that zone", with each zone's hand rows, one small file a zone under rows/.
-A file: {"zone", "firered", "from": the FireRed place its entrance is come from, "rows": [{"event", "spot" or "cell"}]}."""
+A file: {"zone", "firered", "from" (left out: plan.come_from): the FireRed place its entrance is come from, "rows": [{"event", "spot" or "cell"}]}."""
 import json
 import os
 from typing import NamedTuple
