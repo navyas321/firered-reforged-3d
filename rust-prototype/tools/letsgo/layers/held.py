@@ -489,8 +489,9 @@ def leaks(maps, zones, layers, gates, cases=None):
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
             connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
             opened = fr_world({name: place}, gates, everything)[0][name]  # FireRed's own with everything held: what it never joins
-            # a line's cell on FireRed's wall is nothing to reach: whether the line is crossed is story_leaks'
-            for ident in [i for i, (at, _) in targets.items() if i.startswith("trigger:") and at not in opened[0]]:
+            # the gate's own line, and a line's cell on FireRed's wall, are nothing to reach: whether a line is crossed is story_leaks'
+            own_lines = {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind}
+            for ident in [i for i, (at, _) in targets.items() if i in own_lines or i.startswith("trigger:") and at not in opened[0]]:
                 del targets[ident]
                 reaching.pop(ident, None)
             never = set()
