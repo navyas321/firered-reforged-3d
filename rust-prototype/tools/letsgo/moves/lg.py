@@ -60,6 +60,10 @@ def step(record):
         base['file'] = name
     else:
         base.update(_values(kind, timeline.words(record.params)))
+    if kind.do == 'particle_follow_model' and base.get('model', -1) >= 0:     # words 1 to 8: the point of the model, by name
+        point = b''.join(struct.pack('<I', w) for w in timeline.words(record.params)[1:9]).split(b'\0')[0].decode('latin1')
+        if point:
+            base['point_of'] = point
     if record.track >> 16:                              # two records of one frame for two settings: which is which is not known
         base['variant'] = record.track >> 16
     if kind.likely:

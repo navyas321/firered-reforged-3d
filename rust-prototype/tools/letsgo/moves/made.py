@@ -186,13 +186,19 @@ def prune(out_dir, game, kept):
 
 def own_clip(step, steps):
     """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
-    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts."""
-    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle') and m['at'] == step['at']), None)
+    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts. A state of the model's own name is
+    done at any frame: the player starts its motion over there. So is a settings file sent with such a state."""
+    held = [m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle')]
+    model = next((m for m in held if m['at'] == step['at']), None) or next((m for m in reversed(held) if m['at'] <= step['at']), None)
     if not model:
         return False
     own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
     if step['do'] == 'model_state':
         return step.get('state') == own
+    started = step['do'] == 'model_config' and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
+                                                   and s.get('state') == own for s in steps)
+    if model['at'] != step['at'] and not started:
+        return False
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 
@@ -205,14 +211,21 @@ def lacks(move, files, models, states=None):
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
+        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'turn_special' and step.get('spot') == 1) and not (
                 do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)
-        if do == 'model' and step['file'] not in models:
+        # A model the game names a locator is a point particles go with (one flat piece, its bones at its place): nothing
+        # of it is drawn, so it need not be made. Its place is in the steps.
+        if do == 'model' and step['file'] not in models and 'locator' not in step['file']:
             out.add('a model not made')
+        if do == 'particle_follow_model':
+            if 'model' not in step:
+                out.add("a follower's model is not read")
+            elif step.get('point_of') and 'point' not in step:
+                out.add("a follower's point on its model is not followed")
         if do != 'particle':
             continue
         if step['file'] not in files:

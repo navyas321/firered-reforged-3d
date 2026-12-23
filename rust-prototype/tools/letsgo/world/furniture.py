@@ -8,10 +8,109 @@ import sys
 HIGH = 250.0                                    # Let's Go units: what hangs above this is no piece one faces
 MADE_UP_NAME = re.compile(r'[0-9a-f]{16,}$')    # a part named by a hash says nothing: its parent does
 CELL = 100.0
+STAND = 0.6         # cells: the widest a thing's stand is
+LOW, HIGH_UP = 0.1, 1.2      # cells over the floor: where a stand's top lies (layers/anchors.py LIE)
+UNDER = 0.15        # cells: how far under a stand's top its holder's face may lie
+SAME = 0.02         # cells: two stands of one footprint
 EDGE = 0.05                                     # cells: a face that only touches the next cell's line does not stand on it
 
 
-def of(parts, origin, width, height):
+def height_under(triangle, x, z):
+    """The height of a face straight over or under (x, z), or None."""
+    a, b, c = triangle
+    d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+    if abs(d) < 1e-9:
+        return None
+    s = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+    t = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+    if min(s, t, 1 - s - t) < -1e-6:
+        return None
+    return s * a[1] + t * b[1] + (1 - s - t) * c[1]
+
+
+def bodies(parts, origin):
+    """The model's connected bodies (faces that share a corner's place), in cells of the zone."""
+    faces = [(name, [tuple((p[0] / CELL - origin[0], p[1] / CELL, p[2] / CELL - origin[1])) for p in t]) for name, triangles in parts for t in triangles]
+    root = list(range(len(faces)))
+
+    def find(i):
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+    at = {}
+    for i, (_, t) in enumerate(faces):
+        for p in t:
+            j = at.setdefault(tuple(round(v, 3) for v in p), i)
+            root[find(i)] = find(j)
+    made = {}
+    for i, (name, t) in enumerate(faces):
+        made.setdefault(find(i), {'name': name, 'faces': []})['faces'].append(t)
+    for body in made.values():
+        xs, ys, zs = ([p[i] for t in body['faces'] for p in t] for i in range(3))
+        body.update(box=(min(xs), min(zs), max(xs), max(zs)), bottom=min(ys), top=max(ys))
+    return list(made.values())
+
+
+def stand_points(parts, origin, heights=None):
+    """{holder's part name: [[x, y, z]]}: where things are set on a piece, found by shape alone: two or more stands of one footprint (small
+    bodies nested on a bigger holder; the widest of a nest is the stand); each point is the stand's footprint middle at the height of the
+    highest face straight under it, no higher than the top of its nest."""
+    every = bodies(parts, origin)
+    wide = lambda b: (b['box'][2] - b['box'][0], b['box'][3] - b['box'][1])
+    middle = lambda b: ((b['box'][0] + b['box'][2]) / 2, (b['box'][1] + b['box'][3]) / 2)
+    area = lambda b: wide(b)[0] * wide(b)[1]
+
+    def floor(x, z):
+        if heights and 0 <= int(z) < len(heights) and 0 <= int(x) < len(heights[int(z)]):
+            return heights[int(z)][int(x)] / CELL
+        return 0.0
+
+    def over(b, x, z, top):
+        """The heights of b's faces under (x, z), no more than UNDER below `top`."""
+        box = b['box']
+        if not (box[0] <= x <= box[2] and box[1] <= z <= box[3]):
+            return []
+        return [h for h in (height_under(t, x, z) for t in b['faces']) if h is not None and top - UNDER - 1e-6 <= h <= top + 1e-6]
+
+    found = []
+    for body in every:
+        x, z = middle(body)
+        if (max(wide(body)) <= STAND and LOW <= body['top'] - floor(x, z) <= HIGH_UP
+                and any(area(o) > area(body) and over(o, x, z, body['top']) for o in every if o is not body)):
+            found.append(body)
+    found.sort(key=area, reverse=True)
+    stands = []
+    for body in found:      # a candidate whose footprint lies inside a wider one's belongs to it
+        inside = lambda o: all(o['box'][i] - SAME <= body['box'][i] for i in (0, 1)) and all(body['box'][i] <= o['box'][i] + SAME for i in (2, 3))
+        outer = next((o for o in stands if inside(o)), None)
+        if outer:
+            outer['reach'] = max(outer['reach'], body['top'])      # the top of the whole nest (a cup stands on its pedestal)
+        else:
+            body['reach'] = body['top']
+            stands.append(body)
+
+    held = {}
+    for body in stands:
+        x, z = middle(body)
+        holders = [(max(h), o) for o in every if o is not body and area(o) > area(body) for h in [over(o, x, z, body['top'])] if h]
+        if holders:
+            holder = max(holders, key=lambda i: i[0])[1]
+            held.setdefault(id(holder), (holder, []))[1].append(body)
+    out = {}
+    for holder, of_it in held.values():
+        kept = [b for b in of_it if sum(all(abs(p - q) <= SAME for p, q in zip(wide(b), wide(o))) for o in of_it) > 1]
+        for b in kept:
+            x, z = middle(b)
+            tops = [h for o in every for h in [height_under(t, x, z) for t in o['faces']] if h is not None and h <= b['reach'] + 1e-6]
+            out.setdefault(holder['name'], []).append([round(x, 2), round(max(tops), 2), round(z, 2)])
+    for name, points in out.items():      # along the holder's longer side
+        along = 0 if max(p[0] for p in points) - min(p[0] for p in points) >= max(p[2] for p in points) - min(p[2] for p in points) else 2
+        points.sort(key=lambda p: (p[along], p[2 - along]))
+    return out
+
+
+def of(parts, origin, width, height, heights=None):
     """`parts`: [(name, [triangle: three (x, y, z) in the area's Let's Go units])]. -> [{"name", "cells"}] in names' order; parts of one name are one."""
     found, boxes = {}, {}
     for name, triangles in parts:
@@ -29,7 +128,9 @@ def of(parts, origin, width, height):
         xs, ys, zs = ([p[i] for p in boxes[name]] for i in range(3))
         return [round((min(xs) + max(xs)) / 2 / CELL - origin[0], 2), round(max(ys) / CELL, 2), round((min(zs) + max(zs)) / 2 / CELL - origin[1], 2)]
 
-    return [{"name": name, "cells": [list(c) for c in sorted(cells, key=lambda c: (c[1], c[0]))], "at": top(name)} for name, cells in sorted(found.items()) if cells]
+    points = stand_points(parts, origin, heights)
+    return [{"name": name, "cells": [list(c) for c in sorted(cells, key=lambda c: (c[1], c[0]))], "at": top(name),
+             **({"points": points[name]} if name in points else {})} for name, cells in sorted(found.items()) if cells]
 
 
 def name_of(bones, bone):
@@ -43,7 +144,7 @@ def name_of(bones, bone):
     return '/'.join(reversed(names))
 
 
-def read(romfs, where, origin, width, height):
+def read(romfs, where, origin, width, height, heights=None):
     """The furniture of a room's own model; nothing for a zone whose model lies in a pack."""
     if 'room' not in where:
         return []
@@ -65,4 +166,4 @@ def read(romfs, where, origin, width, height):
         points = [placed(model['bones'], group['bone'], v[:3]) for v in gf2glb.decode_positions(mesh)[1]]
         parts.append((name_of(model['bones'], group['bone']),
                       [[points[i] for i in poly['faces'][n:n + 3]] for poly in mesh['polys'] for n in range(0, len(poly['faces']), 3)]))
-    return of(parts, origin, width, height)
+    return of(parts, origin, width, height, heights)

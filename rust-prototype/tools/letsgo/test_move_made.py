@@ -139,6 +139,17 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+    # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
+    assert made.lacks(move(('model', {'file': 'made_locator.gfbmdl'})), {}, {}) == []
+    assert made.lacks(move(('model', {'file': 'made_null_move.gfbmdl'})), {}, {}) == ['a model not made']
+    # A particle that goes with a model passes only when its record's model is known and, where it names a point of the
+    # model, that point's place is in the step.
+    follow = lambda **more: move(('particle_follow_model', dict(handle=1, **more)))
+    assert made.lacks(follow(model=4), {}, {}) == []
+    assert made.lacks(follow(), {}, {}) == ["a follower's model is not read"]
+    assert made.lacks(follow(model=4, point_of='tip'), {}, {}) == ["a follower's point on its model is not followed"]
+    assert made.lacks(follow(model=4, point_of='tip', point=[]), {}, {}) == []
+    assert made.lacks(follow(model=-1), {}, {}) == []
     # A move's own sound counts only once its wave is made.
     assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
     # The user's clip by an attack's number is its attack clip, where no other step starts that one.
@@ -275,3 +286,21 @@ def test_an_unshaded_effect_models_material_keeps_its_rim_light(tmp_path):
     read = {'made/made.gfbmdl': [rimmed], 'lit/lit.gfbmdl': [shaded]}
     assert made.looks_of({'made.gfbmdl': 'models/made.glb', 'lit.gfbmdl': 'models/lit.glb'}, held, read.__getitem__) == {
         'models/made.glb': {'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0}}}
+
+
+def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
+    model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}
+    left = lambda step: made.lacks({'steps': [model, step], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
+    assert left(settings(2, 'made_hand')) == []
+    assert left(settings(5, 'made_hand')) == ['step model_config']     # set again later: it may start the motion over
+    assert left(settings(2, 'made_other')) == ['step model_config']
+
+
+def test_a_models_own_motion_started_later_is_what_the_player_does():
+    model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    state = {'do': 'model_state', 'at': 5, 'to': 5, 'handle': 3, 'state': 'made_hand'}
+    settings = {'do': 'model_config', 'at': 5, 'to': 5, 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+    left = lambda *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
+    assert left(state) == [] and left(state, settings) == []
+    assert left(dict(state, state='made_other'), settings) == ['step model_config', 'step model_state']

@@ -113,3 +113,9 @@ def test_the_colour_all_particles_are_multiplied_by_is_read():
     move = bd.convert([command(3, 'DprParticleMultiplyColorSet', end=9, col='1.000000,0.500000,0.000000', alpha='0.500000', move='0', reset='0')], 9)
     assert move['unread'] == [] and form.check(move) == []
     assert move['steps'] == [{'at': 3, 'to': 9, 'do': 'tint_particles', 'colour': [1.0, 0.5, 0.0], 'alpha': 0.5, 'reset': 0}]
+
+
+def test_a_models_animation_settings_file_is_read():
+    move = bd.convert([command(2, 'ModelCreate', group=3, file='x/made_hand'), command(2, 'ModelSetAnimationConfig', group=3, file='anm/made_hand.gfbanmcfg')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'][1] == {'at': 2, 'to': 2, 'do': 'model_config', 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}

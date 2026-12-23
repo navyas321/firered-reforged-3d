@@ -493,6 +493,21 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
 
 
+def test_a_market_stall_s_goods_are_stood_on_their_cells_from_the_mart_s_display_case():
+    class Pieces:
+        def part(self, zone, word):
+            assert (zone, word) == make_zone.made_furniture.FROM[0x82]
+            return 'pieces/case.glb', ['pictures/case.png'], 2.0, False
+
+    zone = dict(zone='isle', width=4, height=2, walls=[' mm ', '?   '], heights=[[0, 50, 100, 0], [0, 0, 0, 0]])
+    out, files, taken = make_zone.goods(zone, Pieces(), lambda line: None)
+    assert [(p['model'], p['at'], p['scale']) for p in out] == [('pieces/case.glb', [1.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
+                                                              ('pieces/case.glb', [2.5, 1.0, 0.5], [0.5, 0.5, 0.5])]
+    assert taken == {(1, 0), (2, 0)} and files == {'pieces/case.glb', 'pictures/case.png'}
+    Pieces.part = lambda self, zone, word: None      # no such part: the cells keep their wall block, never nothing
+    assert make_zone.goods(zone, Pieces(), lambda line: None) == ([], set(), set())
+
+
 def test_a_gate_the_layers_name_no_model_for_is_stood_by_its_kind_along_its_cells():
     """A script's set-tile wall: one Let's Go gate piece for each straight run of its cells, as wide as the run, saying whose cells it shuts."""
     class Pieces:

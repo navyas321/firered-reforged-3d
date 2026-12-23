@@ -93,7 +93,7 @@ KINDS = [
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
-    K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
+    K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('model', 'i', 0, 'grpNo'), ('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
                                                                 ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
     # The Pokemon's voice, its cry. Let's Go's 0x74 stands in four of the five moves where Brilliant Diamond has the command (likely).
     K('cry', 0x74, 'Sound3DPlayVoice', [('who', 'i', None, 'trg')], True),
@@ -106,6 +106,8 @@ KINDS = [
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),
+    # Which animation settings a model uses (Brilliant Diamond's alone): the file's name is the model's own in all but 3 of 61.
+    K('model_config', None, 'ModelSetAnimationConfig', [('file', 's', None, 'file')]),
     # The screen's feedback, the last picture kept and laid back over the new one (Brilliant Diamond's alone: no opcode). What `move`
     # (here `way`: 0 to 9) picks is not known.
     K('feedback_on', None, 'EffFeedbackEffectFlg', [('visible', 'i', None, 'enable')]),
