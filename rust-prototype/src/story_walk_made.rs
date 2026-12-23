@@ -71,6 +71,27 @@ fn reach(world: &World, starts: &[route::At], held: &HashSet<String>, edges: &[(
     seen
 }
 
+/// The ways into `place`, and what the walk had beside each: the fault's cause is read off it.
+fn ways_into(world: &World, seen: &HashSet<route::At>, place: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for map in &world.maps {
+        for w in map.warps.iter().filter(|w| w.map == place) {
+            let near: Vec<String> = [NORTH, SOUTH, WEST, EAST]
+                .into_iter()
+                .map(|d| {
+                    let c = w.at.offset(d);
+                    let there = seen.iter().any(|a| a.map == map.id && a.cell == c);
+                    let who = map.npcs.iter().filter(|p| p.at == c).map(|p| p.script.clone()).collect::<String>();
+                    format!("{c:?} {} {who}{}", if there { "walked" } else { "not" }, if map.in_bounds(c) && map.terrain_walkable(c) { "" } else { " wall" })
+                })
+                .collect();
+            let cells = seen.iter().filter(|a| a.map == map.id).count();
+            out.push(format!("    way in from {} {:?} ({cells} cells of it walked): {}", map.id, w.at, near.join("; ")));
+        }
+    }
+    out
+}
+
 /// Where a way into `place` sets one down: the cells of its own ways out.
 fn arrivals(world: &World, place: &str) -> Vec<route::At> {
     let Some(map) = world.maps.iter().find(|m| m.id == place) else { return Vec::new() };
@@ -143,6 +164,9 @@ fn the_story_walks_over_the_loaded_world() {
                     _ => format!("{} not reached ({} places walked)", step.place, places.len()),
                 };
                 faults.push(format!("step {} {}: {why}; stood on {} {:?}", n + 1, step.name, stood[0].map, stood[0].cell));
+                if inside.is_empty() {
+                    faults.extend(ways_into(&world, &seen, &step.place));
+                }
                 // (go on as if there, so that one stop does not hide the next)
                 stood.extend(arrivals(&world, &step.place).into_iter().take(4));
             }
