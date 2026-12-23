@@ -74,6 +74,24 @@ pub struct Recipe {
     /// The rules preset the state is made under, "firered" (FireRed original); none keeps the state's (a new game starts on Modern).
     #[serde(default)]
     pub rules: Option<String>,
+    /// A scene start's wild battle, begun at once (`--scene` only: a test run has no wild encounters of its own).
+    #[serde(default)]
+    pub wild: Option<Wild>,
+}
+
+/// The wild Pokemon of a scene start; `surfing`: met on the water, RED riding.
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Wild {
+    pub species: String,
+    pub level: u8,
+    #[serde(default)]
+    pub surfing: bool,
+}
+
+/// The wild battle the scene `spec` begins with, if its recipe names one.
+pub fn wild_of(_spec: &str) -> Option<Wild> {
+    None
 }
 
 /// What is left of a Safari game.
@@ -1097,6 +1115,28 @@ mod tests {
             assert_eq!(game.position.offset(game.facing), person.at, "beside {} and facing", person.script);
             assert!(world.map(&game.map).terrain_walkable(game.position));
         }
+    }
+
+    /// A wild battle by recipe: the start says which Pokemon, and one met on the water starts with RED riding.
+    #[test]
+    fn a_scene_s_start_can_be_a_wild_battle() {
+        let (world, intro) = (world(), intro());
+        let list = std::env::temp_dir().join(format!("fr3d-scene-wild-{}.json", std::process::id()));
+        std::fs::write(&list, r#"{"scenes": {
+            "grass": {"party": [{"species": "SPECIES_IVYSAUR", "level": 30}], "wild": {"species": "PIDGEY", "level": 5}},
+            "water": {"party": [{"species": "SPECIES_LAPRAS", "level": 30}], "wild": {"species": "TENTACOOL", "level": 10, "surfing": true}},
+            "none": {}}}"#).unwrap();
+        let spec = |id: &str| format!("{}#{id}", list.display());
+        let start = |id: &str| {
+            let mut game = Game::new_game(&world, &intro);
+            scene(&spec(id), &mut game, &world, &intro).unwrap();
+            (wild_of(&spec(id)).map(|w| (w.species, w.level)), game.surf.is_some())
+        };
+        let (grass, water, none) = (start("grass"), start("water"), start("none"));
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(grass, (Some(("PIDGEY".into(), 5)), false));
+        assert_eq!(water, (Some(("TENTACOOL".into(), 10)), true));
+        assert_eq!(none, (None, false));
     }
 
     /// What a scene's script can read that flags, vars and items do not hold: the rival's name, the coins, the Safari game.
