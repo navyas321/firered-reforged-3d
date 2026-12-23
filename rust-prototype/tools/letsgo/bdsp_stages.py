@@ -367,19 +367,10 @@ def put_folder(folder, files):
 # D-1454: a Setup that was stopped goes on from every model that is whole. The record is the rooms' own (goes_on.py): written after the model's files,
 # with each file's size. Records stand in <models>/.made as bd-<key> until a run ends with every model made.
 
-def code_stamp():
-    """Of the code that makes a model: a record another importer wrote is not taken."""
-    h = hashlib.sha256()
-    here = os.path.dirname(os.path.abspath(__file__))
-    for path in sorted(glob.glob(os.path.join(here, 'bdsp*.py'))) + [os.path.join(here, f) for f in ('import_letsgo_pokemon.py', 'stride_speed.py')]:
-        with open(path, 'rb') as f:
-            h.update(f.read())
-    return h.hexdigest()
-
-
-def stamp_of(code, what):
-    """`code` (code_stamp) and what one model is made from, in one string."""
-    return hashlib.sha256((code + json.dumps(what, sort_keys=True, default=repr)).encode('utf-8')).hexdigest()
+def stamp_of(what):
+    """What one model is made from (its table rows and numbers) in one string. Nothing of the importer's own code is in it: kept work outlives a
+    new version (D-1457), and the kinds a version changes are named by its Setup rows (goes_on.rs bd_begin)."""
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=repr).encode('utf-8')).hexdigest()
 
 
 def keep(models, name, of, result):
