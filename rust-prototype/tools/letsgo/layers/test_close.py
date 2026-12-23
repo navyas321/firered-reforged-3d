@@ -132,3 +132,52 @@ def test_ways_that_cannot_be_parted_are_one_side_and_no_thing_is_named_for_it():
     one = case("cut", floor("....."), {"trees": [[4, 0]], "cells": {"npc:2": [3, 0]}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0)}, {"npc:2": ["warp:0,0"]})
     left = close.widen([one])
     assert [why for _, _, why in left if "npc:2" in why] == [] and left and one["layer"]["cells"]["npc:2"] == [3, 0]
+
+
+def test_where_nothing_of_the_layer_holds_it_what_firered_has_for_good_parts_the_ways():
+    """Route 16's upper lane: FireRed keeps it off the lower one by a fence, which Let's Go's ground does not have."""
+    one = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, fr_shut=lambda c: "fence" if c[0] == 4 else None)
+    assert close.widen([one]) == []
+    assert sorted(tuple(b["cell"]) for b in one["layer"]["blocked"]) == [(4, 0), (4, 1), (4, 2)]
+    open_ground = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, fr_shut=lambda c: None)
+    assert close.widen([open_ground]) == [("town", "cut", "nothing of the layer holds it")] and "blocked" not in open_ground["layer"]
+
+
+def test_a_way_reached_one_way_only_does_not_stop_the_others_being_parted():
+    """Below a ledge: FireRed gets from the second way to the first and not back. The third way alone is shut off."""
+    one = case("cut", floor("....."), {"trees": [[2, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0), "warp:4,0": (4, 0)}, {},
+               connected={"warp:0,0": {"warp:0,0"}, "warp:1,0": {"warp:1,0", "warp:0,0"}, "warp:4,0": {"warp:4,0"}})
+    assert close.widen([one]) == []
+
+
+def test_the_cut_leaves_on_each_side_what_firered_reaches_from_it():
+    """A narrow spot by the entrance is the fewest cells; the people FireRed reaches from that entrance would be shut in behind it."""
+    room = floor("#......",
+                 ".......",
+                 "#......")
+    one = case("cut", room, {"trees": [[5, 1]], "cells": {"npc:2": [3, 0]}}, {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}, {"npc:2": ["warp:0,1"]})
+    assert close.widen([one]) == []
+    assert sorted(map(tuple, one["layer"]["trees"])) == [(5, 0), (5, 1), (5, 2)] and one["layer"]["cells"]["npc:2"] == [3, 0]
+
+
+def test_two_doors_the_street_reaches_are_one_side_though_neither_is_walked_from():
+    """A door cell is no ground to start from: FireRed reaches both doors from the street, so nothing parts them."""
+    one = case("badge1", floor(".....", "....."), {"triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}], "cells": {"trigger:2,0": [2, 0]}},
+               {"the south join": (0, 0), "warp:1,0": (1, 0), "warp:4,1": (4, 1)}, {}, lines={"trigger:2,0"},
+               connected={"the south join": {"the south join", "warp:1,0", "warp:4,1"}, "warp:1,0": {"warp:1,0"}, "warp:4,1": {"warp:4,1"}})
+    assert close.widen([one]) == [] and one["layer"]["triggers"][0]["cells"] == [[2, 0]] and "blocked" not in one["layer"]
+
+
+def test_an_actor_whose_scripts_only_keep_him_still_moves_like_anyone():
+    one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier"}], "cells": {"npc:1": [1, 1]}, "walks": [{"actor": 1, "kind": "still"}]},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:1": ["warp:6,0"]}, gate="cardkey")
+    assert close.widen([one]) == [] and one["layer"]["cells"]["npc:1"] != [1, 1]
+
+
+def test_a_door_cell_no_one_stands_on_is_parted_by_the_cells_before_it():
+    room = floor("#.....#",
+                 "......."[:7])
+    one = case("cardkey", room, {"gates": [{"cells": [[3, 1]], "model": None, "make": "barrier"}], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(room - shut, {(0, 1)}) & {(6, 1)}

@@ -126,36 +126,55 @@ def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
     got = _holders(case)
-    if not got:
-        return ["nothing of the layer holds it"]
-    now, take = got
+    held_by_nothing = not got  # then only what FireRed has for good can part the ways
+    now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
     floor = case["floor"] - set(now)
-    groups = []
+    # one side: the ways FireRed gets between, either way round (a ledge, a door cell no walk starts from) or by way of a third
+    members = [{way} for way in sorted(ways)]
     for way in sorted(ways):
-        if not any(way in g for g in groups):
-            groups.append(set(case["connected"][way]) | {way})
-    cells = [set().union(*(ways.get(w, set()) for w in g)) for g in groups]
+        linked = set(case["connected"][way]) | {way}
+        joined = [g for g in members if g & linked]
+        members = [g for g in members if not g & linked] + [set().union(*joined)]
+    members = sorted(sorted(g) for g in members)
+    stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
+    cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
+    apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
-    near = {c for c in floor if any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
+    near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
     stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]}
-    weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    shut_for_good = case.get("fr_shut", lambda c: None)
+    if held_by_nothing:
+        weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
+    else:
+        weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
     left, more = [], set()
     for i, mine in enumerate(cells):
-        others = set().union(*(c for j, c in enumerate(cells) if j != i)) if len(cells) > 1 else set()
+        others = apart[i] - mine
         got = cut(floor - more, mine, others, weight)
         if got is None:
-            left.append("no cells part %s from the other ways" % ", ".join(sorted(groups[i])))
+            left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
+        for ident, reaching in sorted(case["things"].items()):  # what FireRed reaches from this side stays on it
+            if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+                continue
+            own_side = mine | ({tuple(layer["cells"][ident])} & floor)
+            x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
+            kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1})
+            if kept is not None:
+                mine, got = own_side, kept
         for ident, reaching in sorted(case["things"].items()):  # what FireRed keeps from this side and Let's Go already has beyond the gap
-            if groups[i] & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+            if set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
                 continue
             x, y = layer["cells"][ident]
             beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
-            wider = cut(floor - more, mine, beyond, weight)
+            wider = cut(floor - more, mine, beyond, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1})
             if wider is not None:
                 others, got = beyond, wider
         more |= got
+    if held_by_nothing:
+        if not more or any(not shut_for_good(c) for c in more):
+            return ["nothing of the layer holds it"]
     if take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         gaps = sorted(c for c, what in stood.items() if not what)
@@ -173,13 +192,13 @@ def widen_one(case):
     open_floor = floor - more
     regions = [_flood(open_floor, c) for c in cells]
     pocket = open_floor - set().union(*regions) if regions else open_floor
-    walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", [])}
+    walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
     for ident, reaching in sorted(case["things"].items()):
         if ident in case["people"] or ident.startswith(("trigger", "warp")):
             continue
         at = tuple(layer["cells"][ident])
-        own = [i for i, g in enumerate(groups) if g & reaching]
+        own = [i for i, g in enumerate(members) if set(g) & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
         elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
         if _touches(at, region) and not _touches(at, elsewhere):
