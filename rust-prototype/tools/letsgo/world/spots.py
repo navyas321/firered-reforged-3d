@@ -63,6 +63,8 @@ def spots(zone, lists, origin, width, height, grass_of=None, dex=None):
             count[kind] = n + 1
             if row is None or row.get('mark') == EEVEE_ONLY:
                 continue
+            if kind == 'plant' and any(name_of(t) == 'sky_enc.gfbcol' for t in row['strings']):      # met flying: Let's Go shows nothing there
+                continue
             x, y, z = (row['at'][0] / CELL - origin[0], row['at'][1] / CELL, row['at'][2] / CELL - origin[1])
             cell = [math.floor(x), math.floor(z)]
             if not (0 <= cell[0] < width and 0 <= cell[1] < height):
