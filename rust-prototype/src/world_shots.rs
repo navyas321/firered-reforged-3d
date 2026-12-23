@@ -353,8 +353,18 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
 /// A made zone's open-air camera turns at most `MADE_TURN_ARC` either way (D-1557): a row that looks past it is brought to the arc's edge and
 /// said, so that no census is taken from where a player's camera never goes.
 fn within_arc(world: &firered_native_prototype::World, shot: Shot) -> (Shot, Option<String>) {
-    let _ = world;
-    (shot, None)
+    let map = world.map(&shot.map);
+    let arc = firered_native_prototype::riding::MADE_TURN_ARC.to_degrees().round();
+    // (as a turn either way of north)
+    let turned = (shot.look + 180.).rem_euclid(360.) - 180.;
+    if map.heights.is_empty() || map.indoor || turned.abs() <= arc {
+        return (shot, None);
+    }
+    let look = arc.copysign(turned).rem_euclid(360.);
+    // (straight behind is brought to the east edge, whichever way it was written)
+    let look = if turned == -180. { arc } else { look };
+    let said = format!("{}: look {} is past the camera's {arc} degrees out of doors, taken at {look}", shot.name, shot.look);
+    (Shot { look, ..shot }, Some(said))
 }
 
 fn stand(world: &firered_native_prototype::World, shot: &Shot) -> Result<Shot, String> {
@@ -569,6 +579,10 @@ pub(super) fn drive(
     // Where the row stands: its own cell, or the place's (`stand`). One whose place cannot be stood in is named and left out.
     let shot = match stand(&s.world, &shot) {
         Ok(shot) => {
+            let (shot, said) = within_arc(&s.world, shot);
+            if let Some(said) = said {
+                eprintln!("world shots: {said}");
+            }
             w.shots[w.index] = shot.clone();
             shot
         }
