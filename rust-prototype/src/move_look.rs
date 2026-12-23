@@ -242,6 +242,9 @@ pub(super) fn tint_look_models(
     mut field: ResMut<Assets<FieldMaterial>>,
     mut made: Local<HashMap<(AssetId<FieldMaterial>, [u32; 3]), Handle<FieldMaterial>>>,
 ) {
+    if models.is_empty() {
+        return;
+    }
     let row = director.player.look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let Some(row) = row else { return };
     for (root, model) in &models {
