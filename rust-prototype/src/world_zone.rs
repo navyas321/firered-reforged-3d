@@ -522,6 +522,13 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
 }
 
+/// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
+pub fn light(folder: &Path, zone: &str) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    json["light"].as_str().map(str::to_owned)
+}
+
 /// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
 pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
     let json = || -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?).ok() };

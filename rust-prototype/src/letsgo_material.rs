@@ -504,6 +504,8 @@ pub(super) struct LgUnswappable;
 /// Images that must clamp (light ramps / toon tables) and the ones already given mips.
 #[derive(Resource, Default)]
 pub(super) struct LgImages {
+    /// Whether the clouds fall on a model (`clouds_fall`), read once a file.
+    clouds: HashMap<String, bool>,
     clamp: HashSet<AssetId<Image>>,
     clamped: HashSet<AssetId<Image>>,
     done: HashSet<AssetId<Image>>,
@@ -1061,7 +1063,7 @@ pub(super) fn swap(
     p: Res<Preferences>,
     mut lg_images: ResMut<LgImages>,
     fade_buffer: Res<FadeBuffer>,
-    (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
+    (shading, look, mut owners, zones): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>, Option<Res<super::zone_scene::ZoneScenes>>),
     mut glb: ResMut<GlbTextures>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
     mut tick: Local<u32>,
@@ -1127,7 +1129,10 @@ pub(super) fn swap(
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
         let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
-        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([lg["cloud"].as_i64().unwrap_or(-1)]).collect();
+        let sky = zones.as_ref().and_then(|z| z.0.as_ref()).is_some_and(|(folder, world)| {
+            *lg_images.clouds.entry(key.clone()).or_insert_with(|| clouds_fall(folder, world, &key))
+        });
+        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
             if let Some(f) = file {
@@ -1567,21 +1572,33 @@ fn water_fields(kind: u32, lg: &serde_json::Value, fields: [Vec4; 3]) -> [Vec4; 
 }
 
 /// Where the cloud picture is read for a place on the ground: the shader's `cloud_factor`.
+/// Let's Go's field shader lays `LightProjMap` along the directional light: across it `(z, 0, -x)` of the light's way, up it their cross,
+/// with no time in it (the program has none, and every material's and every field animation's translate is 0, so the shadows stand).
+/// `CLOUD_ACROSS` and `CLOUD_HIGH` are its `LightProjMapScaleU/V` (0.5) and 1 per 1000 of its units, a cell being 100 of them.
 #[allow(dead_code)]
-pub(super) fn cloud_uv(_at: [f32; 3], _travel: [f32; 3]) -> [f32; 2] {
-    [0.; 2]
+pub(super) fn cloud_uv(at: [f32; 3], travel: [f32; 3]) -> [f32; 2] {
+    let travel = Vec3::from(travel);
+    let right = Vec3::new(travel.z, 0., -travel.x);
+    let s = Vec3::new(CLOUD_ACROSS * at[0], CLOUD_HIGH * at[1] + 0.001, CLOUD_ACROSS * at[2]);
+    [1. + s.dot(right), 1. - s.dot(travel.cross(right))]
 }
+
+const CLOUD_ACROSS: f32 = 0.05;
+const CLOUD_HIGH: f32 = 0.1;
 
 /// How much of its lit colour a place keeps under the cloud: the shader's `cloud_factor`.
 #[allow(dead_code)]
-pub(super) fn cloud_shade(_cloud: f32, _open: f32, _ambient: f32) -> f32 {
-    1.
+pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
+    let lit = |sun: f32| ambient + (1. - ambient) * sun;
+    lit(open.min(cloud)) / lit(open).max(1e-4)
 }
 
 /// Whether the model `scene` (as the asset server names it) lies under the open sky of the made world `world`.
 #[allow(dead_code)]
-pub(super) fn clouds_fall(_folder: &std::path::Path, _world: &str, _scene: &str) -> bool {
-    false
+pub(super) fn clouds_fall(folder: &std::path::Path, world: &str, scene: &str) -> bool {
+    let zone = scene.strip_prefix(world).and_then(|s| s.strip_prefix("/models/")).and_then(|s| s.strip_suffix(".glb"));
+    let zone = zone.map(|z| z.split('@').next().unwrap_or(z));
+    zone.and_then(|z| firered_native_prototype::world_zone::light(folder, z)).as_deref() == Some("default")
 }
 
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
