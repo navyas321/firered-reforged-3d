@@ -829,7 +829,9 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
 fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
     let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
+    // What both ways of making the models take: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
     let kinds_args = |cmd: &mut std::process::Command| {
+        cmd.env("FR3D_LETSGO_GOES_ON", "1");
         if let Some(kinds) = kinds {
             cmd.arg(format!("--kinds={}", kinds.join(",")));
             cmd.arg("--no-balls");
@@ -2779,6 +2781,29 @@ mod tests {
         let log = std::fs::read_to_string(&log_path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         (commands, result, log)
+    }
+
+    /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
+    #[test]
+    fn the_models_runs_are_told_to_go_on_from_a_stop() {
+        for reader_fails in [false, true] {
+            let dir = crate::testdir::TestDir::new(&format!("bd-goes-on-{reader_fails}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let cancel = AtomicBool::new(false);
+            let mut told: Vec<bool> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                told.push(cmd.get_envs().any(|(k, v)| k == "FR3D_LETSGO_GOES_ON" && v.is_some_and(|v| v == "1")));
+                if reader_fails && told.len() == 1 {
+                    return Err("helper exit code 1".into());
+                }
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &dir.path().join("game"), &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, None));
+            assert_eq!(result, Ok(()));
+            assert_eq!(told, [false, true], "the models' run, after the reading or instead of it");
+        }
     }
 
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
