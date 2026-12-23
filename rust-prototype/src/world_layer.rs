@@ -304,6 +304,39 @@ impl Laid {
         self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.gates.iter())
     }
 
+    /// Of a place stood apart, the half that alone meets `other` (its first cell and the one past its last) and the other half: each half
+    /// is crossed into its own neighbours only. None where the place is in one piece, or either half meets `other`.
+    fn half(&self, place: &str, other: &str) -> Option<[(Cell, Cell); 2]> {
+        if !self.stacked.contains(place) {
+            return None;
+        }
+        // (a neighbour cut in two is named by either of its zones)
+        let named = |zone: &str| {
+            let cut = self.parts.iter().find(|(_, parts)| parts.iter().any(|(z, _)| z == zone));
+            cut.map_or_else(|| self.place_of(zone).to_owned(), |(id, _)| id.clone())
+        };
+        let parts = self.parts.get(place).filter(|p| p.len() == 2)?;
+        let met = |zone: &str| self.reaches.get(zone).is_some_and(|r| r.iter().any(|n| named(n) == other));
+        let mine = match (met(&parts[0].0), met(&parts[1].0)) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => return None,
+        };
+        let cells = |(zone, at): &(String, Cell)| self.sizes.get(zone).map(|&(w, h)| (*at, Cell(at.0 + w, at.1 + h)));
+        Some([cells(&parts[mine])?, cells(&parts[1 - mine])?])
+    }
+
+    /// Whether a step off `place`'s own cells onto `p` is one toward `other`: `p` lies no nearer the other half than the one that meets it.
+    pub fn leaves_toward(&self, place: &str, other: &str, p: Cell) -> bool {
+        let far = |(first, past): (Cell, Cell)| (first.0 - p.0).max(p.0 - past.0 + 1).max(0) + (first.1 - p.1).max(p.1 - past.1 + 1).max(0);
+        self.half(place, other).is_none_or(|[mine, theirs]| far(mine) <= far(theirs))
+    }
+
+    /// Whether a way from `other` into `place` may end on `q`: inside the half that meets it.
+    pub fn entered_from(&self, place: &str, other: &str, q: Cell) -> bool {
+        self.half(place, other).is_none_or(|[(first, past), _]| q.0 >= first.0 && q.1 >= first.1 && q.0 < past.0 && q.1 < past.1)
+    }
+
     /// A laid world's layers alone (a test of what draws them).
     pub fn of(layers: Vec<Layer>) -> Laid {
         Laid { layers, ..Default::default() }
@@ -1859,6 +1892,29 @@ mod tests {
         let stood = |at: Cell| laid.about("town", at, &[], (5, 11)).into_iter().map(|(zone, at)| (zone, at.0, at.1)).collect::<Vec<_>>();
         assert_eq!(stood(Cell(1, 1)), [("mt", 0, 0), ("mr", 0, 1)].map(|(z, x, y)| (z.to_owned(), x, y)));
         assert_eq!(stood(Cell(1, 6)), [("mr", 0, 6), ("mt", 0, 5)].map(|(z, x, y)| (z.to_owned(), x, y)));
+    }
+
+    /// Route 2 into Pewter: each half of a place stood apart meets its own neighbours, and both neighbours may lie over the rows between
+    /// the halves. A step across a half's edge leads to that half's neighbour, and one from a neighbour into that half alone.
+    #[test]
+    fn a_stacked_half_is_crossed_into_its_own_neighbour_only() {
+        let (mut zones, mut layers, present) = made();
+        let more = ZonePlaces(vec![zone("mv", &["...", "...", "..."]), zone("mn", &["...", "...", "..."])]).world(&|_, _| true).unwrap();
+        zones.maps.extend(more.maps);
+        let join = |zones: &mut World, from: &str, to: &str, at: Cell| zones.maps.iter_mut().find(|m| m.id == from).unwrap().joined.push((to.into(), at));
+        // The upper half's neighbour lies under it, the lower half's over it: both cover the rows 4 and 5 between them.
+        join(&mut zones, "mt", "mv", Cell(0, 3));
+        join(&mut zones, "mv", "mt", Cell(0, -3));
+        join(&mut zones, "mr", "mn", Cell(0, -3));
+        join(&mut zones, "mn", "mr", Cell(0, 3));
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let goes = |from: &str, at: Cell| world.destination(from, at).map(|(to, cell)| (to, cell.0, cell.1));
+        assert_eq!(goes("town", Cell(1, 5)), Some(("mn".into(), 1, 2)), "north out of the lower half");
+        assert_eq!(goes("town", Cell(1, 4)), Some(("mv".into(), 1, 1)), "south out of the upper half");
+        assert_eq!(goes("mn", Cell(1, 3)), Some(("town".into(), 1, 6)), "back into the lower half");
+        assert_eq!(goes("mv", Cell(1, -1)), Some(("town".into(), 1, 2)), "back into the upper half");
+        assert_eq!(goes("mn", Cell(3, -2)), None, "the lower half's neighbour never leads into the upper half");
     }
 
     /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.
