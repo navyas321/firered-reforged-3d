@@ -3942,6 +3942,15 @@ fainted!".into(), id: None },
         assert_eq!(p.act_serial, acts, "no attack clip for a stat change");
     }
 
+    /// A move that brings its own sounds: each is asked at its time, the look's cues counted, none of ours with them.
+    #[test]
+    fn a_moves_own_waves_are_asked_at_their_times() {
+        let mut p = player_with_boxes();
+        p.start_own_cues(vec![(0., "a".into()), (0.5, "b".into())], 0.);
+        assert_eq!((p.look_cues, p.sounds.clone()), (2, vec![Ask::Wave("a".into())]));
+        assert_eq!(p.later, [(0.5, Ask::Wave("b".into()))]);
+    }
+
     /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who
     /// uses it (the player's side the left, the foe's the right).
     #[test]

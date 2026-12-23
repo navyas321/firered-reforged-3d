@@ -1168,6 +1168,19 @@ mod tests {
         (Sounds::new(Some(dir.to_path_buf())), dir)
     }
 
+    /// A made move's own wave: read from its file, asked for by its path and played with the effects' volume; one that is
+    /// not there is silence.
+    #[test]
+    fn a_moves_own_wave_is_played_from_its_file() {
+        let (mut s, dir) = installed(&[("made.wav", 8000, &[1000; 800])]);
+        let path = dir.join("made.wav").to_string_lossy().into_owned();
+        s.wave(&path);
+        s.wave("nowhere.wav");
+        assert_eq!(s.requests(), [Request::Wave(path), Request::Wave("nowhere.wav".into())]);
+        assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Z-3: the music is held, the fanfare plays, "wait for the fanfare" waits exactly the table's length, and the
     /// music comes back. Driven on a clock the test owns.
     #[test]

@@ -845,6 +845,25 @@ mod tests {
         assert_eq!(found.keys().copied().collect::<Vec<_>>(), ["MOVE_JUMP_KICK"]);
     }
 
+    /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
+    /// for any of them gives none, so that ours plays.
+    #[test]
+    fn a_move_brings_its_own_sounds_only_when_every_one_is_made() {
+        let dir = std::env::temp_dir().join(format!("made-sounds-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+            {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},
+            {"at":30,"to":30,"do":"sound","cue":"b","waves":["made/sounds/lg-2.wav","made/sounds/lg-3.wav"]}]},"files":{}}"#).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/53.json"), r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+            {"at":0,"to":0,"do":"sound","cue":"a","waves":["made/sounds/lg-1.wav"]},{"at":30,"to":30,"do":"sound","cue":"b"}]},"files":{}}"#).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let wave = |n: u32| dir.join("letsgo_effects").join(format!("made/sounds/lg-{n}.wav")).to_string_lossy().into_owned();
+        assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), Some(vec![(0., wave(1)), (0.5, wave(2)), (0.5, wave(3))]));
+        assert_eq!(found["MOVE_FLAMETHROWER"].own_sounds(0), None);
+        assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
+    }
+
     #[test]
     fn a_move_is_as_long_as_its_frames_and_lands_at_its_knock_back() {
         let m = made();
