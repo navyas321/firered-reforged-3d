@@ -1265,7 +1265,7 @@ mod tests {
             r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
                 {"at":0,"to":90,"do":"particle","handle":1,"file":"plain.ptcl","user":0},
                 {"at":0,"to":90,"do":"particle","handle":1,"file":"mirrored.ptcl","user":1},
-                {"at":0,"to":90,"do":"particle","handle":2,"file":"both.ptcl"}]}}"#,
+                {"at":0,"to":90,"do":"particle","handle":2,"file":"both.ptcl"}]},"files":{}}"#,
         )
         .unwrap();
         let files = |m: &Made| m.steps.iter().map(|s| s.file.clone()).collect::<Vec<_>>();
