@@ -700,6 +700,14 @@ impl Field {
     pub fn entering(&self) -> bool {
         self.entering
     }
+    /// The label the running script's next command lies after, for a log; empty with no script.
+    pub(super) fn standing_at(&self) -> String {
+        let Some(pc) = self.vm.as_ref().and_then(|v| v.pc) else { return String::new() };
+        match self.data.labels.iter().filter(|(_, at)| **at <= pc).max_by_key(|(label, at)| (**at, (*label).clone())) {
+            Some((label, at)) => format!("{label}+{:#x}", pc - at),
+            None => format!("{pc:#x}"),
+        }
+    }
     /// The number of the trainer a person's script battles (None where it battles nobody): what a high flyer's landing question reads
     /// to know who has not yet been fought and watches the way (flight_field.rs, FL-10).
     pub(super) fn trainer_of(&self, script: &str) -> Option<u16> {
