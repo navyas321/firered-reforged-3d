@@ -200,6 +200,7 @@ const F_T5: u32 = 32u;
 const F_LOWERED: u32 = 64u;
 // 2.0.0: a made world's water in its material's own two colours (letsgo_material::own_water).
 const F_OWN_WATER: u32 = 128u;
+const WATER_FLECK: f32 = 0.25;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -502,6 +503,12 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
         let pool_shallow = vec3<f32>(0.34, 0.80, 0.88);
         col = mix(pool_deep, pool_shallow, 0.35 + 0.65 * lift) * mix(0.88, 1.12, bands);
         alpha = 0.72;
+    }
+    // 2.0.0, a made world's water: its fleck picture (slot 2, WaterLightTex01) laid over it, drifting against the first wave; only its brightest
+    // spots show, and like the bands they fade out far from the eye.
+    if ((lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u) {
+        let fleck = textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t).r;
+        col = col + vec3<f32>(WATER_FLECK) * smoothstep(0.6, 1.0, fleck) * calm;
     }
     (*pbr_input).material.base_color = vec4<f32>(col, alpha);
     if ((lg.flags & F_T4) != 0u) {
