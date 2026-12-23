@@ -52,7 +52,7 @@ def entrance(z, come_from):
             return s["cell"]
     for join in z["joins"]:
         if join["to"] == come_from:
-            return _edge(z["walked"], join["side"])
+            return _edge(z["walked"] | z.get("water", set()), join["side"])  # one surfs in too
     return None
 
 

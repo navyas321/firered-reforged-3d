@@ -56,3 +56,9 @@ def test_a_firered_door_lets_go_joins_by_an_edge_takes_that_edge():
     place = {"warps": [{"at": [2, 9], "map": "made_ship"}, {"at": [3, 9], "map": "made_ship"}]}
     zone_form.join_warps(place, z, plan, {"made_ship": ["ship"]})
     assert plan.cells["warp:2,9"] == plan.cells["warp:3,9"] == (2, 4) and plan.unplaced == []
+
+
+def test_a_sea_zone_is_come_into_over_its_water():
+    """Route 21: the north end is water only; walked cells alone gave no edge there."""
+    z = {"walked": {(2, 9)}, "water": {(1, 0), (2, 0), (3, 0)}, "spots": [], "joins": [{"to": "made_town", "side": "north"}]}
+    assert zone_form.entrance(z, "made_town") == (2, 0)

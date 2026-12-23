@@ -119,6 +119,7 @@ when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` b
 by the same offset.
 
 A FireRed place Let's Go cuts in two (route2, route4) has a layer file on each of its two zones, both with that `firered`, each with its own part's events: the two files together are the place.
+A zone that holds two FireRed places (route21) has one layer file: the first place's keys at the top, the second's under `also` (a list of the same form).
 
 ## Added zones (places Let's Go lacks; maker: seat 3 from wave 4)
 An added zone is `zones/<zone>.json` in exactly the form above, its model under `models/`, and it is listed in `index.json`. The game cannot tell it from a zone read out of Let's Go. What differs in what is written:
