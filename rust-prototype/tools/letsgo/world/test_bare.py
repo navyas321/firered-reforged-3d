@@ -77,4 +77,13 @@ def test_land_is_where_let_s_go_s_own_floor_says_it_is_walked_or_not(tmp_path, m
     said = []
     bare.report(str(world), said.append)
     assert said[-1] == 'world: land walked or not with only water under it: 2 in all (sea 2)'
+    # a floor nothing is drawn under at all (under a room's wall) is not under water
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (everywhere - {(0, 0)}, set()))
+    said.clear()
+    bare.report(str(world), said.append)
+    assert said[-1] == 'world: land walked or not with only water under it: 1 in all (sea 1)'
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (everywhere, set()))
+    said.clear()
+    bare.report(str(world), said.append)
+    assert said[-1] == 'world: land walked or not with only water under it: 2 in all (sea 2)'
 

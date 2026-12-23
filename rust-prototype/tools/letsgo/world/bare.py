@@ -142,6 +142,7 @@ def report(world, say):
             walked = {(x, z): c for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row) if c in '.~'}
             every, land = of(name) if walked or zone.get('floor') else (set(), set())
             left, dry = set(walked) - every, floored(zone) - land
+            wet = dry & every       # drawn under, by water alone so far
             near = {}
             if (left or dry) and 'origin' in zone:
                 near = {other: [o['origin'][0] - zone['origin'][0], o['origin'][1] - zone['origin'][1]]
@@ -152,6 +153,7 @@ def report(world, say):
                     break
                 theirs, their_land = of(other)
                 left = {(x, z) for x, z in left if (x - dx, z - dz) not in theirs}
+                wet |= {(x, z) for x, z in dry if (x - dx, z - dz) in theirs}
                 dry = {(x, z) for x, z in dry if (x - dx, z - dz) not in their_land}
         except Exception as e:      # a count: it stops no run
             if stopped.not_the_maps(e):
@@ -161,8 +163,8 @@ def report(world, say):
         say('world: %s: walked cells with nothing drawn under them: %d' % (name, len(left)))
         if left:
             bare[name] = len(left)
-        if dry - left:
-            flooded[name] = len(dry - left)
+        if dry & wet:
+            flooded[name] = len(dry & wet)
     for text, found in (('walked cells with nothing drawn under them', bare), ('land walked or not with only water under it', flooded)):
         say('world: %s: %d in all%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else ''))
     return bare
