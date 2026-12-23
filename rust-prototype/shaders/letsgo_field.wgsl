@@ -557,7 +557,8 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     }
     var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
-        let crest = textureSample(t2_tex, t2_smp, uv + s1 * t).r * textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t).r;
+        // The second read at twice the repeat: at one place the two are the net itself, thick lines in large cells; apart, short flecks. A reading.
+        let crest = textureSample(t2_tex, t2_smp, uv + s1 * t).r * textureSample(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t).r;
         col = col + lg.rim_color.rgb * smoothstep(lg.rim.x, lg.rim.y, crest) * lg.rim.z;
     }
     if ((lg.flags & F_T3) != 0u) {
