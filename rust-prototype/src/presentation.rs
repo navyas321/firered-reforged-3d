@@ -7355,7 +7355,7 @@ pub(super) fn animate(
                 let m = s.world.map(&s.game.map);
                 let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
                 let (west, east) = floor.fold((i32::MAX, i32::MIN), |(w, e), c| (w.min(c.0), e.max(c.0)));
-                let half = frame_boom * (firered_native_prototype::riding::camera_fov(made) / 2.).tan() * 16. / 9.;
+                let half = frame_boom * (firered_native_prototype::riding::camera_fov(row) / 2.).tan() * 16. / 9.;
                 if west <= east { held_in_room(goal, west, east, half) } else { goal }
             }
             _ => goal,
