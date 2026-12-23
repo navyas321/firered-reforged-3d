@@ -156,7 +156,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 4 the sky shows through the floor by a gate's doorway, torn ground and dark holes lie beside the gate, and a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
-- Maps: In the harbor rooms of Four Island and Six Island the floor and walls are black.
+- Maps: In a test build just before this release, some rooms had a black floor and black walls, such as RED's house and the ferry harbors on One Island and Four Island. The likely cause has been taken out, but the rooms have not been looked at again yet.
 - Maps: In many caves the rocks are stacks of square blocks, tan even in the ice cave.
 - Maps: In Icefall Cave's back room the open water with its ice rocks is not drawn.
 - Maps: On the Trainer Card the badges you have won are plain discs.
