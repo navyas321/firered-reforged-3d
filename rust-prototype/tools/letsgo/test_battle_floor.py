@@ -56,7 +56,8 @@ def rows(j, binary, accessor):
 def worn(j, material):
     """The pictures of a made floor material's first, second and blend slots."""
     lg = material['extras']['lg']
-    assert (lg['kind'], lg['mix']) == (1, 4) and material['pbrMetallicRoughness']['baseColorTexture']['index'] == lg['tex'][0]
+    # (5, not 4: a made world's object names its second picture of light 4.)
+    assert (lg['kind'], lg['mix']) == (1, 5) and material['pbrMetallicRoughness']['baseColorTexture']['index'] == lg['tex'][0]
     return [j['images'][j['textures'][lg['tex'][k]]['source']]['name'] for k in (0, 1, 4)]
 
 

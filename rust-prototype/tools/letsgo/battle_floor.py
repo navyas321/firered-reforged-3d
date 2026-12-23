@@ -3,7 +3,7 @@
 weighed by the floor's vertex alpha. The converter has no rule for it and wore the first picture, the dirt, all over.
 
 Made here: Ground01 under the whole floor and Ground00 over it where the alpha is under 1, each written as the game's two-picture ground
-(letsgo_material: kind 1, `mix` 4). Readings: that the blend picture joins each pair (its second where white) and that the alpha weighs the
+(letsgo_material: kind 1, `mix` 5). Readings: that the blend picture joins each pair (its second where white) and that the alpha weighs the
 grounds this way round (the dirt then lies where the battlers stand, as in Let's Go's picture of the grass arena)."""
 import json
 import os
@@ -60,7 +60,7 @@ def apply(glb, texdir, maps):
         out = json.loads(json.dumps(source))
         out['name'] = '%s|%s' % (source['name'].split('|')[0], of[ground + 'Tex01'])
         out['pbrMetallicRoughness']['baseColorTexture'] = dict(index=first)
-        out['extras']['lg'].update(kind=1, mix=4, tex=[first, second, -1, -1, blend, -1])
+        out['extras']['lg'].update(kind=1, mix=5, tex=[first, second, -1, -1, blend, -1])
         j['materials'].append(out)
         return len(j['materials']) - 1
 

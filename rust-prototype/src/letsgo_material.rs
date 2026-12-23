@@ -1718,13 +1718,13 @@ fn flat_says(lg: &serde_json::Value) -> f32 {
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
 /// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
-/// (slot 1) (make_zone: `mix`), and a battle arena's floor 4 (slot 1, the blend picture at the second coordinates; battle_floor). Carried in `white.w`, which nothing else writes.
+/// (slot 1) (make_zone: `mix`), and a battle arena's floor 5 (slot 1, the blend picture at the second coordinates; battle_floor). Carried in `white.w`, which nothing else writes.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
-        Some(4) => 4.,
+        Some(5) => 4.,
         _ => 0.,
     }
 }
@@ -5161,7 +5161,8 @@ mod ground_mix_tests {
         assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
         assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, at).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");
-        assert_eq!(of(serde_json::json!({"mix": 4})), 4.);
+        // (5, not 4: a made world's object names its second picture of light 4.)
+        assert_eq!(of(serde_json::json!({"mix": 5})), 4.);
         assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
     }
 }
