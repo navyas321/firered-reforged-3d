@@ -249,6 +249,13 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         base = texture(pane, worn.get(first, (10497, 10497))) if pane else -1
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
+        shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
+        light = s['colors'].get('lightColor')
+        if shine and light and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
+            at = texture(shine['picture'], wraps_of(shine['sampler']))
+            if at >= 0:
+                lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
+                lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
         if base >= 0:
             pbr['baseColorTexture'] = dict(index=base)

@@ -70,6 +70,7 @@ struct LgParams {
     stripe_field: vec4<f32>,
     stripe_edge: vec4<f32>,
     stripe_middle: vec4<f32>,
+    gleam: vec4<f32>, // rgb: the highlight's colour (lightColor); w: its strength; 0 none (make_zone `gleam`)
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -193,6 +194,7 @@ const KIND_WATER: u32 = 5u;
 const KIND_WAVE: u32 = 6u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
+const KIND_CLIFF: u32 = 2u;
 const KIND_GAS: u32 = 10u;
 const KIND_FIRE: u32 = 9u;
 const F_T2: u32 = 4u;
@@ -439,6 +441,23 @@ fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
     let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
     let hue = lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4);
     return seen * mix(hue, vec3<f32>(1.0), lit);
+}
+
+// Let's Go's highlight picture (HighlightMap, HightlightMap: slot 3 on a cliff or a rock, else 5): grey, laid as the surface's own picture;
+// where it is bright the surface takes its light colour, on the lit side. The files give the picture, the colour and the strength; that
+// they are multiplied and added is our reading of them.
+fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    var mask = 0.0;
+#ifdef VERTEX_UVS_A
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T3) != 0u) {
+        mask = srgb_encode(textureSample(t3_tex, t3_smp, in.uv).rgb).r;
+    } else if (lg.kind == 0u && (lg.flags & F_T5) != 0u) {
+        mask = srgb_encode(textureSample(t5_tex, t5_smp, in.uv).rgb).r;
+    }
+#endif
+    let l = char_light(pbr_input);
+    let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
+    return pbr_input.material.base_color.rgb * lg.gleam.rgb * lg.gleam.w * mask * lit * (l.full / lg.light_ref);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
@@ -881,13 +900,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
-        out.color = vec4<f32>(object_shading(in, pbr_input), pbr_input.material.base_color.a);
+        out.color = vec4<f32>(object_shading(in, pbr_input) + gleam(in, pbr_input), pbr_input.material.base_color.a);
     } else if ((lg.flags & F_FOLIAGE) != 0u) {
         out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else {
         out.color = apply_pbr_lighting(pbr_input);
         if (lg.shadow.w > 1.5) {
             out.color = vec4<f32>(shade_tinted(out.color.rgb, pbr_input), out.color.a);
+        }
+        if (lg.gleam.w > 0.0) {
+            out.color = vec4<f32>(out.color.rgb + gleam(in, pbr_input), out.color.a);
         }
         if (lg.kind == KIND_WATER) {
             // The sun's highlight on the sea is soft: the brightest channel is rolled off toward WATER_PEAK (never pure white over an area), the hue kept,

@@ -238,6 +238,8 @@ pub(super) struct LgParams {
     stripe_field: Vec4,
     stripe_edge: Vec4,
     stripe_middle: Vec4,
+    /// The highlight's colour and strength (make_zone: `gleam`); zero, none.
+    gleam: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1238,6 +1240,7 @@ pub(super) fn swap(
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
                     stripe_middle: Vec4::ZERO,
+                    gleam: gleam_of(lg),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1328,6 +1331,7 @@ pub(super) fn fade_made_rock(
                             stripe_field: Vec4::ZERO,
                             stripe_edge: Vec4::ZERO,
                             stripe_middle: Vec4::ZERO,
+                            gleam: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1490,6 +1494,7 @@ pub(super) fn pool_water(
                         stripe_field: Vec4::ZERO,
                         stripe_edge: Vec4::ZERO,
                         stripe_middle: Vec4::ZERO,
+                        gleam: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1628,6 +1633,12 @@ fn own_shading(lg: &serde_json::Value) -> f32 {
 /// 2.0.0: what `shadow.w` says, which no kind reads otherwise: 2 the file carries the shade tint (make_zone: `tint`), 1 it does not.
 fn shade_says(lg: &serde_json::Value) -> f32 {
     if lg["tint"].as_u64() == Some(1) { 2. } else { 1. }
+}
+
+/// 2.0.0: a made material's highlight colour and strength (make_zone: `gleam`), zero where it has none.
+fn gleam_of(lg: &serde_json::Value) -> Vec4 {
+    let at = |i: usize| lg["gleam"][i].as_f64().unwrap_or(0.) as f32;
+    Vec4::new(at(0), at(1), at(2), at(3))
 }
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
