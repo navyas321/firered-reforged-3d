@@ -107,3 +107,9 @@ def test_the_radial_blurs_two_commands_are_read_at_their_frames():
         {'at': 27, 'to': 27, 'do': 'blur_on', 'visible': 1},
         {'at': 28, 'to': 34, 'do': 'blur', 'pos': [0.5, 0.25, 0.0], 'weight': 0.08, 'samples': 3},
         {'at': 62, 'to': 62, 'do': 'blur_on', 'visible': 0}]
+
+
+def test_the_colour_all_particles_are_multiplied_by_is_read():
+    move = bd.convert([command(3, 'DprParticleMultiplyColorSet', end=9, col='1.000000,0.500000,0.000000', alpha='0.500000', move='0', reset='0')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'] == [{'at': 3, 'to': 9, 'do': 'tint_particles', 'colour': [1.0, 0.5, 0.0], 'alpha': 0.5, 'reset': 0}]

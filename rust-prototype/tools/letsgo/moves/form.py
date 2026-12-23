@@ -113,6 +113,8 @@ KINDS = [
                                                 ('bright', 'Brightness'), ('contrast', 'Contrast'), ('saturation', 'Saturation'),
                                                 ('hue', 'Hue'))] + [('way', 'i', None, 'move')]),
     # The picture smeared out from a point: how strongly, over how many takes (`move` of it is not known).
+    # Every particle of the move multiplied by a colour (Brilliant Diamond's alone).
+    K('tint_particles', None, 'DprParticleMultiplyColorSet', [('colour', '3', None, 'col'), ('alpha', 'f', None, 'alpha'), ('reset', 'i', None, 'reset')]),
     K('blur_on', None, 'PostEffectRadialBlurFlg', [('visible', 'i', None, 'isEnable')]),
     K('blur', None, 'PostEffectRadialBlurSet', [('pos', '3', None, 'center'), ('weight', 'f', None, 'intensity'), ('samples', 'i', None, 'numSamples')]),
 ]

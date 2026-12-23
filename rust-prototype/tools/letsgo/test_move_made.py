@@ -247,3 +247,7 @@ def test_a_model_asked_for_a_state_it_has_is_whole():
 def test_a_models_light_leaves_nothing_out():
     steps = [{'do': 'model_light', 'at': 5, 'to': 5, 'handle': 3, 'dir': [0.0, -1.0, 0.0]}]
     assert made.lacks({'steps': steps, 'unread': []}, {}, {}) == []
+
+
+def test_the_particles_tint_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'tint_particles', 'at': 1, 'to': 1}], 'unread': []}, {}, {}) == []

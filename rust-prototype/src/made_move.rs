@@ -57,6 +57,8 @@ pub struct Step {
     pub ease: u32,
     /// A Pokemon's clips run this many times as fast.
     pub speed: f32,
+    /// `tint_particles`: back to no tint.
+    pub reset: u32,
     /// The way a light travels (`model_light`).
     pub dir: [f32; 3],
     /// The motion a model is asked for (`model_state`), by name.
@@ -793,6 +795,17 @@ impl Made {
         now.unwrap_or(none)
     }
 
+    /// What every particle's colour and alpha are multiplied by at a frame (`tint_particles`; all ones: nothing).
+    fn particle_tint(&self, frame: f32) -> [f32; 4] {
+        let mut now = [1.; 4];
+        for s in self.steps.iter().filter(|s| s.what == "tint_particles" && s.at <= frame) {
+            let to = if s.reset != 0 { [1.; 4] } else { [s.colour[0], s.colour[1], s.colour[2], s.alpha] };
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            now = std::array::from_fn(|i| now[i] + (to[i] - now[i]) * k);
+        }
+        now
+    }
+
     /// The lights the move has on a model at a frame (see `Model::light`), turned as the user faces. The file gives the way only:
     /// that it is the way the light travels, and that of two at one frame the second is a fill, are readings.
     fn light(&self, handle: u32, frame: f32, yaw: f32) -> Option<[[f32; 3]; 2]> {
@@ -895,6 +908,7 @@ impl Made {
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
+        let tint = self.particle_tint(frame);
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let origin = |f: f32| {
@@ -988,6 +1002,8 @@ impl Made {
             let second = (!e.colour_2.is_empty() && e.picture.as_ref().is_some_and(|p| p.linear || e.mix))
             .then(|| [1, 2, 3].map(|a| at_keys(&e.colour_2, t, a, 1.) * bright))
             .filter(|c| c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02));
+        let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
+        let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
         out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second });
         }
     }
@@ -1700,6 +1716,21 @@ mod tests {
         assert_eq!((at(3.).clip, at(3.).secs), (0, Some(0.1)));
         assert_eq!((at(36.).clip, at(36.).secs), (1, Some(0.7)));
         assert_eq!((at(48.).clip, at(48.).secs), (0, Some(0.1)));
+    }
+
+    /// The move's tint multiplies every particle from its frame, glides over the step's frames and ends at a reset.
+    #[test]
+    fn the_moves_tint_multiplies_its_particles() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":10,"to":20,"do":"tint_particles","colour":[1,0.5,0],"alpha":0},
+                {"at":40,"to":40,"do":"tint_particles","colour":[0,0,0],"alpha":0,"reset":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.particle_tint(5.), [1.; 4]);
+        assert_eq!(m.particle_tint(15.), [1., 0.75, 0.5, 0.5]);
+        assert_eq!(m.particle_tint(30.), [1., 0.5, 0., 0.]);
+        assert_eq!(m.particle_tint(45.), [1.; 4]);
     }
 
     /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts
