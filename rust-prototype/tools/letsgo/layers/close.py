@@ -130,12 +130,15 @@ def widen_one(case):
     now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
     floor = case["floor"] - set(now)
-    allowed = {way: frozenset(case["connected"][way]) | {way} for way in ways}
-    groups = sorted(set(allowed.values()), key=sorted)
-    members = [sorted(way for way in ways if allowed[way] == g) for g in groups]
+    # one side: the ways FireRed gets between, either way round (a ledge, a door cell no walk starts from) or by way of a third
+    members = [{way} for way in sorted(ways)]
+    for way in sorted(ways):
+        linked = set(case["connected"][way]) | {way}
+        joined = [g for g in members if g & linked]
+        members = [g for g in members if not g & linked] + [set().union(*joined)]
+    members = sorted(sorted(g) for g in members)
     cells = [set().union(*(ways[w] for w in g)) for g in members]
-    # what lies apart: ways neither of which FireRed reaches from the other (one way only, a ledge, stays joined)
-    apart = [set().union(*(ways[w] for w in ways if w not in g and not allowed[w] & set(members[i])), set()) for i, g in enumerate(groups)]
+    apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
     stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]}

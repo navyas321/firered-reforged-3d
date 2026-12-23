@@ -158,3 +158,11 @@ def test_the_cut_leaves_on_each_side_what_firered_reaches_from_it():
     one = case("cut", room, {"trees": [[5, 1]], "cells": {"npc:2": [3, 0]}}, {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}, {"npc:2": ["warp:0,1"]})
     assert close.widen([one]) == []
     assert sorted(map(tuple, one["layer"]["trees"])) == [(5, 0), (5, 1), (5, 2)] and one["layer"]["cells"]["npc:2"] == [3, 0]
+
+
+def test_two_doors_the_street_reaches_are_one_side_though_neither_is_walked_from():
+    """A door cell is no ground to start from: FireRed reaches both doors from the street, so nothing parts them."""
+    one = case("badge1", floor(".....", "....."), {"triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}], "cells": {"trigger:2,0": [2, 0]}},
+               {"the south join": (0, 0), "warp:1,0": (1, 0), "warp:4,1": (4, 1)}, {}, lines={"trigger:2,0"},
+               connected={"the south join": {"the south join", "warp:1,0", "warp:4,1"}, "warp:1,0": {"warp:1,0"}, "warp:4,1": {"warp:4,1"}})
+    assert close.widen([one]) == [] and one["layer"]["triggers"][0]["cells"] == [[2, 0]] and "blocked" not in one["layer"]
