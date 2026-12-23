@@ -53,6 +53,16 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
 #[derive(Component)]
 pub(super) struct ZonePiece(pub u64);
 
+/// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
+/// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
+pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
+    let mut mine = pieces.iter().filter(|(piece, _)| piece.0 == tag).peekable();
+    if mine.peek().is_none() {
+        return 1;
+    }
+    mine.filter(|(_, instance)| !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+}
+
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
