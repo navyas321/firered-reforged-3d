@@ -178,3 +178,19 @@ def test_the_second_dress_has_the_first_dresss_walls_in_the_sets_pictures():
     got = {tuple(map(tuple, wall[1][i:i + 4])) for i in range(0, len(wall[1]), 4)}
     assert got == asked and any(len({p[1] for p in q}) > 1 for q in got)
     assert max(p[1] for p in wall[1]) == 2.2      # a mass stands its height over the floor beside it
+
+
+def test_ice_and_thin_ice_cells_wear_the_floor_s_picture_made_a_sheet_of_ice(tmp_path):
+    """No set has a sheet of its own, so a slide cell would look like any floor cell: its picture is the floor's mixed pale."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='c', kind='cave', width=3, height=1, origin=[0, 0], cells=['...'], floor_kinds={'f': 'ground', 'i': 'ice', 'n': 'thin_ice'}, floor=['fin'])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
+    cells = lambda name: {int(sum(p[0] for p in m[1][i:i + 4]) // 4) for m in drawn if m[0]['name'] == name for i in range(0, len(m[1]), 4)
+                          if len({p[1] for p in m[1][i:i + 4]}) == 1}
+    assert cells('m_P_D_004_Floor_01_1F_02') == {0} and cells('ice_made') == {1, 2}
+    model, settings = sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
+    with Image.open(tmp_path / 'ice_made.png') as sheet:
+        r, g, b = sheet.convert('RGB').getpixel((0, 0))
+        assert r > 150 and g > 170 and b > 180      # the made-up floor's (90, 80, 70) turned pale blue

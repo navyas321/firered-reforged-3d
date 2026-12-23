@@ -2912,3 +2912,32 @@ def test_a_tree_mass_stands_a_tree_on_every_cell():
     dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
     stood = sorted(p['at'][0] for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree')
     assert stood == [1.5, 2.5, 3.5]      # deep in the wood as at its edge; a cell in no list that touches no way stays bare ground
+
+
+def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock():
+    """Route 23's diagonal of shut cells stood the sea's rocks on a lawn: half sunk, grey splinters out of the grass."""
+    class Pieces:
+        made, low = {('dress', 'town'): (dict(wall='tree', edges=dict(w=dict(model='searock', length=2, top=0))), set())}, {}
+
+        def boulder(self, zone, which):
+            return 'pieces/boulder.glb', set(), 0, True
+
+        def piece(self, *a, **k):
+            return None
+    zone = dict(zone='z', kind='route', cells=['...~', '....'], heights=[[0] * 4] * 2)
+    rows = [dict(cell=[0, 1], what='rock'), dict(cell=[3, 1], what='made_rock')]
+    made, files = make_zone.made_blocked(rows, zone, Pieces(), print)
+    assert [(p['model'], p['at']) for p in made if p['at'][0] < 2] == [('pieces/boulder.glb', [0.5, 0.0, 1.5])] and 'pieces/boulder.glb' in files
+    assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
+
+
+def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keeps_its_kind_s(monkeypatch):
+    asked = []
+    monkeypatch.setattr(make_zone, 'room_wear', lambda romfs, world, work, row: asked.append(row) or ('donor', 3, 2.0) if row['from'] == 't_shop' else None)
+    zones = {'x_elevator': {'doors': [{'to': 't_shop'}]}, 't_shop': {'source': {'room': 't_shop'}, 'doors': []},
+             'y_elevator': {'doors': [{'to': 't_bare'}]}, 't_bare': {'source': {'room': 't_bare'}, 'doors': []}, 'z_elevator': {'doors': []}}
+    dress = dict(room_wall='own', edges={})
+    assert make_zone.lift_dress('', '', '', 'x_elevator', zones, dress) == dict(room_wall=('donor', 3, 2.0), edges={})
+    assert asked == [{'from': 't_shop', 'material': 'wall'}] and dress['room_wall'] == 'own'      # the kind's own row is not written over
+    for name in ('y_elevator', 'z_elevator', 't_shop'):      # a donor with no such wall, no donor at all, no lift
+        assert make_zone.lift_dress('', '', '', name, zones, dress) is dress
