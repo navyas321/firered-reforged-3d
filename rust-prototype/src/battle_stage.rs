@@ -153,6 +153,8 @@ pub(super) struct StagePart;
 #[derive(Resource, Default)]
 pub(super) struct StageState {
     spawned: bool,
+    /// This battle's flat panel has its line in the log.
+    told_flat: bool,
     /// The battle's place was settled (at its first frame): the world where the player stands (`world`) or the far stage (BS-1).
     decided: bool,
     /// The frame of the strip of the world the battle stands on; None on the far stage.
@@ -872,6 +874,11 @@ pub(super) fn update(
         }
     }
     let want = screen.active && enabled(&p, &stages);
+    let flat = flat_reason(&p, &stages).filter(|_| screen.active);
+    if let Some(why) = flat.as_deref().filter(|_| !state.told_flat) {
+        eprintln!("[battle] drawn on the flat panel: {why}");
+    }
+    state.told_flat = flat.is_some();
     if want && !state.spawned {
         // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
         let set = s.world.maps.iter().find(|m| m.id == s.game.map).map_or(FarSet::Outdoor, far_set);
@@ -2784,8 +2791,14 @@ pub(super) fn hud_style(
 }
 
 /// Why the battle now starting is drawn on the flat panel; None: it has its 3D stage.
-fn flat_reason(_p: &Preferences, _stages: &Stages) -> Option<String> {
-    None
+fn flat_reason(p: &Preferences, stages: &Stages) -> Option<String> {
+    if !p.battle_3d {
+        Some("3D BATTLE STAGE is off (OPTION)".into())
+    } else if stages.scenes.is_empty() {
+        Some(format!("no battle arenas: {} is missing or names no file (Setup makes it from the player's Let's Go)", stages.looked.display()))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
