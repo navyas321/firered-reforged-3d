@@ -106,6 +106,8 @@ def emitter(name, t, material=None):
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        if e['shape'] == 'donut':
+            e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':
             e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
             e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))

@@ -233,7 +233,7 @@ def lacks(move, files, models, states=None):
         for e in files.get(step['file'], ()):
             if e.get('travels') and not e.get('per_unit'):
                 out.add('fires as it travels, spacing unknown')
-            if e.get('shape') in ('mesh', 'donut'):
+            if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:

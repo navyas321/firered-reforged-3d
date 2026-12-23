@@ -145,6 +145,9 @@ def test_brilliant_diamonds_falling_shape_and_blend():
 def test_a_brilliant_diamond_cone_gives_its_angle_its_filling_and_how_it_is_turned():
     shape = {'enabled': True, 'type': 8, 'angle': 90.0, 'radiusThickness': 0.25, 'length': 2.0, 'm_Rotation': {'x': -90.0, 'y': 0.0, 'z': 0.0},
              'arc': {'value': 360.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}}
+    ring = dict(shape, type=17, donutRadius=0.25)
+    e = bd_particles.emitter('made', system(ShapeModule=ring))
+    assert (e['shape'], e['tube']) == ('donut', 25.0)
     e = bd_particles.emitter('made', system(ShapeModule=shape))
     assert (e['shape'], e['angle'], e['hollow'], e['length'], e['tilt']) == ('cone', 1.5708, 0.75, 200.0, [-1.5708, 0.0, 0.0])
     e = bd_particles.emitter('made', system(ShapeModule=dict(shape, type=4, m_Rotation={'x': 0.0, 'y': 0.0, 'z': 0.0})))
