@@ -232,8 +232,9 @@ ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
-# tail, line and stripe; which of their words is the length is a reading and no word is known for the width or the colours.
-TRAIL_PARTS_SETTLED = False
+# tail, line and stripe; the length is the part's float of frames (a reading of which word); no word is known for the width or the colours,
+# which are the particle's own (a reading too). Settled by that; off again if a look at the game says wrong.
+TRAIL_PARTS_SETTLED = True
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
