@@ -106,12 +106,33 @@ def land(place, rows, cells, part=None):
         else:
             mx, my = sum(x for x, _ in islet) / len(islet), sum(y for _, y in islet) / len(islet)
             move = (round(x0 + mx * (x1 - x0) / width - mx), round(z0 + my * (z1 - z0) / height - my))
+        # whole inside the zone (or its part) where it fits there: nothing of FireRed's falls off an edge
+        move = tuple(max(start - min(c[k] for c in islet), min(move[k], end - 1 - max(c[k] for c in islet))) for k, (start, end) in enumerate(((x0, x1), (z0, z1))))
         there = {c: (c[0] + move[0], c[1] + move[1]) for c in islet}
         if sum(at(*c) == "~" for c in there.values()) * 2 <= len(islet):  # it lies on Let's Go's own ground (or wall): not the sea's
             continue
         out |= {c for c in there.values() if at(*c) == "~"}
         grass |= {there[c] for c in tall if at(*there[c]) == "~"}
     return [list(c) for c in sorted(out)], [list(c) for c in sorted(grass)]
+
+
+def ashore(place, cells, rows, walked):
+    """A thing FireRed has on dry land never stands on water: it goes to the nearest walked cell nothing holds. Changes `cells`."""
+    width = len(place["tiles"][0])
+    terrains = place.get("terrains") or [0] * len(place["cells"])
+    ats = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    ats.update({"sign:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("signs", [])})
+    ats.update({"hidden:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("hidden_items", [])})
+    for ident, at in sorted(ats.items()):
+        to = cells.get(ident)
+        if not to or tuple(to) in walked or terrains[at[1] * width + at[0]] == 2:
+            continue
+        x, z = to
+        if not (0 <= z < len(rows) and 0 <= x < len(rows[z]) and rows[z][x] == "~"):
+            continue
+        free = walked - {tuple(c) for c in cells.values()}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c[1], c[0]))
 
 
 def _beside(cell, floor, sides):
