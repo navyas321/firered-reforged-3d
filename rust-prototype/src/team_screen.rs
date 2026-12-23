@@ -1063,7 +1063,12 @@ That is a truly impeccable name!"));
         // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
         team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
-            Effect::Swap(a, b) => session.state.party.swap(a, b),
+            Effect::Swap(a, b) => {
+                if let (Some(first), Some(second), true) = (session.state.party.get(a).map(|m| m.species), session.state.party.get(b).map(|m| m.species), a != b) {
+                    session.state.quest_events.push(firered_native_prototype::quest_log_uses::party_order(first, second));
+                }
+                session.state.party.swap(a, b)
+            }
             Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
             // ITEM, GIVE: the BAG opens to pick the item to give (bag_screen.rs, `give`); B there comes back to this card.
             Effect::GiveFromBag(slot) => {

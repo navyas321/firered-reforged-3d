@@ -5,6 +5,10 @@ use crate::quest_log::ev;
 use crate::quest_log_events::used_item;
 
 pub const ITEM_ESCAPE_ROPE: u16 = 85;
+const ITEM_TOWN_MAP: u16 = 361;
+/// item.c AddBagItem's list: the Parcel, POKe FLUTE, SECRET KEY, BIKE VOUCHER, GOLD TEETH, OLD AMBER, CARD KEY, LIFT KEY, both FOSSILS, SILPH SCOPE, BICYCLE, TOWN MAP,
+/// VS SEEKER, TEACHY TV, RAINBOW PASS, TEA, POWDER JAR, RUBY, SAPPHIRE.
+const STORY_ITEMS: [u16; 20] = [349, 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 360, ITEM_TOWN_MAP, 362, 366, 368, 369, 372, 373, 374];
 const BAG_USES: [u16; 11] = [
     260, // coin case
     372, // powder jar
@@ -38,27 +42,48 @@ pub fn queue_bag_use(events: &mut Vec<(u16, Vec<u16>)>, item: u16, section: u8) 
 
 /// The party's order was switched from its card (party_menu.c SetSwitchedPartyOrderQuestLogEvent).
 pub fn party_order(first: u16, second: u16) -> (u16, Vec<u16>) {
-    let _ = (first, second);
-    (0, Vec::new())
+    (ev::SWITCHED_PARTY_ORDER, vec![first, second])
 }
 
 /// A Pokemon put somewhere in the PC (pokemon_storage_system_tasks.c, SetPCUsedQuestLogEvent's table). A place is a box's number, or None for the party; `moved` is the
 /// species in hand, `there` the one it changes places with. None where FireRed tells nothing: a change of places inside the party.
 pub fn box_event(from: Option<u8>, to: Option<u8>, moved: u16, there: Option<u16>) -> Option<(u16, Vec<u16>)> {
-    let _ = (from, to, moved, there);
-    None
+    if moved == 0 {
+        return None;
+    }
+    let two = |a: u8, b: u8| u16::from(a) | (u16::from(b) << 8);
+    Some(match (from, to, there) {
+        (None, None, _) => return None,
+        (None, Some(b), None) => (ev::DEPOSITED_MON_PC, vec![moved, u16::from(b)]),
+        (Some(b), None, None) => (ev::WITHDREW_MON_PC, vec![moved, u16::from(b)]),
+        (Some(a), Some(b), None) if a == b => (ev::MOVED_MON_WITHIN_BOX, vec![moved, u16::from(a)]),
+        (Some(a), Some(b), None) => (ev::MOVED_MON_BETWEEN_BOXES, vec![moved, two(a, b)]),
+        (Some(a), Some(b), Some(other)) if a == b => (ev::SWITCHED_MONS_WITHIN_BOX, vec![other, moved, u16::from(a)]),
+        (Some(a), Some(b), Some(other)) => (ev::SWITCHED_MONS_BETWEEN_BOXES, vec![moved, other, two(a, b)]),
+        (Some(b), None, Some(other)) => (ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![moved, other, u16::from(b)]),
+        (None, Some(b), Some(other)) => (ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![other, moved, u16::from(b)]),
+    })
 }
 
 /// The key item FireRed tells when it first comes to hand (item.c AddBagItem); the map section is filled where it is told (`with_section`).
 pub fn story_item(item: u16) -> Option<(u16, Vec<u16>)> {
-    let _ = item;
-    None
+    STORY_ITEMS.contains(&item).then(|| (ev::OBTAINED_STORY_ITEM, vec![item, 0]))
 }
 
 /// The words of a queued event, with the map section of where the player stands for those that carry it. None: not told here (the TOWN MAP outside the rival's house).
 pub fn with_section(id: u16, words: &[u16], map: &str, section: u8) -> Option<Vec<u16>> {
-    let _ = (id, map, section);
-    Some(words.to_vec())
+    let mut words = words.to_vec();
+    if id == ev::OBTAINED_STORY_ITEM {
+        if words.first() == Some(&ITEM_TOWN_MAP) && map != "rival_home" {
+            return None;
+        }
+        words.resize(2, 0);
+        words[1] = u16::from(section);
+    } else if id == ev::ARRIVED {
+        words.resize(1, 0);
+        words[0] = u16::from(section);
+    }
+    Some(words)
 }
 
 /// A held item moved between the bag, the party and the PC.
