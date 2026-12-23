@@ -266,6 +266,15 @@ def deck_piece(material):
     return any(word in (material or '').split('|')[0] for word in DECK_PIECES)
 
 
+def land_piece(material):
+    """What `harbour_rules.classes` calls land, by the material's name: ground, paving, bridge, walk, rock or a walk surface; no water, no standing thing."""
+    import harbour_rules
+    short = harbour_rules.picture_part(material or '', False)
+    if scenery_kinds.is_water(short) or scenery_kinds.kind(short, False) in scenery_kinds.STANDING:
+        return False
+    return scenery_kinds.kind(short, False) in ('ground', 'paving', 'bridge', 'walk', 'rock') or harbour_rules.is_walk_surface(short)
+
+
 def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
     """Rules c and d, run once a map: each deck takes one source. A deck Let's Go's pieces fit is left alone; every other is made: the pieces on its cells,
     the cells beside it and the water (outside a fitting deck) are cut off `files`, and its top, kerbs and sides are written to `dst`. Returns
@@ -287,6 +296,8 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
         off = set().union(*(zone(run, water) for run in made_runs)) - kept
         for f in files:
             wet.cut_ground(f, {c: float('-inf') for c in off}, which=deck_piece)
+            # design 3f: on a made deck's cells and on the water, Let's Go's ground goes whatever it is made of; the bed under the sea stays
+            wet.cut_ground(f, {c: sea_y for c in (set().union(*made_runs) | water) - kept}, which=land_piece)
         for run in made_runs:
             got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3, stone=stone_cells(fm))
             faces['floor_deck'] += got['top']
