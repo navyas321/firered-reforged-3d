@@ -2,7 +2,7 @@
 import anchors
 import walks
 
-NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm", "checkflag", "checktrainerflag", "addvar"]
+NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm", "checkflag", "checktrainerflag", "addvar", "copyvar"]
 HANDLERS = ["ScrCmd_" + n for n in NAMES]
 UP, DOWN, LEFT, RIGHT = 0x11, 0x10, 0x12, 0x13
 
@@ -219,3 +219,15 @@ def test_an_actor_an_earlier_scene_leaves_somewhere_comes_to_the_player_from_the
     ends = {w["label"]: w["ends"] for w in walks.read(town, field).walks}
     assert ends["Made_Movement_Come"] == [((7, 1), (3, 3))]
     assert ends["Made_Movement_Leave"] == [((3, 3), (4, 6))]
+
+
+def test_a_switch_on_a_variable_the_script_set_takes_its_one_case():
+    """The mansion's statue is one script for four floors: each floor's barriers were laid on every floor."""
+    case = lambda k, label: [("compare_var_to_value", (2, 0x8000), (2, k)), ("call_if", (1, 1), (4, label))]
+    field = build({
+        "Made_EventScript_Statue": [("setvar", (2, 0x8004), (2, 1)), ("copyvar", (2, 0x8000), (2, 0x8004))] + case(0, "Made_Ground") + case(1, "Made_Upper") + [("end",)],
+        "Made_Ground": [("setmetatile", (2, 1), (2, 1), (2, 0), (2, 1)), ("return",)],
+        "Made_Upper": [("setmetatile", (2, 2), (2, 2), (2, 0), (2, 1)), ("return",)],
+    })
+    town = place(signs=[{"at": [4, 4], "script": "Made_EventScript_Statue"}])
+    assert set(walks.read(town, field).tiles) <= {(2, 2)} and (1, 1) not in walks.read(town, field).named
