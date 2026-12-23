@@ -232,11 +232,11 @@ def needed_bd(game):
     return want
 
 
-def make(waza, out_dir, manifest):
+def make(waza, out_dir, manifest, moves=MOVES):     # `moves`: others, to look at by hand
     """Writes made/<number>.json for the MOVES from the game's files under `waza`; returns the numbers made. A move whose files do
     not read is left out (it keeps our look) and said."""
     done = []
-    for number in MOVES:
+    for number in moves:
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)
