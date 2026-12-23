@@ -31,7 +31,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Setup**
 
 - When a piece of the water, border or wall steps runs out of memory, Setup makes it again on its own.
-- When memory runs out while Setup makes a Pokémon or a person from Let's Go, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
+- When memory runs out while Setup makes a Pokémon or a person from Let's Go or Brilliant Diamond, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
 - After a long time without updating, Setup says so in one short line instead of listing every change.
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
