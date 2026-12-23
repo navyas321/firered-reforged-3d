@@ -2,6 +2,7 @@
 
 An emitter's block has no field names. The offsets below were set against Brilliant Diamond's named particle systems of the same
 files and names (2,894 twin pairs); what did not follow its twin there is not read."""
+import math
 import struct
 
 import lg_particle
@@ -79,6 +80,11 @@ def emitter(name, block):
     e.update(_motion(block))
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
+    # The turn a particle is born with, three angles from 0x700: none of it is read yet. A half turn of the card (the lower jaw of a
+    # bite) turns the picture over, so a move with one is held.
+    x, y, z = _three(block, 0x700)
+    if not x and not y and abs(abs(z) - math.pi) < 0.01:
+        e['unread'] = ['starting half turn']
     if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
         e['turn_random'] = abs(_f(block, 0x718))
     if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock

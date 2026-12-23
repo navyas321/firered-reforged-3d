@@ -679,3 +679,11 @@ def test_an_emitter_without_depth_test_says_so():
     # Flash's glow (148) and Crunch's teeth (242) are laid over whatever stands before them; the byte at 0x899 is the depth test.
     assert lg_particles.emitter('made', block())['through'] is True
     assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
+
+
+def test_a_half_turn_at_birth_holds_its_move():
+    # Crunch (242): the lower jaw's emitters start turned half way round, which is not read, so both rows of teeth point down.
+    half = lg_particles.emitter('made', block(floats=[(0x708, 3.14159)]))
+    assert half['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+    for floats in ([], [(0x708, 0.7854)], [(0x700, 1.5708), (0x708, 3.14159)]):
+        assert 'unread' not in lg_particles.emitter('made', block(floats=floats))
