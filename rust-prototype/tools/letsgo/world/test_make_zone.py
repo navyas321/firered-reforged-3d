@@ -641,14 +641,20 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'],
                                                               spots=[], furniture=[dict(name='bm_tv01', cells=[[2, 0]])])))
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=[dict(cell=[0, 1], behavior=0x94), dict(cell=[2, 0], behavior=0x86)],
-                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x89)])])))
+                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x9C)])])))
     said = []
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
     made = [p for p in pieces if box_of(tmp_path / p['model'])[1] == ['s']]
     assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
-    # (the unmade kind was the telephone until it was made by rule; a cabinet has no part named yet)
-    assert any('0x89' in line for line in said), 'a kind nothing is made of yet is named'
+    # (every answering kind has a piece now, so the example is a behaviour outside the answering set: it is still named, not passed over)
+    assert any('0x9c' in line.lower() for line in said), 'a kind nothing is made of yet is named'
+
+
+def test_every_answering_kind_of_firered_s_furniture_has_a_thing_to_stand_there():
+    """R15: none of FireRed's answering furniture falls to nothing, on any place: each kind has Let's Go's part of it, or is made by rule."""
+    from world import made_furniture
+    assert sorted(hex(b) for b in made_furniture.acts.ACTS if b not in made_furniture.FROM and b not in made_furniture.MADE_BY_RULE) == []
 
 
 def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, monkeypatch):
