@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 41
+MADE = 42
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
 # floor: drawn as it stands it is a pale sheet over the whole forest
@@ -297,11 +297,12 @@ def laid_on(model):
     return out
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None):
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
-    each file's clip is written as the animation of that name."""
+    each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
+    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first two sets is written as 1 - V, as glTF counts it."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -544,7 +545,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
             for kind, (name, width) in ATTRIBUTES.items():
                 if kind in cols:
-                    attributes[name] = acc([tuple(cols[kind][v][:width]) for v in order], width, target=34962)
+                    values = [tuple(cols[kind][v][:width]) for v in order]
+                    if v_from_bottom and kind in (3, 4):
+                        values = [(u, 1.0 - w) for u, w in values]
+                    attributes[name] = acc(values, width, target=34962)
             if colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
@@ -1097,7 +1101,7 @@ class Pieces:
             return None
         self.wide[name, parts] = footprint(found[0])
         motion = motions_of(self.romfs, name) if opens else None
-        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)}, motion=motion)
+        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)}, motion=motion, v_from_bottom=True)
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(self.world, uri), data)
         self.made[key] = uri, worn(data), missing
