@@ -324,9 +324,15 @@ class MemoryGate:
         held = [w.read() for w in workers]
         share = self.current_share()
         if figure is None and running_figures is None:
+            # A worker that stands idle keeps what it grew to and the new unit goes to it: it is not counted a second time, and the other idle
+            # ones grow no further. Busy after this start: the running units' workers and the new one's, taken as those that hold least (they
+            # have the most to grow). Counted twice, a share of the PC let the rooms run almost one at a time (D-1467).
             figure = max([start] + [peak for _, peak in held])
-            still = sum(max(0, figure - now) for now, _ in held) + figure * max(0, running - len(held))
-            begin = figure
+            nows = sorted(now for now, _ in held)
+            grows = sum(max(0, figure - now) for now in nows[:running + 1]) + figure * max(0, running + 1 - len(nows))
+            if (free_commit() if free is None else free) - grows < reserve():
+                return False
+            return share is None or sum(nows) + grows <= share
         else:
             begin = figure or start
             each = [(f or start or begin) for f in (running_figures if running_figures is not None else [None] * running)]

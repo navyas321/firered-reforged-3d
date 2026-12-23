@@ -182,3 +182,18 @@ def test_a_models_record_is_the_same_kind_as_a_rooms(tmp_path):
     assert goes_on.read_model(folder, 'pm0001') is None
     goes_on.record_model(folder, 'pm0002', {}, ['missing.glb'])
     assert goes_on.read_model(folder, 'pm0002') is None
+
+
+def test_a_newer_setups_rows_make_their_maps_again_after_the_copy_is_put_back(tmp_path, monkeypatch):
+    import import_letsgo_field as field
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    out = made_folder(tmp_path)
+    field.passes_over(out, None)
+    half_pass(out)
+    write(out, goes_on.REMAKE, b'["two"]')
+    field.keyed_plan(out, 'no-romfs', [], {})
+    assert map_keys.unpassed(out) == {'maps': ['one'], 'passing': False}
+    assert not os.path.exists(os.path.join(out, goes_on.REMAKE))
+    write(out, goes_on.REMAKE, b'["*"]')
+    field.keyed_plan(out, 'no-romfs', [], {})
+    assert map_keys.unpassed(out)['maps'] == []

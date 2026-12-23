@@ -1,10 +1,12 @@
 //! D-1426: a Setup that was stopped goes on from every map, room and model that is whole. What a stopped run was making (the scenery folder, and the
-//! models, move effects and items folders where they hold records) is kept in the install's `.setup-cache/letsgo-made`, with a stamp (this Setup,
-//! these game files, what was asked for), and handed to the next run that has the same stamp. Which maps and rooms of the scenery are whole is the
+//! models, move effects and items folders where they hold records) is kept in the install's `.setup-cache/letsgo-made`, with a stamp (these game
+//! files, what was asked for, the recipe rows this Setup holds), and handed to the next run from the same files that asks for at least as much.
+//! D-1457: a newer Setup takes it too, as an unfinished install of its version: what a row added since then names is made again, the rest is taken. Which maps and rooms of the scenery are whole is the
 //! importer's to say (tools/letsgo/goes_on.py). Of the other folders only what a record names, at the recorded sizes, is handed back.
 //! Brilliant Diamond's importer writes straight into the install's `assets/models`, so its records (`bd-*`) stay there: a half-made run leaves whole
 //! kind folders that `slice-models.json`, written at the end, does not list yet, and the next run takes each kind its record names.
 
+use crate::notes::{recipes, Recipe, Row};
 use std::path::{Path, PathBuf};
 
 /// In the work folder while the scripts run: the install's folder on the first line, the stamp after it. Gone once they have ended well.
@@ -23,10 +25,86 @@ const PIECES: [&str; 3] = ["models", "letsgo_effects", "letsgo_items"];
 /// Where a folder's records are, and the file that says what Brilliant Diamond's were made for.
 const RECORDS: &str = ".made";
 const BD_STAMP: &str = "bd.stamp";
+/// In the scenery folder handed back: the maps the rows added since it was made name (tools/letsgo/goes_on.py reads it).
+const REMAKE: &str = ".remake.json";
 
-/// What a kept folder was made for: any difference and it is not used.
+/// What a kept folder was made for, and the recipe rows of the Setup that made it.
 pub fn stamp(game_files: &str, scripts: &[&str], field_maps: Option<&str>, rooms: Option<&str>) -> String {
-    format!("setup={}\ngame={game_files}\nscripts={}\nmaps={}\nrooms={}\n", env!("CARGO_PKG_VERSION"), scripts.join(","), field_maps.unwrap_or("*"), rooms.unwrap_or("*"))
+    stamp_of(&recipes(), game_files, scripts, field_maps, rooms)
+}
+
+fn stamp_of(table: &[Recipe], game_files: &str, scripts: &[&str], field_maps: Option<&str>, rooms: Option<&str>) -> String {
+    format!("game={game_files}\nscripts={}\nmaps={}\nrooms={}\nrows={}\n", scripts.join(","), field_maps.unwrap_or("*"), rooms.unwrap_or("*"), row_ids(table))
+}
+
+fn row_ids(table: &[Recipe]) -> serde_json::Value {
+    table.iter().map(|r| (r.group.clone(), r.rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>().into())).collect::<serde_json::Map<_, _>>().into()
+}
+
+fn line<'a>(stamp: &'a str, name: &str) -> Option<&'a str> {
+    stamp.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+}
+
+/// `now` asks for everything `kept` did ("*" is everything).
+fn covers(now: &str, kept: &str) -> bool {
+    now == "*" || (kept != "*" && kept.split(',').all(|k| now.split(',').any(|n| n == k)))
+}
+
+/// The rows of each group that the Setup which wrote `rows` did not hold. None when it held a row this one lacks (it is newer than this one).
+fn rows_since<'a>(table: &'a [Recipe], rows: &str) -> Option<Vec<(&'a str, Vec<&'a Row>)>> {
+    let had: serde_json::Value = serde_json::from_str(rows).ok()?;
+    let held = |group: &str| had[group].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect::<Vec<_>>();
+    let newer = had.as_object()?.keys().any(|g| held(g).iter().any(|id| !table.iter().any(|r| &r.group == g && r.rows.iter().any(|row| row.id == *id))));
+    (!newer).then(|| {
+        table.iter().map(|r| (r.group.as_str(), r.rows.iter().filter(|row| !held(&r.group).contains(&row.id.as_str())).collect::<Vec<_>>())).filter(|(_, rows)| !rows.is_empty()).collect()
+    })
+}
+
+/// What of a kept folder the rows added since it was made say to make again.
+#[derive(Debug, Default, PartialEq)]
+struct Again {
+    /// Map ids; `*` is every map.
+    maps: Vec<String>,
+    /// Room names; `*` is every room.
+    rooms: Vec<String>,
+    /// Whole folders of pieces.
+    folders: Vec<&'static str>,
+}
+
+/// None: the kept folder was made for something else, and is not used.
+fn again(table: &[Recipe], kept: &str, now: &str) -> Option<Again> {
+    let both = |name: &str| Some((line(kept, name)?, line(now, name)?));
+    let (old_game, game) = both("game")?;
+    let (old_scripts, scripts) = both("scripts")?;
+    let (old_maps, maps) = both("maps")?;
+    let (old_rooms, rooms) = both("rooms")?;
+    if old_game != game || !covers(scripts, old_scripts) || !covers(maps, old_maps) || !covers(rooms, old_rooms) {
+        return None;
+    }
+    let mut out = Again::default();
+    for (group, rows) in rows_since(table, line(kept, "rows")?)? {
+        for row in rows.iter().filter(|row| !matches!(row.areas.as_slice(), [a] if a == "none")) {
+            let whole = row.areas.is_empty() || row.areas.iter().any(|a| a == "all");
+            let named = |list: &mut Vec<String>| {
+                if whole {
+                    list.push("*".into());
+                } else {
+                    // The scenery's other stages (kit, battle, spawns) have no record: they are made by every run.
+                    list.extend(row.areas.iter().filter(|a| !matches!(a.as_str(), "kit" | "battle" | "spawns")).cloned());
+                }
+            };
+            match group {
+                "letsgo_scenery" => named(&mut out.maps),
+                "letsgo_rooms" => named(&mut out.rooms),
+                // A row of these names no piece: their whole folder is made again.
+                "letsgo_people" | "letsgo_pokemon" => out.folders.push("models"),
+                "letsgo_effects" => out.folders.push("letsgo_effects"),
+                "letsgo_items" => out.folders.push("letsgo_items"),
+                _ => {}
+            }
+        }
+    }
+    Some(out)
 }
 
 /// The scripts are about to run over the work folder's scenery: from here a stop keeps it.
@@ -71,27 +149,46 @@ pub fn keep(work: &Path) {
     let _ = std::fs::remove_file(work.join(MARKER));
 }
 
-fn ours(install: &Path, stamp: &str) -> bool {
-    std::fs::read_to_string(kept(install).join("stamp.txt")).is_ok_and(|s| s == stamp)
+/// What a kept folder gives a run with this stamp; None when it gives nothing.
+fn ours(install: &Path, stamp: &str) -> Option<Again> {
+    again(&recipes(), &std::fs::read_to_string(kept(install).join("stamp.txt")).ok()?, stamp)
 }
 
 /// Whether the scenery a run with this stamp will be handed is kept: the game's own need not be copied for it.
 pub fn has_scenery(install: &Path, stamp: &str) -> bool {
-    ours(install, stamp) && kept(install).join("letsgo").is_dir()
+    ours(install, stamp).is_some() && kept(install).join("letsgo").is_dir()
 }
 
 /// Hands a stopped run's work to this one, in `into` (the work folder's assets): the scenery folder takes the place of what is there, and every
 /// whole recorded piece is put over its folder. Whatever is kept is gone afterwards. True when anything was taken.
 pub fn take(install: &Path, stamp: &str, into: &Path) -> bool {
+    let again = ours(install, stamp);
+    take_as(install, again, into)
+}
+
+fn take_as(install: &Path, again: Option<Again>, into: &Path) -> bool {
     let root = kept(install);
     let mut taken = false;
-    if ours(install, stamp) {
+    if let Some(again) = again {
         if root.join("letsgo").is_dir() {
             let scenery = into.join("letsgo");
             let _ = std::fs::remove_dir_all(&scenery);
             taken = std::fs::create_dir_all(into).is_ok() && move_folder(&root.join("letsgo"), &scenery);
+            let rooms = scenery.join("rooms");
+            for name in &again.rooms {
+                if name == "*" {
+                    remove_records(&rooms, "");
+                } else {
+                    let _ = std::fs::remove_file(rooms.join(RECORDS).join(format!("{name}.json")));
+                }
+            }
+            // The importer forgets these maps' keys itself, after it has put back what a stopped step changed (goes_on.py).
+            if !again.maps.is_empty() && std::fs::write(scenery.join(REMAKE), serde_json::json!(again.maps).to_string()).is_err() {
+                let _ = std::fs::remove_dir_all(&scenery);
+                taken = false;
+            }
         }
-        for folder in PIECES {
+        for folder in PIECES.into_iter().filter(|f| !again.folders.contains(f)) {
             taken |= hand_over(&root.join(folder), &into.join(folder), "") > 0;
         }
     }
@@ -150,14 +247,33 @@ pub fn carry_bd(game: &Path, work: &Path) {
     }
 }
 
-/// Brilliant Diamond's importer is about to write into the game: records made for another Setup, other game files or other kinds are removed.
-pub fn bd_begin(install: &Path, stamp: &str) {
+/// Brilliant Diamond's importer is about to write into the game: records made from other game files are removed, and those the rows added since
+/// they were made name (D-1457).
+pub fn bd_begin(install: &Path, files: &str) {
+    bd_begin_of(&recipes(), install, files);
+}
+
+fn bd_begin_of(table: &[Recipe], install: &Path, files: &str) {
     let models = install.join("assets").join("models");
     let file = models.join(RECORDS).join(BD_STAMP);
-    if std::fs::read_to_string(&file).is_ok_and(|s| s == stamp) {
+    let stamp = format!("files={files}\nrows={}\n", row_ids(table));
+    let held = std::fs::read_to_string(&file).unwrap_or_default();
+    let since = line(&held, "files").filter(|f| *f == files).and_then(|_| rows_since(table, line(&held, "rows")?));
+    let Some(since) = since else {
+        remove_records(&models, "bd-");
+        let _ = std::fs::create_dir_all(models.join(RECORDS)).and_then(|()| std::fs::write(&file, stamp));
         return;
+    };
+    for area in since.iter().filter(|(group, _)| *group == "bdsp_pokemon").flat_map(|(_, rows)| rows).flat_map(|row| &row.areas) {
+        match area.parse::<u32>() {
+            Ok(kind) => records(&models, &format!("bd-bd{kind:04}")).iter().for_each(|r| {
+                let _ = std::fs::remove_file(r);
+            }),
+            // These change nothing already made.
+            Err(_) if matches!(area.as_str(), "none" | "numbers") => {}
+            Err(_) => remove_records(&models, "bd-"),
+        }
     }
-    remove_records(&models, "bd-");
     let _ = std::fs::create_dir_all(models.join(RECORDS)).and_then(|()| std::fs::write(&file, stamp));
 }
 
@@ -280,14 +396,15 @@ mod tests {
         piece(&made.join("letsgo_effects"), "lg-ember", &[("ember.png", "fire")]);
         fs::create_dir_all(made.join("letsgo_items")).unwrap();
         fs::write(made.join("letsgo_items/x.png"), "no records at all").unwrap();
-        begin(&work, &install, "s");
+        let s = stamp("game", &[], None, None);
+        begin(&work, &install, &s);
         keep(&work);
         assert!(!kept(&install).join("letsgo_items").exists(), "a folder with no record is not kept");
 
         let next = t.path().join("next");
         fs::create_dir_all(next.join("models")).unwrap();
         fs::write(next.join("models/slice-models.json"), "the game's list").unwrap();
-        assert!(take(&install, "s", &next));
+        assert!(take(&install, &s, &next));
         assert_eq!(fs::read(next.join("models/a/a.glb")).unwrap(), b"pokemon a");
         assert!(next.join("models/.made/lg-a.json").is_file() && next.join("letsgo_effects/ember.png").is_file());
         assert!(!next.join("models/b").exists() && !next.join("models/.made/lg-b.json").exists(), "half written: made again");
@@ -302,10 +419,11 @@ mod tests {
         let (install, work) = (t.path().join("install"), t.path().join("work"));
         fs::create_dir_all(install.join(crate::romfs_cache::FOLDER)).unwrap();
         piece(&assets(&work).join("models"), "lg-a", &[("a/a.glb", "a")]);
-        begin(&work, &install, "s");
+        let s = stamp("game", &[], None, None);
+        begin(&work, &install, &s);
         keep(&work);
-        assert!(!has_scenery(&install, "s"));
-        assert!(take(&install, "s", &t.path().join("next")));
+        assert!(!has_scenery(&install, &s));
+        assert!(take(&install, &s, &t.path().join("next")));
         assert!(t.path().join("next/models/a/a.glb").is_file() && !t.path().join("next/letsgo").exists());
     }
 
@@ -341,6 +459,63 @@ mod tests {
         piece(&models, "bd-bd0152", &[("bd0152/bd0152.glb", "chikorita")]);
         bd_end(&install);
         assert!(!models.join(".made").exists() && models.join("bd0152/bd0152.glb").is_file());
+    }
+
+    fn table(rows: &[(&str, &str, &[&str])]) -> Vec<Recipe> {
+        let groups = ["letsgo_scenery", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "bdsp_pokemon"];
+        let recipes: Vec<_> = groups.iter().map(|g| {
+            let rows: Vec<_> = rows.iter().filter(|r| r.0 == *g).map(|r| serde_json::json!({"id": r.1, "areas": r.2})).collect();
+            serde_json::json!({"group": g, "folder": "f", "from": "x", "recipe": 1, "stages": ["s.py"], "rows": rows})
+        }).collect();
+        crate::notes::recipes_of(&serde_json::json!({"recipes": recipes}).to_string())
+    }
+
+    #[test]
+    fn a_newer_setup_takes_what_no_row_since_names() {
+        let t = TestDir::new("goes-on-newer");
+        let (install, work, scenery) = folders(&t);
+        let old = table(&[("letsgo_scenery", "s1", &["pallet"])]);
+        let new = table(&[("letsgo_scenery", "s1", &["pallet"]), ("letsgo_scenery", "s2", &["route1", "battle"]), ("letsgo_rooms", "r1", &["bedroom"]), ("letsgo_pokemon", "p1", &["all"])]);
+        fs::write(scenery.join("rooms/.made/kitchen.json"), b"{}").unwrap();
+        piece(&assets(&work).join("models"), "lg-a", &[("a/a.glb", "a")]);
+        piece(&assets(&work).join("letsgo_effects"), "lg-e", &[("e.png", "e")]);
+        let kept_stamp = stamp_of(&old, "game", &["a.py"], Some("pallet"), None);
+        begin(&work, &install, &kept_stamp);
+        keep(&work);
+        // A newer Setup names more maps: everything the older one asked for is still asked for.
+        let now = stamp_of(&new, "game", &["a.py"], Some("pallet,route1"), None);
+        let a = again(&new, &kept_stamp, &now).unwrap();
+        assert_eq!(a, Again { maps: vec!["route1".into()], rooms: vec!["bedroom".into()], folders: vec!["models"] });
+        let next = t.path().join("next");
+        assert!(take_as(&install, Some(a), &next));
+        assert_eq!(fs::read_to_string(next.join("letsgo").join(REMAKE)).unwrap(), r#"["route1"]"#);
+        assert!(!next.join("letsgo/rooms/.made/bedroom.json").exists() && next.join("letsgo/rooms/.made/kitchen.json").is_file());
+        assert!(!next.join("models").exists() && next.join("letsgo_effects/e.png").is_file());
+    }
+
+    #[test]
+    fn other_game_files_a_smaller_choice_or_an_older_setup_take_nothing() {
+        let old = table(&[("letsgo_scenery", "s1", &["pallet"])]);
+        let new = table(&[("letsgo_scenery", "s1", &["pallet"]), ("letsgo_scenery", "s2", &["all"])]);
+        let kept_stamp = stamp_of(&old, "game", &["a.py"], Some("pallet,route1"), None);
+        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "other", &["a.py"], Some("pallet,route1"), None)), None);
+        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"], Some("pallet"), None)), None);
+        assert_eq!(again(&old, &stamp_of(&new, "game", &["a.py"], None, None), &stamp_of(&old, "game", &["a.py"], None, None)), None);
+        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"], None, None)).unwrap().maps, ["*"]);
+    }
+
+    #[test]
+    fn a_newer_setup_takes_brilliant_diamond_s_kinds_no_row_since_names() {
+        let t = TestDir::new("goes-on-bd-newer");
+        let install = t.path().join("install");
+        let models = install.join("assets/models");
+        bd_begin_of(&table(&[]), &install, "files");
+        piece(&models, "bd-bd0152", &[("bd0152/bd0152.glb", "a")]);
+        piece(&models, "bd-bd0282", &[("bd0282/bd0282.glb", "b")]);
+        bd_begin_of(&table(&[("bdsp_pokemon", "b1", &["282"])]), &install, "files");
+        assert!(models.join(".made/bd-bd0152.json").is_file() && !models.join(".made/bd-bd0282.json").exists());
+        bd_begin_of(&table(&[("bdsp_pokemon", "b1", &["282"]), ("bdsp_pokemon", "b2", &["all"])]), &install, "files");
+        assert!(!models.join(".made/bd-bd0152.json").exists());
     }
 
     #[test]

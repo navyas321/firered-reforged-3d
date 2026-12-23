@@ -615,7 +615,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         });
         bd_remade = !nothing;
         if !nothing {
-            crate::goes_on::bd_begin(&plan.dir, &format!("setup={}\nfiles={bd_sources:?}\nkinds={kinds:?}\n", env!("CARGO_PKG_VERSION")));
+            crate::goes_on::bd_begin(&plan.dir, &format!("{bd_sources:?}"));
         }
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
