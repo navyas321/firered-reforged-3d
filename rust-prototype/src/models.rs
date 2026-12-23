@@ -2686,7 +2686,9 @@ pub(super) fn give_meshes(
 pub(super) fn door_cells_of_install(world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
     door_cells_on(load_scenery(), world)
 }
-fn door_cells_on(scenery: Scenery, _world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+fn door_cells_on(mut scenery: Scenery, world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+    // The import's records hold FireRed's cells: a zone of the made world has cells of its own, as the drawing does (`keep_to`).
+    scenery.keep_to(world);
     scenery.door_cells()
 }
 fn load_scenery() -> Scenery {
