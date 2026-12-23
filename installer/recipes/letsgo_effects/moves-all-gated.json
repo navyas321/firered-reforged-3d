@@ -1,0 +1,7 @@
+{
+  "id": "moves-all-gated",
+  "areas": "all",
+  "changes": "Setup makes every Let's Go move the game can play whole as Let's Go made it, with its own sounds, and no longer only the first few",
+  "gains": "many more moves shown and heard as in Let's Go; the others keep the look and sounds they had",
+  "at": "2.0.0"
+}

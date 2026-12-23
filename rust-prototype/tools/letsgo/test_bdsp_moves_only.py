@@ -53,6 +53,8 @@ def test_where_setup_brings_the_decoder_the_banks_and_the_moves_own_waves_are_re
     game = Sounds(names)
     exe = tmp_path / 'decoder.exe'
     exe.write_bytes(b'')
+    # The one move this is about: once widened, Setup lists moves by the sequence files a game holds, and this made-up one holds none.
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')
     monkeypatch.delenv(wwise.DECODER, raising=False)
     assert made.needed_bd(game) == [] and made.needed_bd_waves(game, str(tmp_path / 'romfs'), lambda n: [command]) == []
     monkeypatch.setenv(wwise.DECODER, str(exe))
@@ -61,7 +63,9 @@ def test_where_setup_brings_the_decoder_the_banks_and_the_moves_own_waves_are_re
     assert made.needed_bd_waves(game, str(tmp_path / 'romfs'), lambda n: [command]) == [folder + '7.wem']
 
 
-def test_a_system_a_move_wears_from_another_move_or_the_common_ones_is_read_too(tmp_path):
+def test_a_system_a_move_wears_from_another_move_or_the_common_ones_is_read_too(tmp_path, monkeypatch):
+    # The one move this is about: once widened, Setup lists moves by the sequence files a game holds, and this made-up one holds none.
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')
     stem = 'ew%03d' % made.BD_MOVES[0]
     prefab = ASSETS + 'Effects/effect/prefab/battle/'
     held = [prefab + stem + '_fire', prefab + 'ew999_df_hit', prefab + 'ef_common_smoke', prefab + 'ew999_unused']
