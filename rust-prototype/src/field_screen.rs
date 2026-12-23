@@ -5721,7 +5721,7 @@ pub(super) fn update(
                         // On a laid zone the cell is the zone's; only whether it blocks tells there (it has no metatiles).
                         let cell = on_zone(&simulation.world, &here, x, y);
                         if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                            m.set_metatile(cell, metatile, impassable);
+                            if simulation.world.laid.is_none() { m.set_metatile(cell, metatile, impassable); }
                             simulation.dirty = true;
                         }
                     }
