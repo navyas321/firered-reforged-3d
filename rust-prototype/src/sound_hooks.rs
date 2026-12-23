@@ -106,6 +106,22 @@ pub const HOOKS: &[(&str, Sound)] = &[
     // The ESCAPE ROPE's and DIG's effect (field_effect.c Task_EscapeRopeWarpOut 2113: PlaySE(SE_WARP_IN) at the 20th frame of the
     // spin; Task_EscapeRopeWarpIn 2276: PlaySE(SE_WARP_OUT) as he arrives; WarpInObjectEventDownwards 2230: PlaySE(SE_CLICK)
     // as he lands). The three are song table entries the sound importer renders like every effect.
+    // FLY's take-off (field_effect.c 3284: PlaySE(SE_M_FLY) as the bird swoops down), the BICYCLE got on from its item (item_use.c 279), and the Icefall Cave's ice (field_tasks.c 224, 240).
+    ("fly.out", Sound::Effect("SE_M_FLY")),
+    ("bike.bell", Sound::Effect("SE_BIKE_BELL")),
+    ("ice.crack", Sound::Effect("SE_ICE_CRACK")),
+    // The town map's cursor (region_map.c PlaySEForSelectedMapsec 1168, 3934) and the level-up window coming in (battle_controller_player.c 1228).
+    ("map.open", Sound::Effect("SE_CARD_OPEN")),
+    ("map.open_gate", Sound::Effect("SE_ROTATING_GATE")),
+    ("map.close", Sound::Effect("SE_CARD_FLIPPING")),
+    ("map.turn", Sound::Effect("SE_BAG_CURSOR")),
+    ("map.page", Sound::Effect("SE_M_SWIFT")),
+    ("map.press", Sound::Effect("SE_M_HYPER_BEAM2")),
+    ("map.place", Sound::Effect("SE_DEX_SCROLL")),
+    ("map.fly_place", Sound::Effect("SE_DEX_PAGE")),
+    ("map.button", Sound::Effect("SE_M_SPIT_UP")),
+    ("level.box", Sound::Effect("SE_RS_SHOP")),
+    ("ice.break", Sound::Effect("SE_ICE_BREAK")),
     ("escape.spin", Sound::Effect("SE_WARP_IN")),
     ("escape.arrive", Sound::Effect("SE_WARP_OUT")),
     // The teleport and the hole (field_fadetransition.c Task_TeleportWarp: PlaySE(SE_WARP_IN); FieldCB_TeleportWarpIn: PlaySE(SE_WARP_OUT);
@@ -209,7 +225,6 @@ mod tests {
         ("move.forgotten", "`fanfare_hook` from a script's fanfare MUS_MOVE_DELETED"),
         ("pc.login", "the PC scripts' own playse SE_PC_LOGIN"),
         ("pc.on", "the PC scripts' own playse SE_PC_ON"),
-        ("pc.off", "the PC scripts' own playse SE_PC_OFF"),
     ];
 
     /// Hooks whose caller is another card's work, still to come (each named, and each must go off this list when its caller lands: the test fails

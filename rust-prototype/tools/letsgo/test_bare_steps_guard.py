@@ -56,4 +56,4 @@ def test_the_maps_are_put_in_order_in_a_new_file(tmp_path):
     field.in_whole_order(str(tmp_path), ['a', 'b'])
     assert list(json.loads((tmp_path / 'scenery.json').read_text(encoding='utf-8'))) == ['a', 'b']
     with open(field.__file__, encoding='utf-8') as fh:
-        assert "os.replace(path + '.order', path)" in fh.read()
+        assert "glb_stage.again(os.replace, path + '.order', path)" in fh.read()

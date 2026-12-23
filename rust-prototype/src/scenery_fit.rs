@@ -167,10 +167,11 @@ pub(super) fn fit(
             continue;
         }
         let Some(map) = s.world.maps.iter().find(|m| m.id == scene.0) else {
-            c.entity(root).insert(Fitted(first));
+            c.entity(root).try_insert(Fitted(first));
             continue;
         };
         // Every fence and sign mesh under this root; wait until the scene is there and measured.
+        let planned = scenery.heights.get(&map.id).is_some_and(|h| h.fences_planned);
         let mut found = Vec::new();
         let mut stack = vec![root];
         let mut any_mesh = false;
@@ -181,7 +182,7 @@ pub(super) fn fit(
             }
             if let Ok((name, at, local, aabb, parent)) = parts.get(e) {
                 any_mesh = true;
-                let fence = name.as_str().contains("|fence");
+                let fence = name.as_str().contains("|fence") && !planned;      // fences-one-rule: a planned map's fences stand where the import laid them
                 let sign = name.as_str().contains("signboard");
                 if fence || sign {
                     match aabb {
@@ -194,7 +195,7 @@ pub(super) fn fit(
         if !any_mesh || unmeasured {
             continue;
         }
-        c.entity(root).insert(Fitted(first));
+        c.entity(root).try_insert(Fitted(first));
         let origin = root_at.translation();
         let ground = |x: f32, z: f32| scenery.ground(true, &map.id, x, z);
         let all_runs = runs(map);
@@ -220,7 +221,7 @@ pub(super) fn fit(
                 if let Some(cell) = nearest_sign(centre, &free) {
                     signs_used.push(cell);
                     let by = Vec3::new(cell.0 as f32 - centre.0, reseat(&ground, centre, (cell.0 as f32, cell.1 as f32)), cell.1 as f32 - centre.1);
-                    c.entity(e).insert(place(Affine3A::from_translation(by)));
+                    c.entity(e).try_insert(place(Affine3A::from_translation(by)));
                 }
                 continue;
             }
@@ -233,7 +234,7 @@ pub(super) fn fit(
             let Some(i) = best_run(&fp, &all_runs) else { continue };
             if covered.contains(&i) {
                 // Its run is already covered by a longer part and its copies.
-                c.entity(e).insert(Visibility::Hidden);
+                c.entity(e).try_insert(Visibility::Hidden);
                 continue;
             }
             covered.push(i);
@@ -251,7 +252,7 @@ pub(super) fn fit(
                 let rise = reseat(&ground, mid(fp.start, fp.line, half), mid(*at, run.line as f32, half * factor));
                 let world_move = Affine3A::from_translation(goal + Vec3::Y * rise) * Affine3A::from_scale(scale) * Affine3A::from_translation(-start_world);
                 if k == 0 {
-                    c.entity(e).insert(place(world_move));
+                    c.entity(e).try_insert(place(world_move));
                 } else {
                     c.entity(e).clone_and_spawn().insert((place(world_move), ChildOf(parent), FitCopy, Name::new(format!("{name} copy {k}"))));
                 }

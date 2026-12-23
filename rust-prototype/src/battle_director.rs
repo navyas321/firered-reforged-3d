@@ -1139,7 +1139,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::ExpBar { side, from, to, max, level_up, stats } => {
                 beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up, stats: *stats });
             }
-            ShowEvent::LevelUpStats { before, after, .. } => beats.push(Beat::LevelUp { before: *before, after: *after }),
+            ShowEvent::LevelUpStats { before, after, .. } => beats.extend([Beat::Sound(Ask::Hook("level.box"), 0.), Beat::LevelUp { before: *before, after: *after }]),
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
                 clicked = true;
@@ -3202,6 +3202,14 @@ pub(crate) mod tests {
 
     /// Cmd_drawlvlupbox: a level gained puts the window up with the gains, each new press turns it to the new stats and then closes it,
     /// and the turn goes on only after the second press (a held button passes none).
+    #[test]
+    fn a_level_up_slides_its_box_in_with_its_sound() {
+        let ev = ShowEvent::LevelUpStats { side: 0, before: [20, 11, 10, 9, 12, 8], after: [22, 12, 10, 11, 13, 9] };
+        let beats = turn_beats(&[ev], false, "PIDGEY", true);
+        let at = beats.iter().position(|b| matches!(b, Beat::Sound(Ask::Hook("level.box"), _))).expect("Cmd_drawlvlupbox: SE_RS_SHOP");
+        assert!(matches!(beats.get(at + 1), Some(Beat::LevelUp { .. })), "as the box comes");
+    }
+
     #[test]
     fn the_level_up_window_takes_two_presses() {
         let ev = ShowEvent::LevelUpStats { side: 0, before: [20, 11, 10, 9, 12, 8], after: [22, 12, 10, 11, 13, 9] };

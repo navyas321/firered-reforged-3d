@@ -224,6 +224,7 @@ pub(super) fn drive(
                     firered_native_prototype::escape::reset_avatar(&mut s.game);
                     // Overworld_ResetStateAfterDigEscRope also puts out FLASH's light.
                     firered_native_prototype::flash::reset(&mut session.state);
+                    session.state.quest_warped = true;
                     firered_native_prototype::escape::leave_the_road(&mut session.state);
                     let dest = a.dest.clone();
                     if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
@@ -244,15 +245,16 @@ pub(super) fn drive(
                 }
             }
             // FLY (field_effect.c Task_FlyOut: the bird takes RED up and off the screen, then the warp; Task_FlyIn: it brings him down at
-            // the heal spot and goes). The rise speeds up as a bird's climb does; a 'lift_px' is sixteenths of a tile as the rope's is.
+            // the heal spot and goes, with no sound of its own (BUG-11adf03a). The rise speeds up as a bird's climb does; a 'lift_px' is sixteenths of a tile as the rope's is.
             Phase::FlyUp => {
                 a.frames += 1;
                 if a.frames == 1 {
-                    super::sound_device::ask("escape.spin");
+                    super::sound_device::ask("fly.out");
                 }
                 a.lift_px += 2. + 0.2 * a.frames as f32;
                 if a.lift_px >= FLY_TOP_PX {
                     firered_native_prototype::escape::reset_avatar(&mut s.game);
+                    session.state.quest_warped = true;
                     let dest = a.dest.clone();
                     if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
                         session.error = format!("The FLY warp failed: {e}");
@@ -267,7 +269,6 @@ pub(super) fn drive(
                     scene.phase = Phase::FlyDown;
                     a.lift_px = FLY_TOP_PX;
                     a.frames = 0;
-                    super::sound_device::ask("escape.arrive");
                 }
             }
             Phase::FlyDown => {
@@ -277,7 +278,6 @@ pub(super) fn drive(
                 if a.lift_px <= 0. {
                     scene.phase = Phase::FlyLeave;
                     a.frames = 0;
-                    super::sound_device::ask("escape.land");
                 }
             }
             Phase::FlyLeave => {

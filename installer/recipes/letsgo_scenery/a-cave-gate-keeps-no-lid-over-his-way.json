@@ -1,0 +1,7 @@
+{
+ "id": "a-cave-gate-keeps-no-lid-over-his-way",
+ "areas": ["cerulean_cave_1f", "mt_moon_1f", "seafoam_islands_1f", "victory_road_2f"],
+ "changes": "Flat grey sheets lay over the cave floor before a way out",
+ "gains": "an open floor under the gate",
+ "at": "1.4.0"
+}

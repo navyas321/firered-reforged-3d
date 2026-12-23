@@ -15,6 +15,8 @@ ROW = os.path.join(PROTO, "..", "installer", "recipes", "letsgo_scenery", "no-mo
 # read in the 1.3.2 files: a rock stood here, on FireRed's Museum, Pokemon Center or Gym wall beside the narrower building
 WALLS = [("pewter", (23, 4)), ("pewter", (27, 4)), ("pewter", (15, 25)), ("viridian", (24, 26)), ("viridian", (28, 26))]
 CLIFF = [("route2", (15, 11)), ("route11", (5, 7))]
+# BUG-d4e4501a: walls of a stone metatile: the front corner of Viridian's Mart, and the cells beside Route 5's south gate house
+WALLS += [("viridian", (34, 19)), ("viridian", (34, 18)), ("route5", (22, 34)), ("route5", (22, 36))]
 
 
 def real_maps():
@@ -42,6 +44,27 @@ def test_the_cliff_round_a_cave_mouth_keeps_its_rock():
     for mid, cell in CLIFF:
         fill, walls = filled(maps[mid], maps)
         assert cell not in walls and fill[cell]["kind"] == "rock", (mid, cell)
+
+
+def test_no_rock_or_tree_stands_on_a_buildings_block_or_its_doorstep():
+    """Over all maps, with nothing of a model over any cell: FireRed's own trees stand where it draws them; no other rock or tree on a building, nor before its door."""
+    maps = real_maps()
+    left = []
+    for mid, m in maps.items():
+        if m.get("indoor") or m.get("map_type") == "MAP_TYPE_UNDERGROUND":
+            continue
+        fill, walls = filled(m, maps)
+        steps = set()
+        for wp in m.get("warps", []):
+            if maps.get(wp["map"], {}).get("indoor") and maps.get(wp["map"], {}).get("map_type") != "MAP_TYPE_UNDERGROUND":
+                into = door_rule.way_in(m, tuple(wp["at"]))
+                if into:
+                    steps.add((wp["at"][0] - into[0], wp["at"][1] - into[1]))
+        for c in sorted(walls | steps):
+            f = fill.get(c)
+            if f and f["kind"] in ("rock", "tree") and not area_rules.line_kind(m, *c) and not area_rules.own_tree(m, *c):
+                left.append((mid, c, f["kind"]))
+    assert not left, (len(left), left[:12])
 
 
 def changed_fills(maps, made):

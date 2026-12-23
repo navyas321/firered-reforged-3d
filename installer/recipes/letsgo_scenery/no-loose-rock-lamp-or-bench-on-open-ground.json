@@ -1,0 +1,21 @@
+{
+ "id": "no-loose-rock-lamp-or-bench-on-open-ground",
+ "areas": [
+  "viridian",
+  "pewter",
+  "route4",
+  "cerulean",
+  "route10",
+  "lavender",
+  "celadon",
+  "safari_zone_center",
+  "safari_zone_east",
+  "safari_zone_north",
+  "safari_zone_west",
+  "saffron",
+  "route23"
+ ],
+ "changes": "Rocks, a bench and a street lamp of the donor model stood on open ground or along a post fence",
+ "gains": "open ground where the original has it",
+ "at": "1.4.0"
+}

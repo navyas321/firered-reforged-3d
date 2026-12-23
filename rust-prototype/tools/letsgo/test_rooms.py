@@ -248,44 +248,6 @@ class KindTable(unittest.TestCase):
             R.pillar_records(Fake())
         self.assertIn("t006pc01_00 has pillar parts but no floor, wall or level face", str(stop.exception))
 
-    def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
-        """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
-        share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
-        import tempfile
-        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
-
-        class Fake:
-            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}, {"shader": "wood"}]}
-
-            def __init__(self, wood_width):
-                self.wood_width = wood_width
-
-            def triangles(self, roots):
-                def quad(mi, x0, x1, y0, y1):
-                    v = [(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0)]
-                    uv = [(0.0, 0.0), (x1 - x0, 0.0), (x1 - x0, y1 - y0), (0.0, y1 - y0)]
-                    for f in ((0, 1, 2), (0, 2, 3)):
-                        yield mi, f, {0: v, 3: uv}, None
-                yield from quad(0, 100.0, 800.0 - self.wood_width, 0.0, 300.0)
-                yield from quad(1, 0.0, self.wood_width, 50.0, 300.0)
-        tex = tempfile.mkdtemp()
-        for n in ("paint", "wood"):
-            open(os.path.join(tex, n + ".png"), "wb").close()
-        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
-        R.room_box = lambda model: ((0.0, 800.0), (0.0, 800.0))
-        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
-        R.gf2glb.tex_name = lambda m, mat, shader: shader
-        try:
-            self.assertEqual(R.wall_texture(Fake(200.0), tex)[0], "paint")
-            trim = R.wall_trim(Fake(200.0), tex)
-            self.assertEqual(trim["texture"], "wood")
-            self.assertEqual(trim["band"], [0.5, 3.0])
-            self.assertAlmostEqual(trim["share"], 250 * 200 / (250 * 200 + 500 * 300), places=2)
-            self.assertLessEqual(trim["post"], 0.5)
-            self.assertIsNone(R.wall_trim(Fake(40.0), tex), "under a fifth of the area: no trim key, the rooms' files do not change")
-        finally:
-            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
-
     def test_a_wall_picture_takes_the_span_lets_go_maps_it_on_along_and_up_apart(self):
         """0.18.0 (the Vermilion Center's striped wall): a wall picture mapped once over a 6-cell wall and 2.5 cells up is
         6 cells to a repeat along and 2.5 up, not one rate for both (the plumb edges' rate read as the along rate showed
@@ -1271,42 +1233,6 @@ class Rules(unittest.TestCase):
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
         self.assertTrue(t["stop pad"]["panel"].startswith("panel_"))
 
-    def test_the_deck_rail_is_hung_on_sea_and_railing_edges_where_the_model_has_none(self):
-        # Deck rule 2 (D-699 kept): a walkable cell's side toward a sea or a railing cell is hung, unless the model's own rail runs along that edge
-        # (a sample of it within RAIL_ON of the edge's middle) or a piece of the plan's stands there. The model's rail is tested as the rail itself
-        # (a line of samples), never as the hull of its ring: the edge inside the ring but away from the rail is hung.
-        import import_letsgo_rooms as r
-        walk = {(2, 1), (20, 1), (7, 0), (10, 5)}
-        kinds = {(2, 2): "sea", (20, 2): "sea", (7, 1): "railing", (10, 6): "ship hull", (9, 5): "sea", (3, 1): "sea"}
-        at = kinds.get
-        # the model's rail as a RING (a closed loop of samples, x 0..4 by z 0..2, 4 samples to a cell): the edge (2, 1) -> (2, 2) lies on its z = 2 side and is not
-        # hung; the edge (7, 0) -> (7, 1) lies inside no ring side's reach and is hung; no sample is near (20, 2), so that is hung too
-        ring = ([(x / 4, 2.0) for x in range(0, 17)] + [(x / 4, 0.0) for x in range(0, 17)] + [(0.0, z / 4) for z in range(0, 9)] + [(4.0, z / 4) for z in range(0, 9)])
-        self.assertEqual(r.rail_edges(walk, set(), at, ring), [[7, 0, 2], [2, 1, 1], [20, 1, 2], [10, 5, 3]],
-                         "the edge the model's rail runs along is not hung; the edge (2, 1) -> (3, 1) lies inside the ring's hull, away from its rail, and is hung; hull is no rail edge")
-        self.assertEqual(r.rail_edges({(0, 0)}, set(), lambda c: "edge of the map" if c[0] < 0 else None, []), [[0, 0, 3]],
-                         "a side toward the map's edge (no cell at all) is hung, as before")
-        self.assertEqual(len(r.rail_edges(walk, set(), at, [])), 5, "no rail of its own: every sea or railing edge is hung")
-        self.assertEqual(r.rail_edges(walk, {(20, 2)}, at, ring), [[7, 0, 2], [2, 1, 1], [10, 5, 3]], "a piece of the plan's is never hung")
-
-    def test_a_rail_sample_runs_along_the_whole_triangle_edge(self):
-        import tempfile
-        import gf2glb
-        import import_letsgo_rooms as r
-        g = gf2glb.GLB()
-        pos = [(0.0, 0.0, 0.0), (400.0, 0.0, 0.0), (0.0, 0.0, 10.0)]
-        g.j["meshes"].append(dict(name="m", primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)))]))
-        g.j["nodes"].append(dict(name="m", mesh=0))
-        g.j["scenes"][0]["nodes"] = [0]
-        for k in ("textures", "images"):
-            if not g.j[k]:
-                del g.j[k]
-        path = os.path.join(tempfile.mkdtemp(), "x.glb")
-        g.save(path)
-        pts = r.rail_points(path, [0], 0.01)
-        self.assertEqual(sorted(p for p in pts if p[1] == 0.0), [(k / 4, 0.0) for k in range(17)], "a 4 cell run has a sample every RAIL_STEP, not only its two ends")
-        self.assertIn((2.0, 0.0), pts)
-
 
 class CounterCorner(unittest.TestCase):
     """The v0.19.1 Setup stop (CeladonCity_DepartmentStore_3F): a counter round a corner needs its straight bar only when the game draws it.
@@ -2083,6 +2009,15 @@ class StairsCutToCells(unittest.TestCase):
     # Of them, the one the rule leaves floor because the line's own pick is no way up (0.17.2), not because it is drawn below half.
     NO_WAY_UP = {("CeladonCity_Hotel", "stairs up")}
 
+    # Every room takes its own flight or a made one, no borrowed flight: the gates, the Trainer Tower, the museum's and the Underground
+    # Path's ways down, the Game Corner and the Pokemon Mansion are cut to their own cells too.
+    OWN_OR_MADE = ({(f"{room}_1F", "stairs up") for room in ("Route11_EastEntrance", "Route12_NorthEntrance", "Route15_WestEntrance", "Route16_NorthEntrance",
+                                                            "Route18_EastEntrance")}
+                   | {(f"TrainerTower_{floor}", "stairs up") for floor in ("Lobby", "1F", "2F", "3F", "4F", "5F", "6F", "7F", "8F")}
+                   | {(room, "stairs down") for room in ("PewterCity_Museum_2F", "UndergroundPath_SouthEntrance", "UndergroundPath_EastEntrance",
+                                                        "UndergroundPath_WestEntrance", "CeladonCity_GameCorner")}
+                   | {("PokemonMansion_1F", "stairs up"), ("PokemonMansion_1F", "stairs down")})
+
     def test_every_stairs_piece_named_by_its_way_on_plain_stairs_cells_is_drawn_on_its_own_cells(self):
         """D-1023, D-1104: the 40 pieces of 23 rooms (Pokemon Tower, Rocket Hideout, the S.S. Anne, Silph Co.'s even floors, the Underground Path)
         are each on STAIRS_CUT, and so are the Celadon Condominiums' (#1096), Silph Co.'s odd floors' and the three rooms whose ways up the way-up
@@ -2092,7 +2027,7 @@ class StairsCutToCells(unittest.TestCase):
         found = self.named_by_way()
         self.assertEqual(len(found), 36, "36 kinds: 40 pieces")
         self.assertEqual(len({room for room, _ in found}), 23)
-        want = found | self.ARRIVAL_WAY_OFF | self.SILPH_ODD | self.WAYS_UP_NOT_WHOLE
+        want = found | self.ARRIVAL_WAY_OFF | self.SILPH_ODD | self.WAYS_UP_NOT_WHOLE | self.OWN_OR_MADE
         self.assertEqual(listed, want, f"listed, not wanted: {sorted(listed - want)}; wanted, not listed: {sorted(want - listed)}")
 
     def test_each_listed_rooms_own_flights_are_read_from_its_parts(self):

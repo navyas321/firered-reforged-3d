@@ -268,16 +268,16 @@ pub(super) fn shade_plain(
             }
             let base = standard.get(&m.0).unwrap_or_else(|| panic!("a kit piece's standard material {:?} is not in the assets: it cannot take the shade", m.0.id()));
             let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(letsgo_material::plain(base, &fade, false))).clone();
-            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ShadePlain(m.0.clone())));
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), ShadePlain(m.0.clone())));
         }
     } else {
         changed.clear();
         if !worn.is_empty() {
             for (e, kept) in &worn {
                 if field.sweet_use.is_some() {
-                    c.entity(e).remove::<ShadePlain>().insert(super::field_screen::ScentPlain(kept.0.clone()));
+                    c.entity(e).remove::<ShadePlain>().try_insert(super::field_screen::ScentPlain(kept.0.clone()));
                 } else {
-                    c.entity(e).remove::<(MeshMaterial3d<FieldMaterial>, ShadePlain)>().insert(MeshMaterial3d(kept.0.clone()));
+                    c.entity(e).remove::<(MeshMaterial3d<FieldMaterial>, ShadePlain)>().try_insert(MeshMaterial3d(kept.0.clone()));
                 }
             }
             cache.clear();

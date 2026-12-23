@@ -68,3 +68,29 @@ def test_a_named_unit_says_its_peak_in_the_log_so_the_next_figures_can_be_taken_
     par.run_ordered(one, [1, 2, 3], n=2, memory=True, unit_key=lambda u: 'wet:map%d' % u)
     said = sorted(l.split()[2] for l in capfd.readouterr().out.splitlines() if l.startswith('unit memory: '))
     assert said == ['wet:map1', 'wet:map2', 'wet:map3']
+
+
+def test_the_rooms_gate_starts_from_a_room_workers_measured_peak_not_from_the_first_small_room(monkeypatch, tmp_path):
+    """A room worker grows to 1.65 GB; the first room holds 0.75 GB, and the gate started four workers on a 3 GB share by that."""
+    import par
+    monkeypatch.setenv(par.FIGURE_FILE_ENV, str(tmp_path / 'figure.txt'))
+    monkeypatch.setenv('FR3D_IMPORT_MEMORY', str(3 * 1024 ** 3))
+    monkeypatch.delenv('FR3D_IMPORT_MEMORY_FILE', raising=False)
+
+    class Worker:
+        def read(self):
+            return 750_000_000, 750_000_000
+
+    gate = par.MemoryGate('rooms')
+    gate.measure(750_000_000)      # the first room of a run
+    assert not gate.may_start(1, [Worker()], free=10 * 1024 ** 3), 'a second room of 1.65 GB does not fit a 3 GB share'
+    assert gate.may_start(1, [Worker()], free=20 * 1024 ** 3) is False
+    monkeypatch.setenv('FR3D_IMPORT_MEMORY', str(6 * 1024 ** 3))
+    assert par.MemoryGate('rooms').may_start(1, [Worker()], free=10 * 1024 ** 3)
+
+
+def test_the_maps_the_follow_of_12_22_found_larger_have_their_wet_and_borders_figures():
+    """WET and BORDERS had been taken with the parse cache of that hour: four maps had none, and Route 2's passes held 1.25 and 1.5 GB more."""
+    import field_peaks
+    for m in ('route2', 'pewter', 'lavender', 'route7'):
+        assert m in field_peaks.WET and m in field_peaks.BORDERS, m

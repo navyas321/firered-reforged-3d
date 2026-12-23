@@ -123,11 +123,8 @@ def entry_of(box):
     return dict(cells=[(x, z1)], at=(float(x), float(z1)), map=None, kind='house', arrow=None, doorless=box)
 
 
-def source(entry, entries, own_doors, row_copy):
-    """The house a doorless one is a copy of: the town's row house nearest to it (`row_copy`, the importer's), else its nearest house with a building of its own; None when the town has none."""
-    got = row_copy(entry, entries, own_doors)
-    if got is not None:
-        return got
+def source(entry, entries, own_doors):
+    """The house a doorless one is a copy of: the town's nearest house with a building of its own; None when the town has none."""
     near = sorted((abs(a[0] - entry['at'][0]) + abs(a[1] - entry['at'][1]), a) for a in (tuple(o['at']) for o in entries if o['kind'] == 'house') if a in own_doors)
     return own_doors[near[0][1]] if near else None
 

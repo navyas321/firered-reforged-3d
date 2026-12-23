@@ -1,0 +1,13 @@
+{
+ "id": "no-bench-stands-on-a-walked-cell",
+ "areas": [
+  "celadon",
+  "fuchsia",
+  "pewter",
+  "vermilion",
+  "viridian"
+ ],
+ "changes": "No bench stands where FireRed has open ground.",
+ "gains": "Ground as FireRed has it.",
+ "at": "1.4.0"
+}

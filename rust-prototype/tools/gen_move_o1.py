@@ -857,6 +857,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)
+    own_colours = gen_move_o3.borrowed()
     for mid, m in every.items():
         row, fact = rows[mid], facts[mid]
         like = fact.get('like')
@@ -874,6 +875,8 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         like = fact.get('like')
         parts.extend(LATE.get(mid, [])[:max(0, MAX_PIECES - len(parts))])
         parts.extend(fill_gap_sounds(mid, parts, length)[:max(0, MAX_PIECES - len(parts))])
+        if mid in own_colours:
+            paint(parts, own_colours[mid]['rgb'])
         row['parts'], row['hit'], row['length'] = parts, hit, length
         row['step'], row['marks'], row['answer'] = n, step_row['marks'], step_row['answer']
         # MO-7, MO-8 (step O3): the striking part, and the way the target answers.
@@ -919,6 +922,15 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     LAST_TABLE.clear()
     LAST_TABLE.update(table)
     return table
+
+
+def paint(parts, rgb):
+    """A move of tools/move_borrow.json wears its own colour, not its type's: every mesh and every emitter of its look."""
+    for q in parts:
+        if q['kind'] == 'mesh':
+            q['rgb'] = list(rgb)
+        else:
+            q['ramp'] = g.type_material(rgb)['ramp']
 
 
 def table_doc(table):

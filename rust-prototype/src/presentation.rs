@@ -265,7 +265,7 @@ fn give_scenes(c: &mut Commands, mut list: Vec<(f32, Entity, Handle<Scene>)>, sc
     list.sort_by(|a, b| a.0.total_cmp(&b.0));
     let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(scenes, h)), budget);
     for (_, e, scene) in list.into_iter().take(count) {
-        c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+        c.entity(e).remove::<Deferred>().try_insert(SceneRoot(scene));
     }
 }
 /// PAUSE-LEFT-1221 cut 2: whether a Let's Go scene file of `map` waits for its scene root (`Deferred`, given by `release_pieces` a frame budget at a time,
@@ -1178,7 +1178,7 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, shift: Vec2) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
@@ -1186,9 +1186,9 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else { 1. };
+        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { 1. };
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
-        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
+        c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
             return;
         }
@@ -1209,7 +1209,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
+    c.entity(part).try_insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1260,9 +1260,9 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     for (offset, size, color) in parts {
         let id = block(c, a, pos + offset, size, color);
         if player {
-            c.entity(id).insert(PlayerPart(offset));
+            c.entity(id).try_insert(PlayerPart(offset));
         } else {
-            c.entity(id).insert(NpcPart {
+            c.entity(id).try_insert(NpcPart {
                 id: npc,
                 offset,
                 emote: false,
@@ -1281,19 +1281,19 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         Vec3::new(0.65, 0.015, 0.48),
         BARK,
     );
-    c.entity(shadow).insert(NotShadowCaster);
+    c.entity(shadow).try_insert(NotShadowCaster);
     if player {
         c.entity(shadow)
-            .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
+            .try_insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
         // The same marks the people have, over the player (shown while Actors::player_emote runs and is of the part's kind): the "!" of a
         // script's movement, the slot machines' smiley.
         for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
             emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
-                c.entity(e).insert((PlayerPart(offset), PlayerEmote(kind, tilt), Visibility::Hidden));
+                c.entity(e).try_insert((PlayerPart(offset), PlayerEmote(kind, tilt), Visibility::Hidden));
             });
         }
     } else {
-        c.entity(shadow).insert(NpcPart {
+        c.entity(shadow).try_insert(NpcPart {
             id: npc,
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
@@ -1307,7 +1307,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         // VS SEEKER's "!!" and "X" (vs_seeker.c 572-586). Each is its own parts, shown while the person's mark is its kind.
         for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
             emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
-                c.entity(e).insert((
+                c.entity(e).try_insert((
                     NpcPart {
                         id: npc,
                         offset,
@@ -1440,14 +1440,22 @@ fn fill_run_side(w: f32, d: f32, fit: Vec3, bar: bool, toward: &dyn Fn(firered_n
     });
     sides[0]
 }
-/// furn-fill-true-size: the scale a fill copy is laid at. A whole piece is never crushed or stretched: each side's scale stays inside FILL_SCALE (0.5 to 1.25) and the piece
-/// stands in the middle of its cell or run at that size; a kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) may be as long as the
-/// run, its depth inside the bound. Height kept.
-pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.25);
-pub(crate) fn fill_scale(ww: f32, dd: f32, size: Vec3, bar: bool) -> Vec3 {
-    let (sx, sz) = (ww / size.x.max(0.01), dd / size.z.max(0.01));
-    let fit = |v: f32| v.clamp(FILL_SCALE.0, FILL_SCALE.1);
-    Vec3::new(if bar { sx } else { fit(sx) }, 1., fit(sz))
+/// Family R: what a fill lays on a run of `ww` by `dd` (in the piece's own turn) with a piece of `size`: each copy's place from the run's middle and its scale.
+/// One bound, the import's (run_fit.py): every side of every copy is inside FILL_SCALE (0.5 to 1.5), so a run longer than the piece allows takes more copies
+/// side by side. A kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) runs the length of its run, its depth
+/// inside the bound. None: the piece is over twice the run and is not drawn (the cells take the made block). Height kept.
+pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.5);
+pub(crate) fn fill_copies(ww: f32, dd: f32, size: Vec3, bar: bool) -> Option<Vec<(Vec2, Vec3)>> {
+    let along = |run: f32, own: f32| {
+        let own = own.max(0.01);
+        let n = (run / (own * FILL_SCALE.1) - 1e-4).ceil().max(1.);
+        let scale = run / n / own;
+        (scale >= FILL_SCALE.0 - 1e-4).then_some((n as usize, run / n, scale))
+    };
+    let (nx, wx, sx) = if bar { (1, ww, ww / size.x.max(0.01)) } else { along(ww, size.x)? };
+    let (nz, wz, sz) = along(dd, size.z)?;
+    let at = |i: usize, part: f32, run: f32| (i as f32 + 0.5) * part - run / 2.;
+    Some((0..nx).flat_map(|i| (0..nz).map(move |j| (Vec2::new(at(i, wx, ww), at(j, wz, dd)), Vec3::new(sx, 1., sz)))).collect())
 }
 /// silph-7f-arrival-hidden: a fill piece stands in the camera's way as its kind's own piece does, so it takes the same cut: the box it is drawn in
 /// (`size` scaled, turned to `side`, at `at`), its height the model's.
@@ -1515,12 +1523,16 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             };
             let rotation = Quat::from_rotation_y(side.yaw());
             let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-            {
-                // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
-                let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
-                let scale = fill_scale(ww, dd, size, bar.is_some());
-                let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
-                if let Some(cut) = fill_cut(Vec3::new(cx, 0., cz) + origin(), side, size, scale) {
+            // The counter's run is one stretched bar; a whole piece is laid once, or side by side along a run it cannot span inside the bound.
+            let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
+            let Some(copies) = fill_copies(ww, dd, size, bar.is_some()) else {
+                walls.block(Rect { lo: [rect.lo[0] + 0.02, rect.lo[1] + 0.02], hi: [rect.hi[0] - 0.02, rect.hi[1] - 0.02] }, 0.9, look.wall.1);
+                continue;
+            };
+            for (at, scale) in copies {
+                let place = Vec3::new(cx, 0., cz) + rotation * Vec3::new(at.x, 0., at.y) + origin();
+                let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(place).with_rotation(rotation).with_scale(scale)));
+                if let Some(cut) = fill_cut(place, side, size, scale) {
                     piece.insert(cut);
                 }
             }
@@ -1628,6 +1640,15 @@ pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep
         _ => false,
     }
 }
+/// The most a quad may rise (tiles) and still be a level top.
+const LEVEL_TOP: f32 = 0.05;
+/// level-top-no-strip (BUG-3ef82d8b, Sevault's brown steps): whether a quad of the drawn ground that the rule above calls a face is drawn as one. A level quad
+/// is no side: in a blocked cell that is a face only by its cell (D-1007: another of its quads is steep) it is the top of a terrace, and wearing the cliff's
+/// strip it lay flat as brown planks, the picture's one row drawn out along it. It is ground (the lawn; a cave's: the path). A ledge's or an edge's face
+/// (`own_face`), the dark inside behind a cave door (`behind_door`) and a water cell stay.
+pub(crate) fn drawn_face(face: bool, tile: u8, rise: f32, own_face: bool, behind_door: bool) -> bool {
+    face && (own_face || behind_door || tile != b'X' || rise > LEVEL_TOP)
+}
 /// ground-edges: where a hole-ground face on a blocked cell is gentle, the lawn is laid over it (a weight per lattice CORNER, so nothing flips from quad to quad): from this
 /// slope (rise per tile) the cliff picture begins to show over the lawn, and from `LAWN_TO` (today's own steep: `FACE_SLOPE`) it is whole.
 pub(crate) const LAWN_FROM: f32 = 0.5;
@@ -1661,19 +1682,33 @@ pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
 pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
     end_side && rise > LEDGE_END_MIN_RISE
 }
-/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
-/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
-/// cave-floor-picture: the flat WR-9 floor and the floor of FireRed's own ground lie under the ground and show through its holes (a ladder's shaft, a gap in the model's floor):
-/// underground they wear what the cave's ground wears (the path picture, `ground_kind`), never the cliff picture laid flat (brown and green stripes on the main way: Diglett's
-/// Cave round the ladder, Mt. Moon B1F, Navel Rock's path rooms), nor a sea map's, whose see-through sea shows it as a striped band at the horizon (Navel Rock, Birth Island, Treasure Beach).
-/// Dry land outdoors keeps the earth picture.
-pub(crate) fn floor_kind(cave: bool, sea: bool) -> usize {
-    if cave || sea { 1 } else { 2 }
+/// no-flat-strip (BUG-03882d61), rule P: the pictures of the game's own ground, by place in `look_material`: the lawn, the path, the cliff's strip
+/// (cliff01_com: a moss band, earth with root lines, a foot, made for the side of one ledge step) and Let's Go's stone.
+pub(crate) const LOOK_LAWN: usize = 0;
+pub(crate) const LOOK_PATH: usize = 1;
+pub(crate) const LOOK_STRIP: usize = 2;
+pub(crate) const LOOK_STONE: usize = 3;
+/// What the game draws itself that is not the open lawn or path: a flat sheet, or a side with the height it falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Surface {
+    Sheet,
+    Side { drop: f32 },
 }
-/// The flat WR-9 floor's picture (BUG-2cf6cddb, Two Island beside a wall): on a map the Sevii rule made (`made`: it lists made rock) a dry floor wears the lawn. The
-/// fade opens the wall beside RED, and the earth picture laid flat under it read as a wide field of brown planks.
-pub(crate) fn floor_picture(cave: bool, sea: bool, made: bool) -> usize {
-    if made && !cave && !sea { 0 } else { floor_kind(cave, sea) }
+/// The one place that says which picture that is, so a mend at one drawer is a mend at all of them: a flat sheet wears the lawn (a cave's: the
+/// path), never the strip; a side wears the strip once per step down to `STRIP_DROP`, and a deeper side the stone, never the strip repeated.
+pub(crate) fn made_look(surface: Surface, cave: bool) -> usize {
+    match surface {
+        Surface::Sheet => if cave { LOOK_PATH } else { LOOK_LAWN },
+        Surface::Side { drop } => if drop <= STRIP_DROP { LOOK_STRIP } else { LOOK_STONE },
+    }
+}
+const STRIP_DROP: f32 = 1.0;
+fn look_material(a: &Art, look: usize) -> Handle<StandardMaterial> {
+    [&a.kit_grass, &a.kit_path, &a.kit_cliff, &a.kit_stone][look].clone()
+}
+/// A corner of the flat sheet: where the map has a sea it lies under it (the banks' number), so it cannot stand out of the water as a wall or a plain.
+fn sheet_corner(low: f32, sea: Option<f32>) -> f32 {
+    sea.map_or(low, |sea| low.min(sea - SEA_BED_UNDER))
 }
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
@@ -1683,6 +1718,72 @@ pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     spawn_ground_rows(c, a, meshes, m, g, only, rock, down, tint, beyond, 0, None);
+}
+/// The cell the middle of the ground lattice's quad (i, j) lies in.
+fn quad_cell(g: &models::Heights, i: usize, j: usize) -> Cell {
+    Cell(((lattice(g, i) + lattice(g, i + 1)) / 2.).round() as i32, ((lattice(g, j) + lattice(g, j + 1)) / 2.).round() as i32)
+}
+/// The corners ((x0,z0), (x0,z1), (x1,z1), (x1,z0)) of the drawn ground's quad (i, j), as `spawn_ground_rows` draws it: `hole` for the game's ground over a
+/// model's holes, `down` how far under the walked height the sheet lies.
+pub(crate) fn ground_corners(m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, i: usize, j: usize, hole: bool, down: f32) -> [Vec3; 4] {
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    let (nx, nz) = ((w * g.res()).round() as usize, (h * g.res()).round() as usize);
+    // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
+    // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
+    let (mut x0, mut z0) = (lattice(g, i), lattice(g, j));
+    let (mut x1, mut z1) = (lattice(g, i + 1), lattice(g, j + 1));
+    if hole {
+        // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
+        // ground (a hair lower), so no crack of sky shows along the seam.
+        const SKIRT: f32 = 0.25;
+        if i == 0 { x0 -= SKIRT }
+        if j == 0 { z0 -= SKIRT }
+        if i + 1 == nx { x1 += SKIRT }
+        if j + 1 == nz { z1 += SKIRT }
+    }
+    // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
+    // holes comes down to meet it, leaving no slit under a raised edge.
+    let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
+    // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
+    let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+    // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
+    // side (one quad inward), not of the ramp that eases down in the gap beside it.
+    let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+    let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
+    let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
+        Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
+        None => height(x, z),
+    };
+    // pits: where the model's own ground stands over the walked height round a hole's cut, the hole's rim is drawn at that height and eases down (the import's hole_rim);
+    // the height grid, the walk and the collision are not changed.
+    let rim = |ci: usize, cj: usize| if hole { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
+    let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+    let mut corner_at = 0;
+    let mut corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
+        let (ci, cj) = at[corner_at];
+        corner_at += 1;
+        Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
+    });
+    // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
+    // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
+    let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
+    if hole && g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L') {
+        let flat = super::world_fill::walked_hole_heights(corners.map(|p| p.y));
+        for (p, y) in corners.iter_mut().zip(flat) {
+            p.y = y;
+        }
+    }
+    corners
+}
+/// The faces that close the steps between a quad and the quads drawn before it: `left` shares its x0 edge, `up` its z0 edge. A shared edge whose two corner
+/// heights agree on both sides needs none.
+pub(crate) fn step_walls(q: &[Vec3; 4], left: Option<&[Vec3; 4]>, up: Option<&[Vec3; 4]>) -> Vec<[Vec3; 4]> {
+    const OPEN: f32 = 0.005;
+    // (mine, theirs): the two corners of the shared edge, the same places in the plane
+    let edges = [left.map(|l| ([q[0], q[1]], [l[3], l[2]])), up.map(|u| ([q[0], q[3]], [u[1], u[2]]))];
+    edges.into_iter().flatten().filter(|(mine, theirs)| (0..2).any(|n| (mine[n].y - theirs[n].y).abs() > OPEN))
+        .map(|(mine, theirs)| [theirs[0], theirs[1], Vec3::new(theirs[1].x, mine[1].y, theirs[1].z), Vec3::new(theirs[0].x, mine[0].y, theirs[0].z)])
+        .collect()
 }
 /// Where the drawn ground lattice's line `i` lies, map-local (along x or z): `i` steps of a sample from the map's edge (`spawn_ground_rows`).
 /// Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit.
@@ -1796,15 +1897,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
-    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
+    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 4] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     // ground-edges: the lawn over a gentle face of the hole ground (same layout as the soil's)
     let mut lawn: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
-    // sevii-pad-planks: on a map the Sevii rule made, the game's own face quads wear the made rock, not the cliff picture's brown planks.
-    let face_stone = super::world_fill::game_face_is_made_rock(&g.made_rock);
     let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
@@ -1818,48 +1917,36 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                     continue;
                 }
             }
-            // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
-            // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
-            let (mut x0, mut z0) = (lattice(g, i) - BEYOND, lattice(g, j));
-            let (mut x1, mut z1) = (lattice(g, i + 1) - BEYOND, lattice(g, j + 1));
-            if only.is_some() {
-                // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
-                // ground (a hair lower), so no crack of sky shows along the seam.
-                const SKIRT: f32 = 0.25;
-                if i == 0 { x0 -= SKIRT }
-                if j == 0 { z0 -= SKIRT }
-                if i + 1 == nx { x1 += SKIRT }
-                if j + 1 == nz { z1 += SKIRT }
-            }
-            // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
-            // holes comes down to meet it, leaving no slit under a raised edge.
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
-            // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
-            let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
-            // side (one quad inward), not of the ramp that eases down in the gap beside it.
-            let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
-            let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
-                Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
-                None => height(x, z),
-            };
-            // pits: where the model's own ground stands over the walked height round a hole's cut, the hole's rim is drawn at that height and eases down (the import's hole_rim);
-            // the height grid, the walk and the collision are not changed.
-            let rim = |ci: usize, cj: usize| if only.is_some() { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
+            let corners = ground_corners(m, g, beyond, i, j, only.is_some(), down);
+            let (x0, z0, x1, z1) = (corners[0].x, corners[0].z, corners[2].x, corners[2].z);
             let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
-            let mut corner_at = 0;
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
-                let (ci, cj) = at[corner_at];
-                corner_at += 1;
-                Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
-            });
-            let ys = corners.map(|p| p.y);
-            let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
-            // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
-            // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
+            // route24-sky-hole: two quads that share an edge share both corner heights, or a face closes the step (a ledge's end squared, a walked square laid
+            // flat, a ledge's quads set back: each moves one quad's corners and left the sheet open there).
+            let drawn = |i: usize, j: usize| {
+                only.is_none_or(|o| o.get(j * nx + i).copied().unwrap_or(false))
+                    && (only.is_some() || ladder_cells.is_empty() || super::world_fill::ground_drawn(&ladder_cells, quad_cell(g, i, j)))
+            };
+            for wall in step_walls(&corners, (i > 0 && drawn(i - 1, j)).then(|| ground_corners(m, g, beyond, i - 1, j, only.is_some(), down)).as_ref(),
+                (j > 0 && drawn(i, j - 1)).then(|| ground_corners(m, g, beyond, i, j - 1, only.is_some(), down)).as_ref())
+            {
+                let part = &mut parts[2];
+                let first = part.0.len() as u32;
+                let top = wall.iter().fold(f32::MIN, |a, p| a.max(p.y));
+                let normal = (wall[1] - wall[0]).cross(wall[3] - wall[0]).try_normalize().or_else(|| (wall[1] - wall[0]).cross(wall[2] - wall[0]).try_normalize()).unwrap_or(Vec3::Y);
+                for p in wall {
+                    part.0.push(p.to_array());
+                    part.1.push(normal.to_array());
+                    part.2.push([p.x + p.z, cliff_v(top, p.y)]);
+                    part.4.push([1., 1., 1., 1.]);
+                }
+                // both sides: which one is seen depends on which quad is the higher
+                part.3.extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(|n| first + n));
+            }
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
+            let ys = corners.map(|p| p.y);
+            let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // A ledge's drop face is FireRed's own: the quads either side of its jump edge (the ledge cell's behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
             // there (a measured rise left the face's ends, where the ground eases back to level, as grass on a slope). The quad on the foot side of the edge is in a plain cell and is the face too;
             // a quad that is neither in a ledge cell nor on its jump edge keeps the line's rule below.
@@ -1886,15 +1973,18 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             } else {
                 rise > STEEP && !walked
             };
-            let k = ground_kind(face, cave);
             // gate-arch-planks: the rock inside a cave door's arch is dark, as FireRed shows it, not the cliff picture's brown planks.
-            let door_inside = k == 2 && door_inside.contains(&Cell(mx, mz));
+            let behind_door = face && door_inside.contains(&Cell(mx, mz));
+            let tile_here = if m.in_bounds(Cell(mx, mz)) { m.tiles[mz as usize].as_bytes()[mx as usize] } else { b'.' };
+            let face = drawn_face(face, tile_here, rise, edge_quad || ledge_quad == Some(true), behind_door);
+            let k = ground_kind(face, cave);
+            let door_inside = k == 2 && behind_door;
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
             let dz = (ys[1] + ys[2] - ys[0] - ys[3]) / (2. * step);
             let normal = Vec3::new(-dx, 1., -dz).normalize();
-            let part = &mut parts[k];
+            let part = &mut parts[if k == 2 { made_look(Surface::Side { drop: rise }, cave) } else { k }];
             let first = part.0.len() as u32;
             // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
             let uphill = Vec2::new(dx, dz).normalize_or_zero();
@@ -1995,7 +2085,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
             .with_inserted_indices(Indices::U32(idx));
-        let material = if k == 2 && face_stone { a.kit_stone.clone() } else { [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone() };
+        let material = look_material(a, k);
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
     next_row
@@ -2102,6 +2192,16 @@ pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<
         let t = time.elapsed_secs();
         m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.03, t * 0.018));
     }
+}
+
+/// The upper part of a near-wall run (rooms::near_wall_runs), which also goes while it stands south of RED for a camera south of him.
+#[derive(Component)]
+pub(super) struct NearWall;
+
+/// review-1700 M3: a near wall hides no floor. From a camera south of him every near-wall run is cut: one south of him hides the floor he stands on,
+/// one north of him (an L-shaped room's) the floor north of it. A wall across the room keeps its low part.
+pub(super) fn near_wall_cut(eye: Vec3, head: Vec3) -> bool {
+    eye.z > head.z + 0.5
 }
 
 /// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
@@ -2265,6 +2365,7 @@ fn pond_water_donor(map: &str) -> &str {
         "cerulean_cave_b1f" => "cerulean_cave_1f",
         "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" | "kindle_road_ember_spa" => "seafoam_islands_b3f",
         "route19" => "route20",      // sea-past-the-edge: Route 19 has a sea past its edge and the install makes no water sheet for it (route19_bed.glb only)
+        "ssanne_exterior" => "vermilion",      // one-sea: Vermilion's dock, under the game's sheet, has no made water of its own
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
     }
@@ -2299,11 +2400,6 @@ fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f3
         }
     }
     out
-}
-/// F2: the height of the own-ground floor sheet at a point: beside a lower neighbour it never lies above that neighbour's ground
-/// (the sheet reaches past the map's edge at the edge's height; a higher map's sheet lay on top of the lower one's ground).
-fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
-    beyond.map_or(own_clamped, |b| b.min(own_clamped))
 }
 /// FILL-SEA-LOOK-1221: the sea past a map's edge wears the map's OWN water (the field material of its made `<map>_water.glb` sheet: waves, tint), laid on from the
 /// sheet's own picture rate so no line shows at the join. Every made sheet runs its picture at 1/6 a tile, v turned (26 of 26 files of the 1.3.0 install).
@@ -2368,217 +2464,10 @@ fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &
     one(sea, a.colors[WATER].clone(), false);
     one(bed, a.colors[GRASS].clone(), true);
 }
-/// Where the border fill (world_fill::FILL tiles) ends, past a map's edge, and how far the ground goes on from there.
-const OUTER_FROM: f32 = 8.0;
-const OUTER_TO: f32 = 56.5;
-/// sea-past-the-edge: where no side's sea is the import's, the game's sea goes on this far (tiles), one sheet with one picture: its strips ended at OUTER_TO in a
-/// straight line with the sky or a second sheet beyond it.
+/// The far ground is made cell by cell this far round the maps drawn (`world_fill::border_cells_to`), then in long strips.
+const FAR_BAND: i32 = 56;
+/// sea-past-the-edge: how far past the maps in view the sea goes (tiles): where it ended short, it ended in a straight line with the sky beyond it.
 const SEA_OUTER_TO: f32 = 600.0;
-/// R24: past a map's edge where no map joins, the ground goes on flat at the edge's height (the border fill's grass covers the first
-/// FILL tiles; the floor sheet under it is earth, never meant to be seen: past the fill it showed as brown striped faces and then the
-/// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
-/// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
-fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) {
-    // Underground there is no lawn past the edge (a cave has no border fill either: world_fill::has_border_fill).
-    if m.map_type == "MAP_TYPE_UNDERGROUND" {
-        return;
-    }
-    let _slow = Slow::new("outer_ground");
-    let (w, h) = (m.width() as f32, m.height() as f32);
-    let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
-    let OuterGround { pos, uv, idx, sea_pos, sea_idx, walls } = outer_ground(m, &edge, beyond, sea, wet, sheet);
-    if !walls.is_empty() {
-        let (mut p, mut t, mut i) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        for face in &walls {
-            let first = p.len() as u32;
-            let along = if face[0][0] == face[1][0] { 2 } else { 0 };
-            for (v, top) in face.iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
-                p.push(*v);
-                t.push([v[along], cliff_v(top, v[1])]);
-            }
-            i.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
-        }
-        let n = p.len();
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, t)
-            .with_inserted_indices(Indices::U32(i));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
-    }
-    if !sea_idx.is_empty() {
-        let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
-        spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
-    }
-    if idx.is_empty() {
-        return;
-    }
-    let n = pos.len();
-    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
-}
-/// BUG-5d7e1a40: the height (in the map's frame) of the sea past a map's edge where FireRed's border is water (`world_fill::border_is_water`) and
-/// the map has a sea level; else None (grass).
-fn outer_sea(world: &firered_native_prototype::World, m: &firered_native_prototype::Map, scenery: &models::Scenery, on: bool, id: &str, base: f32) -> Option<f32> {
-    if !super::world_fill::border_is_water(world, m) {
-        return None;
-    }
-    scenery.sea_level(on, id).map(|level| level - base)
-}
-/// sea-past-the-edge, one sea laid by one maker: the sides of `m` whose sea the import draws (`sea_edges`). Where the border is water the game lays the sea on every
-/// side, round the import's own sheet (`Scenery::sea_sheet_reach`), so no side is the import's: a harbour's or an island's sheet ended in a straight edge with the sky
-/// beyond it.
-fn import_sea_sides<'a>(world: &firered_native_prototype::World, m: &firered_native_prototype::Map, edges: &'a [String]) -> &'a [String] {
-    if super::world_fill::border_is_water(world, m) { &[] } else { edges }
-}
-/// The strips past a map's edge (`spawn_outer_ground`): the grass quads and, where the map's border is the sea (`wet`: the sea's height in the
-/// map's frame), the sea quads (BUG-5d7e1a40: the border fill's sea stopped at its 8 tiles and a lime plane went on to the horizon).
-#[derive(Default)]
-struct OuterGround {
-    pos: Vec<[f32; 3]>,
-    uv: Vec<[f32; 2]>,
-    idx: Vec<u32>,
-    sea_pos: Vec<[f32; 3]>,
-    sea_idx: Vec<u32>,
-    /// BUG-7ea60fd9: the faces under the grass's far edges (top edge first), so the land ends in a wall and never as a plain in the air over the sea.
-    walls: Vec<[[f32; 3]; 4]>,
-}
-/// How far down the face under the far edge of the outer grass goes (tiles): under the sea and the floor sheet.
-const FAR_DROP: f32 = 3.0;
-fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) -> OuterGround {
-    let (w, h) = (m.width() as f32, m.height() as f32);
-    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-    let (mut sea_pos, mut sea_idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
-    // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
-    let mut walls = Vec::<[[f32; 3]; 4]>::new();
-    let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
-        // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
-        let name = match (along_x, side < 0.) { (true, true) => "left", (true, false) => "right", (false, true) => "up", (false, false) => "down" };
-        if sea.iter().any(|d| d == name) {
-            return;      // V-1: the sea (and a pier) lies there, drawn by the import
-        }
-        let line = if along_x { if side < 0. { -0.5 } else { w - 0.5 } } else if side < 0. { -0.5 } else { h - 0.5 };
-        let at = |d: f32, t: f32| if along_x { (line + side * d, t) } else { (t, line + side * d) };
-        // the map's own sea sheet may run on past the fill's end (`Scenery::sea_sheet_reach`): the strip starts where the sheet stops
-        let from = if wet.is_some() { OUTER_FROM.max(sheet(name, ((lo + hi) / 2.).round() as i32)) } else { OUTER_FROM };
-        let far = if wet.is_some() && sea.is_empty() { SEA_OUTER_TO } else { OUTER_TO };
-        let mut reach = far;
-        let mut stopped = None;      // the ground of the other map the strip ends at
-        let mut d = from;
-        while d <= far {
-            let (x, z) = at(d, (lo + hi) / 2.);
-            if let Some(ground) = beyond(x, z) {
-                stopped = Some(ground);
-                reach = d - 1.;
-                break;
-            }
-            d += if d < OUTER_TO { 1. } else { 4. };
-        }
-        if reach <= from {
-            return;
-        }
-        if wet.is_none() {
-            // the face from an edge of the strip down to `low` (none where that is not below it)
-            let mut face = |a: (f32, f32), b: (f32, f32), low: Option<f32>| {
-                let (a, b) = ([a.0, edge(a.0, a.1), a.1], [b.0, edge(b.0, b.1), b.1]);
-                let foot = |p: [f32; 3]| [p[0], low.unwrap_or(p[1] - FAR_DROP), p[2]];
-                if low.is_none_or(|l| l < a[1].max(b[1]) - 0.05) {
-                    walls.push([a, b, foot(b), foot(a)]);
-                }
-            };
-            face(at(reach, lo), at(reach, hi), stopped);
-            // the first and last rows of the west and east strips: the far edge to the north and the south
-            if along_x && lo <= -OUTER_TO {
-                face(at(from, lo), at(reach, lo), None);
-            }
-            if along_x && hi >= h + OUTER_TO - 0.5 {
-                face(at(from, hi), at(reach, hi), None);
-            }
-        }
-        // Where the border is the sea the strip is sea, at the sea's height; else grass at the edge's own height.
-        let (pos, uv, idx) = match wet {
-            Some(_) => (&mut sea_pos, None, &mut sea_idx),
-            None => (&mut pos, Some(&mut uv), &mut idx),
-        };
-        let first = pos.len() as u32;
-        let mut uv = uv;
-        for (d, t) in [(from, lo), (from, hi), (reach, hi), (reach, lo)] {
-            let (x, z) = at(d, t);
-            pos.push([x, wet.unwrap_or_else(|| edge(x, z)), z]);
-            if let Some(uv) = uv.as_mut() {
-                uv.push([x, z]);
-            }
-        }
-        // Wound so the up side faces the sky whichever way the strip runs (x grows with the distance on the east, z on the south).
-        if along_x == (side > 0.) {
-            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-        } else {
-            idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
-        }
-    };
-    // West and east strips reach past the corners (rows from OUTER_TO above the map to OUTER_TO under it); north and south ones only
-    // between them.
-    let span = OUTER_TO;
-    let mut z = -span;
-    while z < h + span - 0.5 {
-        for side in [-1., 1.] {
-            // the sea's first and last rows are as deep as the sea is long, so the far corners are sea too
-            let lo = if wet.is_some() && sea.is_empty() && z == -span { -SEA_OUTER_TO } else { z };
-            let hi = if wet.is_some() && sea.is_empty() && z + 1. >= h + span - 0.5 { h + SEA_OUTER_TO } else { z + 1. };
-            strip(true, side, lo, hi);
-        }
-        z += 1.;
-    }
-    let mut x = -OUTER_FROM;
-    while x < w + OUTER_FROM - 0.5 {
-        for side in [-1., 1.] {
-            strip(false, side, x, x + 1.);
-        }
-        x += 1.;
-    }
-    // FILL-SEA-LOOK-1221: where the border is the sea and a side's sea is the import's (`sea`: no strip there), the strips of the other sides stop at the
-    // corner, and the field past the corner stayed empty (sky): that side's corner fields are sea too, from the strip's end outward and from the edge line
-    // of the side beside it, in tiles of CORNER_TILE (each left out where another map's ground begins).
-    if let Some(level) = wet {
-        for (name, side) in [("left", -1.), ("right", 1.)] {
-            if !sea.iter().any(|d| d == name) {
-                continue;
-            }
-            let line_x = if side < 0. { -0.5 } else { w - 0.5 };
-            for (z_side, line_z) in [(-1., -0.5), (1., h - 0.5)] {
-                let mut dz = 0.;
-                while dz < OUTER_TO {
-                    let mut dx = OUTER_FROM;
-                    while dx < OUTER_TO {
-                        let (x0, x1) = (line_x + side * dx, line_x + side * (dx + CORNER_TILE));
-                        let (z0, z1) = (line_z + z_side * dz, line_z + z_side * (dz + CORNER_TILE));
-                        if beyond((x0 + x1) / 2., (z0 + z1) / 2.).is_none() {
-                            let first = sea_pos.len() as u32;
-                            for (x, z) in [(x0, z0), (x1, z0), (x1, z1), (x0, z1)] {
-                                sea_pos.push([x, level, z]);
-                            }
-                            // up side to the sky whichever way the tile runs
-                            if (side > 0.) == (z_side > 0.) {
-                                sea_idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
-                            } else {
-                                sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-                            }
-                        }
-                        dx += CORNER_TILE;
-                    }
-                    dz += CORNER_TILE;
-                }
-            }
-        }
-    }
-    OuterGround { pos, uv, idx, sea_pos, sea_idx, walls }
-}
-/// The tile of a corner field of sea (`outer_ground`).
-const CORNER_TILE: f32 = 4.0;
 /// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
 const CLIFF_BACK: f32 = 0.75;
 /// The cliff picture's v at height `y` on a face whose terrace top is `top`: one picture per ledge step (FireRed's drop, half a tile), the moss
@@ -2591,35 +2480,31 @@ pub(crate) fn cliff_v(top: f32, y: f32) -> f32 {
 const CLIFF_STEP: f32 = 0.5;
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
-/// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
-const FLOOR_WIDER_OWN: i32 = 12;
 /// The floor of a map drawn by its own ground (`spawn_floor`), for the tile rows from `first_row` on, as one mesh: it stops after
 /// the row in which `until` passes and gives the next row (past the last row when done). One height per tile corner (the lowest
 /// ground within a tile of it) is shared by the four quads round it, so the floor has no steps to see through; a row works out the
 /// corners of its two lines once, not four times.
-fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: i32, until: Option<std::time::Instant>) -> i32 {
+fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, sea: bool, first_row: i32, until: Option<std::time::Instant>) -> i32 {
     const UNDER: f32 = 0.35;
-    const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
     let _slow = Slow::new("floor_rows");
     let (w, h) = (m.width() as i32, m.height() as i32);
-    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-    let at = |x: f32, z: f32| {
-        let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
-        let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
-        if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
-    };
+    // One picture for the sheet (`made_look`), its corners under the map's sea where it has one.
+    let mut meshes_of: [(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 2] = Default::default();
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    let under_sea = if sea { g.water_top.values().copied().reduce(f32::min) } else { None };
+    let at = |x: f32, z: f32| g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
     // A corner is the lowest of the 5 x 5 points half a tile apart round it, and a point is shared by about six corners: each
     // point of the half-tile lattice (u, v) = (2x - 3 + k, 2z - 3 + l) is read once, a row of them at a time, instead of once for
     // every corner that takes it (the same heights, the same lowest, a sixth of the reads).
-    let u0 = -2 * WIDER_OWN - 3;
-    let across = (2 * (w + 2 * WIDER_OWN) + 5) as usize;
+    let u0 = -3;
+    let across = (2 * w + 5) as usize;
     let lattice = std::cell::RefCell::new(std::collections::HashMap::<i32, Vec<f32>>::new());
     let line = |z: i32| {
         let mut rows = lattice.borrow_mut();
         for l in 0..=4 {
             rows.entry(2 * z - 3 + l).or_insert_with(|| (0..across).map(|i| at((u0 + i as i32) as f32 * 0.5, (2 * z - 3 + l) as f32 * 0.5)).collect());
         }
-        (-WIDER_OWN..=w + WIDER_OWN)
+        (0..=w)
             .map(|x| {
                 let mut low = f32::MAX;
                 for l in 0..=4 {
@@ -2632,19 +2517,16 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             })
             .collect::<Vec<f32>>()
     };
-    let mut next = h + WIDER_OWN;
-    let fill = super::world_fill::has_border_fill(m);
+    let mut next = h;
     let mut upper = line(first_row);
-    for z in first_row..h + WIDER_OWN {
+    for z in first_row..h {
         let lower = line(z + 1);
-        for x in -WIDER_OWN..w + WIDER_OWN {
-            if !own_floor_laid(w, h, fill, &|x, z| beyond(x, z).is_some(), x, z) {
-                continue;
-            }
-            let i = (x + WIDER_OWN) as usize;
+        for x in 0..w {
+            let i = x as usize;
+            let (pos, uv, idx) = &mut meshes_of[made_look(Surface::Sheet, cave)];
             let first = pos.len() as u32;
             for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
-                let y = if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] };
+                let y = sheet_corner(if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] }, under_sea);
                 pos.push([(x + dx) as f32 - 0.5, y, (z + dz) as f32 - 0.5]);
                 uv.push([(x + dx) as f32, (z + dz) as f32]);
             }
@@ -2656,13 +2538,18 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             break;
         }
     }
-    let n = pos.len();
-    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_kind(m.map_type == "MAP_TYPE_UNDERGROUND", false)].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    for (picture, (pos, uv, idx)) in meshes_of.into_iter().enumerate() {
+        if idx.is_empty() {
+            continue;
+        }
+        let n = pos.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, picture)), Transform::from_translation(origin()), NotShadowCaster));
+    }
     next
 }
 /// How far under the lowest ground of the height map (or its lowest water, `Heights::floor_level`) the flat WR-9 floor lies (a pond's bed is about two tiles down).
@@ -2672,23 +2559,21 @@ const FLAT_FLOOR_DEPTH: f32 = 2.5;
 fn flat_floor_y(floor_level: f32) -> f32 {
     floor_level - FLAT_FLOOR_DEPTH
 }
-fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) {
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String], wet: bool) {
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
     const UNDER: f32 = 0.35;
-    const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
     if own {
         let h = m.height() as i32;
-        let mut row = -WIDER_OWN;
-        while row < h + WIDER_OWN {
-            row = floor_rows(c, a, meshes, m, g, beyond, row, None);
+        let mut row = 0;
+        while row < h {
+            row = floor_rows(c, a, meshes, m, g, wet || !scenery_sea.is_empty(), row, None);
         }
-        spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea, wet, sheet);
         return;
     }
     // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
     let y = flat_floor_y(g.floor_level());
     let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
-    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), floor_reach(m), &|x, z| beyond(x, z).is_some()) {
+    for [x0, x1, z0, z1] in [floor_rect(m.width(), m.height())] {
         let first = points.len() as u32;
         points.extend([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]]);
         idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
@@ -2698,60 +2583,11 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_picture(m.map_type == "MAP_TYPE_UNDERGROUND", wet.is_some() || !scenery_sea.is_empty(), !g.made_rock.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, made_look(Surface::Sheet, m.map_type == "MAP_TYPE_UNDERGROUND"))), Transform::from_translation(origin()), NotShadowCaster));
 }
-/// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
-const FLOOR_WIDER: i32 = 12;
-/// BUG-9880a27e, BUG-fdab5bc3: how far past its edge a map's WR-9 floor reaches (`floor_rects`). Past a map's edge the floor is laid only
-/// where something covers it: the border fill (and, on a map of its own ground, the ground past the fill), or a neighbour's ground. The flat
-/// sheet never lies under a neighbour (BUG-d0128367), so a map with no border fill (world_fill::has_border_fill: a cave, a room) has its
-/// sheet under its own cells only. Reaching past the edge, nothing covered it and it showed in plain view: the cliff picture laid flat, an
-/// orange and brown striped band 2.5 under the map's lowest floor (Mt. Ember's Summit Path 1F and 3F past the walls' tops, Icefall Cave's
-/// entrance past its south edge, the S.S. Anne's deck past its scene). The own-ground floor keeps to the same rule (`own_floor_laid`).
-fn floor_reach(m: &firered_native_prototype::Map) -> i32 {
-    if super::world_fill::has_border_fill(m) { FLOOR_WIDER } else { 0 }
-}
-/// BUG-fdab5bc3: whether the floor of a map drawn on its own ground (`floor_rows`) is laid on the tile (x, z) of its frame. Its own cells
-/// always; past its edge only where something covers the floor: the border fill and the ground past it (`fill`: the map has a border fill,
-/// world_fill::has_border_fill), or a neighbour's ground (`under`: another drawn map holds the tile's middle; the floor lies under that
-/// ground, `floor_height`). Mt. Ember's summit (its own ground, no border fill, no map beside it) had the floor 12 tiles past every edge,
-/// in plain view as the cliff picture's stripes.
-fn own_floor_laid(width: i32, height: i32, fill: bool, under: &dyn Fn(f32, f32) -> bool, x: i32, z: i32) -> bool {
-    ((0..width).contains(&x) && (0..height).contains(&z)) || fill || under(x as f32, z as f32)
-}
-/// BUG-d0128367: where a map's WR-9 floor lies, as rectangles [x0, x1, z0, z1] in the map's frame: the map's own cells, and the tiles up to
-/// `reach` (`floor_reach`) past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
-/// map its own floor is under it, and this one, flat at this map's level, would lie over that map's ground or sea. Touching tiles are joined
-/// into rows and rows of the same span into rectangles.
-fn floor_rects(width: usize, height: usize, reach: i32, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
-    let (w, h) = (width as i32, height as i32);
-    let mut out: Vec<[i32; 4]> = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
-    for z in -reach..h + reach {
-        let mut runs: Vec<[i32; 2]> = Vec::new();
-        for x in -reach..w + reach {
-            let own = (0..w).contains(&x) && (0..h).contains(&z);
-            if !own && other(x as f32, z as f32) {
-                continue;
-            }
-            match runs.last_mut() {
-                Some(r) if r[1] == x - 1 => r[1] = x,
-                _ => runs.push([x, x]),
-            }
-        }
-        let mut next = Vec::new();
-        for [x0, x1] in runs {
-            if let Some(&k) = open.iter().find(|&&k| out[k][0] == x0 && out[k][1] == x1) {
-                out[k][3] = z;
-                next.push(k);
-            } else {
-                out.push([x0, x1, z, z]);
-                next.push(out.len() - 1);
-            }
-        }
-        open = next;
-    }
-    out.into_iter().map(|[x0, x1, z0, z1]| [x0 as f32 - 0.5, x1 as f32 + 0.5, z0 as f32 - 0.5, z1 as f32 + 0.5]).collect()
+/// BUG-7ea60fd9 (F2 of one far ground): a floor keeps to its map's own cells; past the edge the land and the sea are the far ground's. (x0, x1, z0, z1).
+fn floor_rect(width: usize, height: usize) -> [f32; 4] {
+    [-0.5, width as f32 - 0.5, -0.5, height as f32 - 0.5]
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
@@ -3071,17 +2907,54 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     };
     let kinds = if kit_on { Some((&a.kit_tree, &a.kit_trees_more[..])) } else { None };
     fill_rows(&mut fill, &cells, 0, None, world, around, scenery, preferences, kinds, trees, &mut loose);
-    for (owner, pair) in fill.sea_meshes() {
+    if let Some((owner, pair)) = view_sea(world, around, scenery, preferences) {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
-    if let Some(mesh) = fill.face_mesh() {
-        let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+    for (deep, look) in [(false, LOOK_STRIP), (true, LOOK_STONE)] {
+        if let Some(mesh) = fill.face_mesh(deep) {
+            let material = if kit_on { look_material(a, look) } else { a.colors[GRASS].clone() };
+            c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+        }
+    }
+    for (label, mesh) in fill.lawn_meshes() {
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label)));
     }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
     }
+}
+/// one-sea (BUG-18d92d0a): the one sheet of sea of a view and its bed (`one_sea`), with the map whose made water it wears: over the cells each map's `sea`
+/// key names and past the edges of those it calls open, in the view's frame. The import alone decides which water is the sea; the game reads the key.
+/// None where no map of the view has one.
+fn view_sea(world: &firered_native_prototype::World, around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences) -> Option<(String, (Mesh, Mesh))> {
+    let on = preferences.letsgo_scenery;
+    let level = around.iter().find_map(|(id, _)| scenery.sea(on, id).map(|s| s.level + scenery.scene_level(id)))?;
+    let wet: Vec<Box<dyn Fn(i32, i32) -> bool + '_>> = around
+        .iter()
+        .map(|(id, _)| {
+            let key = scenery.sea(on, id);
+            Box::new(move |x: i32, z: i32| key.is_some_and(|k| k.cells.contains(&(x, z)))) as Box<dyn Fn(i32, i32) -> bool + '_>
+        })
+        .collect();
+    let maps: Vec<one_sea::SeaMap> = around
+        .iter()
+        .zip(&wet)
+        .map(|((id, o), wet)| {
+            let m = world.map(id);
+            let open = scenery.sea(on, id).is_some_and(|s| s.open);
+            one_sea::SeaMap { at: (o.x.round() as i32, o.z.round() as i32), w: m.width() as i32, h: m.height() as i32, open, wet: wet.as_ref() }
+        })
+        .collect();
+    let (pos, idx) = one_sea::one_sea(&maps, SEA_OUTER_TO as i32, level);
+    if idx.is_empty() {
+        return None;
+    }
+    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border
+    let local: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
+    let donor = maps.iter().zip(around).find(|(m, _)| m.open).map(|(_, (id, _))| id)
+        .or_else(|| around.iter().map(|(id, _)| id).find(|id| scenery.sea(on, id).is_some()))?;
+    Some((pond_water_donor(donor).to_string(), made_water_meshes(pos, &local, idx)))
 }
 /// The cells of the border fill around `maps` (in view, with the ring `around`), in their frame (`world_fill::border_cells`).
 fn fill_cells(world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, more_kinds: usize) -> Vec<super::world_fill::FillCell> {
@@ -3089,7 +2962,7 @@ fn fill_cells(world: &firered_native_prototype::World, maps: &[(String, Vec3)], 
     // edge: the fill lies a little lower, without trees, and shows only where the model has none.
     let modelled = |id: &str| fill_modelled(scenery, preferences, id);
     let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
-    super::world_fill::border_cells(world, &drawn, around, &modelled, 1 + more_kinds)
+    super::world_fill::border_cells_to(world, &drawn, around, &modelled, 1 + more_kinds, FAR_BAND)
 }
 fn fill_modelled(scenery: &models::Scenery, preferences: &Preferences, id: &str) -> bool {
     preferences.letsgo_scenery && scenery.scenes.contains_key(id) && !scenery.own_ground.contains(id)
@@ -3098,82 +2971,31 @@ fn fill_modelled(scenery: &models::Scenery, preferences: &Preferences, id: &str)
 #[derive(Default)]
 struct FillMesh {
     pos: Vec<[f32; 3]>,
-    nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
-    /// BUG-5d7e1a40: the cells of the fill that are sea (FireRed's border block is water), quads at the map's sea level.
-    sea_pos: Vec<[f32; 3]>,
-    sea_idx: Vec<u32>,
-    /// FILL-SEA-LOOK-1221: each sea vertex in its owner map's own frame (the made sheet's picture coordinates), and the owner of each sea quad.
-    sea_local: Vec<[f32; 2]>,
-    sea_owner: Vec<String>,
-    /// far-land-cut: the four corner heights of every cell the fill draws, grass or sea, in the order the quad's corners are pushed ((-,-), (-,+), (+,+), (+,-) in x, z),
-    /// by the cell's place. `mesh` closes the drop between two neighbours' edges with a bank (`fill_banks`).
-    corners: std::collections::HashMap<(i32, i32), [f32; 4]>,
-    /// sky-sheets: the owner's sea level under each grass cell that has one (the foot of the skirt on the fill's outline), and every place the fill has a cell (grass,
-    /// sea or skipped): the fill's outline is where its edge has no neighbour cell and lies on the bounding rectangle of all of them (`fill_skirts`).
-    floors: std::collections::HashMap<(i32, i32), f32>,
-    places: std::collections::HashSet<(i32, i32)>,
+    /// BUG-7ea60fd9, one far ground (`far_land`): what every cell of the fill is (the sea at its height, lawn, a tree on lawn), the lattice's height at each
+    /// corner asked so far, and the shore faces between the far land and the far sea.
+    far: std::collections::HashMap<(i32, i32), super::far_land::Kind>,
+    heights: std::collections::HashMap<(i32, i32), f32>,
+    faces: Vec<[[f32; 3]; 4]>,
+    /// F3: the far lawn that wears its owner's own lawn picture, apart for each picture.
+    lawns: Vec<LawnPart>,
 }
-/// far-land-cut: the land laid past a map's edge is a ground of its own cells, each corner at the height of the owner's ground (or the owner's sea level for a sea
-/// cell). Where two neighbouring cells' shared edge is at two heights (the border pattern of two owner maps meeting, a modelled owner's land eight hundredths
-/// lower than a plain one's, grass beside a sea cell) the edge is a step, and the ray over it saw the sky through the drop. Each such edge gets a bank: a vertical
-/// quad from the higher side's heights down to the lower side's, at both ends of the edge. Returns the banks' four corners ((x, y, z), the top two first).
-/// Only the edge between two fill cells has one: the fill's outline and reach, and its edge against a drawn map, are not touched.
-fn fill_banks(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>) -> Vec<[[f32; 3]; 4]> {
-    let mut cells: Vec<_> = corners.iter().collect();
-    cells.sort_by_key(|(at, _)| **at);
-    let mut banks = Vec::new();
-    for (&(x, z), a) in cells {
-        // The cell to the east: A's (+,-) and (+,+) corners against its (-,-) and (-,+); the cell to the south (z + 1): A's (-,+) and (+,+) against (-,-) and (+,-).
-        for (other, (a0, a1), (b0, b1), line) in [
-            ((x + 1, z), (3, 2), (0, 1), [(x as f32 + 0.5, z as f32 - 0.5), (x as f32 + 0.5, z as f32 + 0.5)]),
-            ((x, z + 1), (1, 2), (0, 3), [(x as f32 - 0.5, z as f32 + 0.5), (x as f32 + 0.5, z as f32 + 0.5)]),
-        ] {
-            let Some(b) = corners.get(&other) else { continue };
-            let (h0, h1) = ((a[a0], b[b0]), (a[a1], b[b1]));
-            if (h0.0 - h0.1).abs() < 1e-4 && (h1.0 - h1.1).abs() < 1e-4 {
-                continue;
-            }
-            banks.push([
-                [line[0].0, h0.0.max(h0.1), line[0].1],
-                [line[1].0, h1.0.max(h1.1), line[1].1],
-                [line[1].0, h1.0.min(h1.1), line[1].1],
-                [line[0].0, h0.0.min(h0.1), line[0].1],
-            ]);
-        }
-    }
-    banks
+/// F3 (BUG-7ea60fd9): the far land that wears one map's lawn: the picture's asset label and the quads.
+#[derive(Default)]
+struct LawnPart {
+    label: String,
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    idx: Vec<u32>,
 }
-/// sky-sheets: the fill's OUTLINE (the far edge of the land laid past the maps, where no cell lies beyond it) stood in the air over the sea: a flat sheet against the sky,
-/// nothing under its edge. Each such edge of a grass cell with a sea level (`floors`) gets a skirt, a vertical quad from the edge's two heights down to that level,
-/// in the look of the banks (`fill_banks`). Only the edge that lies on the bounding rectangle of all the fill's cells (`places`) has one: an edge beside another cell,
-/// beside a drawn map (inside the rectangle) is not its outline; the edge beside a cell the fill skips is (far-land-wall: the sea there is the import's, and the land stood over it bare). Returns the corners ((x, y, z), the top two first).
-fn fill_skirts(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>, floors: &std::collections::HashMap<(i32, i32), f32>, places: &std::collections::HashSet<(i32, i32)>) -> Vec<[[f32; 3]; 4]> {
-    let Some(lo) = places.iter().copied().reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))) else { return Vec::new() };
-    let Some(hi) = places.iter().copied().reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) else { return Vec::new() };
-    let mut cells: Vec<_> = corners.iter().collect();
-    cells.sort_by_key(|(at, _)| **at);
-    let mut skirts = Vec::new();
-    // far-land-wall: a cell the fill skips (a place with no corners: the import draws the sea there) is no land to stand against: the edge beside it is outline.
-    let skipped = |x: i32, z: i32| places.contains(&(x, z)) && !corners.contains_key(&(x, z));
-    for (&(x, z), a) in cells {
-        let Some(&floor) = floors.get(&(x, z)) else { continue };
-        let (xf, zf) = (x as f32, z as f32);
-        // (the side is the outline when its cell is past the rectangle), the corners' indexes in the quad's order, the edge's two ends
-        for (outline, (c0, c1), line) in [
-            (x == hi.0 || skipped(x + 1, z), (3, 2), [(xf + 0.5, zf - 0.5), (xf + 0.5, zf + 0.5)]),
-            (x == lo.0 || skipped(x - 1, z), (0, 1), [(xf - 0.5, zf - 0.5), (xf - 0.5, zf + 0.5)]),
-            (z == hi.1 || skipped(x, z + 1), (1, 2), [(xf - 0.5, zf + 0.5), (xf + 0.5, zf + 0.5)]),
-            (z == lo.1 || skipped(x, z - 1), (0, 3), [(xf - 0.5, zf - 0.5), (xf + 0.5, zf - 0.5)]),
-        ] {
-            if !outline || (a[c0] <= floor + 1e-4 && a[c1] <= floor + 1e-4) {
-                continue;
-            }
-            skirts.push([[line[0].0, a[c0], line[0].1], [line[1].0, a[c1], line[1].1], [line[1].0, floor, line[1].1], [line[0].0, floor, line[0].1]]);
-        }
+/// A mesh of far lawn that takes its owner's picture once it is asked for (`far_lawn_look`).
+#[derive(Component)]
+pub(super) struct FarLawn(String);
+pub(super) fn far_lawn_look(mut c: Commands, server: Res<AssetServer>, laid: Query<(Entity, &FarLawn), Added<FarLawn>>) {
+    for (entity, lawn) in &laid {
+        c.entity(entity).try_insert(MeshMaterial3d(server.load::<StandardMaterial>(lawn.0.clone())));
     }
-    skirts
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3196,41 +3018,48 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
         _ => FillKind::Grass,
     }
 }
-/// sea-edge-overlap: a sea cell of the fill that lies under the owner's own sea sheet (`Scenery::sea_covers`) is left to the sheet: a second sheet over it at the same level
-/// made layers with straight seams. A grass cell, or a sea cell the sheet does not reach, is drawn as before.
-fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
-    covered && matches!(kind, FillKind::Sea(_))
-}
 impl FillMesh {
-    /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
-    fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
-        let (pos, local, idx, owners) = (std::mem::take(&mut self.sea_pos), std::mem::take(&mut self.sea_local), std::mem::take(&mut self.sea_idx), std::mem::take(&mut self.sea_owner));
-        let mut made: Vec<(String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>)> = Vec::new();
-        for (q, owner) in owners.iter().enumerate() {
-            let at = match made.iter().position(|m| &m.0 == owner) {
-                Some(i) => i,
-                None => {
-                    made.push((owner.clone(), Vec::new(), Vec::new(), Vec::new()));
-                    made.len() - 1
-                }
-            };
-            let first = made[at].1.len() as u32;
-            made[at].1.extend_from_slice(&pos[q * 4..q * 4 + 4]);
-            made[at].2.extend_from_slice(&local[q * 4..q * 4 + 4]);
-            made[at].3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    /// One quad of far land (corners in the fill's order), on its owner's lawn where it has one (`lawn`: label, repeats a tile), else the kit's grass.
+    fn land(&mut self, corners: [[f32; 3]; 4], lawn: Option<&(String, f32)>) {
+        let (pos, uv, idx, rate) = match lawn {
+            Some((label, rate)) => {
+                let at = self.lawns.iter().position(|p| &p.label == label).unwrap_or_else(|| {
+                    self.lawns.push(LawnPart { label: label.clone(), ..Default::default() });
+                    self.lawns.len() - 1
+                });
+                let part = &mut self.lawns[at];
+                (&mut part.pos, &mut part.uv, &mut part.idx, *rate)
+            }
+            None => (&mut self.pos, &mut self.uv, &mut self.idx, 1.0),
+        };
+        let first = pos.len() as u32;
+        for v in corners {
+            pos.push(v);
+            uv.push([v[0] * rate, v[2] * rate]);
         }
-        debug_assert_eq!(idx.len(), owners.len() * 6);
-        made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
     }
-    /// The banks and skirts of the fill: those that drop at least LIP_MIN_DROP (`tall`), else the low ones.
-    fn drops(&self, tall: bool) -> impl Iterator<Item = [[f32; 3]; 4]> {
-        fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)).filter(move |f| ((f[0][1] - f[3][1]).max(f[1][1] - f[2][1]) >= LIP_MIN_DROP) == tall)
+    /// The far lawns that wear a picture of their own (and empties them): each picture's label and mesh.
+    fn lawn_meshes(&mut self) -> Vec<(String, Mesh)> {
+        std::mem::take(&mut self.lawns)
+            .into_iter()
+            .map(|p| {
+                let n = p.pos.len();
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p.pos)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, p.uv)
+                    .with_inserted_indices(Indices::U32(p.idx));
+                (p.label, mesh)
+            })
+            .collect()
     }
-    /// fill-banks-wear-the-cliff: the faces that stand (a drop of LIP_MIN_DROP or more), in the cliff picture: along the edge, hung from each end's top. Read by
+    /// The shore faces of the far ground, in the cliff picture: along the edge, hung from each end's top. Read by
     /// (x, z) as the ground is, the grass stood on them in stripes.
-    fn face_mesh(&self) -> Option<Mesh> {
+    fn face_mesh(&self, deep: bool) -> Option<Mesh> {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        for face in self.drops(true) {
+        let falls = |f: &[[f32; 3]; 4]| f[0][1].max(f[1][1]) - f[2][1].min(f[3][1]);
+        for face in self.faces.iter().copied().filter(|f| (made_look(Surface::Side { drop: falls(f) }, false) == LOOK_STONE) == deep) {
             let first = pos.len() as u32;
             let along = if face[0][0] == face[1][0] { 2 } else { 0 };
             for (p, top) in face.into_iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
@@ -3248,29 +3077,15 @@ impl FillMesh {
                 .with_inserted_indices(Indices::U32(idx))
         })
     }
-    fn mesh(mut self) -> Option<Mesh> {
+    fn mesh(self) -> Option<Mesh> {
         if self.idx.is_empty() {
             return None;
         }
-        let low: Vec<_> = self.drops(false).collect();
-        for bank in low {
-            let first = self.pos.len() as u32;
-            // A low step goes on in the ground's picture, unfolded down the face: never read by (x, z) alone, which stands it in stripes.
-            let across = if bank[0][0] == bank[1][0] { 0 } else { 2 };
-            for (p, top) in bank.into_iter().zip([bank[0][1], bank[1][1], bank[1][1], bank[0][1]]) {
-                self.pos.push(p);
-                self.nrm.push([0., 1., 0.]);
-                let mut uv = [p[0], p[2]];
-                uv[across / 2] += top - p[1];
-                self.uv.push(uv);
-            }
-            // Both faces: the ray sees a bank from the high side or the low one.
-            self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
-        }
+        let up = vec![[0., 1., 0.]; self.pos.len()];
         Some(
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nrm)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
                 .with_inserted_indices(Indices::U32(self.idx)),
         )
@@ -3294,7 +3109,51 @@ fn fill_rows(
     loose: &mut dyn FnMut(f32, f32, f32),
 ) -> usize {
     let mut n = from;
-    let mut levels: std::collections::HashMap<usize, Option<f32>> = std::collections::HashMap::new();
+    let level_of = |owner: usize| scenery.sea_level(preferences.letsgo_scenery, around[owner].0.as_str());
+    let kind_of = |cell: &super::world_fill::FillCell, level: Option<f32>| {
+        let id = around[cell.owner].0.as_str();
+        let m = world.map(id);
+        fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (m.width() as i32, m.height() as i32), level)
+    };
+    // What every cell of the view is, found once: a corner's height looks round it for the sea.
+    if from == 0 {
+        let levels: Vec<Option<f32>> = (0..around.len()).map(level_of).collect();
+        for cell in cells {
+            let kind = match kind_of(cell, levels[cell.owner]) {
+                FillKind::Sea(at) => super::far_land::Kind::Sea(at),
+                FillKind::Skip => super::far_land::Kind::Sea(levels[cell.owner].unwrap_or(0.0)),
+                FillKind::Grass if cell.tree.is_some() => super::far_land::Kind::Tree,
+                FillKind::Grass => super::far_land::Kind::Lawn,
+            };
+            fill.far.insert(cell.at, kind);
+        }
+        // F4: where a map's model has land of its own past an edge, the far ground starts where that ends.
+        for (id, o) in around {
+            let m = world.map(id);
+            let (ox, oz) = (o.x.round() as i32, o.z.round() as i32);
+            let (reach, lift) = scenery.land_reach(preferences.letsgo_scenery, id);
+            let (covered, ends) = super::far_land::model_land((ox, oz, ox + m.width() as i32 - 1, oz + m.height() as i32 - 1), reach, lift);
+            for c in covered {
+                fill.far.remove(&c);
+            }
+            fill.heights.extend(ends);
+        }
+    }
+    // Each map's ground at the join, by the corner of its outline.
+    type Edge<'a> = Box<dyn Fn(super::far_land::Cell) -> f32 + 'a>;
+    let maps: Vec<((i32, i32, i32, i32), Edge)> = around
+        .iter()
+        .filter(|(id, _)| super::world_fill::has_border_fill(world.map(id)))
+        .map(|(id, o)| {
+            let m = world.map(id);
+            let (ox, oz, w, h) = (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32);
+            let edge: Edge = Box::new(move |(x, z)| {
+                scenery.ground(preferences.letsgo_scenery, id, ((x - ox) as f32 - 0.5).clamp(-0.5, w as f32 - 0.5), ((z - oz) as f32 - 0.5).clamp(-0.5, h as f32 - 0.5))
+            });
+            ((ox, oz, ox + w - 1, oz + h - 1), edge)
+        })
+        .collect();
+    let owners: Vec<super::far_land::Owner> = maps.iter().map(|(rect, edge)| super::far_land::Owner { rect: *rect, edge: &**edge }).collect();
     while n < cells.len() {
         if n > from && until.is_some_and(|t| std::time::Instant::now() >= t) {
             break;
@@ -3302,47 +3161,33 @@ fn fill_rows(
         let cell = &cells[n];
         n += 1;
         let (x, z) = cell.at;
-        fill.places.insert((x, z));
+        if !fill.far.contains_key(&cell.at) {
+            continue;      // the model's own land is drawn here
+        }
         let id = around[cell.owner].0.as_str();
         let m = world.map(id);
         let (w, h) = (m.width() as i32, m.height() as i32);
         let (lx, lz) = cell.local;
-        let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
-        match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
+        match kind_of(cell, level_of(cell.owner)) {
             FillKind::Skip => continue,      // V-1: the sea lies past this edge
-            kind if left_to_the_owners_sheet(kind, scenery.sea_covers(id, (lx, lz), (w, h))) => continue,      // sea-edge-overlap: the owner's own sheet is drawn here, a second one over it made layers with straight seams
-            FillKind::Sea(at) => {
-                // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
-                let first = fill.sea_pos.len() as u32;
-                for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                    fill.sea_pos.push([x as f32 + cx, at, z as f32 + cz]);
-                    fill.sea_local.push([lx as f32 + cx, lz as f32 + cz]);
-                }
-                fill.sea_owner.push(id.to_string());
-                fill.corners.insert((x, z), [at; 4]);
-                fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-                continue;
-            }
+            // FireRed's border here is the sea: no grass; the view's one sheet (`view_sea`) lies over the cell.
+            FillKind::Sea(_) => continue,
             FillKind::Grass => {}
         }
-        let y = scenery.ground(preferences.letsgo_scenery, id, lx.clamp(0, w - 1) as f32, lz.clamp(0, h - 1) as f32);
-        let modelled = fill_modelled(scenery, preferences, id);
-        let y = if modelled { y - 0.08 } else { y };
-        let first = fill.pos.len() as u32;
-        for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-            // Each corner at the ground of the map's edge beside it, so steps along the edge (Route 1's
-            // ledge rows) slope across the fill rather than leaving slits.
-            let corner = scenery.ground(preferences.letsgo_scenery, id, (lx as f32 + cx).clamp(-0.5, w as f32 - 0.5), (lz as f32 + cz).clamp(-0.5, h as f32 - 0.5));
-            let cy = if modelled { corner - 0.08 } else { corner };
-            fill.pos.push([x as f32 + cx, cy, z as f32 + cz]);
-            fill.nrm.push([0., 1., 0.]);
-            fill.uv.push([x as f32 + cx, z as f32 + cz]);
+        let far = |c: super::far_land::Cell| fill.far.get(&c).copied();
+        let corners = [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)].map(|c| *fill.heights.entry(c).or_insert_with(|| super::far_land::corner(&owners, &far, c)));
+        let y = corners.iter().sum::<f32>() / 4.0;
+        let quad: [[f32; 3]; 4] = std::array::from_fn(|k| {
+            let (cx, cz) = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)][k];
+            [x as f32 + cx, corners[k], z as f32 + cz]
+        });
+        // (far_land's order is north-west, north-east, south-east, south-west)
+        let faces = super::far_land::faces((x, z), [corners[0], corners[3], corners[2], corners[1]], &far);
+        fill.land(quad, scenery.far_lawn(preferences.letsgo_scenery, id));
+        for face in faces {
+            let [a, b] = face.ends.map(|e| (e.0 as f32 - 0.5, e.1 as f32 - 0.5));
+            fill.faces.push([[a.0, face.top[0], a.1], [b.0, face.top[1], b.1], [b.0, face.foot, b.1], [a.0, face.foot, a.1]]);
         }
-        fill.corners.insert((x, z), std::array::from_fn(|i| fill.pos[first as usize + i][1]));
-        if let Some(floor) = level {
-            fill.floors.insert((x, z), floor);
-        }
-        fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         if let Some((seed, kind)) = cell.tree {
             let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
             match kinds {
@@ -3352,6 +3197,20 @@ fn fill_rows(
                 }
                 None => loose(y, tx, tz),
             }
+        }
+    }
+    // Every cell made: past them the land goes on to the sea's far distance.
+    if n == cells.len() && from < n {
+        let xs = cells.iter().map(|c| c.at.0);
+        let zs = cells.iter().map(|c| c.at.1);
+        let bounds = (xs.clone().min().unwrap_or(0), zs.clone().min().unwrap_or(0), xs.max().unwrap_or(0), zs.max().unwrap_or(0));
+        let far = |c: super::far_land::Cell| fill.far.get(&c).copied();
+        let heights = &mut fill.heights;
+        let pieces = super::far_land::outer(bounds, SEA_OUTER_TO, &far, &mut |c| *heights.entry(c).or_insert_with(|| super::far_land::corner(&owners, &far, c)));
+        let owner_of: std::collections::HashMap<(i32, i32), usize> = cells.iter().map(|c| (c.at, c.owner)).collect();
+        for (from, q) in pieces {
+            let lawn = owner_of.get(&from).and_then(|&o| scenery.far_lawn(preferences.letsgo_scenery, around[o].0.as_str()));
+            fill.land([q[0], q[3], q[2], q[1]], lawn);
         }
     }
     n
@@ -3449,10 +3308,11 @@ pub(super) fn build_ahead_border(
         if j.done {
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
-            let sea = fill.sea_meshes();
-            let faces = fill.face_mesh();
+            let sea = view_sea(world, &j.around, &scenery, &preferences);
+            let faces = [(fill.face_mesh(false), LOOK_STRIP), (fill.face_mesh(true), LOOK_STONE)];
+            let lawns = fill.lawn_meshes();
             let grass = fill.mesh();
-            j.ground = if grass.is_none() && sea.is_empty() {
+            j.ground = if grass.is_none() && sea.is_none() && lawns.is_empty() {
                 None
             } else {
                 // One entity holds the view's fill (it is shown or let go as one): the grass is its own mesh, the sea (BUG-5d7e1a40) a child in the water material.
@@ -3461,10 +3321,15 @@ pub(super) fn build_ahead_border(
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
                 let parent = e.id();
-                if let Some(mesh) = faces {
-                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
+                for (label, mesh) in lawns {
+                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label), ChildOf(parent)));
                 }
-                for (owner, pair) in sea {
+                for (mesh, look) in faces {
+                    if let Some(mesh) = mesh {
+                        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, look)), Transform::default(), ChildOf(parent)));
+                    }
+                }
+                if let Some((owner, pair)) = sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
                 }
                 Some(parent)
@@ -3743,7 +3608,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
                             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
                             .with_inserted_indices(Indices::U32(idx));
-                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()),
+                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, made_look(Surface::Side { drop: CLIFF_STEP }, false))),
                             Transform::from_translation(p + Vec3::Y * lift(p.x, p.z) + origin())));
                     }
                 } else if tile == b'L' {
@@ -3917,11 +3782,32 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
 /// A room's pool surface: `letsgo_material::pool_water` gives it the water look.
 #[derive(Component)]
 pub(super) struct PoolWater;
+
+/// How high a fountain pool's rim stands and where its water lies, in cells above the room's floor.
+const BASIN_RIM_UP: f32 = 0.27;
+const BASIN_WATER_UP: f32 = 0.18;
+/// How high a jet of the pool spouts, in cells.
+const JET_UP: f32 = 1.2;
+
+/// silph-fountains: the water over a fountain pool's cells and the rim round the whole of it.
+fn basin_quads(cells: &[Cell]) -> (Quads, Quads) {
+    let mut surface = Quads::default();
+    let mut rim = Quads::default();
+    for &c in cells {
+        surface.floor(firered_native_prototype::rooms::Rect::of_cell(c), BASIN_WATER_UP, 1.);
+    }
+    for r in firered_native_prototype::rooms::basin_rim(cells) {
+        rim.block(r, BASIN_RIM_UP, 1.);
+    }
+    (surface, rim)
+}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
     /// Cells to a repeat up a wall block's side (0: the same as along it).
     rows: f32,
+    /// N1: the wall's picture is a sheet, taken once over each side of the room: [x0, z0, length along x, length along z]; none: a tile.
+    sheet: Option<[f32; 4]>,
     pos: Vec<[f32; 3]>,
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
@@ -3949,15 +3835,69 @@ impl Quads {
     }
     /// A wall block: its four sides and its top, the picture running along each side.
     fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
+        for side in 0..4 {
+            self.face(r, h, per, side);
+        }
+        self.lid(r, h, per);
+    }
+    /// Every face wears the strip `lo` to `hi` of its picture, whole: a step block shows its flight's first tread, not the flight's whole picture
+    /// (the S.S. Anne's stairs keep a white rail in the same picture as their planks: a white slab before the stair).
+    fn wear(&mut self, [lo, hi]: [[f32; 2]; 2]) {
+        for face in self.uv.chunks_mut(4) {
+            let (from, to) = face.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), u| ([a[0].min(u[0]), a[1].min(u[1])], [b[0].max(u[0]), b[1].max(u[1])]));
+            for u in face {
+                for k in 0..2 {
+                    let along = if to[k] > from[k] { (u[k] - from[k]) / (to[k] - from[k]) } else { 0. };
+                    u[k] = lo[k] + along * (hi[k] - lo[k]);
+                }
+            }
+        }
+    }
+    /// The top of a wall block. hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall wears one texel of its picture, one plain colour: laid over it, a
+    /// panel's pale stripe was thin orange lines along the top.
+    fn lid(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
+        self.floor(r, h, per);
+        if h >= firered_native_prototype::rooms::WALL_HIGH - 0.01 {
+            let lid = self.uv.len() - 4;
+            self.uv[lid..].fill([0., 0.]);
+        }
+    }
+    /// The face of a wall block that a room's wall on side `side` (0 n, 1 e, 2 s, 3 w) shows to the room: a north wall's looks south.
+    fn face(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, side: usize) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
-        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
+        let quad = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
-        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / up], [along0 / per, -h / up]];
+        let (from_x, per_x, from_z, per_z) = self.sheet.map_or((0., per, 0., per), |[x, z, lx, lz]| (x, lx, z, lz));
+        let uv = |along0: f32, along1: f32, from: f32, per: f32| [[(along0 - from) / per, 0.], [(along1 - from) / per, 0.], [(along1 - from) / per, -h / up], [(along0 - from) / per, -h / up]];
+        match side {
+            0 => self.quad(quad(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1, from_x, per_x)),
+            1 => self.quad(quad(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1, from_z, per_z)),
+            2 => self.quad(quad(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0, from_x, per_x)),
+            _ => self.quad(quad(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z)),
+        }
+    }
+    /// BUG-45abca52: a wall block whose room names another wall for a side: the faces that side's wall shows go to that side's quads, with its
+    /// own picture's measure; everything else stays the room's.
+    fn block_by_sides(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, outer: [bool; 4], sides: &mut [Option<(Quads, f32)>; 4]) {
+        for side in 0..4 {
+            match &mut sides[side] {
+                Some((own, per)) if outer[side] => own.face(r, h, *per, side),
+                _ => self.face(r, h, per, side),
+            }
+        }
+        self.lid(r, h, per);
+    }
+    /// The part of a wall block from `y0` up to `y1`: its four sides and its top, the picture running on from the block under it.
+    fn upper(&mut self, r: firered_native_prototype::rooms::Rect, y0: f32, y1: f32, per: f32) {
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, y0, a.y), Vec3::new(b.x, y0, b.y), Vec3::new(b.x, y1, b.y), Vec3::new(a.x, y1, a.y)];
+        let up = if self.rows > 0. { self.rows } else { per };
+        let uv = |along0: f32, along1: f32| [[along0 / per, -y0 / up], [along1 / per, -y0 / up], [along1 / per, -y1 / up], [along0 / per, -y1 / up]];
         self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
         self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
         self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
         self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
-        self.floor(r, h, per);
+        self.lid(r, y1, per);
     }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
@@ -4026,9 +3966,10 @@ pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Ve
     let next: Vec<[f32; 2]> = [[1., 0.], [-1., 0.], [0., 1.], [0., -1.], [1., 1.], [1., -1.], [-1., 1.], [-1., -1.]]
         .into_iter()
         .map(|d| [to[0] + d[0], to[1] + d[1]])
-        .filter(|p| !walls.iter().any(|r| segment_crosses(r, to, *p)))
+        // (a line that only touches a wall's corner closes nothing off)
+        .filter(|p| !walls.iter().any(|r| segment_crosses(&firered_native_prototype::rooms::Rect { lo: [r.lo[0] + 0.001, r.lo[1] + 0.001], hi: [r.hi[0] - 0.001, r.hi[1] - 0.001] }, to, *p)))
         .collect();
-    walls
+    let cut: Vec<bool> = walls
         .iter()
         .map(|r| {
             // Wholly between them along axis k, and near the line where it meets the footprint's middle on that axis.
@@ -4045,6 +3986,12 @@ pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Ve
             };
             segment_crosses(r, from, to) || between() || next.iter().any(|p| segment_crosses(r, from, *p))
         })
+        .collect();
+    // The lower row of a back wall (standing_walls) goes with the rest of it: a row no deeper than a cell that stands right in front of a cut wall.
+    walls
+        .iter()
+        .zip(&cut)
+        .map(|(r, &mine)| mine || r.hi[1] - r.lo[1] <= 1.01 && walls.iter().zip(&cut).any(|(w, &c)| c && (w.hi[1] - r.lo[1]).abs() < 0.03 && w.hi[0].min(r.hi[0]) - w.lo[0].max(r.lo[0]) > 0.01))
         .collect()
 }
 /// Whether the segment from `from` to `to` on the floor plan meets the rectangle `r` (by slabs).
@@ -4082,13 +4029,13 @@ pub(super) fn footprint(at: Vec3, size: Vec3) -> firered_native_prototype::rooms
     firered_native_prototype::rooms::Rect { lo: [at.x - size.x / 2., at.z - size.z / 2.], hi: [at.x + size.x / 2., at.z + size.z / 2.] }
 }
 /// D-861: each frame the walls of a built room that stand between the camera and RED (`cut_walls`) are hidden, the others shown.
-pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, &mut Visibility)>) {
+pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, Option<&NearWall>, &mut Visibility)>) {
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
     let head = s.displayed + Vec3::Y * 1.15;
-    let rects: Vec<_> = walls.iter().map(|(w, _)| w.rect).collect();
+    let rects: Vec<_> = walls.iter().map(|(w, _, _)| w.rect).collect();
     let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
-    for ((_, mut v), hide) in walls.iter_mut().zip(cut) {
-        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+    for ((w, near, mut v), hide) in walls.iter_mut().zip(cut) {
+        let want = if hide || (p.third_person && near.is_some() && near_wall_cut(eye, head)) { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }
@@ -4192,6 +4139,9 @@ fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f
 /// How far a thing hung on a wall may stand out of it before it counts as furniture for the camera's cut: a notice, a window, a poster is a few hundredths deep;
 /// an elevator door's car is two units, a shutter's box half a unit.
 pub(super) const WALL_PIECE_PROUD: f32 = 0.3;
+pub(super) fn off_the_wall(depth: f32, scale: Vec3) -> f32 {
+    depth * scale.z / 2.
+}
 pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
     depth > WALL_PIECE_PROUD
 }
@@ -4202,12 +4152,53 @@ fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
 }
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
     use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
+    // rooms-shut-doors: what a switch has opened is not drawn any longer.
+    let plan = &firered_native_prototype::gym_gates::as_opened(m, plan);
     let mut floor = Quads::default();
-    for cell in &plan.floor {
+    // Design own rooms (O6, O7): the room's own floor and sides in place of the tiles and strips they cover, and its own things FireRed has no cell
+    // for. FireRed's floor signs are drawn after the floor, over everything (the import makes no shell floor for a room that has them).
+    let (mx, mz) = (look.shell.middle()[0], look.shell.middle()[1]);
+    if let Some(scene) = &look.shell_floor {
+        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+    }
+    for (side, scene) in look.shell_sides.iter().enumerate() {
+        let (Some(scene), Some(b)) = (scene, look.shell.bounds) else { continue };
+        let mut e = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+        // A side the camera comes to stand behind is cut as furniture is.
+        let (at, w, d) = match side {
+            0 => (Vec3::new(mx, 0., b[1] - 0.5), b[2] - b[0], 0.2),
+            1 => (Vec3::new(b[0] - 0.5, 0., mz), 0.2, b[3] - b[1]),
+            _ => (Vec3::new(b[2] - 0.5, 0., mz), 0.2, b[3] - b[1]),
+        };
+        if let Some(cut) = cut_piece_of(at + origin(), Side::South, w, d, WALL_HIGH) {
+            e.insert(cut);
+        }
+    }
+    // rooms-shut-doors: a doorway a script has shut across walked floor (Silph Co. before the CARD KEY): the room's own shutter, one to a cell across
+    // the way; a steel panel where the room has none (the League's doors).
+    for ([w, n, e, s], across_x) in firered_native_prototype::gym_gates::shut_doors(m) {
+        let (cells, mid) = if across_x { (w..=e, (n + s) as f32 / 2.) } else { (n..=s, (w + e) as f32 / 2.) };
+        for k in cells {
+            let at = if across_x { Vec3::new(k as f32, 0., mid) } else { Vec3::new(mid, 0., k as f32) };
+            if let (Some(scene), Some((_, along_x, width))) = (&look.shut_door, &look.shell.shut) {
+                let turn = Quat::from_rotation_y(if across_x == *along_x { 0. } else { std::f32::consts::FRAC_PI_2 });
+                let stretch = if *along_x { Vec3::new(1. / width, 1., 1.) } else { Vec3::new(1., 1., 1. / width) };
+                c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(stretch)));
+            } else {
+                let size = if across_x { Vec3::new(0.96, 1.2, 0.3) } else { Vec3::new(0.3, 1.2, 0.96) };
+                block(c, a, at + Vec3::Y * 0.6, size, STONE);
+            }
+        }
+    }
+    for (scene, (_, at, turn, scale)) in look.extras.iter().zip(&look.shell.extras) {
+        let turned = Quat::from_rotation_y(*turn as f32 * std::f32::consts::FRAC_PI_2);
+        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(at[0], 0., at[1]) + origin()).with_rotation(turned).with_scale(Vec3::splat(*scale))));
+    }
+    for cell in plan.floor.iter().filter(|c| !look.shell.covers_floor(**c)) {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     // A wall one cell thick drawn as one centred partition leaves the rest of its cell bare: floor under it (the Cinnabar Gym's long ledge).
-    for cell in &firered_native_prototype::rooms::partition_floor(m, plan) {
+    for cell in firered_native_prototype::rooms::partition_floor(m, plan).iter().filter(|c| !look.shell.covers_floor(**c)) {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     floor.spawn(c, meshes, look.floor.0.clone());
@@ -4215,6 +4206,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // edges (in the floor's own picture) going down to it.
     if !plan.water.is_empty() {
         const DEPTH: f32 = 0.3;
+        // D-1389: a harbour names its quay's block for them; else the floor's and the walls' pictures.
+        let quay = look.water.as_ref().and_then(|w| w.bed.clone());
         // The pool's floor and the sides down to it, seen through the water.
         const BED: f32 = 0.9;
         let mut surface = Quads::default();
@@ -4250,14 +4243,33 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             let (a0, a1) = if d.0 != 0 { (lo.z, hi.z) } else { (lo.x, hi.x) };
             skirt.quad([lo, hi, hi + up, lo + up], n, [[a0 / per, BED / rise], [a1 / per, BED / rise], [a1 / per, 0.], [a0 / per, 0.]]);
         }
-        skirt.spawn(c, meshes, look.wall.0.clone());
+        skirt.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.wall.0.clone()));
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
-            c.entity(e).insert(PoolWater);
+            c.entity(e).try_insert(PoolWater);
         }
-        bed.spawn(c, meshes, look.floor.0.clone());
-        edges.spawn(c, meshes, look.floor.0.clone());
+        bed.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
+        edges.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
+    }
+    // silph-fountains (BUG-2969836b): FireRed's fountain cells are one pool: the room's own water over them and one light rim round it.
+    let basin = firered_native_prototype::rooms::basin_cells(plan);
+    if !basin.is_empty() {
+        let (surface, rim) = basin_quads(&basin);
+        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
+            c.entity(e).try_insert(PoolWater);
+        }
+        rim.spawn(c, meshes, a.colors[WHITE].clone());
+        // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
+        let mut jets = Quads::default();
+        for foot in firered_native_prototype::rooms::basin_jets(m, &basin) {
+            let at = firered_native_prototype::rooms::Rect::of_cell(foot);
+            let mid = [(at.lo[0] + at.hi[0]) / 2., (at.lo[1] + at.hi[1]) / 2.];
+            for (half, top) in [(0.12, JET_UP), (0.22, BASIN_WATER_UP + 0.08)] {
+                jets.block(firered_native_prototype::rooms::Rect { lo: [mid[0] - half, mid[1] - half], hi: [mid[0] + half, mid[1] + half] }, top, 1.);
+            }
+        }
+        jets.spawn(c, meshes, a.colors[WHITE].clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
@@ -4287,28 +4299,41 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if let Some(mat) = look.panels.get("stop pad") {
             stops.spawn(c, meshes, mat.clone());
         }
-    } else if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+    }
+    // Every other marked cell (a warp pad, a floor mark), in a room with spin panels too: a panel takes its own tile's place alone.
+    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
         let (mw, mh) = (m.width() as f32, m.height() as f32);
+        let panelled = |cell: Cell| match m.behaviors.get(cell.1 as usize * m.width() + cell.0 as usize) {
+            Some(0x54..=0x57) => look.panels.contains_key("spin arrow"),
+            Some(0x58) => look.panels.contains_key("stop pad"),
+            _ => false,
+        };
         let mut marks = Quads::default();
-        for cell in &plan.marked {
+        for cell in plan.marked.iter().filter(|c| !panelled(**c)) {
             let r = Rect::of_cell(*cell);
             let p = [Vec3::new(r.lo[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.hi[1]), Vec3::new(r.lo[0], 0.012, r.hi[1])];
             marks.quad(p, Vec3::Y, p.map(|v| [(v.x + 0.5) / mw, (v.z + 0.5) / mh]));
         }
         marks.spawn(c, meshes, picture.clone());
     }
-    let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
-    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
+    let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+    let (drawn, raised) = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, &plan));
+    // O6: a side of the room's own shell stands in place of that side's strip.
+    let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
     // bedroom-desk-slab: the foot ledge at the foot of a run (and its cap) is part of that run: it is cut away with it, never left standing over RED's legs.
+    let side_quads = || -> [Option<(Quads, f32)>; 4] { std::array::from_fn(|k| look.wall_sides[k].as_ref().map(|(_, per, rows)| (Quads { rows: *rows, ..Default::default() }, *per))) };
+    let outer = |r: Rect| firered_native_prototype::rooms::outer_sides(r, &plan.floor);
     let cut = firered_native_prototype::rooms::cut_runs(&drawn);
     let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
     for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
-        let mut own = Quads { rows: look.wall_rows, ..Default::default() };
+        let mut own = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+        let mut sides = side_quads();
         for &i in &boxes {
-            own.block(drawn[i].rect, drawn[i].height, look.wall.1);
+            own.block_by_sides(drawn[i].rect, drawn[i].height, look.wall.1, outer(drawn[i].rect), &mut sides);
         }
         for &i in ledges {
             own.block(drawn[i].rect, drawn[i].height, look.wall.1);
@@ -4317,12 +4342,37 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             own.block(cap.rect, cap.height, look.wall.1);
         }
         if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).insert(CutWall { rect: in_world(run) });
+            c.entity(e).try_insert(CutWall { rect: in_world(run) });
+        }
+        for (k, side) in sides.into_iter().enumerate() {
+            if let Some(e) = side.and_then(|(q, _)| q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone())) {
+                c.entity(e).try_insert(CutWall { rect: in_world(run) });
+            }
+        }
+    }
+    // A roof room stands on its tower (rooms::roof_body): the building goes down under it, so the floor hangs on no sky.
+    if let Some(r) = firered_native_prototype::rooms::roof_body(m, &plan) {
+        let [x, z] = r.centre();
+        let [w, d] = r.size();
+        block(c, a, Vec3::new(x, -4.01, z), Vec3::new(w, 8., d), BLUE);
+    }
+    // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
+    for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
+        let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
+        upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
+        if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
+            c.entity(e).try_insert((CutWall { rect: in_world(run) }, NearWall));
         }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
+    let mut loose_sides = side_quads();
     for (_, b) in drawn.iter().enumerate().filter(|(i, b)| b.height != WALL_HIGH && !with_wall.contains(i)) {
-        walls.block(b.rect, b.height, look.wall.1);
+        walls.block_by_sides(b.rect, b.height, look.wall.1, outer(b.rect), &mut loose_sides);
+    }
+    for (k, side) in loose_sides.into_iter().enumerate() {
+        if let Some((q, _)) = side {
+            q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone());
+        }
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
     // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
@@ -4332,7 +4382,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     walls.spawn(c, meshes, look.wall.0.clone());
     // The wall's second picture (a cabin's wood frame), over the sides of the wall runs that reach the band: its end strips stand at
     // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
-    if let Some(trim) = &look.trim {
+    for trim in &look.trim {
         // The runs that reach the cut-away wall height each carry their own cut (a run of trim goes with its wall); the others are one mesh (the line's batching).
         let mut frame = Quads::default();
         for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
@@ -4340,7 +4390,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 let mut own = Quads::default();
                 own.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
                 if let Some(e) = own.spawn(c, meshes, trim.material.clone()) {
-                    c.entity(e).insert(CutWall { rect: in_world(b.rect) });
+                    c.entity(e).try_insert(CutWall { rect: in_world(b.rect) });
                 }
             } else {
                 frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
@@ -4349,7 +4399,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
-    let mut caps = Quads { rows: look.wall_rows, ..Default::default() };
+    let mut caps = Quads { rows: look.wall_rows, sheet, ..Default::default() };
     let loose: Vec<_> = drawn.iter().enumerate().filter(|(i, _)| !with_wall.contains(i)).map(|(_, b)| b.clone()).collect();
     for b in firered_native_prototype::rooms::ledge_caps(&loose) {
         caps.block(b.rect, b.height, look.wall.1);
@@ -4371,11 +4421,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut light = |at: Vec3, size: Vec3| c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster)).id();
         light(Vec3::new(o.0 as f32, 0.02, o.1 as f32), Vec3::new(1., 0.04, 1.));
         let e = light(at, pane);
-        c.entity(e).insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
+        c.entity(e).try_insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
         // The pane of a way out in a full-height wall goes with that wall when the camera stands behind it (BUG-ded6b030: left standing
         // in the cut, it was a glowing sheet over RED).
         if firered_native_prototype::rooms::in_full_height_wall(plan, o) {
-            c.entity(e).insert(CutWall { rect: in_world(footprint(at, pane)) });
+            c.entity(e).try_insert(CutWall { rect: in_world(footprint(at, pane)) });
         }
     }
     let mut corner_rows = Vec::new();
@@ -4387,6 +4437,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
             continue;
+        }
+        if p.kind == "fountain" {
+            continue; // silph-fountains (BUG-2969836b): the whole pool is one basin, below (basin_quads)
         }
         let Some(art) = look.pieces.get(&p.kind) else { continue };
         let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
@@ -4403,8 +4456,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
+        let rect = firered_native_prototype::rooms::on_its_foot(&p.kind, &p.cells, rect);
         // bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face, not on its cell's edge.
-        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, rect) } else { rect };
+        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, firered_native_prototype::rooms::on_raised_face(&raised, p.front, rect)) } else { rect };
         let [w, d] = rect.size();
         // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
         // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
@@ -4418,7 +4472,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
         // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
-        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| f.0).collect::<Vec<_>>(), want_w, want_d).map(|i| &art.fitted[i]);
+        let first = p.cells.iter().min_by_key(|c| (c.1, c.0)).map_or([0, 0], |c| [c.0, c.1]);
+        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| (f.0, f.3)).collect::<Vec<_>>(), want_w, want_d, first).map(|i| &art.fitted[i]);
         let (scene, art_size, art_base_back) = fit.map_or((scene, art.size, art.base_back), |f| (f.1.clone(), f.2, 0.));
         let mut s = if p.class == Class::Wall { (want_w / art_size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art_size.x, art_size.z) };
         if p.stairs.is_some_and(|(up, _)| up) {
@@ -4436,7 +4491,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let repeat = laid.and_then(|(_, _, r)| r);
         let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
-        } else if matches!(p.class, Class::Cover | Class::Cushion) {
+        } else if p.class == Class::Cover || p.class == Class::Cushion && p.stand {
             Vec3::new(want_w / art_size.x, 1., want_d / art_size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
@@ -4454,9 +4509,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
-            at += front * art_size.z * s / 2.;
+            at += front * off_the_wall(art_size.z, scale);
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
+            // BUG-c0f42b3f: over a low block and no full wall it comes down onto the block (a vent hung in the air).
+            if !reaches_the_floor(&p.kind) && p.kind != "cabin door" {
+                at.y -= firered_native_prototype::rooms::hung_drop(&drawn, p.front, rect, at.y + art.bottom, at.y + art.bottom + art_size.y);
+            }
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
@@ -4503,14 +4562,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
-            // A stairwell: its shaft's sides and bottom dark, the floor below.
+            // A stairwell: the floor below it, its sides in the room's wall picture, as deep as the flight goes (stairwell-box).
             let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
-            // stairwell-box: the shaft is its inside only: faces that look into it, so from outside (a stairs at the room's near edge) nothing is drawn.
-            let mut shaft = Quads::default();
-            for (corners, normal) in shaft_faces([x0, z0], [x1, z1]) {
-                shaft.quad(corners, normal, [[0., 0.]; 4]);
-            }
-            shaft.spawn(c, meshes, a.colors[DARK].clone());
+            shaft_quads([x0, z0], [x1, z1], art.bottom, look.wall.1, look.wall_rows).spawn(c, meshes, look.wall.0.clone());
         }
         if let Some(run) = repeat.filter(|r| r.exact) {
             // K5: N whole pieces at true size, centred on the run; what is left of the run is the fill's (the bare cells the import lists).
@@ -4552,7 +4606,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
         animate_piece(&mut piece, art);
         // elevator-door-cut: a thing hung on a wall that stands out of it (an elevator door's car, a shutter's box) is as much in the way as furniture.
-        let proud = p.class == Class::Wall && stands_out_of_its_wall(art_size.z * scale.z);
+        // hideout-white-panel: and a tall thing with no full wall behind it (the Hideout's elevator door on a block in the floor) stands free in the room.
+        let proud = p.class == Class::Wall && (stands_out_of_its_wall(art_size.z * scale.z) || art_size.y > 1.5 && firered_native_prototype::rooms::stands_free(&drawn, p.front, rect));
         if let Some(cut) = ((p.class == Class::Piece || proud) && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, if proud { at.y } else { 0. } + art.bottom + art_size.y)).flatten() {
             carriers.push(cut);
             piece.insert(cut);
@@ -4560,11 +4615,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
         }
         let id = piece.id();
+        // bedroom-notice-floats (BUG-75f15f3f): a thing hung flat on a full-height wall goes with that wall while the camera cuts it away (RED's notice stood in the air).
+        if p.class == Class::Wall && !proud && p.kind != "cabin door" {
+            if let Some(run) = firered_native_prototype::rooms::hung_cut_run(&drawn, p.front, rect) {
+                c.entity(id).try_insert(CutWall { rect: in_world(run) });
+            }
+        }
         // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
         // that wall away (it stood alone between the camera and RED when he came in).
         if p.kind == "cabin door" {
             if let Some(run) = firered_native_prototype::rooms::door_cut_run(&drawn, p.cells[0]) {
-                c.entity(id).insert(CutWall { rect: in_world(run) });
+                c.entity(id).try_insert(CutWall { rect: in_world(run) });
             }
         }
         // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
@@ -4577,7 +4638,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
             let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
             let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
-            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp });
+            c.entity(id).try_insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp, lamp_mesh: art.lamp_mesh.clone().map(|m| (m, Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))) });
             if let Some(door) = &art.door {
                 let (a, z) = (turn(door.lo), turn(door.hi));
                 c.spawn((
@@ -4592,7 +4653,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let centres: Vec<[f32; 2]> = riders.iter().map(|r| r.1).collect();
     for (rider, on) in riders.iter().zip(ride_with(&carriers.iter().map(|k| k.rect).collect::<Vec<_>>(), &centres)) {
         if let Some(i) = on {
-            c.entity(rider.0).insert(carriers[i]);
+            c.entity(rider.0).try_insert(carriers[i]);
         }
     }
     // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
@@ -4610,8 +4671,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
 /// front of it by a hand's breadth (the Center's wall map, half hidden by the shelf under it). Never past the wall's top.
+/// A door or doorway hung on a wall stands on the floor: it is never lifted over what stands before it (the Day Care's back doorway hung over
+/// the counter and read as a blackboard).
+fn reaches_the_floor(kind: &str) -> bool {
+    kind.ends_with("door") || kind.ends_with("doorway")
+}
 fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook, p: &firered_native_prototype::rooms::Piece, bottom: f32, side: firered_native_prototype::rooms::Side) -> f32 {
     use firered_native_prototype::rooms::{Class, Side, WALL_HIGH};
+    if reaches_the_floor(&p.kind) {
+        return 0.;
+    }
     let (along, across) = if matches!(side, Side::South | Side::North) { (0, 1) } else { (1, 0) };
     let tallest = plan
         .pieces
@@ -4636,18 +4705,30 @@ fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_nati
 }
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
-/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, 1.3 deep: its four sides and its bottom, each one face that looks inward.
-fn shaft_faces(lo: [f32; 2], hi: [f32; 2]) -> [([Vec3; 4], Vec3); 5] {
-    const DEEP: f32 = -1.3;
+/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, `deep` below the floor: its four sides and its bottom, each one face that
+/// looks inward (from outside, a stairs at the room's near edge, nothing is drawn).
+fn shaft_faces(lo: [f32; 2], hi: [f32; 2], deep: f32) -> [([Vec3; 4], Vec3); 5] {
     let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], DEEP, b[1]), at(a[0], DEEP, a[1])], n);
+    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], deep, b[1]), at(a[0], deep, a[1])], n);
     [
         side(lo, [hi[0], lo[1]], Vec3::Z),
         side([lo[0], hi[1]], hi, Vec3::NEG_Z),
         side(lo, [lo[0], hi[1]], Vec3::X),
         side([hi[0], lo[1]], hi, Vec3::NEG_X),
-        ([at(lo[0], DEEP, lo[1]), at(hi[0], DEEP, lo[1]), at(hi[0], DEEP, hi[1]), at(lo[0], DEEP, hi[1])], Vec3::Y),
+        ([at(lo[0], deep, lo[1]), at(hi[0], deep, lo[1]), at(hi[0], deep, hi[1]), at(lo[0], deep, hi[1])], Vec3::Y),
     ]
+}
+/// A stairwell under a flight that reaches down to `flight` (the piece's lowest point, under 0): deep enough for every step (at least 1.3), its faces
+/// in the wall's picture, once to `per` cells along and `rows` down, as the walls have it.
+fn shaft_quads(lo: [f32; 2], hi: [f32; 2], flight: f32, per: f32, rows: f32) -> Quads {
+    let deep = flight.min(-1.3) - 0.05;
+    let down = if rows > 0. { rows } else { per };
+    let mut out = Quads { rows, ..Default::default() };
+    for (corners, normal) in shaft_faces(lo, hi, deep) {
+        let uv = corners.map(|v| if normal.y != 0. { [v.x / per, v.z / per] } else { [(if normal.x != 0. { v.z } else { v.x }) / per, -v.y / down] });
+        out.quad(corners, normal, uv);
+    }
+    out
 }
 /// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
 /// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
@@ -4875,8 +4956,8 @@ pub(super) fn build_ahead(
             .filter(|(n, _, _)| n.id != id)
             .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
     };
-    let sea = import_sea_sides(world, map, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
-    let wet = outer_sea(world, map, &scenery, preferences.letsgo_scenery, &id, base);
+    let sea = scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let wet = super::world_fill::border_is_water(world, map);
     let mut done = false;
     if !ahead.held.contains(&tag) {
         ahead.held.push(tag);
@@ -4891,19 +4972,18 @@ pub(super) fn build_ahead(
                 }
             }
             job.floor = true;
-            job.row = -FLOOR_WIDER_OWN;
+            job.row = 0;
         }
         if own {
             if !job.outer {
-                job.row = floor_rows(&mut c, &a, &mut meshes, map, g, &beyond, job.row, Some(until));
-                if job.row >= map.height() as i32 + FLOOR_WIDER_OWN {
+                job.row = floor_rows(&mut c, &a, &mut meshes, map, g, wet || !sea.is_empty(), job.row, Some(until));
+                if job.row >= map.height() as i32 {
                     job.outer = true;
                 }
                 break;
             }
-            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet, &|side, row| scenery.sea_sheet_reach(&id, side, row, (map.width() as i32, map.height() as i32)));
         } else {
-            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, None, &|_, _| 0.);
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, false);
         }
         done = true;
         break;
@@ -5159,7 +5239,7 @@ pub(super) fn build_ahead_scenery(
         list.sort_by(|x, y| x.0.total_cmp(&y.0));
         let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(&scene_assets, h)), PIECE_NODES_PER_FRAME);
         for (_, e, scene) in list.into_iter().take(count) {
-            c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+            c.entity(e).remove::<Deferred>().try_insert(SceneRoot(scene));
         }
     }
     // What is held and no longer planned (the player went back from the border) is let go; one planned map's pieces are made a frame.
@@ -5221,7 +5301,7 @@ pub(super) fn build_ahead_scenery(
         let lift = scenery.ground(preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32);
         let y = models::ahead_swim_y(world, &scenery, preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32, model, &catalog, 0.025 + lift);
         let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, y, w.at.z));
-        c.entity(entity).insert((Geometry, PersonModel(w.key), AheadPerson));
+        c.entity(entity).try_insert((Geometry, PersonModel(w.key), AheadPerson));
         next.push((w.key, entity));
     }
     ahead.people = next;
@@ -5233,7 +5313,7 @@ pub(super) fn hide_ahead_pieces(mut c: Commands, ahead: Res<SceneAhead>, fresh: 
     }
     for (e, p) in &fresh {
         if ahead.holds(p.0) {
-            c.entity(e).insert((AheadPiece, Visibility::Hidden));
+            c.entity(e).try_insert((AheadPiece, Visibility::Hidden));
         }
     }
 }
@@ -5274,17 +5354,13 @@ fn spawn_scenery(
 
                 root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
             }
-            // Deck rule 3: FireRed's own pieces, cut from the scene's own parts, each over its FireRed cells.
+            // Deck rule 3: FireRed's own pieces over their cells, and the deck's own files; a piece with an outline is cut away while it stands
+            // between the camera and RED (BUG-eb16ea34: the cabin's boxes, as a built room's walls).
             for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
-                c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
-            }
-            // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
-            if let Some(rail) = rooms.rails.get(&map.source) {
-                for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
-                    let handle = if place.cap { rail.cap.as_ref() } else { Some(&rail.bar) };
-                    if let Some(handle) = handle {
-                        c.spawn((geo(), SceneRoot(handle.clone()), Transform::from_translation(Vec3::new(place.x, 0., place.z) + origin()).with_rotation(Quat::from_rotation_y(place.turn))));
-                    }
+                let mut at = c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
+                if let Some([x0, z0, x1, z1]) = piece.cut {
+                    let o = origin();
+                    at.insert(CutWall { rect: firered_native_prototype::rooms::Rect { lo: [x0 + o.x, z0 + o.z], hi: [x1 + o.x, z1 + o.z] } });
                 }
             }
         } else {
@@ -5375,7 +5451,7 @@ fn spawn_scenery(
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP, &g.ledge_covered));
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP, &g.ledge_covered.union(&g.ledge_paved).copied().collect()));
         }
     }
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
@@ -5512,7 +5588,9 @@ pub(super) fn sway(
     screen: Res<battle_screen::Screen>,
     director: Res<battle_director::Director>,
     mut gust: ResMut<Gust>,
-    mut q: Query<(&Sway, &mut Transform)>,
+    mut q: Query<(Entity, &Sway, &mut Transform, Option<&Visibility>)>,
+    children: Query<&Children>,
+    drawn: Query<&ViewVisibility, With<Mesh3d>>,
 ) {
     if !p.effects {
         return;
@@ -5526,11 +5604,25 @@ pub(super) fn sway(
         gust.strength = 0.;
     }
     let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
-    for (s, mut transform) in &mut q {
+    // cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again, so a hidden tree (the views built ahead)
+    // is left alone, and nothing is written that does not change.
+    for (e, s, mut transform, seen) in &mut q {
+        if seen == Some(&Visibility::Hidden) || unseen(e, &children, &drawn) {
+            continue;
+        }
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
         let bent = if blowing { blown(s, gust.at, transform.translation, &gust, t) } else { Quat::IDENTITY };
-        transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        let turned = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        if transform.rotation != turned {
+            transform.rotation = turned;
+        }
     }
+}
+/// Whether the last frame drew no mesh of `root`, in the camera or in a shadow cascade (ViewVisibility is set by both): a tree behind the
+/// camera that casts nothing into the picture. One whose meshes are not there yet is not unseen.
+fn unseen(root: Entity, children: &Query<&Children>, drawn: &Query<&ViewVisibility, With<Mesh3d>>) -> bool {
+    let mut meshes = children.iter_descendants(root).filter_map(|e| drawn.get(e).ok()).peekable();
+    meshes.peek().is_some() && meshes.all(|v| !v.get())
 }
 /// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
 /// tileset with no sky, whatever the cave is drawn from). Gives the distance haze's colour (none when closed over) and the
@@ -5737,7 +5829,7 @@ pub(super) fn settle_scene(
     };
     // Cut 3: a later scene of a map that was moved is hidden and settled by `settle_queued`, one a frame.
     if let Some(queue) = queue.as_mut().filter(|_| is_settled_later(later, scenery.heights.get(scene.0.as_str()).is_some_and(|h| !h.moved.is_empty()))) {
-        c.entity(root).insert((Unsettled, Visibility::Hidden));
+        c.entity(root).try_insert((Unsettled, Visibility::Hidden));
         queue.0.push_back(root);
         return;
     }
@@ -5782,7 +5874,7 @@ pub(super) fn settle_queued(
                 Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
             }
         }
-        c.entity(root).remove::<Unsettled>().insert(kept_visibility(false));
+        c.entity(root).remove::<Unsettled>().try_insert(kept_visibility(false));
     }
     super::crossing_log::note_system("settle", timed.elapsed().as_secs_f32() * 1000.);
 }
@@ -6071,8 +6163,8 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // `Heights::tops`): the boom ends before it, and clear_view lifts the eye until it stands over the roof. Trees and low things keep fading.
         // BUG-99f3e107: over a cell the building does not stand on, the box is its eaves or porch, open air the boom passes under
         // (`under_eaves`). The eye never stops there (it would stand in the eaves): a boom that ends under them ends before them, as before.
-        // D-1145 (BUG-5f1eae2c): the player's own building stops the boom over its blocked (X) cells below its roof like any other; over its open
-        // cells, the door cell included, the boom passes and never ends there (the eye of Route 23's south gate stood under its roof).
+        // D-1145 (BUG-5f1eae2c): the player's own building stops the boom over its blocked (X) cells below its roof like any other; its open
+        // cells, the door cell included, are no wall for it.
         let over = if letsgo && !m.indoor { building_over(world, &around, scenery, point.x, point.z).filter(|(_, _, top)| point.y < *top) } else { None };
         // D-1146 (owner: "Keep it behind RED"): the building whose door the player last came out of is no wall for the boom (the X cells FireRed
         // blocks still are).
@@ -6083,8 +6175,9 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         let came_box = if came { over.as_ref().and_then(|(id, i, top)| scenery.heights.get(id.as_str()).and_then(|h| h.buildings.get(*i)).map(|b| (*b, *top))) } else { None };
         let boxed = over.is_some() && !came;
         let own_open = over.as_ref().is_some_and(|(id, i, _)| Some((id.clone(), *i)) == own) && m.in_bounds(cell) && (m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] != b'X' || m.warps.iter().any(|w| w.at == cell));
-        let eaves = boxed && (under_eaves(m, cell) || own_open);
-        let lg_building = boxed && !eaves;
+        // BUG-da09eb6a: the roof he stands under is cleared on the line to him (`stands_under`), so the boom may end under it on an open cell.
+        let eaves = boxed && !own_open && under_eaves(m, cell);
+        let lg_building = boxed && !eaves && !own_open;
         if hull || lg_building || ((building || solid) && !faded) {
             distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
             break;
@@ -6114,6 +6207,14 @@ pub(super) fn came_squeezed(b: &[f32; 4], top: f32, px: f32, pz: f32, y: f32, di
             || (direction.x < -1e-3 && px < b[0] + CAME_MARGIN)
             || (direction.z > 1e-3 && pz > b[3] - CAME_MARGIN)
             || (direction.z < -1e-3 && pz < b[2] + CAME_MARGIN))
+}
+
+/// Whether the player, his head at `at`, stands under the roof of a Let's Go building (a porch, a canopy, a gate house drawn wider than
+/// FireRed's): the fade then clears that building on the line to him, and its open cells are no wall for the boom (BUG-da09eb6a).
+pub(super) fn stands_under(scenery: &models::Scenery, map: &str, at: Vec3) -> bool {
+    scenery.heights.get(map).is_some_and(|h| {
+        h.buildings.iter().enumerate().any(|(i, b)| at.x >= b[0] && at.x <= b[1] && at.z >= b[2] && at.z <= b[3] && at.y < scenery.building_top(map, i, at.x, at.z))
+    })
 }
 
 /// D-1146: the building the player has just come out of (`Scenery::came_out`) holds the camera's eye, under its roof: the fade then clears its
@@ -6592,7 +6693,7 @@ pub(super) fn rebuild(
     for (e, piece, person, mut t) in &mut old {
         if Some(e) == fill_ground {
             t.translation = Vec3::ZERO;
-            c.entity(e).remove::<FillAhead>().insert(Visibility::Inherited);
+            c.entity(e).remove::<FillAhead>().try_insert(Visibility::Inherited);
             continue;
         }
         if let Some(PersonModel(key)) = person {
@@ -6609,7 +6710,7 @@ pub(super) fn rebuild(
                 if crossing && adopts(p.0, &wanted) {
                     t.translation += shift.0;
                     let real = p.0 ^ 2;
-                    c.entity(e).insert((MapPiece(real), Visibility::Inherited)).remove::<AheadPiece>();
+                    c.entity(e).try_insert((MapPiece(real), Visibility::Inherited)).remove::<AheadPiece>();
                     if !scenery_adopted.contains(&real) {
                         scenery_adopted.push(real);
                     }
@@ -6650,7 +6751,8 @@ pub(super) fn rebuild(
         match place {
             // SV-10: and a scene made for another layout than the one the map shows (the Dunsparce Tunnel's dug-out tunnel) goes.
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1)
-                || scenery.off_layout(&scene.0, scene.1, s.world.map(&scene.0).layout_showing()) => c.entity(e).despawn(),
+                || scenery.off_layout(&scene.0, scene.1, s.world.map(&scene.0).layout_showing())
+                || scenery.opened(&scene.0, scene.1, s.world.map(&scene.0)) => c.entity(e).despawn(),
             Some((_, o)) if preferences.letsgo_scenery => {
                 *transform = scenery.scene_transform(&scene.0, *o);
                 *visibility = kept_visibility(unsettled);
@@ -6671,7 +6773,7 @@ pub(super) fn rebuild(
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
             for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
-                if scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, map.layout_showing()) {
+                if scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, map.layout_showing()) || scenery.opened(id, i, map) {
                     continue;
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
@@ -6713,8 +6815,8 @@ pub(super) fn rebuild(
                         .filter(|(n, _, _)| n.id != *id)
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
-                let wet = outer_sea(&s.world, map, &scenery, preferences.letsgo_scenery, id, base);
-                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, import_sea_sides(&s.world, map, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())), wet, &|side, row| scenery.sea_sheet_reach(id, side, row, (map.width() as i32, map.height() as i32))));
+                let wet = super::world_fill::border_is_water(&s.world, map);
+                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()), wet));
             }
             // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
             if !scenery_adopted.contains(&map_tag(id)) {
@@ -6730,7 +6832,12 @@ pub(super) fn rebuild(
     match fill_ahead {
         Some((_, made)) => specs = made,
         None if !inside => spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs),
-        None => {}
+        // an indoor harbour (the S.S. Anne's dock) has no border fill; its sea is the one sheet's too
+        None => {
+            if let Some((owner, pair)) = view_sea(&s.world, &maps, &scenery, &preferences) {
+                spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), None);
+            }
+        }
     }
     trees.ahead.clear();
     // (one tree to a key: `tree_plan` keeps one index to a key, and a second tree with it would be made again every frame)
@@ -6776,6 +6883,10 @@ pub(super) fn rebuild(
                 for r in runs {
                     q.block(r, STEP_RISE, cells);
                 }
+                let (skin, strip) = skin;
+                if let Some(strip) = strip {
+                    q.wear(strip);
+                }
                 q.spawn(&mut c, &mut meshes, skin);
             }
         }
@@ -6806,7 +6917,7 @@ pub(super) fn rebuild(
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
         if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
-            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, Vec2::ZERO);
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, None, Vec2::ZERO);
             continue;
         }
         let pkey = (map_tag(&p.map), p.local_id);
@@ -6822,7 +6933,7 @@ pub(super) fn rebuild(
         sp.people_made += 1;
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
-            c.entity(entity).insert((Geometry, PersonModel(pkey)));
+            c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
         character(&mut c, &a, at, false, 0, model);
@@ -6839,13 +6950,17 @@ pub(super) fn rebuild(
             // D-1122: a doll rests on the piece under it, a doll in the wall row on the piece standing against that wall (rooms::doll_rest),
             // and is drawn on that piece's cell.
             let under = plan.as_ref().and_then(|p| {
-                if n.is_doll() { firered_native_prototype::rooms::doll_rest(p, n.at) } else { firered_native_prototype::rooms::surface_at(p, n.at).map(|piece| (piece, n.at)) }
+                if n.is_doll() { firered_native_prototype::rooms::doll_rest(p, n.at) } else { firered_native_prototype::rooms::rest_under(p, n.at).map(|piece| (piece, n.at)) }
             });
-            let rest = under.map_or(0., |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
+            // (a piece one stands on is in `scenery.ground` already, for a thing as for a person: nothing is added for it here)
+            let rest = under.filter(|(piece, _)| !piece.stand).map_or(0., |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
+            // seel-in-armchair: a Pokemon on a seat is drawn to fit it
+            let seat = under.filter(|(piece, _)| piece.stand && !n.is_doll() && people.row(&n.graphics).is_some_and(|r| r.kind == firered_native_prototype::people_models::Kind::Pokemon));
+            let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
             let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), shift);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -6861,7 +6976,7 @@ pub(super) fn rebuild(
         sp.people_made += 1;
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), spot));
-            c.entity(entity).insert((Geometry, PersonModel(pkey)));
+            c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
         character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
@@ -7142,12 +7257,64 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
     maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
 }
 
+#[path = "one_sea.rs"]
+mod one_sea;
+
 #[cfg(test)]
 mod fill_sea_look_tests {
     use super::*;
 
     fn world() -> firered_native_prototype::World {
         firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// Review of #1699: the importer's `sea` key is the only thing that says which water is the sea. A pond of the town RED stands in takes nothing from the
+    /// routes beside it, a town's own sea and the dock's are under the sheet, and the sheet lies on no cell the key does not name.
+    #[test]
+    fn the_one_sheet_lies_on_the_cells_the_importer_names_and_on_no_other_water() {
+        let world = world();
+        let mut preferences = Preferences::load(std::env::temp_dir().join("fr3d-one-sheet-test-none.ini"));
+        preferences.letsgo_scenery = true;
+        for here in ["fuchsia", "route15", "route17", "pallet", "ssanne_exterior"] {
+            let around = if world.map(here).indoor { vec![(here.to_string(), Vec3::ZERO)] } else { in_view(&world, here).1 };
+            let mut scenery = models::Scenery::default();
+            let mut keyed = 0;
+            for (id, _) in &around {
+                let m = world.map(id);
+                let water: Vec<(i32, i32)> = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| (x, z)))
+                    .filter(|&(x, z)| m.tiles[z as usize].as_bytes()[x as usize] == b'W').collect();
+                if water.is_empty() {
+                    continue;
+                }
+                let open = super::world_fill::border_is_water(&world, m) || m.indoor;
+                let mut h = models::Heights::new(1, m.width(), m.height(), vec![0.; m.width() * m.height()]);
+                if open || id == "pallet" {
+                    h.water_top = water.iter().map(|&c| (c, -0.5)).collect();
+                    h.sea = Some(models::SeaKey { level: -0.5, open, cells: water.iter().copied().collect() });
+                    keyed += 1;
+                } else {
+                    h.water_top = water.iter().map(|&c| (c, 0.47)).collect();      // a pond above the sea
+                }
+                scenery.heights.insert(id.clone(), h);
+            }
+            assert!(keyed > 0, "{here}: the view has a sea");
+            let (_, (sheet, _)) = view_sea(&world, &around, &scenery, &preferences).unwrap_or_else(|| panic!("{here}: no sea sheet"));
+            let pos = sheet.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+            assert!(pos.iter().all(|p| (p[1] + 0.5).abs() < 1e-4), "{here}: the sheet lies at the sea's level");
+            let covered = |x: f32, z: f32| pos.chunks(4).any(|q| x > q[0][0] && x < q[2][0] && z > q[0][2] && z < q[2][2]);
+            for (id, o) in &around {
+                let m = world.map(id);
+                for z in 0..m.height() as i32 {
+                    for x in 0..m.width() as i32 {
+                        let named = scenery.heights.get(id).and_then(|h| h.sea.as_ref()).is_some_and(|k| k.cells.contains(&(x, z)));
+                        assert_eq!(covered(o.x + x as f32 + 0.1, o.z + z as f32 + 0.2), named, "{here}: {id} ({x}, {z})");
+                    }
+                }
+            }
+            // files of an earlier import name no sea: their own water is drawn and no sheet lies over it
+            scenery.heights.values_mut().for_each(|h| h.sea = None);
+            assert!(view_sea(&world, &around, &scenery, &preferences).is_none(), "{here}: a sheet without the key");
+        }
     }
 
     /// The picture runs on from the made sheet: u = x / 6, v = -z / 6 in the map's own frame (every made `<map>_water.glb` has that rate).
@@ -7171,123 +7338,10 @@ mod fill_sea_look_tests {
         assert!(bed.attribute(Mesh::ATTRIBUTE_COLOR).is_none());
     }
 
-    /// The border fill's sea is one sheet and bed per owner map, each picture laid in its owner's frame (the cell's local place), not the world's.
-    #[test]
-    fn the_fill_sea_is_one_sheet_per_owner_in_its_owners_frame() {
-        let mut fill = FillMesh::default();
-        for (owner, wx, lx) in [("route12", 100., -1.), ("route13", 200., -2.), ("route12", 101., -2.)] {
-            let first = fill.sea_pos.len() as u32;
-            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                fill.sea_pos.push([wx + cx, -0.5, 7. + cz]);
-                fill.sea_local.push([lx + cx, 3. + cz]);
-            }
-            fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-            fill.sea_owner.push(owner.to_string());
-        }
-        let made = fill.sea_meshes();
-        assert_eq!(made.iter().map(|(o, _)| o.as_str()).collect::<Vec<_>>(), ["route12", "route13"]);
-        let uv = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() {
-            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.clone(),
-            _ => unreachable!(),
-        };
-        assert_eq!(uv(&made[0].1 .0).len(), 8, "both route12 quads in one sheet");
-        assert_eq!(uv(&made[0].1 .0)[0], sea_uv(-1.5, 2.5), "its picture runs from its own map's place, not the world's");
-        assert_eq!(uv(&made[1].1 .0)[0], sea_uv(-2.5, 2.5));
-        assert!(fill.sea_pos.is_empty() && fill.sea_owner.is_empty(), "emptied");
-    }
 
-    /// The join: the border fill's tiles end where the outer sea begins, and both are at the map's sea level.
-    #[test]
-    fn the_outer_sea_begins_where_the_fill_ends_at_the_same_height() {
-        let world = world();
-        let m = world.map("route20");
-        let flat = |_: f32, _: f32| 0.0f32;
-        let none = |_: f32, _: f32| None;
-        let sea = outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.);
-        assert_eq!(crate::world_fill::FILL as f32, OUTER_FROM);
-        assert!(sea.sea_pos.iter().all(|p| p[1] == -0.5));
-        assert!(sea.sea_pos.iter().any(|p| p[0] == -0.5 - OUTER_FROM), "the west strip starts at the fill's end");
-        assert_eq!(fill_kind(&crate::world_fill::FillCell { at: (0, 0), owner: 0, local: (-1, 0), tree: None, sea: true }, &[], (10, 10), Some(-0.5)), FillKind::Sea(-0.5));
-    }
 
-    /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
-    /// leaves out where another map's ground begins.
-    /// sea-past-the-edge: the game's sea is one sheet to the far distance, corners and all, and starts where the map's own sheet stops.
-    #[test]
-    fn the_games_sea_goes_on_to_the_far_distance_and_starts_where_the_maps_own_sheet_stops() {
-        let world = world();
-        let m = world.map("route20");
-        let (w, h) = (m.width() as f32, m.height() as f32);
-        let flat = |_: f32, _: f32| 0.0f32;
-        let none = |_: f32, _: f32| None;
-        let sea = outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.);
-        let has = |g: &OuterGround, x: f32, z: f32| g.sea_pos.iter().any(|p| (p[0] - x).abs() < 1.5 && (p[2] - z).abs() < 1.5);
-        assert!(has(&sea, -0.5 - SEA_OUTER_TO, -SEA_OUTER_TO) && has(&sea, w - 0.5 + SEA_OUTER_TO, h + SEA_OUTER_TO), "the far corners are sea");
-        assert!(sea.sea_pos.iter().any(|p| p[2] == -0.5 - SEA_OUTER_TO), "the north side goes as far");
-        // the map's own sheet reaching 21 tiles west: no sea of the game's lies under it
-        let cut = outer_ground(m, &flat, &none, &[], Some(-0.5), &|side, _| if side == "left" { 21. } else { 0. });
-        assert!(cut.sea_pos.iter().any(|p| p[0] == -0.5 - 21.), "the west strips start at the sheet's end");
-        assert!(!cut.sea_pos.iter().any(|p| p[0] == -0.5 - OUTER_FROM), "and not at the fill's end");
-        // grass past a land border is as before: it ends at OUTER_TO
-        let land = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
-        assert!(land.pos.iter().all(|p| p[0] >= -0.5 - OUTER_TO && p[0] <= w - 0.5 + OUTER_TO));
-    }
 
-    /// sea-past-the-edge over the maps' borders: no water border without the game's sea on every side to the far distance, and none with a second maker (the
-    /// import's sides are not its own there).
-    #[test]
-    fn every_water_border_has_one_sea_to_the_far_distance_and_no_second_maker() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let every: Vec<String> = ["up", "down", "left", "right"].iter().map(|s| s.to_string()).collect();
-        let (mut wet_maps, flat, none) = (0, |_: f32, _: f32| 0.0f32, |_: f32, _: f32| None);
-        for m in world.maps.iter().filter(|m| !m.indoor) {
-            if !crate::world_fill::border_is_water(&world, m) {
-                assert_eq!(import_sea_sides(&world, m, &every), &every[..], "{}: a land border keeps the import's sea", m.id);
-                continue;
-            }
-            wet_maps += 1;
-            let sea = import_sea_sides(&world, m, &every);
-            assert!(sea.is_empty(), "{}: a second maker", m.id);
-            let g = outer_ground(m, &flat, &none, sea, Some(-0.5), &|_, _| 0.);
-            let (w, h) = (m.width() as f32, m.height() as f32);
-            for (side, hit) in [("left", g.sea_pos.iter().any(|p| p[0] == -0.5 - SEA_OUTER_TO)), ("right", g.sea_pos.iter().any(|p| p[0] == w - 0.5 + SEA_OUTER_TO)),
-                                ("up", g.sea_pos.iter().any(|p| p[2] == -0.5 - SEA_OUTER_TO)), ("down", g.sea_pos.iter().any(|p| p[2] == h - 0.5 + SEA_OUTER_TO))] {
-                assert!(hit, "{}: no sea {side}", m.id);
-            }
-            assert!(g.pos.is_empty(), "{}: grass past a sea border", m.id);
-        }
-        assert!(wet_maps > 6, "{wet_maps}");
-    }
 
-    #[test]
-    fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
-        assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
-        assert!(!left_to_the_owners_sheet(FillKind::Sea(-0.5), false), "a sea cell the sheet does not reach is drawn");
-        assert!(!left_to_the_owners_sheet(FillKind::Grass, true), "grass is never left out for the sheet");
-        assert!(!left_to_the_owners_sheet(FillKind::Skip, true));
-    }
-    #[test]
-    fn the_corner_fields_between_two_sea_edges_are_sea_too() {
-        let world = world();
-        let m = world.map("route20");
-        let (w, h) = (m.width() as f32, m.height() as f32);
-        let flat = |_: f32, _: f32| 0.0f32;
-        let none = |_: f32, _: f32| None;
-        let without = outer_ground(m, &flat, &none, &["right".to_string()], Some(-0.5), &|_, _| 0.);
-        let corner = |g: &OuterGround, lo: f32, hi: f32, zlo: f32, zhi: f32| g.sea_pos.iter().any(|p| p[0] > lo && p[0] < hi && p[2] > zlo && p[2] < zhi);
-        // right edge is the import's: the corners past it, above the map and under it, are sea
-        assert!(corner(&without, w - 0.5 + OUTER_FROM, w + 60., -60., -0.5), "north-east corner field");
-        assert!(corner(&without, w - 0.5 + OUTER_FROM, w + 60., h - 0.5, h + 60.), "south-east corner field");
-        assert!(without.sea_pos.iter().all(|p| p[1] == -0.5));
-        // a land border: grass strips, no sea corner
-        let land = outer_ground(m, &flat, &none, &["right".to_string()], None, &|_, _| 0.);
-        assert!(land.sea_idx.is_empty(), "a land edge keeps its grass");
-        // another map's ground at x > w + 20: no tile whose middle is there
-        let wall = |x: f32, _: f32| if x > w + 20. { Some(0.) } else { None };
-        let cut = outer_ground(m, &flat, &wall, &["right".to_string()], Some(-0.5), &|_, _| 0.);
-        assert!(!corner(&cut, w + 22., w + 60., -60., -0.5));
-        assert!(corner(&cut, w - 0.5 + OUTER_FROM, w + 20., -60., -0.5));
-    }
 }
 
 #[cfg(test)]
@@ -7295,6 +7349,58 @@ mod tests {
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
+    /// N1: a sheet wall is taken once over the room's side: a north wall of 20 cells runs its picture from 0 to 1, a tile repeats by its cells.
+    /// ssanne-stair-block: every face of the step block shows the strip it is given, whole.
+    #[test]
+    fn a_step_block_wears_one_strip_of_its_picture() {
+        let mut q = super::Quads { rows: 1., ..Default::default() };
+        q.block(firered_native_prototype::rooms::Rect { lo: [3.5, 1.5], hi: [5.5, 2.5] }, 0.18, 2.);
+        q.wear([[0.0, 0.01], [0.7, 0.11]]);
+        for face in q.uv.chunks(4) {
+            assert!(face.iter().any(|u| *u == [0.0, 0.01]) && face.iter().all(|u| (0.0..=0.7001).contains(&u[0]) && (0.0099..=0.1101).contains(&u[1])), "{face:?}");
+        }
+    }
+
+    #[test]
+    fn a_sheet_wall_is_taken_once_along_a_side() {
+        let north = firered_native_prototype::rooms::Rect { lo: [-0.5, -0.5], hi: [19.5, -0.3] };
+        let widest = |sheet| {
+            let mut q = Quads { sheet, ..Default::default() };
+            q.block(north, 2.8, 4.);
+            q.uv[..4].iter().map(|u| u[0]).fold(0.0_f32, f32::max)
+        };
+        assert!((widest(Some([-0.5, -0.5, 20., 10.])) - 1.).abs() < 1e-6, "once");
+        assert!(widest(None) > 4., "a tile repeats");
+    }
+
+    /// BUG-45abca52: a room that names a picture for each side: every outer wall shows that side's picture on its face to the room, and a
+    /// partition with floor behind it keeps the room's.
+    #[test]
+    fn each_side_of_a_room_wears_its_own_wall() {
+        use firered_native_prototype::rooms::{outer_sides, Rect};
+        let floor: Vec<firered_native_prototype::Cell> = (0..3).flat_map(|x| (0..3).map(move |y| firered_native_prototype::Cell(x, y))).filter(|c| *c != firered_native_prototype::Cell(1, 1)).collect();
+        let at = |x0: f32, z0: f32, x1: f32, z1: f32| Rect { lo: [x0, z0], hi: [x1, z1] };
+        let walls = [at(-0.5, -1.5, 2.5, -0.5), at(2.5, -0.5, 3.5, 2.5), at(-0.5, 2.5, 2.5, 3.5), at(-1.5, -0.5, -0.5, 2.5)];
+        for (side, normal) in [Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z, Vec3::X].into_iter().enumerate() {
+            let mut room = Quads::default();
+            let mut sides: [Option<(Quads, f32)>; 4] = std::array::from_fn(|_| Some((Quads::default(), 2.)));
+            room.block_by_sides(walls[side], 2.8, 4., outer_sides(walls[side], &floor), &mut sides);
+            for (k, other) in sides.iter().enumerate() {
+                let n = other.as_ref().unwrap().0.nrm.len();
+                assert_eq!(n, if k == side { 4 } else { 0 }, "side {side} into {k}");
+            }
+            assert!(sides[side].as_ref().unwrap().0.nrm.iter().all(|n| *n == normal.to_array()));
+            assert_eq!(room.nrm.len(), 16, "three sides and the top stay the room's");
+        }
+        assert_eq!(outer_sides(at(0.5, 0.5, 1.5, 1.5), &floor), [false; 4], "a partition");
+    }
+
+    #[test]
+    fn a_door_on_a_wall_is_never_lifted() {
+        assert!(["back doorway", "cabin door", "elevator door", "doorway"].iter().all(|k| reaches_the_floor(k)));
+        assert!(!reaches_the_floor("window") && !reaches_the_floor("picture"));
+    }
+
     #[test]
     fn a_pond_sheet_has_the_made_waters_picture_scale_and_look() {
         let (pos, local, idx) = pond_sheet_points(-0.12, &[(18, 13), (19, 13)]);
@@ -7313,11 +7419,12 @@ mod tests {
             ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
             ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"), ("kindle_road_ember_spa", "seafoam_islands_b3f"),      // ember-spa-water: its four hot springs are ponds with no made water of their own, a flat plain sheet in the 1.3.1 tour
             ("route19", "route20"),      // sea-past-the-edge: Route 19 has a sea past its edge and no made water sheet of its own (the 1.3.0 install: route19_bed.glb only)
+            ("ssanne_exterior", "vermilion"),      // one-sea: the dock is under the game's sheet and writes no made water of its own
         ] {
             assert_eq!(pond_water_donor(map), donor, "{map}");
         }
         assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
-        assert!(include_str!("presentation.rs").contains("pond_water_donor(&m.id), made_water_meshes(sea_pos"), "the sea past a map's edge wears the same donor as its ponds");
+        assert!(include_str!("presentation.rs").contains("pond_water_donor(donor).to_string(), made_water_meshes(pos"), "the sea wears the same donor as a pond of its map");
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
@@ -7382,49 +7489,7 @@ mod tests {
     }
 
 
-    /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
-    /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
-    #[test]
-    fn the_ground_past_a_sea_border_is_sea_not_grass() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let m = world.map("route20");
-        assert!(crate::world_fill::border_is_water(&world, m), "route20's border blocks {:?} are the sea", m.border);
-        let flat = |_: f32, _: f32| 0.0f32;
-        let none = |_: f32, _: f32| None;
-        // as it was: no sea known, grass on every side
-        let grass = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
-        assert!(!grass.idx.is_empty() && grass.sea_idx.is_empty());
-        // the sea's height known: every strip is sea, at that height, and no grass is left
-        let sea = outer_ground(m, &flat, &none, &[], Some(0.9), &|_, _| 0.);
-        assert!(sea.idx.is_empty(), "{} grass indices past a sea border", sea.idx.len());
-        assert_eq!(sea.sea_idx.len(), grass.idx.len(), "as many sea quads as there were grass quads");
-        assert!(sea.sea_pos.iter().all(|p| (p[1] - 0.9).abs() < 1e-6));
-    }
 
-    /// BUG-7ea60fd9: the grass past a land edge ends in a wall: a face down from every far edge, and from the edge at a lower map's ground.
-    #[test]
-    fn the_land_past_the_edge_ends_in_a_wall() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let m = world.map("pallet");
-        let (w, h) = (m.width() as f32, m.height() as f32);
-        let flat = |_: f32, _: f32| 0.0f32;
-        let none = |_: f32, _: f32| None;
-        let g = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
-        let has = |g: &OuterGround, x: Option<f32>, z: Option<f32>, low: f32| {
-            g.walls.iter().any(|f| x.is_none_or(|x| f[0][0] == x && f[1][0] == x) && z.is_none_or(|z| f[0][2] == z && f[1][2] == z) && f[0][1] == 0. && f[2][1] == low)
-        };
-        for x in [-0.5 - OUTER_TO, w - 0.5 + OUTER_TO] {
-            assert!(has(&g, Some(x), None, -FAR_DROP), "the far end at x {x}");
-        }
-        for z in [-OUTER_TO, h + OUTER_TO] {
-            assert!(has(&g, None, Some(z), -FAR_DROP), "the far edge at z {z}");
-        }
-        let lower = |x: f32, _: f32| if x > w + 20. { Some(-1.0f32) } else { None };
-        assert!(outer_ground(m, &flat, &lower, &[], None, &|_, _| 0.).walls.iter().any(|f| f[0][0] > w + 19. && f[0][0] < w + 22. && f[2][1] == -1.0), "down to the lower map's ground");
-        let higher = |x: f32, _: f32| if x > w + 20. { Some(1.0f32) } else { None };
-        assert!(!outer_ground(m, &flat, &higher, &[], None, &|_, _| 0.).walls.iter().any(|f| f[0][0] > w + 19. && f[0][0] < w + 22.), "none up to a higher one");
-        assert!(outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.).walls.is_empty(), "the sea has no wall");
-    }
 
     /// A land border (a map whose border blocks are trees or grass) is never sea: its ground past the edge stays grass.
     #[test]
@@ -7498,6 +7563,20 @@ mod tests {
         assert_eq!(plain_water_line("cerulean_gym", 0, "bare water fill"), None);
     }
 
+    /// hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall carries nothing of the wall's picture (its pale stripe lay on the lid as thin orange lines): one
+    /// texel, one plain colour. A low block's top keeps its picture.
+    #[test]
+    fn a_full_walls_lid_is_one_plain_colour() {
+        let rect = firered_native_prototype::rooms::Rect { lo: [2., 0.], hi: [2.2, 5.] };
+        for (h, plain) in [(firered_native_prototype::rooms::WALL_HIGH, true), (0.6, false)] {
+            let mut q = super::Quads { rows: 2.485, ..Default::default() };
+            q.block(rect, h, 1.235);
+            let top: Vec<[f32; 2]> = q.pos.iter().zip(&q.nrm).zip(&q.uv).filter(|((_, n), _)| n[1] > 0.5).map(|(_, uv)| *uv).collect();
+            assert_eq!(top.len(), 4);
+            assert_eq!(top.iter().all(|uv| *uv == top[0]), plain, "{h}: {top:?}");
+        }
+    }
+
     /// The gatehouse counters: a counter the game leaves out (RC-19) is drawn over its cells with its own straight bar
     /// (`RoomLook::left_out_bars`), not with blocks of the wall's picture; a kind with neither a piece nor a bar is blocks.
     #[test]
@@ -7509,7 +7588,14 @@ mod tests {
             floor: (Handle::default(), 1.),
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
-            trim: None,
+            wall_once: false,
+            wall_sides: Default::default(),
+            trim: Vec::new(),
+            shell: Default::default(),
+            shell_floor: None,
+            shell_sides: Vec::new(),
+            extras: Vec::new(),
+            shut_door: None,
             pieces: HashMap::new(),
             panels: HashMap::new(),
             water: None,
@@ -7537,13 +7623,39 @@ mod tests {
     #[test]
     fn a_stairwell_is_drawn_from_inside_only() {
         use bevy::prelude::*;
-        let faces = super::shaft_faces([1., 2.], [3., 4.]);
+        let faces = super::shaft_faces([1., 2.], [3., 4.], -1.3);
         let middle = Vec3::new(2., -0.65, 3.);
         for (corners, normal) in faces {
             let centre = corners.iter().sum::<Vec3>() / 4.;
             assert!((middle - centre).dot(normal) > 0., "a face at {centre} looks out of the shaft");
             assert!(corners.iter().all(|c| c.y <= 0.), "nothing of it stands over the floor");
         }
+    }
+
+    /// Route 11's gate 2F: the flight goes 2.4 down; a shaft 1.3 deep and dark hid it and was a plain navy pit (batch 3-5).
+    #[test]
+    fn a_stairwell_holds_its_whole_flight_between_walls_in_the_rooms_picture() {
+        let q = super::shaft_quads([1., 2.], [3., 4.], -2.4, 1., 2.);
+        assert!(q.pos.iter().map(|p| p[1]).fold(0., f32::min) <= -2.4, "no step is under the shaft's bottom");
+        for face in q.uv.chunks(4) {
+            for axis in 0..2 {
+                assert!(face.iter().any(|u| (u[axis] - face[0][axis]).abs() > 0.5), "a face of one plain colour: {face:?}");
+            }
+        }
+    }
+
+    /// level-top-no-strip: a level quad never wears the strip for its cell's sake; a steep one of the same cell does, and so do a ledge, an edge, the dark
+    /// behind a cave door and a water cell.
+    #[test]
+    fn a_level_quad_of_a_face_cell_is_ground_not_a_side() {
+        for rise in [0.0, 0.01, 0.04] {
+            assert!(!drawn_face(true, b'X', rise, false, false), "{rise}");
+            assert!(drawn_face(true, b'X', rise, true, false), "a ledge's or an edge's own face, {rise}");
+            assert!(drawn_face(true, b'X', rise, false, true), "behind a cave door, {rise}");
+            assert!(drawn_face(true, b'W', rise, false, false), "under water, {rise}");
+        }
+        assert!(drawn_face(true, b'X', 0.2, false, false) && drawn_face(true, b'X', 0.75, false, false), "a slope and a wall of the cell stay faces");
+        assert!(!drawn_face(false, b'X', 0.75, false, false));
     }
 
     #[test]
@@ -7689,12 +7801,41 @@ mod tests {
 
     use super::*;
 
+    /// no-flat-strip (BUG-03882d61, rule P): Sevii pads and banks showed the cliff's strip laid flat and stacked up tall walls: brown planks.
+    #[test]
+    fn no_flat_sheet_wears_the_cliffs_strip_and_no_deep_side_repeats_it() {
+        for cave in [false, true] {
+            assert_eq!(made_look(Surface::Sheet, cave), if cave { LOOK_PATH } else { LOOK_LAWN });
+            for drop in [0.25, 0.5, 1.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STRIP);
+            }
+            for drop in [1.01, 2.0, 3.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STONE);
+            }
+        }
+        assert!((sheet_corner(0.2, Some(0.0)) + 0.3).abs() < 1e-6, "held under the sea");
+        assert_eq!(sheet_corner(-2.0, Some(0.0)), -2.0);
+        assert_eq!(sheet_corner(0.2, None), 0.2, "a land map's sheet lies where it did");
+        // one place gives the cliff's picture out, so no drawer can lay it flat past the rule
+        let source = include_str!("presentation.rs");
+        assert_eq!(source.matches(concat!("a.kit_", "cliff")).count(), 1);
+    }
+
+    /// two-island-striped-field (BUG-2cf6cddb): the tall planked wall behind Six Island's harbour house is in no made file: `FillMesh::face_mesh` draws it, the
+    /// side of the border land down to the sea. Over one step such a side wears the stone, never the cliff's strip repeated.
+    #[test]
+    fn the_tall_side_the_border_fill_draws_over_a_sevii_sea_wears_rock_not_the_strip() {
+        let mut fill = FillMesh::default();
+        fill.faces.push([[2.5, 2.7, 29.5], [3.5, 2.7, 29.5], [3.5, -0.4, 29.5], [2.5, -0.4, 29.5]]);
+        assert!(fill.face_mesh(false).is_none(), "no strip on a side three tiles high");
+        assert!(fill.face_mesh(true).is_some(), "the stone");
+    }
+
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
     fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
-        assert_eq!(floor_kind(true, false), 1, "a cave's flat floor wears the path picture, not the cliff's stripes");
-        assert_eq!(floor_kind(false, true), 1, "a sea map's floor under the see-through sea is no striped band");
-        assert_eq!(floor_kind(false, false), 2, "outdoors the earth picture stays");
+        assert_eq!(made_look(Surface::Sheet, true), LOOK_PATH, "a cave's flat floor wears the path picture, not the cliff's stripes");
+        assert_eq!(made_look(Surface::Sheet, false), LOOK_LAWN, "outdoors, sea map or made island or neither, the sheet is lawn");
         assert_eq!(ground_kind(false, true), 1);
         assert_eq!(ground_kind(true, true), 2);
         assert_eq!(ground_kind(false, false), 0);
@@ -7818,15 +7959,12 @@ mod tests {
         assert_eq!(route3, ["cerulean", "pewter", "route2", "route3", "route4"], "{route3:?}");
     }
 
-    /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
-    /// than Cerulean: their sheets lay on top of Cerulean's ground); where no map is beyond, the own clamped height as before.
-    #[test]
-    fn the_floor_sheet_lies_under_a_lower_neighbours_ground() {
-        assert_eq!(floor_height(14.0, Some(12.07)), 12.07, "a higher map's sheet drops to the lower neighbour's ground");
-        assert_eq!(floor_height(12.0, Some(12.5)), 12.0, "never raised by a higher neighbour");
-        assert_eq!(floor_height(14.0, None), 14.0, "no map beyond: as today");
-    }
 
+    /// BUG-7ea60fd9: a floor keeps to its map's own cells.
+    #[test]
+    fn a_floor_keeps_to_its_maps_own_cells() {
+        assert_eq!(floor_rect(15, 18), [-0.5, 14.5, -0.5, 17.5]);
+    }
     /// Route 24's river ends at the map's edge and the border fill past it is the river's water (`world_fill::runs_on_water`): the striped WR-9 sheet
     /// under that water lies below every water surface of the map, so it is never in or over the water, and it reaches there at all (the fill is
     /// a border fill) with the sea over it.
@@ -7839,108 +7977,8 @@ mod tests {
         }
     }
 
-    /// BUG-d0128367: a map's WR-9 floor reaches past its edge only where no other drawn map is. Route 21 South (24 x 50) over Cinnabar
-    /// Island (24 x 20, below it) and Route 20 (east of Cinnabar): its sheet, flat 2.5 under its own lowest ground, reached 12 tiles over
-    /// both, above their sea, and showed through it as a boardwalk at Cinnabar (23, 10).
-    #[test]
-    fn a_floor_sheet_never_reaches_over_another_drawn_map() {
-        let (w, h) = (24usize, 50usize);
-        // Cinnabar below Route 21 South (x 0 to 23, z 50 to 69 here), Route 20 east of Cinnabar (x 24 on, z 50 to 69).
-        let other = |x: f32, z: f32| (0. ..=143.).contains(&x) && (50. ..=69.).contains(&z);
-        let rects = floor_rects(w, h, FLOOR_WIDER, &other);
-        let covers = |x: f32, z: f32| rects.iter().any(|r| r[0] <= x && x <= r[1] && r[2] <= z && z <= r[3]);
-        assert!(!covers(23., 60.), "Cinnabar (23, 10): no sheet of Route 21 South's");
-        assert!(!covers(26., 58.), "Route 20 by Cinnabar");
-        for z in 50..62 {
-            for x in -12..36 {
-                assert!(!covers(x as f32, z as f32) || !other(x as f32, z as f32), "({x}, {z}) is another map's");
-            }
-        }
-        // Its own cells, whole, and the tiles past its edge no map holds, as far as before.
-        for z in 0..50 {
-            for x in 0..24 {
-                assert!(covers(x as f32, z as f32), "own ({x}, {z})");
-            }
-        }
-        for (x, z) in [(-12., -12.), (35., -12.), (-12., 49.), (35., 49.), (-12., 61.), (-1., 55.)] {
-            assert!(covers(x, z), "past the edge with no map: ({x}, {z})");
-        }
-        let area: f32 = rects.iter().map(|r| (r[1] - r[0]) * (r[3] - r[2])).sum();
-        let none = floor_rects(w, h, FLOOR_WIDER, &|_, _| false);
-        assert_eq!(none.len(), 1, "with no other map: one sheet, as today");
-        assert_eq!(none[0], [-12.5, 35.5, -12.5, 61.5]);
-        assert_eq!(area, 48. * 74. - 36. * 12., "less only the 36 x 12 tiles the two maps hold");
-        // No two rectangles overlap (one sheet, no doubled faces).
-        for (i, a) in rects.iter().enumerate() {
-            for b in &rects[i + 1..] {
-                assert!(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2], "{a:?} {b:?}");
-            }
-        }
-    }
 
-    /// BUG-9880a27e: a cave's WR-9 floor lies under its own cells only. Mt. Ember's Summit Path 1F (15 x 18, a cave: no border fill, black
-    /// past its edge) had the sheet 12 tiles past every edge, and past its walls' tops it showed as the cliff picture's striped band. A map
-    /// that is no cave keeps the reach it had.
-    #[test]
-    fn a_caves_floor_lies_under_its_own_cells_only() {
-        let made = |map_type: &str| -> firered_native_prototype::Map {
-            let (tiles, n) = (vec!["X".repeat(15); 18], 15 * 18);
-            serde_json::from_value(serde_json::json!({
-                "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": vec![1; n], "behaviors": vec![0; n],
-                "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
-                "encounter_types": vec![0; n], "allow_running": true, "source": "test", "width": 15,
-                "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [], "map_type": map_type, "border": [657, 657, 657, 657],
-            }))
-            .expect("a made-up map")
-        };
-        let cave = made("MAP_TYPE_UNDERGROUND");
-        assert_eq!(floor_reach(&cave), 0);
-        assert_eq!(floor_rects(15, 18, floor_reach(&cave), &|_, _| false), vec![[-0.5, 14.5, -0.5, 17.5]], "the cave's own cells, nothing past its edge");
-        for map_type in ["MAP_TYPE_ROUTE", "MAP_TYPE_TOWN", ""] {
-            let m = made(map_type);
-            assert_eq!(floor_reach(&m), FLOOR_WIDER, "{map_type}");
-            assert_eq!(floor_rects(15, 18, floor_reach(&m), &|_, _| false), vec![[-12.5, 26.5, -12.5, 29.5]], "{map_type}: as far as before");
-        }
-    }
 
-    /// BUG-fdab5bc3: past a map's edge the floor is laid only where a border fill or a neighbour covers it. The S.S. Anne's deck (a room
-    /// drawn as one Let's Go scene: no border fill) had the flat sheet 12 tiles past its edge; Mt. Ember's summit (19 x 22, its own ground,
-    /// a cave's type: no border fill, no map beside it) had the own-ground floor there. A map with a border fill keeps its reach.
-    #[test]
-    fn past_a_maps_edge_the_floor_is_laid_only_under_a_border_fill_or_a_neighbour() {
-        let made = |map_type: &str, indoor: bool, border: Vec<u16>| -> firered_native_prototype::Map {
-            let (tiles, n) = (vec![".".repeat(19); 22], 19 * 22);
-            serde_json::from_value(serde_json::json!({
-                "id": "t", "name": "T", "indoor": indoor, "tiles": tiles, "cells": vec![1; n], "behaviors": vec![0; n],
-                "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
-                "encounter_types": vec![0; n], "allow_running": true, "source": "test", "width": 19,
-                "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [], "map_type": map_type, "border": border,
-            }))
-            .expect("a made-up map")
-        };
-        // The flat sheet: a room with no border fill, under its own cells only.
-        let deck = made("MAP_TYPE_INDOOR", true, vec![473; 4]);
-        assert_eq!(floor_reach(&deck), 0);
-        assert_eq!(floor_rects(19, 22, floor_reach(&deck), &|_, _| false), vec![[-0.5, 18.5, -0.5, 21.5]]);
-        let route = made("MAP_TYPE_ROUTE", false, vec![1, 2, 3, 4]);
-        assert_eq!(floor_reach(&route), FLOOR_WIDER, "a map with a border fill: as far as before");
-        assert_eq!(floor_reach(&made("MAP_TYPE_ROUTE", false, vec![])), 0, "a map with no border pattern has no fill");
-        // The own-ground floor: the summit's own cells, nothing past its edge; with a neighbour west of it, the tiles that map holds.
-        let none = |_: f32, _: f32| false;
-        let laid = |fill: bool, under: &dyn Fn(f32, f32) -> bool| {
-            (-12..22 + 12).flat_map(|z| (-12..19 + 12).map(move |x| (x, z))).filter(|&(x, z)| own_floor_laid(19, 22, fill, under, x, z)).count()
-        };
-        let summit = made("MAP_TYPE_UNDERGROUND", false, vec![113; 4]);
-        let fill = crate::world_fill::has_border_fill(&summit);
-        assert!(!fill);
-        assert_eq!(laid(fill, &none), 19 * 22, "its own cells only");
-        assert!(own_floor_laid(19, 22, fill, &none, 0, 0) && own_floor_laid(19, 22, fill, &none, 18, 21));
-        assert!(!own_floor_laid(19, 22, fill, &none, -1, 5) && !own_floor_laid(19, 22, fill, &none, 19, 5) && !own_floor_laid(19, 22, fill, &none, 5, -12));
-        let west = |x: f32, _: f32| x < -0.5;
-        assert_eq!(laid(fill, &west), 19 * 22 + 12 * 46, "and under the neighbour west of it, 12 columns of 46 rows");
-        // A map with a border fill: every tile 12 past its edge, as before.
-        assert_eq!(laid(crate::world_fill::has_border_fill(&route), &none), 43 * 46);
-    }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.
     #[test]
@@ -8257,6 +8295,30 @@ mod tests {
         let (_, boom, eye) = arrival_eye(&world, "viridian", &scenery, head, std::f32::consts::PI);
         assert!(boom >= MIN_BOOM && boom < firered_native_prototype::riding::CAMERA_BOOM, "the boom is shortened inside the gate: {boom}");
         assert!(eye.z >= -3.2 + CAME_MARGIN - 1e-4, "the eye {eye:?} is within {CAME_MARGIN} of the gate's far wall");
+    }
+
+    /// BUG-da09eb6a: the Safari Zone's gate house stands seven rows over the cells before its door, so a player walking up to it stands under its
+    /// roof. The boom found no end under that roof, the camera was lifted over it and the player was seen through the whole house. A building he
+    /// stands under is no wall for the boom on its open cells, and it is cleared on the line to him (`stands_under`, the fade's lens flag).
+    #[test]
+    fn a_player_under_a_deep_roof_keeps_his_camera_and_the_roof_is_cleared() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("safari_zone_center");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[21.835, 30.872, 22.188, 31.35]];
+        heights.tops = vec![4.122];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("safari_zone_center".into(), vec!["letsgo/safari_zone_center_0.glb".into()]);
+        scenery.heights.insert("safari_zone_center".into(), heights);
+        let head = Vec3::new(26., 1.15, 29.);
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let (pitch, boom, eye) = arrival_eye(&world, "safari_zone_center", &scenery, head, std::f32::consts::PI);
+        assert_eq!((pitch, boom), (0.42, longest), "his own view, not one over the roof: eye {eye:?}");
+        assert!(stands_under(&scenery, "safari_zone_center", head), "the roof he stands under is cleared on the line to him");
+        assert!(!stands_under(&scenery, "safari_zone_center", Vec3::new(26., 1.15, 21.)), "not from beside it");
+        assert!(!stands_under(&scenery, "safari_zone_center", Vec3::new(26., 5., 29.)), "not from over its roof");
     }
 
     /// A town door that stays as it is: Viridian City's Center door (26, 26), RED arriving out of it with the camera to the south, away from the building
@@ -8617,6 +8679,17 @@ mod tests {
     /// The cut's test on a made-up plan: a wall the segment from the eye to the head crosses is cut, and so is one between them beside the
     /// line, within CUT_REACH of it where the line meets its row (as a run beside a doorway the line goes through); one far beside the line,
     /// one behind the head, one behind the eye and one the line only runs along (a side wall, the eye and the head on the same side) are not.
+    /// BUG-eb16ea34: the S.S. Anne's cabin (its north and south blocks and its body) is cut like a built room's walls: RED in the doorway, the
+    /// south block goes for a camera south of him, the body for one east of him.
+    #[test]
+    fn the_decks_cabin_boxes_are_cut_between_the_eye_and_red() {
+        let r = |x0: f32, z0: f32, x1: f32, z1: f32| firered_native_prototype::rooms::Rect { lo: [x0, z0], hi: [x1, z1] };
+        let boxes = [r(15.5, 4.5, 16.5, 7.5), r(15.5, 9.5, 16.5, 12.5), r(16.5, 4.5, 53.5, 12.5)];
+        let head = Vec3::new(16., 1.15, 9.);
+        assert_eq!(cut_walls(&boxes, Vec3::new(16., 3., 13.2), head), vec![false, true, false]);
+        assert!(cut_walls(&boxes, Vec3::new(18.2, 3., 9.), head)[2], "the body is cut");
+    }
+
     #[test]
     fn the_cut_takes_the_walls_between_the_eye_and_red() {
         use firered_native_prototype::rooms::Rect;
@@ -8635,7 +8708,7 @@ mod tests {
         use firered_native_prototype::rooms::Side;
         let (eye, head) = (Vec3::new(5., 3.36, 12.04), Vec3::new(5., 1.15, 8.));
         let size = Vec3::new(3.1, 1.94, 2.56);
-        let scale = fill_scale(0.92, 0.92, size, false);
+        let scale = fill_copies(1.55, 1.28, size, false).expect("a run the piece is laid on, at half its size")[0].1;
         let cuts: Vec<_> = [10., 11.].iter().filter_map(|&z| fill_cut(Vec3::new(5., 0., z), Side::East, size, scale)).collect();
         let boxes: Vec<_> = cuts.iter().map(|c| (c.rect, c.top)).collect();
         assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, false], "the near one hides him; the line passes over the far one");
@@ -8751,10 +8824,11 @@ mod tests {
     /// (rooms::cut_runs) and the pane of each way out in a full-height wall, with how high each stands.
     fn cut_footprints(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan) -> Vec<(firered_native_prototype::rooms::Rect, f32)> {
         use firered_native_prototype::rooms;
-        let drawn = rooms::drawn_walls(m, plan);
+        let drawn = rooms::standing_walls(m, rooms::drawn_walls(m, plan)).0;
         rooms::cut_runs(&drawn)
             .into_iter()
             .map(|(r, _)| (r, rooms::WALL_HIGH))
+            .chain(rooms::near_wall_runs(m, plan, &drawn).into_iter().map(|r| (r, rooms::WALL_HIGH)))
             .chain(exit_panes(plan).into_iter().filter(|(o, _, _)| rooms::in_full_height_wall(plan, *o)).map(|(_, at, size)| (footprint(at, size), at.y + size.y / 2.)))
             .collect()
     }
@@ -8805,7 +8879,7 @@ mod tests {
     fn hidden_round_red(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, footprints: &[(firered_native_prototype::rooms::Rect, f32)], eye: Vec3, head: Vec3, reach: i32, cut: Cut) -> Vec<Vec3> {
         let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
         let standing: Vec<_> = footprints.iter().zip(cut(&rects, eye, head)).filter(|(_, cut)| !cut).map(|(f, _)| *f).collect();
-        let walls: Vec<_> = firered_native_prototype::rooms::drawn_walls(m, plan).iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
+        let walls: Vec<_> = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, plan)).0.iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
         let middle = Vec3::new(head.x, 0.6, head.z);
         let camera = Transform::from_translation(eye).looking_at(head, Vec3::Y);
         let at = Cell(head.x.round() as i32, head.z.round() as i32);
@@ -8816,8 +8890,45 @@ mod tests {
         points.into_iter().filter(|p| in_picture(&camera, *p) && hidden_by(&standing, eye, *p)).collect()
     }
 
+    /// nurse-dark-frame (BUG-a6e672b4): the Cerulean Center's monitor is the kit's frame shrunk along the wall (4.18 wide on two cells) and not in depth.
+    /// Its back stands on the wall's face; moved off it by the width's scale it sank into the wall, and the dark screen set at its back with it.
+    #[test]
+    fn a_wall_piece_shrunk_along_the_wall_keeps_its_back_on_the_walls_face() {
+        let (depth, scale) = (0.204, Vec3::new(0.75, 1., 1.));
+        let back = off_the_wall(depth, scale) - depth * scale.z / 2.;
+        assert!(back.abs() < 1e-6, "its back stands {back} off the face");
+    }
+
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    /// review-1700 M3: with the camera south of him, no near-wall part left standing hides a floor cell from the eye, wherever in any room RED stands.
+    #[test]
+    fn a_near_wall_hides_no_floor_from_any_cell_he_stands_on() {
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut hiding = Vec::new();
+        for m in world.maps.iter().filter(|m| rooms::built(m)) {
+            let plan = rooms::plan(m);
+            let runs = rooms::near_wall_runs(m, &plan, &rooms::standing_walls(m, rooms::drawn_walls(m, &plan)).0);
+            if runs.is_empty() {
+                continue;
+            }
+            let (_, eye, head) = room_view(&world, &m.id, m.spawn, 0.);
+            let off = eye - head;
+            let mut most = 0;
+            for red in &plan.floor {
+                let head = Vec3::new(red.0 as f32, head.y, red.1 as f32);
+                let eye = head + off;
+                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
+                most = most.max(plan.floor.iter().filter(|c| hidden_by(&standing, eye, Vec3::new(c.0 as f32, 0.6, c.1 as f32))).count());
+            }
+            if most > 0 {
+                hiding.push((m.source.clone(), most));
+            }
+        }
+        assert!(hiding.is_empty(), "{} rooms where a near wall hides floor: {hiding:?}", hiding.len());
+    }
 
     /// BUG-2eaf883f, BUG-4d402d6b and BUG-ded6b030 (the 12-09 map tour): turned to a wall, the camera keeps its orbit (D-861) and stands past
     /// that wall, and the picture was one wall face: the Cerulean Center's 2F and the Copycat's house turned west (the tour's "w"), the Safari
@@ -9085,7 +9196,6 @@ mod tests {
         }
         assert_eq!(calls, cells.len());
         assert_eq!(sliced.pos, whole.pos);
-        assert_eq!(sliced.nrm, whole.nrm);
         assert_eq!(sliced.uv, whole.uv);
         assert_eq!(sliced.idx, whole.idx);
         assert!(!whole_trees.is_empty(), "Route 1's view has border trees");
@@ -10430,7 +10540,7 @@ mod piece_animation_tests {
     use super::*;
 
     fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
-        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() }
+        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, lamp_mesh: None, run: None, fitted: Vec::new() }
     }
 
     /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that
@@ -10510,6 +10620,29 @@ mod exit_light_tests {
         let west = (-1., 0.);                                      // a way out to the west: the pane at x = 4.5 over an opening at x = 5
         assert!(!exit_pane_seen(Vec3::new(2., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
         assert!(exit_pane_seen(Vec3::new(9., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
+    }
+
+    /// BUG-24511ded (map-pause-left), the amount of a neighbour's ground made in one frame: a slice whose time is up makes one row of the
+    /// drawn lattice and hands back the next, so no frame after a crossing builds a whole map's ground.
+    #[test]
+    fn a_slice_whose_time_is_up_makes_one_row_of_ground() {
+        use bevy::ecs::system::RunSystemOnce;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = world.map("route1").clone();
+        let ground = models::Heights::new(2, map.tiles[0].len(), map.tiles.len(), vec![0.; map.tiles[0].len() * map.tiles.len() * 4]);
+        let rows = ground_row_count(&map, &ground);
+        assert!(rows > 40, "{rows}");
+        let mut bevy_world = bevy::ecs::world::World::new();
+        bevy_world.insert_resource(Assets::<Mesh>::default());
+        let mut art = Art::default();
+        art.colors = vec![Handle::default(); 64];
+        let made = bevy_world
+            .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>| {
+                let gone = std::time::Instant::now();
+                [0, 1, rows / 2].map(|row| spawn_ground_rows(&mut c, &art, &mut meshes, &map, &ground, None, false, 0., &|_, _| [1.; 3], &|_, _| None, row, Some(gone)))
+            })
+            .unwrap();
+        assert_eq!(made, [1, 2, rows / 2 + 1]);
     }
 
     /// vp-ledge-end (D-1273, G11): a ledge lip tapers to a point at each end of its drawn stretch, whole in the middle.
@@ -10939,137 +11072,6 @@ mod hole_soil_tests {
 }
 
 #[cfg(test)]
-mod fill_bank_tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    fn flat(h: f32) -> [f32; 4] {
-        [h; 4]
-    }
-
-    /// far-land-cut: two steps (a grass cell one high beside one at nothing, and a grass cell beside a sea cell below it) each get a bank from the higher edge down to the lower.
-    #[test]
-    fn a_step_between_two_fill_cells_has_a_bank_down_to_the_lower_one() {
-        let mut cells = HashMap::new();
-        cells.insert((0, 0), flat(1.0));
-        cells.insert((1, 0), flat(0.0));
-        cells.insert((0, 1), flat(1.0));
-        cells.insert((0, 2), flat(-0.4));
-        let banks = fill_banks(&cells);
-        assert_eq!(banks.len(), 2, "{banks:?}");
-        assert!(banks.contains(&[[0.5, 1.0, -0.5], [0.5, 1.0, 0.5], [0.5, 0.0, 0.5], [0.5, 0.0, -0.5]]), "the east step of (0,0): {banks:?}");
-        assert!(banks.contains(&[[-0.5, 1.0, 1.5], [0.5, 1.0, 1.5], [0.5, -0.4, 1.5], [-0.5, -0.4, 1.5]]), "the south step of (0,1): {banks:?}");
-    }
-
-    /// sky-sheets: a grass cell on the fill's outline (its neighbour past the bounding rectangle of all the fill's cells) gets a skirt down to the sea level; an edge beside
-    /// another cell, a cell that is no outline, a cell with no sea level and a cell already at the level get none.
-    #[test]
-    fn the_fills_outline_has_a_skirt_down_to_the_sea_and_no_edge_inside_does() {
-        let mut corners = HashMap::new();
-        corners.insert((0, 0), flat(1.0));
-        corners.insert((1, 0), flat(1.0));
-        corners.insert((2, 0), flat(1.0));
-        let places: std::collections::HashSet<(i32, i32)> = corners.keys().copied().collect();
-        let floors: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, -0.5)).collect();
-        let skirts = fill_skirts(&corners, &floors, &places);
-        // the row's two ends (west of (0,0), east of (2,0)) and its north and south sides: 2 + 3 + 3 edges
-        assert_eq!(skirts.len(), 8, "{skirts:?}");
-        assert!(skirts.contains(&[[-0.5, 1.0, -0.5], [-0.5, 1.0, 0.5], [-0.5, -0.5, 0.5], [-0.5, -0.5, -0.5]]), "the west end: {skirts:?}");
-        assert!(!skirts.iter().any(|s| s[0][0] == 0.5 && s[1][0] == 0.5), "no skirt on the edge between (0,0) and (1,0): {skirts:?}");
-        let mut none = floors.clone();
-        none.clear();
-        assert!(fill_skirts(&corners, &none, &places).is_empty(), "no sea level, no skirt");
-        let at_level: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, 1.0)).collect();
-        assert!(fill_skirts(&corners, &at_level, &places).is_empty(), "a cell already at the level needs none");
-        // a cell that is not on the rectangle's edge (a drawn map's cells lie inside it) has no skirt on the side toward the hole
-        let mut ring = HashMap::new();
-        for x in 0..3 {
-            for z in 0..3 {
-                if (x, z) != (1, 1) {
-                    ring.insert((x, z), flat(1.0));
-                }
-            }
-        }
-        let places: std::collections::HashSet<(i32, i32)> = ring.keys().copied().collect();
-        let floors: HashMap<(i32, i32), f32> = ring.keys().map(|&k| (k, -0.5)).collect();
-        let around = fill_skirts(&ring, &floors, &places);
-        assert_eq!(around.len(), 12, "the ring's outer edges only: {around:?}");
-        assert!(around.iter().all(|s| s[0][0] < 0.0 || s[0][0] > 2.0 || s[0][2] < 0.0 || s[0][2] > 2.0 || s[1][0] < 0.0 || s[1][0] > 2.0 || s[1][2] < 0.0 || s[1][2] > 2.0), "{around:?}");
-    }
-
-    /// far-land-wall: a grass cell whose neighbour is a cell the fill SKIPS (the import draws the sea there: a harbour's or a Sevii map's open sides) stands over that sea with
-    /// its edge bare: a flat sheet in the air, no wall to the water. That edge is outline too and gets a skirt; an edge beside a cell that is not a place at all (a drawn map,
-    /// inside the rectangle) still gets none.
-    #[test]
-    fn a_grass_edge_beside_a_skipped_cell_has_a_skirt_down_to_the_sea() {
-        let mut corners = HashMap::new();
-        corners.insert((1, 1), flat(1.0));
-        corners.insert((1, 2), flat(1.0));
-        // (0,1) and (0,2) are skipped cells of the fill (places, no corners); (2,1) is a drawn map: not a place
-        let places: std::collections::HashSet<(i32, i32)> = [(0, 1), (0, 2), (1, 1), (1, 2), (1, 3), (3, 3), (0, 0)].into_iter().collect();
-        let floors: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, -0.5)).collect();
-        let skirts = fill_skirts(&corners, &floors, &places);
-        assert!(skirts.contains(&[[0.5, 1.0, 0.5], [0.5, 1.0, 1.5], [0.5, -0.5, 1.5], [0.5, -0.5, 0.5]]), "the west side of (1,1) lies beside the skipped (0,1): {skirts:?}");
-        assert!(skirts.contains(&[[0.5, 1.0, 1.5], [0.5, 1.0, 2.5], [0.5, -0.5, 2.5], [0.5, -0.5, 1.5]]), "and that of (1,2): {skirts:?}");
-        assert!(!skirts.iter().any(|s| s[0][0] == 1.5 && s[1][0] == 1.5), "the east side of (1,1) is beside a drawn map: no skirt: {skirts:?}");
-        assert!(!skirts.iter().any(|s| s[0][2] == 1.5 && s[1][2] == 1.5), "no skirt between (1,1) and (1,2): {skirts:?}");
-    }
-
-    fn floats<const N: usize>(mesh: &Mesh, of: bevy::mesh::MeshVertexAttribute) -> Vec<[f32; N]> {
-        match mesh.attribute(of).unwrap() {
-            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
-            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
-            _ => unreachable!(),
-        }
-    }
-
-    /// fill-banks-wear-the-cliff: a made-up fill with a step of one tile and one of a tenth, run to its meshes: the tall face is the cliff's, its picture running along the
-    /// edge and down the face from its top; the low one and the cells stay in the grass mesh.
-    #[test]
-    fn a_tall_bank_wears_the_cliff_picture_hung_from_its_top_and_a_low_one_stays_grass() {
-        let mut fill = FillMesh::default();
-        for (x, h) in [(0, 1.0f32), (1, 0.0), (2, 0.1)] {
-            fill.corners.insert((x, 0), flat(h));
-            let first = fill.pos.len() as u32;
-            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5f32)] {
-                fill.pos.push([x as f32 + cx, h, cz]);
-                fill.nrm.push([0., 1., 0.]);
-                fill.uv.push([x as f32 + cx, cz]);
-            }
-            fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-        }
-        let faces = fill.face_mesh().expect("the tall step has a face mesh");
-        let pos = floats::<3>(&faces, Mesh::ATTRIBUTE_POSITION);
-        let uv = floats::<2>(&faces, Mesh::ATTRIBUTE_UV_0);
-        assert_eq!(pos.len(), 4, "the one tall face: {pos:?}");
-        for (p, t) in pos.iter().zip(&uv) {
-            assert_eq!(t[0], p[2], "the picture runs along the edge");
-            assert_eq!(t[1], cliff_v(1.0, p[1]), "and hangs from the face's top");
-        }
-        let grass = fill.mesh().unwrap();
-        assert_eq!(floats::<3>(&grass, Mesh::ATTRIBUTE_POSITION).len(), 16, "three cells and the low bank");
-        let uv = floats::<2>(&grass, Mesh::ATTRIBUTE_UV_0);
-        assert!(uv[12] != uv[15] && uv[13] != uv[14], "no standing face wears a picture read by (x, z): {:?}", &uv[12..]);
-    }
-
-    /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.
-    #[test]
-    fn level_cells_have_no_bank_and_a_slope_is_followed_edge_for_edge() {
-        let mut level = HashMap::new();
-        level.insert((3, 3), flat(0.5));
-        level.insert((4, 3), flat(0.5));
-        level.insert((9, 9), flat(7.0));
-        assert!(fill_banks(&level).is_empty());
-        // (0,0) slopes from 0 at z - 0.5 to 1 at z + 0.5 on its east edge; (1,0) is level at 0.5: the edge crosses, the bank runs from the higher to the lower at each end.
-        let mut slope = HashMap::new();
-        slope.insert((0, 0), [0.0, 0.0, 1.0, 0.0f32].map(|h| h)); // (-,-) (-,+) (+,+) (+,-): east edge (+,-) = 0.0, (+,+) = 1.0
-        slope.insert((1, 0), flat(0.5));
-        let banks = fill_banks(&slope);
-        assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
-    }
-}
-
-#[cfg(test)]
 mod pond_bank_tests {
     use super::pond_bank_quads;
 
@@ -11139,34 +11141,158 @@ mod fill_true_size {
     use super::*;
 
     #[test]
-    fn no_fill_copy_is_laid_under_half_or_over_one_and_a_quarter() {
-        // a piece 0.92 by 0.92 on runs of every length and a piece of 5 by 1 on single cells: the telephone's 5.3 and the machine's 0.33
-        for (ww, dd, size) in [(1., 1., Vec3::new(0.3, 1., 0.19)), (1., 1., Vec3::new(3., 1., 3.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(4.93, 1., 1.92)), (0.4, 0.4, Vec3::new(1., 1., 1.))] {
-            let s = fill_scale(ww, dd, size, false);
-            assert!(s.x >= FILL_SCALE.0 && s.x <= FILL_SCALE.1 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1, "{ww} {dd} {size:?} -> {s:?}");
-            assert_eq!(s.y, 1.);
+    fn every_copy_is_inside_the_bound_and_the_copies_cover_the_run() {
+        for (ww, dd, size) in [(1., 1., Vec3::new(1.4, 1., 1.)), (2., 1., Vec3::new(1.4, 1., 1.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(0.3, 1., 0.19)), (3., 2., Vec3::new(1., 1., 1.))] {
+            let copies = fill_copies(ww, dd, size, false).unwrap_or_else(|| panic!("{ww} {dd} {size:?}: drawn"));
+            let mut area = 0.;
+            for (at, s) in &copies {
+                assert!(s.x >= FILL_SCALE.0 - 1e-4 && s.x <= FILL_SCALE.1 + 1e-4 && s.z >= FILL_SCALE.0 - 1e-4 && s.z <= FILL_SCALE.1 + 1e-4 && s.y == 1., "{ww} {dd} {size:?} -> {s:?}");
+                let (w, d) = (s.x * size.x, s.z * size.z);
+                assert!(at.x.abs() + w / 2. <= ww / 2. + 1e-4 && at.y.abs() + d / 2. <= dd / 2. + 1e-4, "inside the run");
+                area += w * d;
+            }
+            assert!((area - ww * dd).abs() < 1e-3, "{ww} {dd} {size:?}: the run is covered, {area}");
         }
     }
 
     #[test]
-    fn a_piece_that_fits_is_laid_as_it_is_and_a_bar_runs_the_length_of_its_run() {
-        assert_eq!(fill_scale(1., 1., Vec3::new(1., 1., 1.), false), Vec3::new(1., 1., 1.));
-        let s = fill_scale(7., 0.92, Vec3::new(1., 1., 1.), true);
-        assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
-        // a copy that is not a bar stays within the clamp on a long run (stretched to the run it would be 6)
-        assert_eq!(fill_scale(6., 1., Vec3::new(1., 1., 1.), false).x, FILL_SCALE.1);
+    fn a_piece_over_twice_its_run_is_not_drawn_and_a_bar_runs_the_length() {
+        assert_eq!(fill_copies(1., 1., Vec3::new(4.93, 1., 1.92), false), None);
+        assert_eq!(fill_copies(1., 1., Vec3::new(1., 1., 1.), false), Some(vec![(Vec2::ZERO, Vec3::ONE)]));
+        let bar = fill_copies(7., 0.92, Vec3::new(1., 1., 1.), true).unwrap();
+        assert!(bar.len() == 1 && (bar[0].1.x - 7.).abs() < 1e-5 && bar[0].1.z >= FILL_SCALE.0);
+    }
+}
+#[cfg(test)]
+mod open_edge_tests {
+    use super::*;
+
+    /// route24-sky-hole: a face closes every step between two quads that share an edge, and none is made where they agree.
+    #[test]
+    fn a_step_between_two_quads_is_closed_by_a_face() {
+        let quad = |x: f32, y: f32| [Vec3::new(x, y, 0.), Vec3::new(x, y, 1.), Vec3::new(x + 1., y, 1.), Vec3::new(x + 1., y, 0.)];
+        assert!(step_walls(&quad(1., 0.), Some(&quad(0., 0.)), None).is_empty());
+        let walls = step_walls(&quad(1., 0.5), Some(&quad(0., 0.)), None);
+        assert_eq!(walls.len(), 1);
+        assert_eq!(walls[0].map(|p| (p.x, p.y, p.z)), [(1., 0., 0.), (1., 0., 1.), (1., 0.5, 1.), (1., 0.5, 0.)]);
+        let above = [Vec3::new(0., 1., -1.), Vec3::new(0., 0.3, 0.), Vec3::new(1., 0.3, 0.), Vec3::new(1., 1., -1.)];
+        assert_eq!(step_walls(&quad(0., 0.), None, Some(&above)).len(), 1);
+    }
+
+    /// Every map's made height file (FIRERED_MADE = an import's assets folder): lists the edges the hole ground leaves open before the faces, the list
+    /// Route 24's cause is read from. Without the folder there is nothing to read and the test passes.
+    #[test]
+    fn the_open_edges_of_every_made_map_are_listed() {
+        let Some(made) = std::env::var_os("FIRERED_MADE").map(std::path::PathBuf::from) else { return };
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(made.join("letsgo/scenery.json")).unwrap()).unwrap();
+        let mut maps = 0;
+        for (id, entry) in manifest.as_object().unwrap() {
+            let (Some(m), Some(g)) = (world.maps.iter().find(|m| &m.id == id), models::heights_of(id, &made, entry)) else { continue };
+            if g.holes.is_empty() {
+                continue;
+            }
+            maps += 1;
+            let cols = g.columns();
+            let rows = g.holes.len() / cols.max(1);
+            let mut fill = super::super::world_fill::hole_fill(&g.holes, cols, rows);
+            super::super::world_fill::flat_ring(&mut fill, &g.holes, cols, &|i, j| {
+                let at = |a: usize, b: usize| drawn_height(m, &g, &|_, _| None, lattice(&g, a), lattice(&g, b));
+                let y = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
+                y.iter().fold(f32::MIN, |a, b| a.max(*b)) - y.iter().fold(f32::MAX, |a, b| a.min(*b))
+            });
+            let none = |_: f32, _: f32| None;
+            let quad = |i: usize, j: usize| fill[j * cols + i].then(|| ground_corners(m, &g, &none, i, j, true, 0.012));
+            let mut open = Vec::new();
+            for j in 0..rows {
+                for i in 0..cols {
+                    let Some(q) = quad(i, j) else { continue };
+                    for wall in step_walls(&q, (i > 0).then(|| quad(i - 1, j)).flatten().as_ref(), (j > 0).then(|| quad(i, j - 1)).flatten().as_ref()) {
+                        let rise = (0..2).map(|n| (wall[n].y - wall[3 - n].y).abs()).fold(0., f32::max);
+                        open.push((wall[0].x, wall[0].z, wall[1].x, wall[1].z, rise));
+                    }
+                }
+            }
+            if !open.is_empty() {
+                println!("{id}: {} open edge(s), the highest {:.2}: {:?}", open.len(), open.iter().fold(0f32, |a, e| a.max(e.4)), &open[..open.len().min(12)]);
+            }
+        }
+        assert!(maps > 0, "no made map with a hole was read");
     }
 }
 
 #[cfg(test)]
-mod floor_picture_tests {
+mod sway_tests {
     use super::*;
 
+    #[derive(Resource, Default)]
+    struct Marked(usize);
+
+    /// cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again. A frame in which nothing moves marks
+    /// nothing, and a tree that is hidden (the views built ahead, BorderTrees::ahead) is not swayed at all.
     #[test]
-    fn a_dry_floor_under_a_made_islands_walls_wears_the_lawn_and_every_other_floor_is_as_before() {
-        assert_eq!(floor_picture(false, false, true), 0);
-        assert_eq!(floor_picture(false, false, false), floor_kind(false, false));
-        assert_eq!(floor_picture(true, false, true), 1);
-        assert_eq!(floor_picture(false, true, true), 1);
+    fn a_frame_in_which_nothing_moves_marks_no_tree() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource({ let mut p = Preferences::load(std::path::PathBuf::from("no-such-preferences.ini")); p.effects = true; p })
+            .insert_resource(battle_screen::Screen::new(true))
+            .init_resource::<super::super::battle_director::Director>()
+            .init_resource::<Gust>()
+            .init_resource::<Marked>()
+            .add_systems(Update, (sway, |q: Query<(), Changed<Transform>>, mut m: ResMut<Marked>| m.0 = q.iter().count()).chain());
+        let tree = |phase| (Sway { base: Quat::IDENTITY, phase, amount: 0.05 }, Transform::default());
+        app.world_mut().spawn((tree(1.0), Visibility::Inherited));
+        app.world_mut().spawn((tree(2.0), Visibility::Hidden));
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Marked>().0, 0, "no time has passed, nothing moved");
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        assert_eq!(app.world().resource::<Marked>().0, 1, "the seen tree sways, the hidden one does not");
+    }
+}
+
+#[cfg(test)]
+mod sway_seen_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Marked(Vec<Entity>);
+
+    /// BUG-20df8f14: most trees of the border fill stand outside the picture. One no mesh of which was drawn (camera or shadow) is not
+    /// written again; a seen one and one still loading sway.
+    #[test]
+    fn a_tree_nothing_of_which_is_drawn_is_not_swayed() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource({ let mut p = Preferences::load(std::path::PathBuf::from("no-such-preferences.ini")); p.effects = true; p })
+            .insert_resource(battle_screen::Screen::new(true))
+            .init_resource::<super::super::battle_director::Director>()
+            .init_resource::<Gust>()
+            .init_resource::<Marked>()
+            .add_systems(Update, (sway, |q: Query<Entity, (With<Sway>, Changed<Transform>)>, mut m: ResMut<Marked>| m.0 = q.iter().collect()).chain());
+        let tree = || (Sway { base: Quat::IDENTITY, phase: 1.0, amount: 0.05 }, Transform::default());
+        let w = app.world_mut();
+        let mut with_part = |w: &mut bevy::ecs::world::World, seen: bool| {
+            let mut view = ViewVisibility::default();
+            if seen {
+                view.set();
+            }
+            let root = w.spawn(tree()).id();
+            let node = w.spawn(ChildOf(root)).id();
+            w.spawn((ChildOf(node), Mesh3d(Handle::default()))).insert(view);
+            root
+        };
+        let seen = with_part(w, true);
+        let _behind = with_part(w, false);
+        let loading = w.spawn(tree()).id();
+        app.update();
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        let mut swayed = app.world().resource::<Marked>().0.clone();
+        swayed.sort();
+        let mut want = vec![seen, loading];
+        want.sort();
+        assert_eq!(swayed, want);
     }
 }

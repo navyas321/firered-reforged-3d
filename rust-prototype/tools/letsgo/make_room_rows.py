@@ -68,6 +68,8 @@ def generate(maps, hand_rows, rules):
                 if letsgo is None:
                     continue
                 made = row(src, letsgo, rule['building'], rule['id'], rule.get('turned'), roof=src in rule.get('roof', ()))
+                if src in rule.get('wall_tint', {}):
+                    made['wall_tint'] = rule['wall_tint'][src]     # FireRed's colour of the wall, over the model's picture
             if made:
                 break
         if made is None:
@@ -75,6 +77,8 @@ def generate(maps, hand_rows, rules):
             if donor is None:
                 raise SystemExit(f'make_room_rows: no rule for {src} ({tilesets}): add one to room_rules.json')
             made = row(src, donor['letsgo'], donor['building'], 'tileset:' + next(t for t in tilesets[1:] if t in rules['tilesets']), True)
+            if donor.get('quay'):
+                made['quay'] = donor['quay']      # D-1389: a harbour: the quay laid over this hall (quay_room)
         waits = rules['waits']
         why = waits['maps'].get(src) or next((waits['tilesets'][t] for t in tilesets if t in waits['tilesets']), '')
         if why:

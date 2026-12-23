@@ -1,0 +1,9 @@
+{
+ "id": "a-beach-on-a-laid-sea-stands-over-it",
+ "areas": [
+  "route19"
+ ],
+ "changes": "Route 19's beach stands above the sea, not under it.",
+ "gains": "No dark plates or black slits at the water.",
+ "at": "1.4.0"
+}

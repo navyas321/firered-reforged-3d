@@ -1,0 +1,12 @@
+{
+ "id": "no-planter-stands-on-a-path",
+ "areas": [
+  "saffron",
+  "saffron_connection",
+  "celadon",
+  "cerulean"
+ ],
+ "changes": "An empty brick planter stood on the paving one walks on west of Silph Co. It is gone",
+ "gains": "clear paving",
+ "at": "1.4.0"
+}

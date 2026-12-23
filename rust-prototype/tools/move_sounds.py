@@ -1012,6 +1012,7 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
     feats = move_features(battle_all, modern, parse_showdown(showdown_ts))
     firered_ids = [m for m in moves if moves[m]['source'] != 'none']
     pairs = pair_added(feats, firered_ids)
+    named_pairs(pairs, borrowed(), firered_ids)
     for mid, p in pairs.items():
         like = moves[p['like']]
         moves[mid] = {'source': 'pairing', 'like': p['like'], 'reason': p['reason'],
@@ -1019,6 +1020,22 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
                       **({'turn_by': like['turn_by']} if 'turn_by' in like else {})}
     build.pairs = pairs
     return moves, made, songs, feats
+
+
+def borrowed(path=ROOT / 'tools/move_borrow.json'):
+    """tools/move_borrow.json: {move: {like (a FireRed move; absent = its own), rgb}}."""
+    return json.loads(path.read_text(encoding='utf-8'))['moves']
+
+
+def named_pairs(pairs, table, firered_ids):
+    """An added move the table names a FireRed move for calls that one, not the nearest by its features."""
+    for mid, row in table.items():
+        like = row.get('like')
+        if not like:
+            continue
+        if mid not in pairs or like not in firered_ids:
+            raise ScriptError(f'move_borrow.json: {mid} -> {like} is not an added move borrowing a FireRed move')
+        pairs[mid] = {'like': like, 'reason': 'named in tools/move_borrow.json'}
 
 
 def check(moves, made, expected_moves):

@@ -1,0 +1,18 @@
+{
+ "id": "the-brown-posts-are-fences",
+ "areas": [
+  "four_island",
+  "green_path",
+  "pewter",
+  "route18",
+  "route2",
+  "six_island",
+  "three_island",
+  "three_isle_port",
+  "viridian_forest",
+  "water_path"
+ ],
+ "changes": "Where FireRed draws brown wooden posts, some squares showed a rock instead. They stand as a fence now",
+ "gains": "fences where rocks stood",
+ "at": "1.4.0"
+}

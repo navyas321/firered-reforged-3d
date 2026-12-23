@@ -7,6 +7,7 @@ walk reaches the cell, a door's cells and the importer's own floor apart), the f
 of MOUTH_DEPTHS at which no cell one walks on has anything of the mouth over it. The door's face does not move, the mouth keeps its width and height: the hero
 comes out of it as before, the room's floor is free. A mouth that covers no such cell (every other cave's) is not touched. Same result twice: after the squash
 nothing of the mouth is over a walked cell, so the second run finds nothing to do."""
+import glb_stage
 import hashlib
 import json
 import math
@@ -58,6 +59,29 @@ def door_side(fm, tile):
         return None
     dx, dz = side[0]
     return (0, tile[0] - dx * 0.5) if dx else (2, tile[1] - dz * 0.5)
+
+
+MOUTH_ACROSS = 0.5      # the share of its width a mouth keeps where the cliff stands in front of its door
+
+
+def recessed(fm, tile):
+    """(axis, pivot, k) for the mouth at the cell `tile` whose door FireRed sets back in its cliff: a blocked cell stands a row or two out before the door,
+    a column aside (Kindle Road's way to the Ember Spa, BUG-02976d80). The gate is over four cells wide, so that cliff covered half of it: it is narrowed
+    across about its door. None for a mouth in a flat face of the cliff, or a way two cells wide."""
+    if any(v != int(v) for v in tile):
+        return None
+    side = door_side(fm, (int(tile[0]), int(tile[1])))
+    if side is None:
+        return None
+    axis, face = side
+    out = 1 if tile[axis // 2] > face else -1      # the way from the wall to where one walks: the far side of the door's face
+    x, z = int(tile[0]), int(tile[1])
+    for r in (1, 2):
+        for s in (-1, 1):
+            cx, cz = (x + out * r, z + s) if axis == 0 else (x + s, z + out * r)
+            if 0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][0]) and fm['tiles'][cz][cx] == 'X':
+                return (2 - axis, float(tile[1 - axis // 2]), MOUTH_ACROSS)
+    return None
 
 
 def _tris(path, cave=True):
@@ -143,7 +167,7 @@ def write_squashed(path, axis, pivot, k):
     tmp = path + '.part'
     with open(tmp, 'wb') as f:
         f.write(data)
-    os.replace(tmp, path)
+    glb_stage.again(os.replace, tmp, path)
 
 
 def _tile_of(entry, path, fm):
@@ -165,12 +189,37 @@ def _tile_of(entry, path, fm):
     return best[1] if best else None
 
 
+def _narrow_recessed(out, mid, fm, manifest, mpath, log):
+    """`recessed` over one outdoor map's mouth scenes."""
+    entry = manifest[mid]
+    wrote = 0
+    for s in entry['scenes']:
+        path = os.path.join(out, os.path.basename(s['path']))
+        tile = _tile_of(entry, path, fm) if s.get('mouth') and not s.get('narrowed') and os.path.exists(path) else None
+        got = None if tile is None else recessed(fm, tile)
+        if got is None:
+            continue
+        write_squashed(path, *got)
+        s['narrowed'] = True
+        s['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+        wrote += 1
+        log('%s: the cave mouth at %s stands back in the cliff: narrowed to %.2f of its width' % (mid, list(tile), got[2]))
+    if not wrote:
+        return False
+    with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+        json.dump(manifest, fh, indent=1)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
+    return True
+
+
 def apply(out, mid, fm, log=print, maps=None):
     """The rule on one map of `out` (the map's own manifest, wet_rules.MANIFEST): each scene named a mouth of an underground map that covers a walked cell is written
     again squashed, its sha256 set in the entry. True when a file was written."""
     mpath = os.path.join(out, wet_rules.MANIFEST)
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
+    if fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+        return _narrow_recessed(out, mid, fm, manifest, mpath, log)
     hpath = os.path.join(out, mid + '_height.json')
     if not entry.get('cave') or fm.get('map_type') != 'MAP_TYPE_UNDERGROUND' or not os.path.exists(hpath) or not any(s.get('mouth') for s in entry['scenes']):
         return False
@@ -199,5 +248,5 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     return True

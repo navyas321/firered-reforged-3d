@@ -1,0 +1,9 @@
+{
+ "id": "berry-forest-draws-its-flower-clumps",
+ "areas": [
+  "berry_forest"
+ ],
+ "changes": "Berry Forest draws FireRed's flower clumps",
+ "gains": "flowers in Berry Forest",
+ "at": "1.4.0"
+}

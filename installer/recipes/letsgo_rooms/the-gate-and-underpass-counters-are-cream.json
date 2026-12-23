@@ -1,0 +1,7 @@
+{
+  "id": "the-gate-and-underpass-counters-are-cream",
+  "areas": ["UndergroundPath_NorthEntrance", "UndergroundPath_SouthEntrance", "UndergroundPath_EastEntrance", "UndergroundPath_WestEntrance", "Route7_EastEntrance", "Route8_WestEntrance"],
+  "changes": "The counters of the Underground Path entrances and of the Route 7 and Route 8 gates are cream, as in FireRed",
+  "gains": "counters in FireRed's colour",
+  "at": "1.4.0"
+}

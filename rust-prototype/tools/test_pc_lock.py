@@ -6,6 +6,7 @@ Real processes take the lock through a temporary file (FR3D_PC_LOCK): two starte
 enters), a dead holder dropped, a reused process id dropped, heavy and build side by side, two heavy not, the timeout,
 the file never torn, a child of a holder sharing its slot. Not part of Setup's payload (it is not in tools/letsgo).
 """
+import io
 import json
 import os
 import subprocess
@@ -68,6 +69,8 @@ for _ in range(rounds):
     with pc_lock(slot, tag, poll=0.03):
         open(log + '.' + tag, 'a').write('in %d\n' % time.time_ns())
         time.sleep(hold)
+        while tag in ('a', 'c') and not os.path.exists(log + '.free.' + tag):      # these two hold until they are told to let go
+            time.sleep(0.03)
         open(log + '.' + tag, 'a').write('out %d\n' % time.time_ns())
     time.sleep(pause)
 '''
@@ -76,17 +79,31 @@ open(CHILD_PATH, 'w').write(CHILD)
 LOG = os.path.join(TMP, 'log')
 
 
-def start(slot, hold, tag, rounds=1, pause=0.0):
-    p = subprocess.Popen([sys.executable, '-I', CHILD_PATH, HERE, slot, str(hold), tag, LOG, str(rounds), str(pause)])
+# Nothing here is judged by a clock: a full PC starts a process late. A holder lets go when it is told to, and a waiter is one that SAID it waits.
+def free(tag):
+    open(LOG + '.free.' + tag, 'w').close()
+
+
+def start(slot, hold, tag, rounds=1, pause=0.0, err=None):
+    p = subprocess.Popen([sys.executable, '-I', CHILD_PATH, HERE, slot, str(hold), tag, LOG, str(rounds), str(pause)], stderr=err)
     kids.append(p)
     return p
 
 
-def wait_for(tag, what, seconds=60):
+def wait_for(tag, what, seconds=600):
     path = LOG + '.' + tag
     end = time.time() + seconds
     while time.time() < end:
         if os.path.exists(path) and any(l.startswith(what + ' ') for l in open(path)):
+            return True
+        time.sleep(0.03)
+    return False
+
+
+def said_it_waits(path, seconds=600):
+    end = time.time() + seconds
+    while time.time() < end:
+        if 'waiting for the' in open(path).read():
             return True
         time.sleep(0.03)
     return False
@@ -99,15 +116,16 @@ def ticks(tag, what, index=0):
 def main():
     # Two starters: one wins, the other waits and enters after the first let go.
     clear()
-    a = start('heavy', 3, 'a')
+    a = start('heavy', 0, 'a')
     check('starter A got heavy', wait_for('a', 'in'))
-    b = start('heavy', 0.2, 'b')
-    time.sleep(1.2)
-    check('the second starter waits while the first holds', not os.path.exists(LOG + '.b'))
-    a.wait(30)
+    with open(LOG + '.b.err', 'w') as err:
+        b = start('heavy', 0.2, 'b', err=err)
+    check('the second starter waits while the first holds', said_it_waits(LOG + '.b.err') and not os.path.exists(LOG + '.b'))
+    free('a')
+    a.wait(600)
     check('the second starter enters after the first left', wait_for('b', 'out'))
     check('B entered after A let go', ticks('b', 'in') >= ticks('a', 'out'))
-    b.wait(30)
+    b.wait(600)
     check('no holder left in the file', entries()[1] == [])
 
     # A dead holder is dropped; a process id that is running but is another process is dropped.
@@ -116,9 +134,9 @@ def main():
     started = pc_lock.process_start(dead.pid)
     dead.wait()
     json.dump({'entries': [{'slot': 'heavy', 'pid': dead.pid, 'job': 'a dead job', 'started': started or 'unknown', 'taken': started}]}, open(LOCK, 'w'))
-    t0 = time.time()
-    h = pc_lock.enter('heavy', 'after the dead one', timeout_minutes=0.2, poll=0.03)
-    check('a dead holder frees the slot at once', time.time() - t0 < 10 and h.owned)
+    said_of = io.StringIO()
+    h = pc_lock.enter('heavy', 'after the dead one', timeout_minutes=10, poll=0.03, out=said_of)
+    check('a dead holder frees the slot at once', h.owned and 'waiting' not in said_of.getvalue())
     text, es = entries()
     check('the dead holder is gone from the file', 'a dead job' not in text and [e['job'] for e in es] == ['after the dead one'])
     pc_lock.exit_lock(h)
@@ -147,22 +165,21 @@ def main():
     check('the heavy slot is always one', pc_lock.slot_count('heavy', '5') == 1)
 
     # Heavy and build side by side; two heavy not; the timeout.
-    a = start('heavy', 5, 'c')
+    a = start('heavy', 0, 'c')
     check('a holder took heavy', wait_for('c', 'in'))
-    t0 = time.time()
-    hb = pc_lock.enter('build', 'a compile', timeout_minutes=0.2, poll=0.03)
-    check('a build starts beside a heavy job', time.time() - t0 < 3 and hb.owned)
+    said_of = io.StringIO()
+    hb = pc_lock.enter('build', 'a compile', timeout_minutes=10, poll=0.03, out=said_of)
+    check('a build starts beside a heavy job', hb.owned and 'waiting' not in said_of.getvalue())
     check('the file holds both slots', sorted(e['slot'] for e in entries()[1]) == ['build', 'heavy'])
     pc_lock.exit_lock(hb)
-    t0 = time.time()
     try:
         pc_lock.enter('heavy', 'second heavy', timeout_minutes=0.03, poll=0.03, out=open(os.devnull, 'w'))
         said = ''
     except TimeoutError as e:
         said = str(e)
     check('two heavy jobs do not run together: the second times out', 'heavy slot' in said, said)
-    check('the timeout came in about two seconds', time.time() - t0 < 15)
-    a.wait(30)
+    free('c')
+    a.wait(600)
     clear()
 
     # The file stays whole and never names two holders of one slot while four processes hammer it.
@@ -194,7 +211,7 @@ def main():
     kid = start('heavy', 0.1, 'kid')
     check('a child of the holder is not made to wait for it', wait_for('kid', 'out', 30))
     check('the child did not take or drop the parent\'s entry', [e['job'] for e in entries()[1]] == ['the parent'])
-    kid.wait(30)
+    kid.wait(600)
     pc_lock.exit_lock(parent)
     check('exit removes it and clears the variable', entries()[1] == [] and 'FR3D_PC_LOCK_HELD' not in os.environ)
     outer = pc_lock.enter('heavy', 'twice', timeout_minutes=0.2, poll=0.03)

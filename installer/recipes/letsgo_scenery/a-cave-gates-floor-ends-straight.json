@@ -1,0 +1,13 @@
+{
+ "id": "a-cave-gates-floor-ends-straight",
+ "areas": [
+  "route10",
+  "route11",
+  "route20",
+  "route23",
+  "route4"
+ ],
+ "changes": "The floor at a cave's gate runs to the gate's outer walls.",
+ "gains": "No stair-shaped holes beside cave doors.",
+ "at": "1.4.0"
+}

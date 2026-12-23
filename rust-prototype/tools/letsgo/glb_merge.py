@@ -1,7 +1,7 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
-merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
-about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes), and
+merge([(source.glb, [(x, y, z[, scale[, rotation]]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
+about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes, equal materials by their content), and
 of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
 (gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
 
@@ -10,6 +10,7 @@ of a Let's Go model (gf2glb.convert skip_parts), and its primitives index into t
 (v0.18.6) held 221 MB of vertex data of which 27 MB was distinct: 96 meshes each carried a 63,529-vertex list (3.4 MB) and
 drew 29 to 355 of its vertices. The used vertices keep their order, and the indices are renumbered to them. Standard library only.
 """
+import glb_stage
 import hashlib
 import json
 import struct
@@ -31,6 +32,7 @@ class Out:
                       nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[], accessors=[], bufferViews=[])
         self.images = {}
         self.samplers = {}
+        self.materials = {}
 
     def view(self, data, view):
         while len(self.bin) % 4:
@@ -52,7 +54,7 @@ class Out:
         js += b' ' * ((4 - len(js) % 4) % 4)
         out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
         out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
-        open(path, 'wb').write(out)
+        glb_stage.put(path, out)
 
 
 COMPONENT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
@@ -126,8 +128,11 @@ def _add(out, j, b):
                 lg['tex'] = [tex(t) for t in lg.get('tex', [])]
                 if 'cloud' in lg:
                     lg['cloud'] = tex(lg['cloud'])
-            out.j['materials'].append(m)
-            mat_map[i] = len(out.j['materials']) - 1
+            mk = json.dumps(m, sort_keys=True)      # equal materials are one entry: the game makes a material, and a draw, per entry
+            if mk not in out.materials:
+                out.j['materials'].append(m)
+                out.materials[mk] = len(out.j['materials']) - 1
+            mat_map[i] = out.materials[mk]
         return mat_map[i]
     packed_map = {}
 
@@ -293,8 +298,103 @@ def trim(path):
     js += b' ' * ((4 - len(js) % 4) % 4)
     blob = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(out))
     blob += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(out), 0x004E4942) + out
-    with open(path, 'wb') as f:
-        f.write(blob)
+    glb_stage.put(path, blob)
+
+
+def join_flat(path, prefix='shadowtable', square=16.0):
+    """BUG-20df8f14: the flat planes of the materials named `prefix` (the shadows under trees; Viridian Forest drew 3337 of them one by one)
+    become one mesh for each material and square of `square` cells, placed where they stood. Nothing moves one of them on its own (no sway,
+    no cut-away), so they can share a mesh; a square each, so what is out of view is still left out."""
+    import numpy as np
+    import world_fit      # (its node matrices; imported here: world_fit reads files this module writes)
+    j, b = read(path)
+    names = [m.get('name', '') for m in j.get('materials', [])]
+    joined, taken = {}, {}
+    stack = [(r, world_fit.node_matrix({})) for r in j['scenes'][0]['nodes']]
+    while stack:
+        i, par = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(par, world_fit.node_matrix(nd))
+        stack += [(c, m) for c in nd.get('children', [])]
+        if 'mesh' not in nd:
+            continue
+        # normals turn by the cofactors of the matrix (a fill's three scales need not be one)
+        cof = [[m[(r + 1) % 3][(c + 1) % 3] * m[(r + 2) % 3][(c + 2) % 3] - m[(r + 1) % 3][(c + 2) % 3] * m[(r + 2) % 3][(c + 1) % 3]
+                for c in range(3)] for r in range(3)]
+        mirrored = sum(m[0][c] * cof[0][c] for c in range(3)) < 0
+        for pi, p in enumerate(j['meshes'][nd['mesh']]['primitives']):
+            if 'indices' not in p or p.get('mode', 4) != 4 or not names[p.get('material', 0)].startswith(prefix):
+                continue
+            taken.setdefault(nd['mesh'], set()).add(pi)
+            idx = accessor_values(j, b, p['indices'])[0]
+            used = sorted(set(idx))
+            rows = {}
+            for name, ai in p['attributes'].items():
+                vals, w, _ = accessor_values(j, b, ai)
+                rows[name] = [vals[e * w:(e + 1) * w] for e in used]
+            turn = np.array([row[:3] for row in m[:3]])
+            rows['POSITION'] = (np.array(rows['POSITION']) @ turn.T + [row[3] for row in m[:3]]).tolist()
+            if 'NORMAL' in rows:
+                n = np.array(rows['NORMAL']) @ (np.array(cof).T * (-1 if mirrored else 1))
+                k = np.linalg.norm(n, axis=1, keepdims=True)
+                rows['NORMAL'] = (n / np.where(k == 0, 1.0, k)).tolist()
+            cx, cz = (sum(q[a] for q in rows['POSITION']) / len(used) for a in (0, 2))
+            kinds = tuple(sorted((n, j['accessors'][a]['componentType'], j['accessors'][a]['type'], j['accessors'][a].get('normalized', False))
+                                 for n, a in p['attributes'].items()))
+            into = joined.setdefault((int(cx // square), int(cz // square), p['material'], kinds), ({n: [] for n in rows}, []))
+            base = len(into[0]['POSITION'])
+            new = {old: base + k for k, old in enumerate(used)}
+            tris = [new[v] for v in idx]
+            if mirrored:
+                tris[1::3], tris[2::3] = tris[2::3], tris[1::3]
+            for n, r in rows.items():
+                into[0][n] += r
+            into[1].extend(tris)
+    if not joined:
+        return
+    out = bytearray(b)
+
+    def accessor(data, **a):
+        while len(out) % 4:
+            out.append(0)
+        j['bufferViews'].append(dict(buffer=0, byteOffset=len(out), byteLength=len(data)))
+        out.extend(data)
+        j['accessors'].append(dict(bufferView=len(j['bufferViews']) - 1, **a))
+        return len(j['accessors']) - 1
+    meshes, moved = [], {}
+    for mi, mesh in enumerate(j['meshes']):
+        left = [p for pi, p in enumerate(mesh['primitives']) if pi not in taken.get(mi, ())]
+        if left:
+            moved[mi] = len(meshes)
+            meshes.append(dict(mesh, primitives=left))
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            mi = nd.pop('mesh')
+            if mi in moved:
+                nd['mesh'] = moved[mi]
+    for (qx, qz, material, kinds), (rows, tris) in sorted(joined.items()):
+        attributes = {}
+        for name, comp, kind, normalized in kinds:
+            flat = [c for r in rows[name] for c in r]
+            a = dict(componentType=comp, count=len(rows[name]), type=kind, **({'normalized': True} if normalized else {}))
+            if name == 'POSITION':
+                a.update(min=[min(c) for c in zip(*rows[name])], max=[max(c) for c in zip(*rows[name])])
+            attributes[name] = accessor(struct.pack('<%d%s' % (len(flat), COMPONENT[comp]), *flat), **a)
+        index = accessor(struct.pack('<%dI' % len(tris), *tris), componentType=5125, count=len(tris), type='SCALAR')
+        name = 'shadows_%d_%d' % (qx, qz)
+        meshes.append(dict(name=name, primitives=[dict(attributes=attributes, indices=index, material=material)]))
+        j['nodes'].append(dict(name=name, mesh=len(meshes) - 1))
+        j['scenes'][0]['nodes'].append(len(j['nodes']) - 1)
+    j['meshes'] = meshes
+    while len(out) % 4:
+        out.append(0)
+    j['buffers'] = [dict(byteLength=len(out))]
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    blob = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(out))
+    blob += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(out), 0x004E4942) + out
+    glb_stage.put(path, blob)
+    trim(path)      # the planes' old places in the file go
 
 
 def merge(sources, path):
@@ -324,6 +424,8 @@ def merge(sources, path):
             scale = list(k) if isinstance(k, (tuple, list)) else [k, k, k]
             if scale != [1.0, 1.0, 1.0]:
                 node['scale'] = scale
+            if len(pt) > 4:      # fences-one-rule: a fence's span turned onto its line (a quaternion; glTF applies the scale first)
+                node['rotation'] = list(pt[4])
             out.j['nodes'].append(node)
             out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
             nodes_of[-1].append(len(out.j['nodes']) - 1)

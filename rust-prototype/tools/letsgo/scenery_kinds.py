@@ -32,6 +32,7 @@ def table():
         t['_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['materials']]
         t['_cave_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t.get('cave_materials', [])]
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
+        t['_fence_nodes'] = [re.compile(p) for p in t.get('fence_nodes', [])]
         t['_floor_patches'] = [re.compile(p) for p in t.get('floor_patches', [])]
         t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
         t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
@@ -50,6 +51,11 @@ def kind(material, cave=False):
         rows = (table()['_cave_rows'] if cave else []) + table()['_rows']
         _cache[key] = next((k for k, pats in rows if any(p.search(n) for p in pats)), None)
     return _cache[key]
+
+
+def is_fence_node(path):
+    """A node whose name starts `fence` (letsgo_kinds.json `fence_nodes`): all it holds is a fence, whatever material it wears."""
+    return any(p.search(seg) for p in table()['_fence_nodes'] for seg in (path or '').lower().split('/'))
 
 
 def is_floor_patch(material):
@@ -102,6 +108,12 @@ def is_foliage(material):
 
 def is_walk(material):
     return kind(material) == 'walk'
+
+
+def is_stepping_stone(material):
+    """maps-one-by-one-ground: a road's flat stone slabs (letsgo_kinds.json `stepping_stones`): paving that is part of the picture, not of the sheet under it."""
+    n = (material or '').lower()
+    return any(re.search(p, n) for p in table()['stepping_stones'])
 
 
 def is_encounter_grass(material):
@@ -445,6 +457,21 @@ def standing_pieces(tris, place, owner=None):
             p['foot'] = lowest(p['verts'])
             p['card'] = p['kind'] == 'tree'      # a tree of a mesh with no trunk: one card (or a few joined) of a grove, standing_seats keeps its height over the ground
     return out
+
+
+def trunk_pieces(pieces):
+    """{vertex: piece index} of the trunks among `standing_pieces`' pieces."""
+    return {v: i for i, p in enumerate(pieces) if p['kind'] == 'tree' and p['foot'] is not None for v in p['verts']}
+
+
+def owners_on(owner, trunk_of, corners):
+    """`owner` ({crown vertex: a corner of its trunk}) over a trunk that lost faces: a crown whose trunk corner is not among `corners` (the vertices
+    the trunks still draw or keep) is handed to the least of them on the same trunk (`trunk_of`, trunk_pieces). A trunk with none left keeps its corner."""
+    stays = {}
+    for v in corners:
+        if v in trunk_of and (trunk_of[v] not in stays or v < stays[trunk_of[v]]):
+            stays[trunk_of[v]] = v
+    return {v: t if t in corners or t not in trunk_of else stays.get(trunk_of[t], t) for v, t in owner.items()}
 
 
 class TreeCrownOwner(Exception):

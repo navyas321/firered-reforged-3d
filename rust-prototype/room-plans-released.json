@@ -299,7 +299,7 @@
       ]
      ],
      "group": null,
-     "kind": "picture",
+     "kind": "gym crest",
      "side": "south",
      "size": [
       1.0,
@@ -346,14 +346,6 @@
       0.943
      ],
      "grouping": "closed"
-    },
-    "picture": {
-     "source": "t006r01/t006r0101_00:picture01_t006r0101#0",
-     "size": [
-      0.977,
-      0.596,
-      0.0
-     ]
     }
    }
   },
@@ -673,7 +665,7 @@
       ]
      ],
      "group": null,
-     "kind": "plant",
+     "kind": "rubble",
      "side": "south",
      "size": [
       0.9200000166893005,
@@ -5042,7 +5034,7 @@
       ]
      ],
      "group": null,
-     "kind": "chair",
+     "kind": "display case",
      "side": "south",
      "size": [
       0.9200000166893005,
@@ -5253,15 +5245,6 @@
       1.802,
       0.6
      ]
-    },
-    "chair": {
-     "source": "t003r01/t003r0101_00:bm_chair08_1#lumps0",
-     "size": [
-      0.756,
-      0.739,
-      0.652
-     ],
-     "grouping": "closed"
     },
     "computer": {
      "source": "t003r01/t003r0101_00:bm_pc01_1#lumps0+bm_desk02_1",
@@ -8047,6 +8030,10 @@
       [
        0,
        6
+      ],
+      [
+       1,
+       6
       ]
      ],
      "group": null,
@@ -8054,7 +8041,7 @@
      "side": "east",
      "size": [
       1.0,
-      1.0
+      2.0
      ]
     },
     {

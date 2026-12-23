@@ -1,0 +1,32 @@
+{
+  "id": "things-a-baked-light-hid",
+  "areas": [
+    "CeladonCity_PokemonCenter_1F",
+    "CeruleanCity_PokemonCenter_1F",
+    "CinnabarIsland_PokemonCenter_1F",
+    "FuchsiaCity_PokemonCenter_1F",
+    "IndigoPlateau_PokemonCenter_2F",
+    "LavenderTown_PokemonCenter_1F",
+    "PalletTown_ProfessorOaksLab",
+    "PewterCity_PokemonCenter_1F",
+    "PewterCity_PokemonCenter_2F",
+    "PokemonLeague_ChampionsRoom",
+    "RocketHideout_B1F",
+    "RocketHideout_B2F",
+    "RocketHideout_B3F",
+    "RocketHideout_B4F",
+    "Route10_PokemonCenter_1F",
+    "Route4_PokemonCenter_1F",
+    "Route4_PokemonCenter_2F",
+    "SaffronCity_PokemonCenter_1F",
+    "SilphCo_3F",
+    "SilphCo_8F",
+    "VermilionCity_Gym",
+    "VermilionCity_PokemonCenter_1F",
+    "ViridianCity_PokemonCenter_1F",
+    "ViridianCity_PokemonCenter_2F"
+  ],
+  "at": "1.4.0",
+  "changes": "Counters, computers, machines, shelves and pillars whose picture bakes a floor light stand there again (they were thrown away as the light's glow)",
+  "gains": "each room's own counter, computer or machine"
+}

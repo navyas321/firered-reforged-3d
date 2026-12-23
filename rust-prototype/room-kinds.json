@@ -207,6 +207,9 @@
   "warp pad": {
    "class": "structure"
   },
+  "floor mark": {
+   "class": "structure"
+  },
   "hole": {
    "class": "structure"
   },
@@ -235,9 +238,10 @@
   "town map": {
    "class": "wall",
    "letsgo": [
-    "map",
-    "picture",
-    "board"
+    "map"
+   ],
+   "named": [
+    "t002pc01/t002pc01_00:com_pc_map_01"
    ]
   },
   "notice": {
@@ -348,7 +352,11 @@
     "emblem",
     "crest"
    ],
-   "made": "panel"
+   "made": "crest"
+  },
+  "stair panel": {
+   "class": "piece",
+   "letsgo": []
   },
   "plant": {
    "class": "piece",
@@ -432,6 +440,20 @@
     "kitchen",
     "kitchenset"
    ]
+  },
+  "sink": {
+   "class": "piece",
+   "letsgo": [
+    "kitchen"
+   ],
+   "in": {
+    "SSAnne": {
+     "own_parts": [
+      "kitchen02"
+     ]
+    }
+   },
+   "made": "counter"
   },
   "shelf": {
    "class": "piece",
@@ -558,7 +580,14 @@
    "letsgo": [
     "vendingmachine",
     "icebox"
-   ]
+   ],
+   "in": {
+    "Mart": {
+     "own_parts": [
+      "objset03"
+     ]
+    }
+   }
   },
   "bed": {
    "class": "piece",
@@ -728,14 +757,25 @@
    "letsgo": [
     "machine",
     "machinery"
-   ]
+   ],
+   "in": {
+    "RocketHideout_B3F": {
+     "piece": "t007r08/t007r0801_00:machine05_001+machine_01_002",
+     "repeat": true
+    }
+   }
   },
   "network machine": {
    "class": "piece",
    "letsgo": [
     "machine",
     "machinery"
-   ]
+   ],
+   "in": {
+    "OneIsland_PokemonCenter_1F": {
+     "made": "network"
+    }
+   }
   },
   "generator": {
    "class": "piece",
@@ -824,6 +864,22 @@
    "letsgo": [],
    "made": "office_desk"
   },
+  "quay rail": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "quay_rail"
+  },
+  "gold gravestone": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "gold_grave",
+   "repeat": true
+  },
+  "round window": {
+   "class": "wall",
+   "letsgo": [],
+   "made": "porthole"
+  },
   "cabin door": {
    "class": "wall",
    "letsgo": [],
@@ -834,6 +890,41 @@
    "letsgo": [],
    "made": "doorway"
   },
+  "orb lamp": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "orb_lamp"
+  },
+  "glass screen": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "glass_screen"
+  },
+  "flower vase": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "flower_vase"
+  },
+  "conveyor unit": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "conveyor"
+  },
+  "fish tank": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "fish_tank"
+  },
+  "rail": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "rail"
+  },
+  "papers": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "papers"
+  },
   "rug": {
    "class": "cover",
    "letsgo": [
@@ -841,7 +932,8 @@
     "rug",
     "mat"
    ],
-   "stand": true
+   "stand": true,
+   "made": "rug"
   },
   "seat": {
    "class": "cushion",
@@ -1312,15 +1404,6 @@
    ],
    "kind": "cupboard",
    "note": "1x1 yellow box cupboard"
-  },
-  {
-   "tileset": "primary/building",
-   "ids": [
-    "172",
-    "17a"
-   ],
-   "kind": "cupboard",
-   "note": "1x2 tall yellow wardrobe with blue panel"
   },
   {
    "tileset": "primary/building",
@@ -1994,15 +2077,6 @@
   {
    "tileset": "secondary/pokemon_center",
    "ids": [
-    "2a7",
-    "2af"
-   ],
-   "kind": "doorway",
-   "note": "side doorway in the right wall (upper floor, walkable)"
-  },
-  {
-   "tileset": "secondary/pokemon_center",
-   "ids": [
     "2d6",
     "2de"
    ],
@@ -2104,15 +2178,6 @@
    ],
    "kind": "doorway",
    "note": "3x2 door in the back wall (Indigo Plateau, to the League)"
-  },
-  {
-   "tileset": "secondary/pokemon_center",
-   "ids": [
-    "338",
-    "331"
-   ],
-   "kind": "doorway",
-   "note": "1x2 red door panel (Indigo Plateau)"
   },
   {
    "tileset": "secondary/pokemon_center",
@@ -2252,17 +2317,6 @@
    ],
    "kind": "counter",
    "note": "reception counter (Cinnabar lab)"
-  },
-  {
-   "tileset": "secondary/lab",
-   "ids": [
-    "2de",
-    "2e6",
-    "2e3",
-    "2eb"
-   ],
-   "kind": "doorway",
-   "note": "blue side doorway (walkable)"
   },
   {
    "tileset": "secondary/lab",
@@ -2438,12 +2492,19 @@
     "287",
     "28f",
     "297",
-    "2a5",
-    "2af",
-    "2b7"
+    "2a5"
    ],
    "kind": "wall",
    "note": "wall and yellow pillars"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2af",
+    "2b7"
+   ],
+   "kind": "stair panel",
+   "note": "the panel closing the stairwell's end (BUG-3ae8fec8)"
   },
   {
    "tileset": "secondary/museum",
@@ -2506,14 +2567,6 @@
    ],
    "kind": "exit mat",
    "note": "red mat"
-  },
-  {
-   "tileset": "secondary/museum",
-   "ids": [
-    "2b0"
-   ],
-   "kind": "chair",
-   "note": "yellow armchair"
   },
   {
    "tileset": "secondary/museum",
@@ -2694,14 +2747,6 @@
    ],
    "kind": "exit mat",
    "note": "red mat (Fighting Dojo)"
-  },
-  {
-   "tileset": "secondary/pewter_gym",
-   "ids": [
-    "2e3"
-   ],
-   "kind": "plant",
-   "note": "small flowers (Fighting Dojo)"
   },
   {
    "tileset": "secondary/viridian_gym",
@@ -2915,9 +2960,7 @@
     "33f",
     "346",
     "347",
-    "364",
-    "3a2",
-    "3a4"
+    "364"
    ],
    "kind": "wall",
    "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
@@ -3031,13 +3074,20 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "2bb",
-    "2c3",
     "2c4",
     "391"
    ],
    "kind": "computer",
    "note": "computer on a desk"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2bb",
+    "2c3"
+   ],
+   "kind": "papers",
+   "note": "rooms-next: a stack of papers on a table (2bb its top, 2c3 its foot), no computer"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3116,10 +3166,18 @@
    "tileset": "secondary/silph_co",
    "ids": [
     "310",
-    "311"
+    "311",
+    "318",
+    "319",
+    "3f0",
+    "3f1",
+    "3f2",
+    "3f3",
+    "3f8",
+    "3f9"
    ],
-   "kind": "shutter",
-   "note": "0.18.0: orange slatted panels: a shutter or crates"
+   "kind": "conveyor unit",
+   "note": "BUG-ed97c4ce: the orange units on their slatted frames (the Rocket Warehouse's rows; Silph Co. and the Hideout): were a shutter, crates and low tables"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3141,8 +3199,6 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "318",
-    "319",
     "393",
     "394"
    ],
@@ -3215,17 +3271,6 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "362",
-    "36a",
-    "363",
-    "36b"
-   ],
-   "kind": "doorway",
-   "note": "blue side doorway (walkable)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
     "36c",
     "370",
     "371",
@@ -3285,26 +3330,6 @@
    ],
    "kind": "fountain",
    "note": "indoor fountain and its pool (Silph Co lobby)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3f0",
-    "3f1",
-    "3f2",
-    "3f3"
-   ],
-   "kind": "table",
-   "note": "orange-top table"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3f8",
-    "3f9"
-   ],
-   "kind": "table",
-   "note": "front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -3556,12 +3581,6 @@
     "290",
     "291",
     "294",
-    "2ac",
-    "28d",
-    "2a1",
-    "2ad",
-    "2ce",
-    "2a2",
     "2e9",
     "308",
     "2ea",
@@ -3684,7 +3703,6 @@
     "2c3",
     "2c4",
     "2b9",
-    "36a",
     "34d",
     "34e",
     "34f",
@@ -3693,7 +3711,7 @@
     "357"
    ],
    "kind": "elevator door",
-   "note": "orange double door with its frame (36a lamp post beside it)"
+   "note": "orange double door with its frame"
   },
   {
    "tileset": "secondary/trainer_tower",
@@ -3749,7 +3767,8 @@
    "tileset": "secondary/trainer_tower",
    "ids": [
     "368",
-    "369"
+    "369",
+    "36a"
    ],
    "kind": "lamp post",
    "note": "lamp on a post (roof)"
@@ -3813,7 +3832,6 @@
     "2ae",
     "2b6",
     "2be",
-    "2d0",
     "2fb",
     "354",
     "356",
@@ -3836,9 +3854,7 @@
     "2f5",
     "2f6",
     "2d5",
-    "2d6",
-    "2d8",
-    "2d9"
+    "2d6"
    ],
    "kind": "wall",
    "note": "ship walls, corridor walls, wall foot"
@@ -3932,8 +3948,7 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "2bf",
-    "2d1"
+    "2bf"
    ],
    "kind": "counter",
    "note": "grey kitchen worktop"
@@ -3941,10 +3956,6 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "2d2",
-    "2d3",
-    "2da",
-    "2db",
     "2ea",
     "2eb"
    ],
@@ -3954,19 +3965,33 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
+    "2d0",
+    "2d1",
     "2d4",
-    "2f2"
+    "2d8",
+    "2d9"
    ],
-   "kind": "food",
-   "note": "pots and plates of food (kitchen)"
+   "kind": "table",
+   "note": "the galley's island table, its dishes on it"
   },
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "304"
+    "2d2",
+    "2d3",
+    "2da",
+    "2db"
    ],
-   "kind": "kitchen",
-   "note": "RC-28: grey box in the kitchen: an oven or a bin"
+   "kind": "sink",
+   "note": "the sink at the lower end of an island table"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2f2"
+   ],
+   "kind": "food",
+   "note": "pots and plates of food (kitchen)"
   },
   {
    "tileset": "secondary/ss_anne",
@@ -4070,9 +4095,6 @@
     "375",
     "376",
     "37d",
-    "37e",
-    "380",
-    "385",
     "388",
     "389",
     "38a",
@@ -4110,8 +4132,34 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "38f",
-    "397"
+    "37e"
+   ],
+   "kind": "railing",
+   "note": "the plank strip's west end"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "3c5",
+    "3c6",
+    "3c7"
+   ],
+   "kind": "pier",
+   "note": "the harbour's pier beside the ship (deck)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "380",
+    "385"
+   ],
+   "kind": "floor",
+   "note": "the doorway's planks (warp)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "38f"
    ],
    "kind": "crates",
    "note": "wooden crates"
@@ -4121,8 +4169,8 @@
    "ids": [
     "396"
    ],
-   "kind": "barrel",
-   "note": "wooden barrel"
+   "kind": "crates",
+   "note": "a cargo stack, drawn as 38f beside it"
   },
   {
    "tileset": "secondary/ss_anne",
@@ -4144,14 +4192,6 @@
     "29c",
     "2a8",
     "2b0",
-    "2de",
-    "2d6",
-    "2cd",
-    "2d5",
-    "2dd",
-    "2cf",
-    "2d7",
-    "2df",
     "305",
     "319",
     "31a",
@@ -4275,15 +4315,6 @@
    ],
    "kind": "plant",
    "note": "potted plant"
-  },
-  {
-   "tileset": "secondary/condominiums",
-   "ids": [
-    "2cb",
-    "2d3"
-   ],
-   "kind": "doorway",
-   "note": "blue side doorway (walkable)"
   },
   {
    "tileset": "secondary/condominiums",
@@ -4635,19 +4666,11 @@
     "2b1",
     "2b2",
     "2b3",
-    "2c1",
-    "2c3",
     "2c9",
     "2ca",
     "2cb",
-    "2cc",
-    "2be",
-    "2ce",
     "2d0",
     "2d1",
-    "2c4",
-    "2b7",
-    "2e1",
     "2f6",
     "2f7",
     "318",
@@ -4803,14 +4826,6 @@
    "note": "rubble and boulders"
   },
   {
-   "tileset": "secondary/power_plant",
-   "ids": [
-    "2bb"
-   ],
-   "kind": "floor",
-   "note": "grey grille panel set in the floor between the gratings (walkable, behaviour 8): a floor grating"
-  },
-  {
    "tileset": "secondary/fan_club_daycare",
    "ids": [
     "281",
@@ -4829,14 +4844,7 @@
     "2d0",
     "2d8",
     "2d7",
-    "2f5",
-    "2fc",
-    "2f7",
-    "2f6",
-    "2f2",
-    "302",
-    "304",
-    "2ff"
+    "2f7"
    ],
    "kind": "wall",
    "note": "walls, pillars, wall foot"
@@ -4905,8 +4913,8 @@
     "2ea",
     "2eb"
    ],
-   "kind": "floor",
-   "note": "pink carpet runner edges (walkable)"
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the pink rug's edges (walkable)"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -4923,15 +4931,22 @@
     "2b8",
     "2b9",
     "2d9",
-    "2da",
+    "2da"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
     "2e1",
     "30e",
     "30f",
     "310",
     "2e9"
    ],
-   "kind": "plant",
-   "note": "potted plant (2e1 30e 30f 310 round plant in a glass case)"
+   "kind": "fish tank",
+   "note": "BUG-57c4942e: the blue tanks with weed in them (the Fan Clubs, the Day Cares): were pot plants"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -5231,9 +5246,6 @@
   {
    "tileset": "secondary/pokemon_tower",
    "ids": [
-    "289",
-    "2dc",
-    "2dd",
     "291",
     "293",
     "2a5",
@@ -5251,7 +5263,17 @@
     "2e4"
    ],
    "kind": "gravestone",
-   "note": "headstone (gold or purple)"
+   "note": "purple headstone"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "289",
+    "2dc",
+    "2dd"
+   ],
+   "kind": "gold gravestone",
+   "note": "gold headstone"
   },
   {
    "tileset": "secondary/pokemon_tower",
@@ -5405,8 +5427,7 @@
     "2f0",
     "2f1",
     "2f2",
-    "2d6",
-    "2e7"
+    "2d6"
    ],
    "kind": "plant",
    "note": "potted plant or bush"
@@ -5636,6 +5657,7 @@
     "288",
     "2aa",
     "2ab",
+    "2d8",
     "2d9",
     "2e1",
     "2e2",
@@ -5644,7 +5666,7 @@
     "2e4"
    ],
    "kind": "counter",
-   "note": "hotel reception and restaurant counter (288 sign on it)"
+   "note": "hotel reception and restaurant counter (288 sign on it, 2d8 its far end)"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -5709,14 +5731,13 @@
   {
    "tileset": "secondary/restaurant_hotel",
    "ids": [
-    "2d8",
     "2ca",
     "2cb",
     "2d2",
     "2d3"
    ],
    "kind": "kitchen",
-   "note": "sink and stove (2d8 blue appliance beside them)"
+   "note": "sink and stove"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -5743,8 +5764,7 @@
     "281",
     "282",
     "289",
-    "294",
-    "2f1"
+    "294"
    ],
    "kind": "wall",
    "note": "walls and wall foot"
@@ -5992,9 +6012,7 @@
     "2be",
     "2bf",
     "2c3",
-    "2c6",
-    "2c7",
-    "2cb"
+    "2c7"
    ],
    "kind": "pool",
    "note": "pool water and its edges (surfed, MB_OCEAN_WATER; 2a8 has a ladder)"
@@ -6018,14 +6036,6 @@
    ],
    "kind": "wall",
    "note": "gym walls and pool sides"
-  },
-  {
-   "tileset": "secondary/cerulean_gym",
-   "ids": [
-    "294"
-   ],
-   "kind": "picture",
-   "note": "RC-27: grey spout with a white drop on the wall: a fountain head or an emblem"
   },
   {
    "tileset": "secondary/cerulean_gym",
@@ -6266,6 +6276,7 @@
    "tileset": "secondary/island_harbor",
    "ids": [
     "28c",
+    "28d",
     "28e",
     "28f",
     "294",
@@ -6273,13 +6284,21 @@
     "296",
     "297",
     "29d",
+    "2a5"
+   ],
+   "kind": "quay rail",
+   "note": "the quay's green railings and posts, standing on floor"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
     "2ac",
     "2ad",
     "2ae",
     "2af"
    ],
-   "kind": "pier",
-   "note": "walkable pier with rails and a ladder into the sea"
+   "kind": "sea",
+   "note": "the sea at the pier's end: its rock rim and the gangway's cell (MB_OCEAN_WATER)"
   },
   {
    "tileset": "secondary/island_harbor",
@@ -6287,10 +6306,8 @@
     "288",
     "289",
     "28a",
-    "28d",
     "290",
     "298",
-    "2a5",
     "2c3",
     "2c4",
     "2cb",
@@ -6299,7 +6316,7 @@
     "2cd"
    ],
    "kind": "wall",
-   "note": "harbor building walls, pillars and the railing along the quay"
+   "note": "harbor building walls and pillars"
   },
   {
    "tileset": "secondary/island_harbor",
@@ -6656,8 +6673,7 @@
    "tileset": "secondary/burgled_house",
    "ids": [
     "2ae",
-    "2af",
-    "2b0"
+    "2af"
    ],
    "kind": "plant",
    "note": "RC-27: knocked-over plant and objects on the floor (burglary mess)"
@@ -6698,14 +6714,6 @@
    ],
    "kind": "gym statue",
    "note": "statue at the entrance"
-  },
-  {
-   "tileset": "secondary/fuchsia_gym",
-   "ids": [
-    "29f"
-   ],
-   "kind": "picture",
-   "note": "pink heart on a gold stand hung on the wall: an ornament"
   },
   {
    "tileset": "secondary/saffron_gym",
@@ -6758,14 +6766,6 @@
    "note": "statue at the entrance"
   },
   {
-   "tileset": "secondary/saffron_gym",
-   "ids": [
-    "2a5"
-   ],
-   "kind": "picture",
-   "note": "gold medallion on the wall: an ornament"
-  },
-  {
    "tileset": "primary/building",
    "ids": [
     "100",
@@ -6811,14 +6811,6 @@
   {
    "tileset": "secondary/lab",
    "ids": [
-    "29f"
-   ],
-   "kind": "picture",
-   "note": "RC-5: a chart pinned to the left wall of Oak's lab, seen edge-on (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)"
-  },
-  {
-   "tileset": "secondary/lab",
-   "ids": [
     "312"
    ],
    "kind": "machine",
@@ -6837,16 +6829,8 @@
     "2f2",
     "2ea"
    ],
-   "kind": "crates",
-   "note": "0.17.3 rooms-near: named crates (was unclear: yellow slatted panels: blinds, benches or crates (Cinnabar lab lounge and experiment room))"
-  },
-  {
-   "tileset": "secondary/lab",
-   "ids": [
-    "304"
-   ],
-   "kind": "lamp",
-   "note": "0.17.3 rooms-near: named lamp (was unclear: white rounded shape on the wall)"
+   "kind": "table",
+   "note": "the yellow slatted tables of the lounge and the experiment room"
   },
   {
    "tileset": "secondary/lab",
@@ -6891,36 +6875,6 @@
    ],
    "kind": "statue",
    "note": "0.17.3 rooms-near: named statue (was unclear: silver sphere on a stand: an ornament or a model)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3ad",
-    "3af",
-    "3b5",
-    "3b7",
-    "3bd",
-    "3bf",
-    "3b6"
-   ],
-   "kind": "wall",
-   "note": "0.17.3 rooms-near: named wall (was unclear: yellow octagonal panels (Silph Co lobby): a feature wall or pillars)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3ef"
-   ],
-   "kind": "machine",
-   "note": "0.17.3 rooms-near: named machine (was unclear: white object with a dark centre: a sink or a machine)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3f4"
-   ],
-   "kind": "machine",
-   "note": "0.17.3 rooms-near: named machine (was unclear: grey box: a machine or a safe)"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -6997,16 +6951,6 @@
   {
    "tileset": "secondary/pokemon_mansion",
    "ids": [
-    "2f8",
-    "2f9",
-    "2fa"
-   ],
-   "kind": "vent",
-   "note": "0.17.3 rooms-near: named vent (was unclear: grey barred panel, 3x1: an iron grille or radiator)"
-  },
-  {
-   "tileset": "secondary/pokemon_mansion",
-   "ids": [
     "310",
     "311",
     "312",
@@ -7014,8 +6958,8 @@
     "319",
     "31a"
    ],
-   "kind": "shutter",
-   "note": "0.17.3 rooms-near: named shutter (was unclear: yellow slatted panels: blinds or crates)"
+   "kind": "table",
+   "note": "the yellow-topped tables"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -7057,46 +7001,10 @@
   {
    "tileset": "secondary/condominiums",
    "ids": [
-    "31c",
-    "32c",
-    "32d",
-    "324",
-    "352",
-    "353",
-    "354",
-    "355"
-   ],
-   "kind": "planter",
-   "note": "0.17.3 rooms-near: named planter (was unclear: pink panels with green strips (roof): flower beds or roof tiles)"
-  },
-  {
-   "tileset": "secondary/condominiums",
-   "ids": [
     "328"
    ],
    "kind": "wall",
    "note": "0.17.3 rooms-near: named wall (was unclear: light blue strip along the roof edge: sky or glass)"
-  },
-  {
-   "tileset": "secondary/condominiums",
-   "ids": [
-    "33c",
-    "33d",
-    "33e"
-   ],
-   "kind": "wall",
-   "note": "0.17.3 rooms-near: named wall (a railing has no drawn piece in a room) (was unclear: orange fence with green posts (roof): a planter or railing)"
-  },
-  {
-   "tileset": "secondary/condominiums",
-   "ids": [
-    "344",
-    "345",
-    "34c",
-    "34d"
-   ],
-   "kind": "planter",
-   "note": "0.17.3 rooms-near: named planter (not water terrain: a pool is only drawn where FireRed has water) (was unclear: blue square in a grey frame, 2x2 (roof): a pool or a skylight)"
   },
   {
    "tileset": "secondary/department_store",
@@ -7133,43 +7041,10 @@
   {
    "tileset": "secondary/department_store",
    "ids": [
-    "339",
-    "341",
-    "349",
-    "34a",
-    "352",
-    "35a",
-    "350",
-    "35d",
-    "358",
-    "351"
-   ],
-   "kind": "wall",
-   "note": "0.17.3 rooms-near: drawn as wall (a railing has no drawn piece in a room): green fence and pipe rail (roof)"
-  },
-  {
-   "tileset": "secondary/department_store",
-   "ids": [
     "363"
    ],
    "kind": "bin",
    "note": "0.17.3 rooms-near: named bin (was unclear: grey box with a white cylinder: a gas bottle or a bin (roof))"
-  },
-  {
-   "tileset": "secondary/game_corner",
-   "ids": [
-    "2df"
-   ],
-   "kind": "poster",
-   "note": "0.17.3 rooms-near: named poster (was unclear: beige square with dots: a poster or a vent)"
-  },
-  {
-   "tileset": "secondary/game_corner",
-   "ids": [
-    "2fc"
-   ],
-   "kind": "lamp",
-   "note": "0.17.3 rooms-near: named lamp (was unclear: white bowl on a stand: a sink or a lamp)"
   },
   {
    "tileset": "secondary/safari_zone_building",
@@ -7194,22 +7069,6 @@
    ],
    "kind": "invisible wall",
    "note": "Koga's invisible maze: drawn as the floor's pink tiles and blocked (FireRed's collision only); the room draws the floor and nothing on it (rooms-fuchsia-gym-invisible-walls; was named wall: pink tiled walls)"
-  },
-  {
-   "tileset": "secondary/condominiums",
-   "ids": [
-    "351"
-   ],
-   "kind": "planter",
-   "note": "0.17.3 rooms-near: the roof's lawn round the pool is blocked in FireRed (a flower bed edge), named planter"
-  },
-  {
-   "tileset": "secondary/condominiums",
-   "ids": [
-    "323"
-   ],
-   "kind": "planter",
-   "note": "0.17.3 rooms-near: the roof's green tiles, blocked in FireRed on the roof's beds"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -7309,27 +7168,6 @@
    "note": "0.19.0 rooms-sevii-by-rule: the tower's sloped glass corners round the roof and its front below it, every cell blocked: wall (was unclear: diagonal blue and green glass panels)"
   },
   {
-   "tileset": "secondary/trainer_tower",
-   "ids": [
-    "392",
-    "393",
-    "394",
-    "395",
-    "396",
-    "397",
-    "398",
-    "399",
-    "39a",
-    "39b",
-    "39c",
-    "39d",
-    "39e",
-    "39f"
-   ],
-   "kind": "monitor",
-   "note": "0.19.0 rooms-sevii-by-rule: the lit panel in the back wall of each floor's niche, one lamp per floor (1F one, 6F six): a floor indicator hung on the wall (was unclear: wall panels with orange lamps)"
-  },
-  {
    "tileset": "secondary/island_harbor",
    "ids": [
     "291",
@@ -7381,7 +7219,7 @@
     "2c6",
     "2ce"
    ],
-   "kind": "window",
+   "kind": "round window",
    "note": "indoor-wall-details: the Fighting Dojo's round window (was taken for a statue)"
   },
   {
@@ -7434,14 +7272,6 @@
    ],
    "kind": "gym crest",
    "note": "indoor-wall-details: the gym's emblem on the back wall"
-  },
-  {
-   "tileset": "secondary/restaurant_hotel",
-   "ids": [
-    "29f"
-   ],
-   "kind": "armchair",
-   "note": "blue armchair beside a table (walkable)"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -7596,14 +7426,6 @@
    "note": "walkable-furniture: seen as stool (walked)"
   },
   {
-   "tileset": "secondary/museum",
-   "ids": [
-    "2df"
-   ],
-   "kind": "chair",
-   "note": "walkable-furniture: seen as chair (walked)"
-  },
-  {
    "tileset": "secondary/lab",
    "ids": [
     "2ca",
@@ -7611,6 +7433,14 @@
    ],
    "kind": "chair",
    "note": "walkable-furniture: seen as seat (walked)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "29f"
+   ],
+   "kind": "picture",
+   "note": "RC-5: a chart pinned to the left wall of Oak's lab, seen edge-on (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)"
   },
   {
    "tileset": "secondary/lab",
@@ -7695,6 +7525,16 @@
    "note": "walkable-furniture: seen as chair (walked)"
   },
   {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2f8",
+    "2f9",
+    "2fa"
+   ],
+   "kind": "shutter",
+   "note": "the grey barred shutter across a way through (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "primary/building",
    "ids": [
     "047",
@@ -7724,13 +7564,10 @@
   {
    "tileset": "primary/building",
    "ids": [
-    "038",
     "03e",
     "03f",
-    "0bb",
     "0bc",
     "0bd",
-    "11b",
     "11c",
     "11d",
     "182"
@@ -7775,6 +7612,25 @@
    "note": "walkable-furniture: the top, foot or side of a kitchen beside it, never a piece of its own"
   },
   {
+   "tileset": "primary/building",
+   "ids": [
+    "038",
+    "0bb",
+    "11b"
+   ],
+   "kind": "dresser",
+   "note": "the bottom of a chest of drawers (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "172",
+    "17a"
+   ],
+   "kind": "table",
+   "note": "a low table with a blue top (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/restaurant_hotel",
    "ids": [
     "281"
@@ -7783,12 +7639,36 @@
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
   },
   {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "29f"
+   ],
+   "kind": "walked blue stool",
+   "note": "a small blue seat (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/ss_anne",
    "ids": [
     "30b"
    ],
    "kind": "plant",
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "397"
+   ],
+   "kind": "crates",
+   "note": "a crate, drawn as 38f beside it (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "304"
+   ],
+   "kind": "wall",
+   "note": "the back wall over the Captain's chair (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/condominiums",
@@ -7802,6 +7682,69 @@
    ],
    "kind": "plant",
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2cb",
+    "304",
+    "2d3"
+   ],
+   "kind": "walked sofa",
+   "note": "the blue couch by the right wall (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2cd",
+    "2cf",
+    "2d5",
+    "2d6",
+    "2d7",
+    "2dd",
+    "2de",
+    "2df"
+   ],
+   "kind": "table",
+   "note": "the big yellow table with the computers on it (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "31c",
+    "32c",
+    "32d",
+    "324",
+    "352",
+    "353",
+    "354",
+    "355",
+    "351",
+    "323"
+   ],
+   "kind": "wall",
+   "note": "the building's front under the roof (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "344",
+    "345",
+    "34c",
+    "34d"
+   ],
+   "kind": "window",
+   "note": "windows in the building's front under the roof (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "33c",
+    "33d",
+    "33e"
+   ],
+   "kind": "rail",
+   "note": "the orange fence on the roof (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/generic_building_1",
@@ -7901,6 +7844,20 @@
    "note": "walkable-furniture: the top, foot or side of a bookshelf beside it, never a piece of its own"
   },
   {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "302",
+    "304",
+    "2ff",
+    "2f6",
+    "2f2",
+    "2fc",
+    "2f5"
+   ],
+   "kind": "rail",
+   "note": "the pen's fence (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/school",
    "ids": [
     "281",
@@ -7916,14 +7873,6 @@
    ],
    "kind": "plant",
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
-  },
-  {
-   "tileset": "secondary/burgled_house",
-   "ids": [
-    "297"
-   ],
-   "kind": "cupboard",
-   "note": "walkable-furniture: the top, foot or side of a cupboard beside it, never a piece of its own"
   },
   {
    "tileset": "secondary/sea_cottage",
@@ -7959,6 +7908,22 @@
    "note": "walkable-furniture: the top, foot or side of a display case beside it, never a piece of its own"
   },
   {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2b0"
+   ],
+   "kind": "display case",
+   "note": "the yellow stand with its label (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2df"
+   ],
+   "kind": "walked display case",
+   "note": "the foot of the yellow stand (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/lab",
    "ids": [
     "2b0",
@@ -7979,6 +7944,27 @@
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
   },
   {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2de",
+    "2e6",
+    "2e5",
+    "2e3",
+    "2eb",
+    "2e4"
+   ],
+   "kind": "walked sofa",
+   "note": "the blue couches of the lounge, sat on (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "304"
+   ],
+   "kind": "PC",
+   "note": "the top of a PC (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/game_corner",
    "ids": [
     "2d5",
@@ -7987,6 +7973,30 @@
    ],
    "kind": "plant",
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2fc"
+   ],
+   "kind": "PC",
+   "note": "the top of a PC (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2df"
+   ],
+   "kind": "machine",
+   "note": "the Photo Printer by the right wall (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2e7"
+   ],
+   "kind": "wall",
+   "note": "a bush painted on the wall (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/silph_co",
@@ -8017,6 +8027,14 @@
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
   },
   {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2f1"
+   ],
+   "kind": "bed",
+   "note": "the foot of Lorelei's bed (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/trainer_tower",
    "ids": [
     "2d5",
@@ -8024,6 +8042,40 @@
    ],
    "kind": "plant",
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2ac",
+    "28d",
+    "2a1",
+    "2ad",
+    "2ce",
+    "2a2"
+   ],
+   "kind": "counter",
+   "note": "the lobby's red reception counters (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "392",
+    "393",
+    "394",
+    "395",
+    "396",
+    "397",
+    "398",
+    "399",
+    "39a",
+    "39b",
+    "39c",
+    "39d",
+    "39e",
+    "39f"
+   ],
+   "kind": "button panel",
+   "note": "the floor's lamps on the back wall (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/pewter_gym",
@@ -8055,8 +8107,8 @@
    "ids": [
     "2b0"
    ],
-   "kind": "bin",
-   "note": "walkable-furniture: the top, foot or side of a bin beside it, never a piece of its own"
+   "kind": "floor mark",
+   "note": "the foot of a coil, walked over: painted as FireRed draws it (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/celadon_gym",
@@ -8075,12 +8127,28 @@
    "note": "walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own"
   },
   {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "29f"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's badge on the wall (seen beside FireRed's drawing)"
+  },
+  {
    "tileset": "secondary/saffron_gym",
    "ids": [
     "296"
    ],
    "kind": "gym statue",
    "note": "walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "2a5"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's badge on the wall (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/cinnabar_gym",
@@ -8113,6 +8181,493 @@
    ],
    "kind": "walked blue stool",
    "note": "blue cushioned stool (walkable)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2a7",
+    "2af"
+   ],
+   "kind": "walked sofa",
+   "note": "the blue couch at the right wall (upper floor), sat on (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "338",
+    "331"
+   ],
+   "kind": "counter",
+   "note": "the end of the red counter (Indigo Plateau) (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/cerulean_gym",
+   "ids": [
+    "2a0",
+    "2a3",
+    "2a4",
+    "2ab",
+    "2ac",
+    "2c6"
+   ],
+   "kind": "floor mark",
+   "note": "the pool ladders and the diving board, painted under RED"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "2b6",
+    "2b7"
+   ],
+   "kind": "floor mark",
+   "note": "the flowers in the floor, painted under RED"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "362",
+    "363",
+    "36a",
+    "36b"
+   ],
+   "kind": "glass screen",
+   "note": "the blue glass on cells one walks on"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "386",
+    "3a0",
+    "38e",
+    "3dd",
+    "3a2",
+    "395",
+    "3dc",
+    "39d",
+    "3d8",
+    "3e0",
+    "3d4",
+    "3e3",
+    "3db",
+    "3d5"
+   ],
+   "kind": "orb lamp",
+   "note": "the four lamps with green orbs"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3a5",
+    "3a6",
+    "3a7",
+    "3ad",
+    "3af",
+    "3b5",
+    "3b6",
+    "3b7",
+    "3bd",
+    "3bf"
+   ],
+   "kind": "counter",
+   "note": "the president's desk, the yellow eight-sided table"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "399",
+    "39a",
+    "39b",
+    "39c",
+    "3a1",
+    "3a2",
+    "3a3",
+    "3a4"
+   ],
+   "kind": "bed",
+   "note": "the two beds"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3ef"
+   ],
+   "kind": "PC",
+   "note": "the top of a PC (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3f4"
+   ],
+   "kind": "desk",
+   "note": "papers and books on a desk (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "2b3"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's emblem on the back wall"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2b4"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's emblem on the back wall"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "28c"
+   ],
+   "kind": "window",
+   "note": "the small windows of the back wall"
+  },
+  {
+   "tileset": "secondary/cerulean_gym",
+   "ids": [
+    "2cb"
+   ],
+   "kind": "round window",
+   "note": "the round lamps on the back wall"
+  },
+  {
+   "tileset": "secondary/cerulean_gym",
+   "ids": [
+    "294"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's badge on the wall (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "312",
+    "316",
+    "31a",
+    "31e"
+   ],
+   "kind": "sofa",
+   "note": "the benches at the sides"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2de"
+   ],
+   "kind": "stool",
+   "note": "the stools before the counters"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "299",
+    "29a",
+    "29b",
+    "2a1",
+    "2a2",
+    "2a3",
+    "2a9",
+    "2aa",
+    "2ab"
+   ],
+   "kind": "floor mark",
+   "note": "the purified zone"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "2a9",
+    "2aa",
+    "2ab",
+    "2ac"
+   ],
+   "kind": "floor mark",
+   "note": "blueprints lying on the floor"
+  },
+  {
+   "tileset": "secondary/burgled_house",
+   "ids": [
+    "298",
+    "29c",
+    "29d",
+    "2a0",
+    "2a1",
+    "2a6",
+    "2a8",
+    "2a9",
+    "2ac",
+    "2ad"
+   ],
+   "kind": "floor mark",
+   "note": "the tracks and what was thrown about"
+  },
+  {
+   "tileset": "secondary/burgled_house",
+   "ids": [
+    "297"
+   ],
+   "kind": "dresser",
+   "note": "the bottom of a chest of drawers (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/burgled_house",
+   "ids": [
+    "2b0"
+   ],
+   "kind": "rubble",
+   "note": "things thrown under the table (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/bike_shop",
+   "ids": [
+    "28c"
+   ],
+   "kind": "floor mark",
+   "note": "spanners lying on the floor"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "290",
+    "291",
+    "292",
+    "293",
+    "295"
+   ],
+   "kind": "floor mark",
+   "note": "the floor numbers"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "339",
+    "341",
+    "349",
+    "34a",
+    "352",
+    "35a",
+    "350",
+    "35d",
+    "358",
+    "351"
+   ],
+   "kind": "rail",
+   "note": "the green fence round the roof (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2e4"
+   ],
+   "kind": "flower vase",
+   "note": "the Dojo flower"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2e3"
+   ],
+   "kind": "flower vase",
+   "note": "a white flower in its vase (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "123",
+    "124",
+    "125",
+    "12b",
+    "12c",
+    "12d",
+    "133",
+    "134",
+    "135"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the houses' blue rug with its border (walkable)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "31b",
+    "2c2",
+    "29b",
+    "31e",
+    "2cb",
+    "2c4",
+    "323",
+    "2ca",
+    "2a3",
+    "2c3",
+    "317",
+    "31c",
+    "31d",
+    "326",
+    "327",
+    "328",
+    "329",
+    "32a",
+    "32b",
+    "32c",
+    "32d"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the gatehouses' blue runners, along and across (walkable)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2ec",
+    "2ed",
+    "2ee",
+    "2ef",
+    "2f3",
+    "2f4",
+    "2f5",
+    "2f6",
+    "2f7"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the blue rug round the lounge table (walkable)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "286"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the orange carpet (the Secret House, Lorelei's house; walkable)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "288",
+    "292",
+    "293",
+    "299",
+    "29a",
+    "29b",
+    "2a1",
+    "2bc",
+    "2be"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the Safari entrance's green runner with its ball (walkable)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "29a",
+    "29b",
+    "29c",
+    "2a2",
+    "2a3",
+    "2a4",
+    "2aa",
+    "2ab",
+    "2ac"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the pink rug under the table (walkable)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2c2",
+    "2c3",
+    "2c4",
+    "2ca",
+    "2cb",
+    "2cc",
+    "2d2",
+    "2d3",
+    "2d4"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the Dojo's green mat (walkable)"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2b7",
+    "2bb",
+    "2be",
+    "2c1",
+    "2c3",
+    "2c4",
+    "2cc",
+    "2ce",
+    "2e1"
+   ],
+   "kind": "floor mark",
+   "note": "the grates and door mats painted on the floor: the model's floor has none"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2a9",
+    "2aa",
+    "2ab",
+    "2b1",
+    "2b2",
+    "2b3",
+    "2b9",
+    "2ba",
+    "2bb"
+   ],
+   "kind": "floor mark",
+   "note": "the rug, painted under RED"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2c8",
+    "2c9",
+    "2ca",
+    "2cb",
+    "2cc",
+    "2cd",
+    "2ce",
+    "2d0",
+    "2d1",
+    "2d2",
+    "2d8",
+    "2d9",
+    "2da",
+    "2dc",
+    "2e4",
+    "2e5"
+   ],
+   "kind": "floor mark",
+   "note": "the carpet round the first floor's desk"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "2a1",
+    "2a2",
+    "2a3",
+    "2a4"
+   ],
+   "kind": "floor mark",
+   "note": "the diamonds painted in the floor"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2d2",
+    "2d3",
+    "2d4",
+    "2da",
+    "2db",
+    "2dc"
+   ],
+   "kind": "floor mark",
+   "note": "the lobby's ball emblems painted in the floor"
   },
   {
    "tileset": "primary/building",
@@ -8670,13 +9225,6 @@
    "why": "floor with a shadow under the desk"
   },
   {
-   "tileset": "secondary/bike_shop",
-   "ids": [
-    "28c"
-   ],
-   "why": "a wrench lying on the floor"
-  },
-  {
    "tileset": "secondary/sea_cottage",
    "ids": [
     "2a8"
@@ -8742,28 +9290,6 @@
     "2cf"
    ],
    "why": "the lower edge of something on the wall row"
-  },
-  {
-   "tileset": "secondary/cinnabar_gym",
-   "ids": [
-    "2b4"
-   ],
-   "why": "an emblem on the wall"
-  },
-  {
-   "tileset": "secondary/celadon_gym",
-   "ids": [
-    "2b3"
-   ],
-   "why": "an emblem on the wall"
-  },
-  {
-   "tileset": "secondary/celadon_gym",
-   "ids": [
-    "2b6",
-    "2b7"
-   ],
-   "why": "flowers in the floor, walked over"
   }
  ]
 }

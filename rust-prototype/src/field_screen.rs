@@ -32,6 +32,7 @@ pub(super) fn white_out(
         Ok(loss) => (loss, None),
         Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
     };
+    state.quest_warped = true;
     let home = map == "home";
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
@@ -281,6 +282,7 @@ pub(super) struct Field {
     /// random facing (VsSeekerResetObjectMovementAfterChargeComplete).
     seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
+    cries: firered_native_prototype::encounter::AmbientCry,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
     /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
@@ -559,6 +561,7 @@ impl Field {
             poison_fx: false,
             seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
+            cries: Default::default(),
             wild_mon: None,
             wild_party_slot: 0,
             participants: 0,
@@ -1050,6 +1053,16 @@ impl Field {
             }
         }
         Ok(())
+    }
+    /// Whether a coordinate trigger or a trainer's sight waits on the cell he stands on.
+    fn waits_here(&self, simulation: &Simulation, session: &Session) -> bool {
+        let game = &simulation.game;
+        if game.motion.is_some() || game.sky.is_some() {
+            return false;
+        }
+        let trigger = self.actor_data.maps.get(&game.map).is_some_and(|m| !matches!(m.coord_at(game.position, game.elevation, &session.state), Ok(None)));
+        let seen = self.actors.map == game.map && first_seeing(&self.actors, &self.data, &simulation.world, &game.map, game.position, &session.state).is_some();
+        trigger || seen
     }
     fn target(&self, map: Option<[u8; 2]>) -> Result<(), String> {
         if let Some(number) = map {
@@ -3968,7 +3981,7 @@ pub(super) fn sweet_keep_player(
             let Ok(m) = pieces.get(e) else { continue };
             let Some(mut own) = materials.get(&m.0).cloned() else { continue };
             own.extension.keep_from_scent();
-            c.entity(e).insert((MeshMaterial3d(materials.add(own)), ScentKept));
+            c.entity(e).try_insert((MeshMaterial3d(materials.add(own)), ScentKept));
         }
     }
 }
@@ -3999,11 +4012,11 @@ pub(super) fn sweet_tint_plain(
             let Some(base) = standard.get(&m.0) else { continue };
             let object = std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| people.get(a).is_ok_and(|who| !who.is_player()));
             let handle = cache.entry((m.0.id(), object)).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade, object))).clone();
-            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
         }
     } else if !worn.is_empty() {
         for (e, w) in &worn {
-            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().insert(MeshMaterial3d(w.0.clone()));
+            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().try_insert(MeshMaterial3d(w.0.clone()));
         }
         cache.clear();
     }
@@ -4012,6 +4025,24 @@ pub(super) fn sweet_tint_plain(
 /// The step-event block of `update` (FireRed field_control_avatar.c: what runs when a step ends, on the cell he stands on).
 /// The resources come as `&mut ResMut` so that only a real write marks one changed, as in the block before it moved.
 /// Returns whether it started something that ends the frame: a script, a dialogue, a battle, or an error (the block's early returns).
+/// `step_events` as the tick loop asks it: true, too, where the step ended on a cell the field's own frame has something to look at (a coordinate
+/// trigger, a trainer's sight), so the frame's ticks stop there: a held key would walk on before the look (C19: the Cycling Road's gates).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tick_step_events(
+    field: &mut ResMut<Field>,
+    simulation: &mut ResMut<Simulation>,
+    session: &mut ResMut<Session>,
+    prefs: &Preferences,
+    replay: &Replay,
+    battle: &mut ResMut<super::battle_screen::Screen>,
+    roamers: &super::roaming::Roamers,
+    sound: &mut ResMut<super::sound_device::SoundPlayer>,
+    started: bool,
+) -> bool {
+    let waits = field.waits_here(simulation, session);
+    step_events(field, simulation, session, prefs, replay, battle, roamers, sound, started) || waits
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step_events(
     mut field: &mut ResMut<Field>,
@@ -4096,6 +4127,9 @@ pub(super) fn step_events(
                 match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
                     Ok(step) => {
                         use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        if let Some(hook) = ice_hook(step) {
+                            super::sound_device::ask(hook);
+                        }
                         let (cell, metatile) = match step {
                             IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
                             IceStep::Breaks(c) => (Some(c), ICE_HOLE),
@@ -4229,8 +4263,10 @@ pub(super) fn step_events(
             }
         }
         // Wild encounters are their own setting (on by default), not part of the partial original
-        // field scripts or the rival-battle shortcut (BL-2864).
+        // field scripts or the rival-battle shortcut (BL-2864). A trigger or a sight on this cell comes first (ProcessPlayerFieldInput): the
+        // step then counts no Repel step and rolls no wild Pokemon.
         if walked
+            && !field.waits_here(simulation, session)
             && prefs.wild_encounters
             && !field.active()
             && !started
@@ -4364,6 +4400,10 @@ pub(super) fn update(
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
 ) {
+    // The quest log's recap is on: the field's own events wait for it (recap.rs).
+    if session.recap.active() {
+        return;
+    }
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
     // battle (a trainer who could not battle) leaves none playing.
@@ -4698,6 +4738,18 @@ pub(super) fn update(
         });
     }
     escalator_sound(&mut simulation.game.escalator, &mut sound.sounds);
+    // BUG-11adf03a: the map's wild Pokemon call now and then (overworld.c UpdateAmbientCry).
+    if !battle.active {
+        let map = simulation.game.map.clone();
+        let surfing = firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position));
+        let field = &mut *field;
+        let tables = field.encounter_data.encounters.get(&map).map(|m| m.chosen(0));
+        if let Some(call) = field.cries.tick(&map, tables, surfing, time.delta_secs() * 60.) {
+            if let Some(kind) = session.data.ids.get(&format!("SPECIES_{}", call.species.to_ascii_uppercase())) {
+                sound.sounds.cry_ambient(*kind, call.pan, call.volume);
+            }
+        }
+    }
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);
@@ -4705,6 +4757,11 @@ pub(super) fn update(
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");
+    }
+    // The quest log (6c): the item uses the screens queued are told where the player stands.
+    if !session.state.quest_events.is_empty() {
+        let observed = super::quest_observed(&simulation);
+        super::quest_tell::told_items(&mut session, &observed);
     }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {
@@ -4810,6 +4867,14 @@ pub(super) fn update(
             if session.state.rules().modern_extras() {
                 let st = &mut session.state;
                 firered_native_prototype::pokerus::after_battle(&mut st.party, &mut st.rng);
+            }
+        }
+        // The quest log (6c): a wild Pokemon defeated or caught is told where the player stands.
+        if battle.battle.winner == Some(0) {
+            let kind = session.data.ids.get(&format!("SPECIES_{}", battle.battle.mons[1].species.to_ascii_uppercase())).copied();
+            if let Some(foe) = kind {
+                let (observed, sec) = (super::quest_observed(&simulation), super::quest_tell::map_sec(&simulation));
+                super::quest_tell::wild_over(&mut session, &observed, sec, foe, battle.battle.caught);
             }
         }
         field.waiting = None;
@@ -5032,6 +5097,14 @@ pub(super) fn update(
                                 let Session { data, state, .. } = &mut *session;
                                 state.pickup(data);
                             }
+                            // The quest log (6c): the trainer defeated, told by its class with the foe's last Pokemon and the player's.
+                            if mode != TOWER_MODE {
+                                let class = session.data.trainer(trainer).map(|t| t.cls.clone()).unwrap_or_default();
+                                let foe = session.data.ids.get(&format!("SPECIES_{}", battle.battle.mons[1].species.to_ascii_uppercase())).copied().unwrap_or(0);
+                                let (mine, hp) = session.state.party.get(field.trainer_party_slot).map_or((0, 0), |p| (p.species, super::quest_tell::hp_fraction(p.hp, p.stats[0])));
+                                let (observed, sec) = (super::quest_observed(&simulation), super::quest_tell::map_sec(&simulation));
+                                super::quest_tell::trainer_won(&mut session, &observed, sec, &class, foe, mine, trainer, hp);
+                            }
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
@@ -5211,6 +5284,8 @@ pub(super) fn update(
                     if shop.shop.open {
                         return Ok(());
                     }
+                    // The quest log (6c): what the visit bought and sold is told as the door closes.
+                    super::quest_tell::shop_closed(&mut session, &simulation, &shop.shop);
                 }
                 Host::Lock(all) => {
                     if !all && field.actors.stepping(field.selected) {
@@ -12071,6 +12146,8 @@ mod no_save_tests {
                     sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
                 }
                 tick(&mut rig.app, n % 4 == 0);
+                // (the autosave is written on another thread: quick frames can all pass before it lands, so the write is joined)
+                super::super::persistence::finish_writing(&rig.recovery).unwrap();
                 if rig.recovery.exists() {
                     break;
                 }
@@ -13294,6 +13371,8 @@ mod tower_tests;
 #[cfg(test)]
 mod flute_tests;
 #[cfg(test)]
+mod map_sound_tests;
+#[cfg(test)]
 mod fame_tests;
 #[cfg(test)]
 mod repel_tests;
@@ -14204,6 +14283,16 @@ pub(crate) mod badge_row_tests {
     }
 }
 
+/// BUG-11adf03a: the sound of a step on the Icefall Cave's ice (IcefallCaveIcePerStepCallback: SE_ICE_CRACK as it cracks, SE_ICE_BREAK as it breaks).
+fn ice_hook(step: firered_native_prototype::specials_rest::IceStep) -> Option<&'static str> {
+    use firered_native_prototype::specials_rest::IceStep;
+    match step {
+        IceStep::Cracks(_) => Some("ice.crack"),
+        IceStep::Breaks(_) => Some("ice.break"),
+        IceStep::Nothing => None,
+    }
+}
+
 /// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
 /// under Modern and neither under FireRed original, with the trainer's level from its class.
 /// EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts; `asked` is the game's mark (Game::escalator), taken.
@@ -14343,6 +14432,13 @@ mod standing_pokemon_tests {
 #[cfg(test)]
 mod escalator_tests {
     use super::*;
+
+    /// BUG-11adf03a: cracking and breaking ice each have their sound.
+    #[test]
+    fn the_ice_cracks_and_breaks_aloud() {
+        use firered_native_prototype::{specials_rest::IceStep, Cell};
+        assert_eq!([ice_hook(IceStep::Cracks(Cell(1, 1))), ice_hook(IceStep::Breaks(Cell(1, 1))), ice_hook(IceStep::Nothing)], [Some("ice.crack"), Some("ice.break"), None]);
+    }
 
     /// BUG-11adf03a: the ride's mark is played as SE_ESCALATOR once.
     #[test]

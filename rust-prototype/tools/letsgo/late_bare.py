@@ -7,6 +7,7 @@ bed showed through as grey stone and water); the game draws its own ground only 
 This is not `import_letsgo_field.bare_samples` (BUG-7fe14cbb), which runs inside a map's own making and counts a standing piece as drawn: that one marks gaps of the map's
 own ground rules, this one the gaps left after everything. And it is not the ground-holes design (marks that should not be there): this adds the missing ones.
 `run` is called by import_letsgo_field.water_then_walls, after water_pass and before the walls; nothing may change a map's files after it."""
+import glb_stage
 import json
 import os
 
@@ -48,9 +49,10 @@ def plan(files, fm, holes, res, grid=None):
         rows = [sum(1 for i in range(res) if any(cls == 'land' and _deck(n) for _, cls, n in layers.get((z * res + j, x * res + i), ()))) for j in range(res)]
         return max(rows) >= DECK_SHARE
     add, remove = [], []
+    wet = area_rules.cycling_water(fm)      # BUG-18d92d0a: ridden and surfed on, and water to look at: no ground of the game's there
     for z in range(h):
         for x in range(w):
-            if not area_rules.walkable(fm, x, z):
+            if not area_rules.walkable(fm, x, z) or (x, z) in wet:
                 continue
             deck = deck_cell(x, z)
             # walked-sheet (1.3.3): a walked cell whose ground lies only a step or more under its walking height, at every sample, is bare as one with none:
@@ -102,7 +104,7 @@ def apply(out, mid, fm, log=print, write=True):
             heights['hole_soil'] = [''.join(r) for r in srows]
         with open(hpath + '.part', 'w', encoding='utf-8') as f:
             json.dump(heights, f)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
     if got or gone:
         cells = sorted({(i // heights['res'], j // heights['res']) for j, i in got})
         log(f'{mid}: late bare: {len(got)} sample(s) of {len(cells)} walked cell(s) had no ground in the finished files and no hole mark, now holes (first {cells[:6]}); {len(gone)} mark(s) of deck cells taken out')

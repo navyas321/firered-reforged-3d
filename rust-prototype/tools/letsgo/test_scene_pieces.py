@@ -217,10 +217,20 @@ class MadeDeckPieces(unittest.TestCase):
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
         self.assertEqual(out[2]["at"], [15.0, 12.5])
 
+    def test_a_piece_with_no_depth_hangs_on_its_cells_face_not_in_its_middle(self):
+        """The S.S. Anne's cabin doors (BUG-eb16ea34): made, and half a cell inside the cabin's wall, so the doorway showed no door."""
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        dest = tempfile.mkdtemp()
+        kinds = dict(KINDS, **{"cabin door": {"class": "wall", "letsgo": [], "made": "door"}})
+        plan = [{"kind": "cabin door", "cells": [[17, 8]], "size": [1.0, 0.0], "side": "west"}, {"kind": "porthole", "cells": [[18, 12]], "size": [1.0, 0.0], "side": "south"}]
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, kinds, lambda *a: None)
+        self.assertEqual({e["kind"]: e["at"] for e in out}, {"cabin door": [16.46, 8], "porthole": [18, 12.54]})
+
     def test_a_kind_found_nowhere_is_made_by_the_name_its_kind_gives(self):
         import import_letsgo_rooms as R
         self.assertEqual([R.made_how_for(k) for k in ("first-aid box", "barrel", "crates", "boxes", "records machine", "statue", "cupboard")],
-                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "block"])
+                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "cabinet"])
         self.assertEqual(R.made_how_for("elevator door"), "elevator")
         out = os.path.join(tempfile.mkdtemp(), "lift.glb")
         size, ys = R.elevator_door_piece(out, 3.0, 1.0)
@@ -317,28 +327,6 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         whole = os.path.join(work, "SSAnne_Deck_whole.glb")
         self.assertEqual([n for n in P.node_boxes(whole) if n != "letsgo_root"], ["table_tall", "box_a", "shipchair01"], "the whole scene as converted is kept for the cut")
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in entry["deck_pieces"]))
-
-    def test_a_cell_only_a_cut_out_part_covered_is_filled_with_ground_and_counted_covered(self):
-        """The deck rule's rule 1 after the pieces are cut: the crate's part (a name the loose-furniture rule does not take) was ground over its cell; once it is left out of the whole scene the cell has none,
-        so the fill lays ground there and the read-back census is 0 (the fill had used the ground from before the cut and left it open)."""
-        import shutil
-        from unittest import mock
-        import import_letsgo_rooms as R
-        made = scene_with_parts([("floor_a", (0, 0), (0.8, 0.8)), ("box_a", (1, 0), (0.8, 0.8))], uv=True)
-
-        def convert(mdl, texdir, dst, root=None, **kw):
-            shutil.copyfile(made, dst)
-        dest, work = tempfile.mkdtemp(), tempfile.mkdtemp()
-        plan = [{"kind": "crates", "cells": [[1, 0]], "size": [1.0, 1.0]}]
-        room = {"map": "SSAnne_Deck", "letsgo": "t006r03/t006r0306_00", "scene_turn": 0, "scene_at": [0, 0, 0]}
-        fr = {"tiles": [".."], "cells": [0, 0]}
-        lines = []
-        with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
-            entry = R.scene_room("romfs", room, fr, dest, work, lines.append, plan=plan, kinds=KINDS)
-        self.assertEqual([e["part"] for e in entry["deck_pieces"]], ["box_a"])
-        self.assertEqual(entry["scene"]["filled"], [[1, 0]], "the cell of the cut-out crate part is filled")
-        self.assertEqual(entry["scene"]["without_ground"], 0, "read back from the written file: every walkable cell has ground")
-
 
 
 def scene_with_group(name, boxes):

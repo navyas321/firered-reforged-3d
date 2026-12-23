@@ -1,0 +1,9 @@
+{
+ "id": "thin-ice-shows-its-cracks",
+ "areas": [
+  "icefall_cave_1f"
+ ],
+ "changes": "Icefall Cave's thin ice is marked with cracks where one falls through.",
+ "gains": "Thin ice you can see.",
+ "at": "1.4.0"
+}
