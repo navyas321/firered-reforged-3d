@@ -64,8 +64,9 @@ fn turned(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
 
 /// The lens the battle is seen through: the waiting clip's own, giving way to the game's by how far the camera has gone to another view
 /// (`away`, 0 to 1).
-pub fn lens(_clip: Option<f32>, own: f32, _away: f32) -> f32 {
-    own
+pub fn lens(clip: Option<f32>, own: f32, away: f32) -> f32 {
+    let away = away.clamp(0., 1.);
+    clip.map_or(own, |f| f * (1. - away) + own * away)
 }
 
 /// Which clip plays and how far it is.

@@ -4,6 +4,7 @@
 //! sweep and small hit shakes. The battle UI turns into a translucent overlay.
 use super::*;
 use firered_native_prototype::battle_camera;
+use firered_native_prototype::battle_waiting;
 use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
@@ -145,6 +146,8 @@ pub(super) struct Stages {
     scenes: HashMap<String, Handle<Scene>>,
     by_map: HashMap<String, String>,
     sky: Option<Handle<Scene>>,
+    /// Let's Go's waiting clips of the arena (`battle/waiting.json`); none where Setup made none.
+    waiting: Vec<battle_waiting::Clip>,
 }
 #[derive(Component)]
 pub(super) struct StagePart;
@@ -157,6 +160,8 @@ pub(super) struct StageState {
     pub world: Option<Frame>,
     /// FR3D_CAMERA_LOG: the battle's count so far (`camera_measure`).
     measure: camera_measure::Log,
+    /// Let's Go's waiting clip that is playing (`battle_waiting`); a new battle starts with the first.
+    wait: battle_waiting::Waiting,
     started: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
@@ -240,6 +245,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     let mut stages = Stages::default();
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/battle/battle.json");
+    stages.waiting = std::fs::read_to_string(path.with_file_name("waiting.json")).map(|t| battle_waiting::parse(&t)).unwrap_or_default();
     if let Some(manifest) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
         for (name, entry) in manifest.as_object().into_iter().flatten() {
             let Some(file) = entry["path"].as_str() else { continue };
@@ -1792,6 +1798,7 @@ pub(super) fn camera(
     // A new battle starts with no height kept from the last one's views.
     if !on {
         *latched = Default::default();
+        state.wait = Default::default();
         if let Some((part, seen)) = state.measure.end() {
             say_measured(&state, layout.double, &part, seen);
         }
@@ -1884,6 +1891,13 @@ pub(super) fn camera(
         let k = state.arc.mix * state.arc.mix * (3. - 2. * state.arc.mix);
         eye = old_eye.lerp(eye, k);
         look = old_look.lerp(look, k);
+    }
+    // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
+    // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
+    let clip = if battle_strip::in_world() || !director.player.battle_camera { None } else { state.wait.pose(&stages.waiting, if running { dt } else { 0. }) };
+    if let Some(p) = clip {
+        eye = STAGE + Vec3::from(p.eye);
+        look = eye + Vec3::from(p.forward) * 8.;
     }
     let main = (eye, look);
     // BC-20: the pose a look is sized from is the wide view's place when the look began (no look: the place now).
@@ -2087,7 +2101,10 @@ pub(super) fn camera(
         let _ = out.flush();
     }
     *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
+    let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
+    let away = if front { 1. } else { state.side_k.max(state.path.move_k).max(big.0) };
+    let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), away);
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.05, far: 600., ..default() });
 }
 
 /// Settles where the battle stands (BS-1, BS-2) at its first frame and keeps the frame in use up to date every frame: outdoors the
