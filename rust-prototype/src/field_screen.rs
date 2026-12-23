@@ -194,6 +194,8 @@ pub(super) struct Field {
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
+    /// The title is over the game (`Preferences::title`): the game behind it is nobody's, and no trainer sees it.
+    title_up: bool,
     selected: u16,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
@@ -545,6 +547,7 @@ impl Field {
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
+            title_up: false,
             selected: 0,
             hold: Default::default(),
             before_game: None,
@@ -8899,6 +8902,52 @@ pub(crate) mod trainer_battle_tests {
         }
         let view = *app.world().get::<Transform>(camera).unwrap();
         assert!(view.translation.is_finite() && view.translation != Vec3::ZERO, "the camera was never placed: {view:?}");
+    }
+
+    /// The launcher's title stands over the newest save's game: a trainer there does not start on him behind it (his walk, his
+    /// words and his battle would run under the menu). Once the title is gone, the same field sees him.
+    #[test]
+    fn no_trainer_sees_the_game_behind_the_title() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut actors = Field::new(0).on(&world);
+        actors.actors.load(&actors.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight) = actors.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0).on(&world);
+        let mut frames = |field: &mut Field| {
+            for _ in 0..10 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting() {
+                    break;
+                }
+            }
+            field.sighting()
+        };
+        field.title_up = true;
+        assert!(!frames(&mut field), "a trainer saw him behind the title");
+        field.title_up = false;
+        assert!(frames(&mut field), "he is never seen at all: the check above says nothing");
     }
 
     fn sees_and_walks_up(world: firered_native_prototype::World) {
