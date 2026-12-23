@@ -264,7 +264,7 @@ def open_cards(files, out_dir):
     for emitters in files.values():
         for e in emitters:
             picture = e.get('picture')
-            if not picture or 'mesh' in e or 'trail' in e:
+            if not picture or 'mesh' in e or 'trail' in e or e.get('draw') == 'stretched':    # a streak's ends are its own shape
                 continue
             with Image.open(os.path.join(out_dir, picture['file'])) as img:
                 red, green, blue, alpha = img.convert('RGBA').split()

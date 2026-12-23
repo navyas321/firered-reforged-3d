@@ -588,6 +588,11 @@ def renderer_mesh(bundles, renderer, t):
     return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
 
 
+def also_unread(e, name):
+    """Adds `name` to what a read emitter left unread (a sorted list, or none)."""
+    e['unread'] = sorted({*e.get('unread', ()), name})
+
+
 def fires(e):
     """Whether a read emitter gives any particle at all."""
     return any(k in e for k in ('count', 'rate', 'per_unit'))
@@ -710,7 +715,7 @@ def read(data, shared=(), images=None, grids=None):
         floats, picture, linear, mesh, renderer, size, raw, moved = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None, False))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
         if moved and made.get('sheet', [1, 1]) != [1, 1]:     # how a flipbook's cell and the picture's scale meet is not read
-            made.setdefault('unread', set()).add('picture scale')
+            also_unread(made, 'picture scale')
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
