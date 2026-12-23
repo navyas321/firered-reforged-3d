@@ -332,6 +332,7 @@ def laid_on(model):
 
 
 # The shaders whose picture the game itself reads from the bottom (letsgo_material::turned_family, on kinds 0, TREE and BLEND2).
+KIND_FIRE = 9                                   # letsgo_material::KIND_FIRE
 GAME_TURNED = ('FieldObjectShader', 'FieldDefaultShader', 'FieldWindowShader', 'FieldTreeShader', 'FieldGrassShader', 'FieldEncGrassShader')
 
 
@@ -343,13 +344,22 @@ def game_turns(made):
     return baked or ((lg.get('shader') or '').startswith(GAME_TURNED) and lg.get('kind', 0) in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2))
 
 
+def game_blends(lg, made):
+    """The blend the game gives a material whatever its file says, written into the file too (letsgo_material: water is never cut into holes;
+    BlendMode 5 blends the laid-on cards, water, foam and flame): one answer."""
+    if (lg['kind'] == gf2glb.KIND_WATER and made.get('alphaMode') == 'MASK'
+            or lg.get('blend5') and lg['kind'] in (gf2glb.KIND_BLEND2, gf2glb.KIND_WATER, gf2glb.KIND_WAVE, KIND_FIRE)):
+        made['alphaMode'] = 'BLEND'
+        made.pop('alphaCutoff', None)
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
     each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
-    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first two sets is written as 1 - V, as glTF counts it, of
-    every material the game does not turn itself (`game_turns`)."""
+    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first set is written as 1 - V, as glTF counts it, of every
+    material the game does not turn itself (`game_turns`)."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -507,7 +517,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'
-            out['alphaCutoff'] = min(lg['discard'] if lg['discard'] > 0 else 0.5, 0.6)
+            # the game's own height for a cut (letsgo_material: the file's discard value between 0.35 and 0.6)
+            out['alphaCutoff'] = min(max(lg['discard'], 0.35), 0.6) if lg['discard'] > 0 else 0.5
+        game_blends(lg, out)
         made[index, sampler] = len(j['materials'])
         j['materials'].append(out)
         return made[index, sampler]
@@ -601,7 +613,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             for kind, (name, width) in ATTRIBUTES.items():
                 if kind in cols:
                     values = [tuple(cols[kind][v][:width]) for v in order]
-                    if turns and kind in (3, 4):
+                    if turns and kind == 3:      # the second set stays the file's: the game's shader turns it where it reads it
                         values = [(u, 1.0 - w) for u, w in values]
                     attributes[name] = acc(values, width, target=34962)
             if colours:
