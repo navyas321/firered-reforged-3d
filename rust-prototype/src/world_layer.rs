@@ -87,6 +87,16 @@ pub struct Gate {
     pub turn: f32,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Current {
+    North,
+    South,
+    East,
+    West,
+    Waterfall,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -119,6 +129,9 @@ pub struct Layer {
     /// FireRed land with something on it where the zone has sea (FORM.md): walked ground, reached by surfing to it.
     #[serde(default)]
     pub land: Vec<Cell>,
+    /// FORM.md's `currents`: the water cells FireRed forces a surfer on, `[x, z, way]`. The zone's first form only.
+    #[serde(default)]
+    pub currents: Vec<(i32, i32, Current)>,
     #[serde(default)]
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
@@ -1245,6 +1258,28 @@ mod tests {
         let house = world.map("house");
         let at = |c: Cell| (house.elevation(c), house.behavior(c), house.encounter_type(c));
         assert_eq!((at(Cell(0, 0)), at(Cell(0, 1))), ((3, 0x02, 1), (3, 0, 0)));
+    }
+
+    /// FORM.md's `currents`: each cell answers as FireRed's cell of that behaviour, and the other form (the currents stopped) has none.
+    #[test]
+    fn a_layer_s_currents_carry_a_surfer_in_the_first_form_only() {
+        let mut floor = zone("mt", &["~~~~~#", "......"]);
+        floor.forms.insert("doubles".into(), crate::world_zone::Form { cells: vec!["~~~~~#".into(), "......".into()] });
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower",
+            "currents": [[0, 0, "north"], [1, 0, "south"], [2, 0, "east"], [3, 0, "west"], [4, 0, "waterfall"], [5, 0, "south"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "doubles", "id": 366, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut map = world.map("tower").clone();
+        let pushed = |m: &Map| (0..6).map(|x| (m.behavior(Cell(x, 0)), m.elevation(Cell(x, 0)), m.terrain_walkable(Cell(x, 0)))).collect::<Vec<_>>();
+        let water = |b: u16| (b, 1, true);
+        assert_eq!(pushed(&map), [water(0x52), water(0x53), water(0x50), water(0x51), water(crate::MB_WATERFALL), water(0x53)]);
+        assert_eq!(map.encounter_type(Cell(5, 0)), 2, "the water's own Pokemon, also where the zone had it shut");
+        map.set_layout_named(Some("doubles"));
+        assert!(pushed(&map).iter().all(|c| crate::surf::current_direction(c.0).is_none()), "{:?}", pushed(&map));
     }
 
     #[test]
