@@ -387,6 +387,16 @@ def approach(layer, place, walked):
                 have.add((x, y))
 
 
+def own_walls(layer, zone):
+    """Out of doors a wall on open ground is the place's own tree, in water its rock."""
+    if zone.get("kind") not in ("town", "route"):
+        return
+    for row in layer.get("blocked", []):
+        if row["what"] == "wall":
+            x, z = row["cell"]
+            row["what"] = "rock" if zone["cells"][z][x] == "~" else "tree"
+
+
 def lay(world, maps):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import held
@@ -412,6 +422,7 @@ def lay(world, maps):
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
     left = widen(cases)
     for layer in layers:
+        own_walls(layer, zones[layer["zone"]])
         rows = zones[layer["zone"]]["cells"]
         shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
         approach(layer, maps[layer["firered"]], {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - shut)

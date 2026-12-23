@@ -326,3 +326,13 @@ def test_a_kept_walk_goes_through_the_zone_s_own_doors():
     open_ = floor("..#..")
     assert close._walk(open_, {(0, 0)}, {(4, 0)}, ()) == set()
     assert close._walk(open_, {(0, 0)}, {(4, 0)}, (), [((1, 0), (3, 0))]) == {(0, 0), (1, 0), (3, 0), (4, 0)}
+
+
+def test_a_wall_out_of_doors_is_the_place_s_tree_on_land_and_rock_in_water():
+    """Route 12: the second passage gets a standing wall of the place's own tree or rock."""
+    layer = {"blocked": [{"cell": [0, 0], "what": "wall"}, {"cell": [1, 0], "what": "wall"}, {"cell": [2, 0], "what": "fence"}]}
+    close.own_walls(layer, {"kind": "route", "cells": [".~."]})
+    assert [b["what"] for b in layer["blocked"]] == ["tree", "rock", "fence"]
+    inside = {"blocked": [{"cell": [0, 0], "what": "wall"}]}
+    close.own_walls(inside, {"kind": "room", "cells": ["..."]})
+    assert inside["blocked"][0]["what"] == "wall"
