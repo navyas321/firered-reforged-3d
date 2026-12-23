@@ -135,6 +135,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
         return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
+    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
+        made.cells[ident] = cell
+        made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
     arrivals = {}
     for w in place.get("warps", []):
