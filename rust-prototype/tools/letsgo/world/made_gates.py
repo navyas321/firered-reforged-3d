@@ -9,9 +9,10 @@ from PIL import Image
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_rim': (110, 94, 76, 255), 'hole_dark': (16, 12, 14, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255)}
+OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_rim': (110, 94, 76, 255), 'hole_dark': (16, 12, 14, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
+LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
 
 
 def parts(kind, length):
@@ -39,6 +40,36 @@ def parts(kind, length):
         return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
     if kind == 'dress_wall':
         return [(kind, (a, b, 0.0, 1.2, -0.5, 0.5))]
+    if kind == 'rail':      # a harbour's railing: a post at every cell's edge, two bars
+        posts = [('rail_paint', (x - 0.05, x + 0.05, 0.0, 0.62, -0.05, 0.05)) for x in (a + i for i in range(int(length) + 1))]
+        return posts + [('rail_paint', (a, b, y, y + 0.06, -0.03, 0.03)) for y in (0.3, 0.56)]
+    if kind == 'handrail':      # a lift's bar, out from its back wall (z 0) on two stubs
+        stubs = [('metal', (x - 0.03, x + 0.03, 0.72, 0.78, 0.0, 0.12)) for x in (a + 0.2, b - 0.2)]
+        return stubs + [('metal', (a + 0.1, b - 0.1, 0.72, 0.8, 0.1, 0.18))]
+    if kind == 'lift_panel':      # the floor buttons in their plate, on the wall
+        plate = [('metal', (-0.18, 0.18, 0.55, 1.15, 0.0, 0.05))]
+        return plate + [('screen_light', (x - 0.04, x + 0.04, y, y + 0.08, 0.05, 0.07)) for x in (-0.07, 0.07) for y in (0.65, 0.8, 0.95)]
+    if kind == 'curtain':      # a drawn drape on the wall, its rod over it
+        folds = [('drape', (x, x + 0.2, 0.0, 1.15, 0.0, 0.08 + 0.04 * (i % 2))) for i, x in enumerate((-0.4, -0.2, 0.0, 0.2))]
+        return folds + [('metal', (-0.46, 0.46, 1.15, 1.2, 0.0, 0.1))]
+    if kind == 'doll':      # a plush figure sat on the floor: body, head, ears
+        ears = [('plush', (x - 0.06, x + 0.06, 0.6, 0.74, -0.04, 0.04)) for x in (-0.12, 0.12)]
+        return [('plush', (-0.22, 0.22, 0.0, 0.3, -0.18, 0.18)), ('plush', (-0.17, 0.17, 0.3, 0.6, -0.14, 0.14))] + ears
+    if kind == 'statue':      # a figure's shape on its plinth
+        return [('stone', (-0.34, 0.34, 0.0, 0.3, -0.34, 0.34)), ('stone', (-0.2, 0.2, 0.3, 0.95, -0.16, 0.16)),
+                ('stone', (-0.14, 0.14, 0.95, 1.22, -0.14, 0.14))]
+    if kind == 'column':      # a square pillar from floor to head height with its foot and capital
+        return [('stone', (-0.4, 0.4, 0.0, 0.14, -0.4, 0.4)), ('stone', (-0.28, 0.28, 0.14, 1.46, -0.28, 0.28)),
+                ('stone', (-0.4, 0.4, 1.46, 1.6, -0.4, 0.4))]
+    if kind == 'rug':      # a mat one cell square, stretched by its row; a border about it
+        return [('rug_edge', (-0.5, 0.5, 0.0, 0.008, -0.5, 0.5)), ('rug_cloth', (-0.44, 0.44, 0.008, 0.012, -0.44, 0.44))]
+    if kind == 'ice_spike':      # FireRed's pointed ice: a tall point and two lower ones, each three blocks narrowing upward
+        out = []
+        for cx, cz, high, wide in ((0.0, -0.05, 1.45, 0.3), (-0.24, 0.2, 0.85, 0.2), (0.26, 0.14, 1.0, 0.22)):
+            for i, (low, top, part) in enumerate(((0.0, 0.45, 1.0), (0.45, 0.75, 0.62), (0.75, 1.0, 0.28))):
+                half = wide * part
+                out.append(('ice', (cx - half, cx + half, low * high, top * high, cz - half, cz + half)))
+        return out
     if kind == 'electric_beam':
         posts = [('gate_post', (x, x + 0.25, 0.0, 1.2, -0.125, 0.125)) for x in (a, b - 0.25)]
         return posts + [('gate_beam', (a + 0.25, b - 0.25, y, y + 0.1, -0.05, 0.05)) for y in (0.45, 0.85)]
