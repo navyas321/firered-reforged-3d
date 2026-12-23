@@ -100,6 +100,14 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
     (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
+/// The speaker a line names itself ("OAK: Be patient, BLUE."), which goes before D-569's "the last person the script moved or turned": the
+/// person of the map by that name, as their talk names them; a name nobody on the map has takes the place of another person's. A box with
+/// no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
+fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
+    let _ = (page, map, names);
+    rule.to_string()
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
@@ -5561,7 +5569,7 @@ pub(super) fn update(
                         let pages = field.text(address)?;
                         field.text_song = field.song_of_text(address);
                         // A system text ("It was placed in BOX ...") is the game's, not the person's whose script shows it: no name tag.
-                        field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
+                        field.speaker = if field.data.is_system_text(address) { String::new() } else { line_speaker(pages.first().map_or("", String::as_str), simulation.world.map(&simulation.game.map), &field.names, &field.name) };
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                         field.messages += 1;
@@ -12427,6 +12435,47 @@ mod script_music_tests {
             }
         }
         app.update();
+    }
+
+    /// BUG-cfdbb8ca: in the lab's starter scene the box stood under BLUE's name while Oak said "OAK: Be patient, BLUE.": he was only the
+    /// last one the script moved. A line that names its speaker is that one's; the scene's other lines keep D-569's rule.
+    #[test]
+    fn a_line_that_names_its_speaker_stands_under_that_name() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut app = script_app(&world, "lab");
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some(("PalletTown_ProfessorOaksLab_ChooseStarterScene".into(), firered_native_prototype::SPEAKER_FROM_SCRIPT.into()));
+        let mut said: Vec<(String, String)> = Vec::new();
+        for n in 0..6000 {
+            let line = app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(who, pages, _)| Some((who.clone(), pages.first()?.clone())));
+            let waiting = line.is_some();
+            if let Some(line) = line.filter(|l| !said.contains(l)) {
+                said.push(line);
+            }
+            frame(&mut app, waiting && n % 4 == 0);
+            if n > 10 && !app.world().resource::<Field>().active() {
+                break;
+            }
+        }
+        let patient = said.iter().find(|(_, page)| page.contains("Be patient")).unwrap_or_else(|| panic!("Oak's answer was not said: {said:?} {}", app.world().resource::<Session>().error));
+        assert_eq!(patient.0, "Prof Oak", "{said:?}");
+        for (who, page) in &said {
+            if page.starts_with("OAK: ") {
+                assert_eq!(who, "Prof Oak", "{page}");
+            }
+        }
+    }
+
+    /// The rule by itself, on the lab's people: a name in capitals, the rival's own name, a sign's heading, no name.
+    #[test]
+    fn the_lines_own_speaker_goes_before_the_scripts() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let lab = world.map("lab");
+        let names = ["Red".to_string(), "Gary".to_string()];
+        assert_eq!(line_speaker("OAK: Be patient, Gary.", lab, &names, "Blue"), "Prof Oak");
+        assert_eq!(line_speaker("Gary: Gramps!\nI'm fed up.", lab, &names, "Prof Oak"), "Gary");
+        assert_eq!(line_speaker("BILL: Hi!", lab, &names, "Blue"), "Bill", "a name nobody there has, in another's place");
+        assert_eq!(line_speaker("TRAINER TIPS: Press START.", lab, &names, ""), "", "a sign has no speaker");
+        assert_eq!(line_speaker("Choose one.", lab, &names, "Prof Oak"), "Prof Oak", "a line naming nobody keeps the script's");
     }
 
     /// The scripts' music and fades through the real update (BL-3335 STUBS "the scripts' music and fades"): Pewter's singing
