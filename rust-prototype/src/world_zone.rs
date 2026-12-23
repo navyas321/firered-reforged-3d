@@ -768,10 +768,10 @@ mod tests {
         file
     }
 
-    /// BUG-e16e9cc9: the highest solid point over each cell, from what is drawn: ground, and what stands on a moved node; water is not solid.
+    /// BUG-e16e9cc9: the highest solid point over each cell, from what is drawn: ground, and what stands on a moved node.
     #[test]
     fn a_zone_s_pieces_say_how_high_they_are_solid() {
-        // Ground over cells (0, 0) to (1, 1); a crown's quad written at height 0 over (1, 0), its node moved 5 up; water 9 up.
+        // Ground over cells (0, 0) to (1, 1); a crown's quad written at height 0 over (1, 0), its node moved 5 up.
         let points: [[f32; 3]; 8] = [[-0.5, 0., -0.5], [1.5, 0., -0.5], [1.5, 0., 1.5], [-0.5, 0., 1.5], [0.6, 0., -0.4], [1.4, 0., -0.4], [1.4, 0., 0.4], [0.6, 0., 0.4]];
         let file = made_glb(&points, [0, 3], serde_json::json!({"translation": [0, 5, 0]}));
         let folder = file.parent().unwrap();
