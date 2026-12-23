@@ -126,3 +126,9 @@ def test_the_cells_beside_a_trigger_line_are_named_on_the_line_s_own_side():
     was = [list(n) for n in layer["named"]]
     close.approach(layer, place, walked)
     assert layer["named"] == was, "named once"
+
+
+def test_ways_that_cannot_be_parted_are_one_side_and_no_thing_is_named_for_it():
+    one = case("cut", floor("....."), {"trees": [[4, 0]], "cells": {"npc:2": [3, 0]}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0)}, {"npc:2": ["warp:0,0"]})
+    left = close.widen([one])
+    assert [why for _, _, why in left if "npc:2" in why] == [] and left and one["layer"]["cells"]["npc:2"] == [3, 0]

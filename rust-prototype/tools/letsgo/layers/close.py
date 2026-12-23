@@ -181,7 +181,7 @@ def widen_one(case):
         at = tuple(layer["cells"][ident])
         own = [i for i, g in enumerate(groups) if g & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
-        elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) if regions else set()
+        elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
         if _touches(at, region) and not _touches(at, elsewhere):
             continue
         standing = at in case["floor"]
