@@ -1,6 +1,6 @@
 """What FireRed draws on each blocked cell of a place Let's Go lacks, for the maker (the zone's `walls`, world/FORM.md), from FireRed's own lists
 of its metatiles by kind (world.json): 't' tree, 'b' round bush or hedge, 'f' fence, 's' sign, 'r' stone (rock, cliff, wall), 'h' a building's
-front, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
+front, 'm' a market stall's goods, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
 
 LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
 METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
@@ -22,7 +22,36 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              # a Center's and a Mart's roofs and walls; the other Sevii houses; a path's sand; a fence post
              **{('primary/general', m): 'h' for m in (0x33, 0x41, 0x48, 0x49, 0x4a, 0x63)},
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x28a, 0x28b, 0x28c, 0x28d, 0x291, 0x295, 0x29b, 0x29c)},
-             ('primary/general', 0xdc): 'g', ('primary/general', 0xf8): 'f'}
+             ('primary/general', 0xdc): 'g', ('primary/general', 0xf8): 'f',
+             # more roofs and walls (Center, Mart, rest house, Sevii houses, a stall's awning); path sand; fence posts; cliff corners; trees
+             **{('primary/general', m): 'h' for m in (0x4b, 0x30, 0x31, 0x58, 0x187, 0x50, 0x197)},
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x2f1, 0x2fe, 0x28a, 0x28d, 0x295, 0x2e2, 0x291)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x2a7, 0x28f, 0x2a6, 0x2a5, 0x2a9)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x29d,)},
+             **{('secondary/fuchsia_city', m): 'h' for m in (0x2c4, 0x2c6, 0x2cc, 0x2ce)},
+             **{('primary/general', m): 'g' for m in (0xe4, 0x1e6)},
+             **{('primary/general', m): 'f' for m in (0xe8, 0xeb)},
+             **{('secondary/sevii_islands_123', m): 'f' for m in (0x327,)},
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
+             **{('secondary/sevii_islands_45', m): 'r' for m in (0x307, 0x281)},
+             **{('primary/general', m): 't' for m in (0x1b,)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
+             # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
+             **{('secondary/fuchsia_city', m): 'h' for m in (0x2c7, 0x2d1, 0x2d3, 0x2d7)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x34b, 0x31b, 0x2c3)},
+             **{('primary/general', m): 'h' for m in (0x3b, 0x18f)},
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x2bf, 0x2c6, 0x2cb, 0x2cd, 0x315, 0x33c, 0x33e, 0x32e, 0x367)},
+             **{('primary/general', m): 'r' for m in (0x133,)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x31f, 0x383, 0x38b, 0x2b0, 0x2b2, 0x283, 0x284, 0x285, 0x289, 0x28a, 0x28d, 0x295, 0x299, 0x29a, 0x29d, 0x2e9, 0x2ea, 0x2ed)},
+             **{('secondary/sevii_islands_123', m): 'f' for m in (0x32a,)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x311,)},
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x284, 0x30b, 0x2c3, 0x2a8, 0x2a9, 0x2aa, 0x2ab, 0x2b0, 0x2b3, 0x2b8, 0x2ba, 0x2bb, 0x2f0, 0x2f2, 0x28b, 0x28c, 0x2fd, 0x2ff, 0x310, 0x313, 0x30d, 0x30e, 0x30f)},
+             **{('secondary/sevii_islands_45', m): 'r' for m in (0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9)},
+             **{('secondary/sevii_islands_45', m): 'w' for m in (0x30a,)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)},
+             # a market stall's goods: crates, pots, flower tubs, its poles
+             **{('secondary/sevii_islands_123', m): 'm' for m in (0x2a0, 0x2ab, 0x2b3, 0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc)}}
 
 
 def of(place, cells):

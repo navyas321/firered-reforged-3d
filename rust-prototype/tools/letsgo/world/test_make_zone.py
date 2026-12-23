@@ -292,6 +292,21 @@ def test_a_clump_of_tall_grass_stands_on_every_cell_of_its_patch(tmp_path, monke
     assert [p['at'] for p in placed] == [[0.5, 0.0, 0.5], [1.5, 1.0, 0.5], [2.5, 2.0, 0.5]]      # each cell once, on its floor
 
 
+def test_a_zone_made_again_drops_the_list_the_dress_kept_of_its_old_one(tmp_path, monkeypatch):
+    """The Sinnoh dress starts every run from <zone>.letsgo.json: one kept from an earlier make would put back the old pieces."""
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'models').mkdir()
+    for kept in ('A.letsgo.json', 'A@open.letsgo.json', 'AB.letsgo.json'):
+        (world / 'models' / kept).write_text('{"pieces": []}')
+    spot = dict(id='A:plant:0', kind='plant', cell=[0, 0], at=[9, 9, 9], model='enc', cells=[[0, 0]])
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=1, height=1, heights=[[0]], spots=[spot])))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
+    assert sorted(f.name for f in (world / 'models').glob('*.letsgo.json')) == ['AB.letsgo.json'], "another zone's is its own"
+
+
 def test_a_door_s_leaf_stands_as_a_piece_that_names_its_door(tmp_path, monkeypatch):
     model, settings, _ = made_up()
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
@@ -476,6 +491,21 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
     assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
+
+
+def test_a_market_stall_s_goods_are_stood_on_their_cells_from_the_mart_s_display_case():
+    class Pieces:
+        def part(self, zone, word):
+            assert (zone, word) == make_zone.made_furniture.FROM[0x82]
+            return 'pieces/case.glb', ['pictures/case.png'], 2.0, False
+
+    zone = dict(zone='isle', width=4, height=2, walls=[' mm ', '?   '], heights=[[0, 50, 100, 0], [0, 0, 0, 0]])
+    out, files, taken = make_zone.goods(zone, Pieces(), lambda line: None)
+    assert [(p['model'], p['at'], p['scale']) for p in out] == [('pieces/case.glb', [1.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
+                                                              ('pieces/case.glb', [2.5, 1.0, 0.5], [0.5, 0.5, 0.5])]
+    assert taken == {(1, 0), (2, 0)} and files == {'pieces/case.glb', 'pictures/case.png'}
+    Pieces.part = lambda self, zone, word: None      # no such part: the cells keep their wall block, never nothing
+    assert make_zone.goods(zone, Pieces(), lambda line: None) == ([], set(), set())
 
 
 def test_a_gate_the_layers_name_no_model_for_is_stood_by_its_kind_along_its_cells():
@@ -1045,3 +1075,17 @@ def test_tall_grass_the_layers_lay_where_the_zone_has_none_is_let_s_go_s_clump_o
     stood.clear()
     make_zone.make_things(asked, zone, None, None, None, Grass(), str(tmp_path), said.append)
     assert set(stood) == {'enc_grass02.gfbmdl'}
+
+
+def test_a_zone_whose_model_is_refused_is_still_drawn_from_plain_pieces(tmp_path):
+    # the maker could not read this zone's source: it is not left as an empty void, its floor and walls are pieces, as an added place's
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    zone = dict(zone='isle', kind='room', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'], source=dict(room='no/such'))
+    (world / 'zones' / 'isle.json').write_text(json.dumps(zone))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == []
+    assert sum('refused' in line for line in said) == 1, said
+    pieces = json.loads((world / 'models' / 'isle.json').read_text())['pieces']
+    assert [1.5, 0.0, 1.5] in [p['at'] for p in pieces] and len(pieces) > 1
+    assert all((world / p['model']).is_file() for p in pieces)

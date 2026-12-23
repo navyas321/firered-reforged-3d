@@ -59,3 +59,17 @@ def test_where_setup_brings_the_decoder_the_banks_and_the_moves_own_waves_are_re
     assert made.needed_bd(game) == [folder + 'a.bnk']
     game.materialize(made.needed_bd(game), None)
     assert made.needed_bd_waves(game, str(tmp_path / 'romfs'), lambda n: [command]) == [folder + '7.wem']
+
+
+def test_a_system_a_move_wears_from_another_move_or_the_common_ones_is_read_too(tmp_path):
+    stem = 'ew%03d' % made.BD_MOVES[0]
+    prefab = ASSETS + 'Effects/effect/prefab/battle/'
+    held = [prefab + stem + '_fire', prefab + 'ew999_df_hit', prefab + 'ef_common_smoke', prefab + 'ew999_unused']
+
+    def command(name):
+        return {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': [name]}]}, 'IsActive': True,
+                'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+
+    # The names as the commands spell them: other letters than the file's, and one the game does not hold.
+    named = [command('a/%s_fire.ptcl' % stem), command('a/ew999_df_Hit.ptcl'), command('a/ef_common_smoke.ptcl'), command('a/ew999_gone.ptcl')]
+    assert made.needed_bd_worn(Game(held), str(tmp_path), lambda number: named) == [prefab + 'ef_common_smoke', prefab + 'ew999_df_hit']

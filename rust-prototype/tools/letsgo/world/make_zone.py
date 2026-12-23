@@ -32,6 +32,7 @@ from import_letsgo_kit import leaf_bone  # noqa: E402
 import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
+import made_land  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
 import material_anim  # noqa: E402
@@ -42,7 +43,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 34
+MADE = 35
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -683,7 +684,7 @@ THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cu
 
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
-    or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}) and `grass` (cells) rows."""
+    or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
         return []
@@ -697,6 +698,7 @@ def asked_of(world, zone):
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
+    grass += [('land', c) for each in [layer] + layer.get('also', []) for c in each.get('land', [])]
     return grass + [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers + lain + shut
 
 
@@ -888,6 +890,22 @@ def dressed(zone, dress, taken=()):
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
     return out
+
+
+def goods(zone, pieces, log):
+    """(pieces, files, cells taken) for a market stall's goods (`walls` 'm'): Let's Go's own Mart display case on each cell (R15). Without the
+    part the cells stay to dressed()'s wall block."""
+    cells = [(x, z) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == 'm']
+    made = cells and pieces.part(*made_furniture.FROM[0x82])
+    if not made:
+        if cells:
+            log('world: %s: no display case for the stall\'s goods' % zone.get('zone'))
+        return [], set(), set()
+    uri, used, wide, _ = made
+    scale = min(1, round(1 / wide, 4)) if wide else 1
+    height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    out = [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
+    return out, {uri, *used}, set(cells)
 
 
 def plain_dress(world):
@@ -1186,6 +1204,20 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
     out += blocked
     files.update(theirs)
+    land = [tuple(cell) for what, cell in asked if what == 'land']
+    if land:      # FireRed's land where Let's Go's zone is sea (R15): the zone's own ground and sand; with no ground of its own, a floor piece a cell
+        top = made_land.level(zone)
+        islet = model and made_land.islet(model, land, zone)
+        if islet:
+            data, _ = zone_glb(islet, materials, pictures, 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(world, uri), data)
+            out.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1]))
+            files.update([uri], worn(data))
+        else:
+            dress, theirs = kind_dress(pieces.romfs, world, pieces.work, 'town') or plain_dress(world)
+            out += [dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land]
+            files.update(theirs)
     laid = [cell for what, cell in asked if what == 'grass']
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
         model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
@@ -1193,10 +1225,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         if not made:
             log('world: %s: no model %s for the laid grass' % (zone.get('zone'), model))
         for x, z in laid if made else []:
-            out.append(dict(model=made[0], at=[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5], turn=0, scale=[1, 1, 1]))
+            floor = made_land.level(zone) if (x, z) in land else zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+            out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
     for what, cell in asked:
-        if what in ('act', 'blocked', 'grass'):
+        if what in ('act', 'blocked', 'grass', 'land'):
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
@@ -1281,6 +1314,29 @@ def zones_of(world):
     return out
 
 
+def bare(world, name, zone, log):
+    """A zone that cannot be made is not left as an empty void: its floor and walls in the plain pieces (`plain_dress`), as an added place's.
+    Nothing is recorded of it, so a later run makes it."""
+    if not zone.get('cells'):
+        return
+    try:
+        pieces = dressed(zone, plain_dress(world)[0])
+        write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=pieces)).encode())
+        log('world: %s is drawn from plain pieces until it can be made' % name)
+    except Exception as e:
+        if stopped.not_the_maps(e):
+            raise
+        log('world: %s has no plain pieces either: %s: %s' % (name, type(e).__name__, e))
+
+
+def forget_kept(world, name):
+    """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them."""
+    models = os.path.join(world, 'models')
+    for file in os.listdir(models) if os.path.isdir(models) else []:
+        if file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:
+            os.remove(os.path.join(models, file))
+
+
 def make_world(romfs, world, work, log=print):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
@@ -1311,9 +1367,11 @@ def make_world(romfs, world, work, log=print):
                 raise
             for name in left:
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
+                bare(world, name, zones[name], log)
             continue
         for name in left:
             try:
+                forget_kept(world, name)
                 files = set()
                 own, built = model if key else None, []
                 if key:
@@ -1348,7 +1406,8 @@ def make_world(romfs, world, work, log=print):
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
                     houses, their_files, taken = buildings(zone, zones, pieces, log)
-                    placed_, worn_dress = placed_ + houses, worn_dress | their_files
+                    stall, stall_files, stocked = goods(zone, pieces, log)
+                    placed_, worn_dress, taken = placed_ + houses + stall, worn_dress | their_files | stall_files, set(taken) | stocked
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=other['cells']), dress, taken) + placed_
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())
@@ -1358,6 +1417,8 @@ def make_world(romfs, world, work, log=print):
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)
+                elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
+                    os.remove(os.path.join(world, 'models', name + '.json'))
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
@@ -1370,6 +1431,8 @@ def make_world(romfs, world, work, log=print):
                     raise
                 gf2glb.clear_caches()
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
+                if not os.path.isfile(os.path.join(world, 'models', name + '.glb')):
+                    bare(world, name, zones[name], log)
     return made
 
 

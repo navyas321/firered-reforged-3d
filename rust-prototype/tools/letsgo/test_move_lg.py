@@ -74,3 +74,38 @@ def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
 def test_a_record_without_words_on_a_particles_track_stops_it():
     made = lg.step(lg.timeline.Record(0, 58, 58, 3, 0x37, b''))
     assert made == {'at': 58, 'to': 58, 'do': 'particle_stop', 'handle': 3, 'likely': True}
+
+
+def test_a_special_turn_gives_who_turns_and_the_spot_it_turns_to():
+    params = struct.pack('<9I', 0, 1, 0, 0, 0, 1, 1, 0, 0)
+    made_step = lg.step(lg.timeline.Record(0, 0, 9, 1, 0x0a, params))
+    assert made_step == {'at': 0, 'to': 9, 'do': 'turn_special', 'who': 0, 'spot': 1, 'likely': True}
+
+
+def test_record_0x47_turns_a_particles_auto_turn_on():
+    made_step = lg.step(lg.timeline.Record(0, 66, 66, 2, 0x47, struct.pack('<I', 1)))
+    assert made_step == {'at': 66, 'to': 66, 'do': 'particle_auto_turn', 'handle': 2, 'on': 1, 'likely': True}
+
+
+def test_a_particle_to_a_model_names_the_models_group():
+    params = struct.pack('<I', 19) + b'locator'.ljust(36, b'\0')
+    made_step = lg.step(lg.timeline.Record(0, 11, 11, 0x14, 0x3c, params))
+    assert made_step == {'at': 11, 'to': 11, 'do': 'particle_to_model', 'handle': 0x14, 'model': 19, 'likely': True}
+
+
+def test_record_0xbc_gives_each_hits_own_frames():
+    words = (0, 60, 64, 102) + (0,) * 8
+    move = lg.read(timeline(record(0, 0, 0, 0xbc, words)), 3)
+    assert move['hits'] == [[0, 60], [64, 102]] and move['unread'] == [] and move['steps'] == []
+    assert 'hits' not in lg.read(timeline(record(0, 0, 0, 0xbc, (0,) * 12)), 3)
+
+
+def test_a_models_state_record_carries_the_name_it_gives():
+    move = lg.read(timeline(record(33, 50, 4, 0x4d, (0, 0, 0, 0), text='data:/bin/battle/waza/model/made/made_hand.gfbmdl'),
+                            record(33, 50, 4, 0x6a, text='made_hand', text_size=64)), 7)
+    assert [(s['do'], s.get('state')) for s in move['steps']] == [('model', None), ('model_state', 'made_hand')]
+
+
+def test_the_record_of_the_pokemons_voice_is_its_cry():
+    move = lg.read(timeline(record(36, 36, 1, 0x74, (1, 0, 0))), 7)
+    assert move['steps'] == [{'at': 36, 'to': 36, 'do': 'cry'}] and move['counts']['likely'] == 1
