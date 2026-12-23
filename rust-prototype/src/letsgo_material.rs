@@ -4500,6 +4500,14 @@ mod picture_turn_tests {
 
     /// material-parts (c): a made material that names a highlight picture and a light colour says `gleam` (make_zone: the colour and the
     /// strength), and the shader adds it where the picture says, on the lit side.
+    /// The file's rim is told by where it begins and ends (RimLight_Min, RimLight_Max): outside that it adds nothing. A cube of the
+    /// angle alone washed the Center's counter top pale (its rim begins at 0.8).
+    #[test]
+    fn a_made_objects_rim_light_lies_between_the_files_two_edges() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv)"), "the object's rim by the file's edges");
+    }
+
     #[test]
     fn a_material_s_highlight_picture_is_added_in_its_light_colour_on_the_lit_side() {
         assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));

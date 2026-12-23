@@ -1169,10 +1169,10 @@ def test_a_material_that_carries_let_s_go_s_shade_tint_says_so(tmp_path):
 
 @pytest.mark.parametrize('shader, slot, at', [('FieldCliffShader02', 'HightlightMap', 3), ('FieldDefaultShader', 'HighlightMap', 5)])
 def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path, shader, slot, at):
-    def said_of(colours, values):
-        model = dict(textures=['wall', 'shine'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values=values, colors=colours)],
+    def said_of(colours, values, switches={}):
+        model = dict(textures=['wall', 'shine'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches=switches, values=values, colors=colours)],
                      groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
-        settings = [dict(name='wall', shader=shader, switches={}, values=values, colors=colours, render={},
+        settings = [dict(name='wall', shader=shader, switches=switches, values=values, colors=colours, render={},
                          maps=[dict(slot='Texture01', picture='wall', sampler={}), dict(slot=slot, picture='shine', sampler={})])]
         tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), shine=(90, 90, 90, 255))
         j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
@@ -1182,6 +1182,9 @@ def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path,
     assert j['images'][j['textures'][lg['tex'][at]]['source']]['name'] == 'shine'
     assert said_of({'lightColor': (0.1, 0.2, 0.3)}, {})[1]['gleam'][3] == 1.0
     assert 'gleam' not in said_of({}, {})[1]      # no colour of its own: nothing to add
+    # With the highlight from the light's direction switched on, the colour is where the light catches, by the light's own ramp: no
+    # flat wash over every lit face (the Center's counter turned pale and its silver front brown).
+    assert 'gleam' not in said_of({'lightColor': (1.0, 0.3, 0.05)}, {}, {'LightDir_Hilight': True})[1]
 
 
 @pytest.mark.parametrize('shader', ['FieldCliffShader01', 'FieldRockShader', 'FieldGroundShader01', 'FieldObjectShader_Emission'])
@@ -2063,6 +2066,23 @@ def test_a_second_picture_with_a_clear_part_is_laid_over_the_first_at_the_second
     for n in ('opaque', 'off', 'multiply'):
         assert 'mix' not in lg[n], (n, lg[n])
     assert all('TEXCOORD_1' in p['attributes'] for p in j['meshes'][0]['primitives'])
+
+
+def test_a_still_picture_that_is_moved_along_its_width_is_written_moved(tmp_path):
+    """The Center's big screen is one column of a blue-to-orange picture, and its material moves that picture: Let's Go takes the
+    move from the coordinate, so the column comes from the orange end. Unmoved, the screen was blue."""
+    def said_of(shader, moved):
+        model = dict(textures=['wall'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader=shader, switches={}, values={'Tex01_Translate_U': moved}, colors={}, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={})])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j.get('extensionsUsed', []), j['materials'][0]['pbrMetallicRoughness']['baseColorTexture'].get('extensions')
+    used, moved = said_of('FieldObjectShader', 0.0625)
+    assert used == ['KHR_texture_transform'] and moved == {'KHR_texture_transform': {'offset': [-0.0625, 0.0]}}
+    for shader, by in (('FieldObjectShader', 0.0), ('FieldObjectShader', 2.0), ('FieldGroundShader01', 0.0625)):
+        assert said_of(shader, by) == ([], None), (shader, by)
 
 
 def test_a_second_picture_of_light_is_written_to_be_added(tmp_path, monkeypatch):
