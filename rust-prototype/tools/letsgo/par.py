@@ -12,6 +12,7 @@ the most a worker process has held, read from the workers, and the commit free o
 """
 import concurrent.futures
 import concurrent.futures.process
+import contextlib
 import json
 import multiprocessing
 import os
@@ -374,7 +375,68 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False):
+class NoMemory:
+    """What a unit under `run_ordered(again_alone=True)` returns in place of its result when its process ran out of memory (picklable)."""
+
+
+class _Caught:
+    """func(unit), a MemoryError returned as NoMemory, so the other units go on (picklable where `func` is)."""
+
+    def __init__(self, func):
+        self.func = func
+
+    def __call__(self, unit):
+        try:
+            return self.func(unit)
+        except MemoryError:
+            return NoMemory()
+
+
+@contextlib.contextmanager
+def _own_folder_first():
+    """While a pool runs, this module's own folder is FIRST on sys.path. A worker is started with this process's sys.path (multiprocessing
+    spawn's preparation data) and imports this module by name to unpickle its work, so the folder must be there, whoever imported it and however
+    (12-09: a system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
+    "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py). First: tools/letsgo_released holds modules of
+    the same names (import_letsgo_field, terrain, world_fit), and with that folder ahead a worker imported the released one and died at start
+    (12-21, a test process; a run of the importer itself has only its own folder on the path)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    added = sys.path[:1] != [here]
+    if added:
+        sys.path.insert(0, here)
+    try:
+        yield
+    finally:
+        if added:
+            sys.path.remove(here)
+
+
+def _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh):
+    """run_ordered(again_alone=True): the run, then each unit that ran out of memory once more, alone in a new process."""
+    late = []      # (place handed out, unit)
+
+    def done(i, unit, result):
+        if isinstance(result, NoMemory):
+            late.append((i, unit))
+        elif finished:
+            finished(i, unit, result)
+    results = run_ordered(_Caught(func), units, n, started, done, initializer, initargs, memory, longest_first, gate, unit_key, fresh)
+    for i, unit in sorted(late, key=lambda x: x[0]):
+        # the unit is (folder, map, ...) or (map, ...): named for the log
+        name = unit_key(unit) if unit_key else ' '.join([gate or 'unit'] + [x for x in unit[:2] if isinstance(x, str) and os.sep not in x and '/' not in x])
+        print('%s ran out of memory: made again alone' % name, flush=True)
+        place = next(j for j, u in enumerate(units) if u is unit)
+        try:
+            with _own_folder_first(), pool(1, initializer, initargs) as ex:
+                results[place] = ex.submit(func, unit).result()
+        except MemoryError as e:
+            raise out_of_memory(name) from e
+        if finished:
+            finished(i, unit, results[place])
+    return results
+
+
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False, again_alone=False):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -390,8 +452,12 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
     still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out.
     `unit_key(unit)` (memory only): the unit's name for MemoryGate's kept figures: a unit starts when ITS own peak of an earlier run (plus a margin) fits, each
-    running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`)."""
+    running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`).
+    `again_alone`: a unit that runs out of memory does not end the run: the others go on, then it is made once more, alone in a new process;
+    `finished` is called for it then. It must leave its files as they were before it (stopped.Guard does). Out of memory again: MemoryError."""
     units = list(units)
+    if again_alone:
+        return _again_alone(func, units, n, started, finished, initializer, initargs, memory, longest_first, gate, unit_key, fresh)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
         got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh)
@@ -411,17 +477,7 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
             if finished:
                 finished(i, unit, results[i])
         return results
-    # A worker is started with this process's sys.path (multiprocessing spawn's preparation data) and imports this module by name to
-    # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09: a
-    # system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
-    # "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py).
-    # FIRST on it: tools/letsgo_released holds modules of the same names (import_letsgo_field, terrain, world_fit), and with that folder ahead a worker
-    # imported the released one and died at start (12-21, a test process; a run of the importer itself has only its own folder on the path).
-    here = os.path.dirname(os.path.abspath(__file__))
-    added = sys.path[:1] != [here]
-    if added:
-        sys.path.insert(0, here)
-    try:
+    with _own_folder_first():
         if memory:
             return _run_gated(func, units, n, started, finished, initializer, initargs, results, gate, unit_key, fresh)
         # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
@@ -448,9 +504,6 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
                 for fut in futures:
                     fut.cancel()
                 raise
-    finally:
-        if added:
-            sys.path.remove(here)
     return results
 
 

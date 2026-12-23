@@ -8584,7 +8584,7 @@ def write_walls(out, mids=None, log=print):
             log(line)
 
     with stopped.keeping(out):
-        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),)):
+        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),), again_alone=True):
             stopped.note(got)
 
 
@@ -9120,7 +9120,7 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
         end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
 
     for unit, result in zip(units, par.run_ordered(stopped.Guard('borders', border_unit, whole=False), units, started=started, memory=True, gate='borders', initializer=pool_world, initargs=(maps_,),
-                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True)):      # speed review rec 9: each map's own peak, in a process of its own
+                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True, again_alone=True)):      # speed review rec 9: each map's own peak, in a process of its own
         if stopped.note(result):
             continue      # stop-named-not-fatal: this map's own rule raised: it keeps its files, the others go on, the end names it
         for line in result[0]:
@@ -9357,7 +9357,7 @@ def water_pass(out, log=print, mids=None):
     log(step_clock.clock_line('water: wet rules', 'began', wet_began))
     with stopped.keeping(out):
         for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
-                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
+                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True, again_alone=True):      # speed review rec 2: each map's own peak, in a process of its own
             if stopped.note(got):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
             mid, _, entry, _ = got
