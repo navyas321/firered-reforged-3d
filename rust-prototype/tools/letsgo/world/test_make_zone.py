@@ -451,6 +451,10 @@ def test_a_grass_card_takes_its_shape_from_its_second_picture_read_by_the_second
     assert j['images'][j['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name'] == 'grass__leaves__cards'
     assert material['alphaMode'] == 'MASK'
     assert rows(primitive['attributes']['TEXCOORD_0'])[0] == pytest.approx((0.1, 0.2))
+    # the game reads every Let's Go grass picture from the bottom, except a bake that is already turned, and knows that by the material's name
+    # (letsgo_material `baked_upside_down`; the importer names them so): without it the fringe over a ledge's edge is cut away (the sky shows through
+    # the seam as a thin blue line) and the tufts are read from the wrong rows (flat squares of leaf)
+    assert material['name'] == 'edge|grass__leaves__cards'
 
 
 def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_it(tmp_path):
@@ -637,14 +641,20 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'],
                                                               spots=[], furniture=[dict(name='bm_tv01', cells=[[2, 0]])])))
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=[dict(cell=[0, 1], behavior=0x94), dict(cell=[2, 0], behavior=0x86)],
-                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x89)])])))
+                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x9C)])])))
     said = []
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
     made = [p for p in pieces if box_of(tmp_path / p['model'])[1] == ['s']]
     assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
-    # (the unmade kind was the telephone until it was made by rule; a cabinet has no part named yet)
-    assert any('0x89' in line for line in said), 'a kind nothing is made of yet is named'
+    # (every answering kind has a piece now, so the example is a behaviour outside the answering set: it is still named, not passed over)
+    assert any('0x9c' in line.lower() for line in said), 'a kind nothing is made of yet is named'
+
+
+def test_every_answering_kind_of_firered_s_furniture_has_a_thing_to_stand_there():
+    """R15: none of FireRed's answering furniture falls to nothing, on any place: each kind has Let's Go's part of it, or is made by rule."""
+    from world import made_furniture
+    assert sorted(hex(b) for b in made_furniture.acts.ACTS if b not in made_furniture.FROM and b not in made_furniture.MADE_BY_RULE) == []
 
 
 def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, monkeypatch):
@@ -730,6 +740,42 @@ def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_s
     assert -2.6 < box[0] < -2.4 and 1.4 < box[1] < 1.6      # its own 4 cells about its own door, not the far house's frame
     trees = [tuple(p['at'][::2]) for p in pieces if 'tree001_newsha1' in worn_by[p['model']]]
     assert trees and not any(4 < x < 8 and 4 < z < 6 for x, z in trees)
+
+
+def test_an_added_route_s_door_into_a_cave_gets_let_s_go_s_cave_gate(tmp_path, monkeypatch):
+    """FireRed's cave door (no arrow) in a place Let's Go lacks: Let's Go's own cave gate, its parts alone (not the ground, not a far gate),
+    stands about the door cell as it stands about its own; an arrow warp is a way through and gets nothing."""
+    names = ('cavegate01', 'grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree001_newsha1')
+    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+
+    def shape(material, corners):
+        data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
+        return dict(polys=[dict(material=material, faces=list(range(len(corners))))], attrs=attrs, data=data)
+
+    wall = lambda x0, x1, z, y: [(x0, 0, z), (x1, 0, z), (x0, y, z), (x1, 0, z), (x1, y, z), (x0, y, z)]
+    meshes = [shape(0, wall(3.9, 7.1, 5, 2)), shape(0, wall(16, 19, 5, 2)),      # the gate at the door cell (5, 5), and another far off
+              shape(1, [(1, 0, 8), (2, 0, 8), (1, 0, 9)]), shape(2, [(9, 0, 9), (9.4, 0, 9), (9, 2, 9)]), shape(3, [(9, 2, 9), (9.4, 2, 9), (9, 3, 9)])]
+    bones = [dict(part(), name=n) for n in ('a_combldg_cave_gate01', 'b_combldg_cave_gate01', 'ground', 'miki', 'crown')]
+    model = dict(textures=['leaf'], materials=materials, bones=bones, meshes=meshes, groups=[dict(bone=i, mesh=i) for i in range(5)])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
+    (tmp_path / 'zones').mkdir()
+    write = lambda name, **z: (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], **z)))
+    write('road010_1', width=20, height=12, source=dict(pack='made/up'), doors=[dict(id='road010_1:door:0', cells=[[5, 5]], to='r010d0101')])
+    write('road001', width=20, height=12, source=dict(pack='made/up'))
+    cells = ['#' * 12] * 7 + ['#..........#', '#' * 12]
+    cells[6] = '######.#####'
+    write('isle', kind='route', width=12, height=9, cells=cells,
+          doors=[dict(id='isle:door:0', cells=[[6, 6]], to='isle_cave', dir=None), dict(id='isle:door:1', cells=[[10, 7]], to='isle_cave', dir='east')])
+    write('isle_cave', kind='cave', width=1, height=1, cells=['.'])
+    assert 'isle' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
+    worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
+    gates = [p for p in pieces if 'cavegate01' in worn_by[p['model']]]
+    assert [(p['at'], p['house']) for p in gates] == [([6.5, 0.0, 6.5], 'isle:door:0')]      # one, for the cave door alone
+    box, _ = box_of(tmp_path / gates[0]['model'])
+    assert -1.7 < box[0] < -1.5 and 1.5 < box[1] < 1.7      # this door's gate about its own cell, not the far one
 
 
 def test_a_sign_is_pallet_s_signboard_and_a_telephone_is_made_by_rule(tmp_path, monkeypatch):

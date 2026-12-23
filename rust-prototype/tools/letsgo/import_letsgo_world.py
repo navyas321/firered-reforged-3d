@@ -5,6 +5,17 @@
 Writes <assets/letsgo>/world (world/FORM.md). The layers lay FireRed on the zones, so they read FireRed's own data folder beside `assets`
 (world.json, field.json). NOT YET IN SETUP: it runs once it stands in import_all.STAGES and its group in _order.json.
 
+THE STEPS, in the order `make` calls them when the stage is switched on, and what each needs:
+  1. reader  (world/read.py make, every zone of all_zones): Let's Go's files (argv 1). Writes <world>/zones and index.json.
+  2. layers  (layers/lay.py lay): those zones, and FireRed's world.json and field.json from the data folder beside `assets`. Writes <world>/layers.
+  3. maker   (world/make_zone.py make_world): Let's Go's files, the zones and layers. Writes models, pieces and pictures. What it takes from
+             another zone (dress.json: road001, r010d0101, t001r0101, gogo_park01, road010_1, town001, town002; made_furniture.FROM) is read
+             from that zone's file in <world>/zones, so step 1 reads the whole world.
+NOT AMONG THE STEPS YET, so switching the stage on alone does not make them:
+  a. the places Let's Go lacks: layers/added/make.py `write` (needs FireRed's world.json and field.json, the list of added places, their dress
+     kinds, copied rooms and heal cells); it has no caller outside its tests. It goes between 2 and 3.
+  b. their Sinnoh dress: world/sinnoh_dress.py `make` (needs the player's Brilliant Diamond files as well); after 3.
+
 Going on after a stop: the maker's records, one a finished zone (goes_on, FR3D_LETSGO_GOES_ON=1). A zone that cannot be made is named as
 Setup names a stopped map and the rest are made; the run then ends with EXIT_STOPPED. No memory and no disk stop the run as for every stage.
 Memory: one source model is held at a time (187 MB at most on wave 0's six), by one worker, so there is no gate to ask."""

@@ -188,10 +188,10 @@ def front(zone, door, pieces, mesh_of):
     height = zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0
     at = (x - size, height, z + south)      # its own place in the area is Sinnoh's: the mesh alone is taken
     positions = [tuple(at[i] + size * q[i] for i in range(3)) for q in surface['positions']]
-    return [(m, positions, surface['normals'], surface['uvs'], t) for m, t in zip(house['materials'], surface['triangles']) if t and pictured(m) is not None]
+    return [(m, positions, surface['normals'], surface['uvs'], t) for m, t in zip(house['materials'], surface['triangles']) if t and pictured(m) is not None], round(z + south, 4)
 
 
-def undressed(world, name, door=None):
+def undressed(world, name, door=None, facade=None):
     """Takes from the zone's piece lists what the dress stands in the place of: the made floor and walls, or (the villa) the house on `door`.
     Let's Go's list is kept as <zone>.letsgo.json, and every run starts from it."""
     models = os.path.join(world, 'models')
@@ -204,7 +204,10 @@ def undressed(world, name, door=None):
             shutil.copyfile(os.path.join(models, file), kept)
         with open(kept, encoding='utf-8') as f:
             listed = json.load(f)
-        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] or p.get('door') == door['id'] if door else p.get('dress'))]
+        listed['pieces'] = [p for p in listed['pieces'] if not (p.get('house') == door['id'] if door else p.get('dress'))]
+        for p in listed['pieces']:      # the door's own leaf stays and swings, in the front's doorway
+            if door and p.get('door') == door['id']:
+                p['at'] = [p['at'][0], p['at'][1], facade]
         make_zone.write(os.path.join(models, file), json.dumps(listed).encode())
 
 
@@ -222,9 +225,10 @@ def make(world, name, scene, log=print):
     if zone.get('source'):      # Let's Go's own model: no second dress is made for such a place
         return False
     pieces, mesh_of, picture_of = scene(bundle)
+    facade = None
     try:
         if door:
-            drawn = front(zone, door, pieces, mesh_of)
+            drawn, facade = front(zone, door, pieces, mesh_of)
         elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
             drawn = tiled(zone, pieces, mesh_of)
         else:
@@ -241,7 +245,7 @@ def make(world, name, scene, log=print):
         model, settings = as_model(drawn, picture_of, folder)
         data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
         make_zone.write(os.path.join(world, 'models', name + '.glb'), data)
-        undressed(world, name, door)
+        undressed(world, name, door, facade)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return True

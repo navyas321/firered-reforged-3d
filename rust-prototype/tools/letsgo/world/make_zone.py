@@ -41,7 +41,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 25
+MADE = 28
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -240,7 +240,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             pbr['baseColorTexture'] = dict(index=base)
         elif 'Base_Color2' in s['colors']:      # lift the deep base colour towards the bright in-game surface tone (gf2glb)
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
-        out = dict(name=s['name'], pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
+        # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
+        name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
+        out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
         if shader in OBJECT_SHADERS and ramps:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp
@@ -581,11 +583,11 @@ class Pieces:
                     self.made[key] = uri, worn(data), footprint(cut), low[1] > 0.5
         return self.made[key]
 
-    def building(self, zone, to):
+    def building(self, zone, to, cut=made_buildings.cut):
         """(the piece of the whole building whose door in `zone` leads to `to`, its pictures, what it covers about the door cell
         (made_buildings.cut), its lift above the ground in cells, its door's leaf as (model, offset from the door cell's middle, turn) or None),
         its middle the door cell's middle; None where the world or the model has none."""
-        key = ('building', zone, to)
+        key = ('building', zone, to, cut.__name__)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -602,7 +604,7 @@ class Pieces:
                 def here(bone, point):
                     at = placed(model['bones'], bone, point)
                     return [at[0] / UNITS - ox, at[1] / UNITS, at[2] / UNITS - oz]
-                found = made_buildings.cut(model, here, (x, z), ground)
+                found = cut(model, here, (x, z), ground)
                 if found:
                     house, covers = found
                     data, _ = zone_glb(house, materials, Pictures(self.world, texdir), 'piece', {'piece': (ox + x + 0.5, oz + z + 0.5, 1, 1)})
@@ -747,10 +749,14 @@ def buildings(zone, zones, pieces, log=print):
         table = json.load(f).get('buildings', {})
     heights = zone.get('heights')
     for door in zone.get('doors', []):
-        kind = door.get('dir') in (None, 'north') and door.get('cells') and made_buildings.kind_of(door.get('to', ''), zones.get(door.get('to')))
+        dest = zones.get(door.get('to'))
+        kind = door.get('dir') in (None, 'north') and door.get('cells') and made_buildings.kind_of(door.get('to', ''), dest)
+        # FireRed's cave door has no arrow (an arrow warp is a way through: nothing stands there)
+        cave = door.get('dir') is None and door.get('cells') and dest and dest.get('kind') == 'cave'
+        kind = 'cave' if cave else kind
         if not kind or kind not in table:
             continue
-        found = pieces.building(table[kind]['from'], table[kind]['door'])
+        found = pieces.building(table[kind]['from'], table[kind]['door'], *([made_buildings.gate] if cave else []))
         if not found:
             log('world: %s: no %s is cut from %s: the door %s stands in the trees' % (zone['zone'], kind, table[kind]['from'], door['id']))
             continue
