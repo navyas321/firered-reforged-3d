@@ -6998,6 +6998,14 @@ pub(super) fn rebuild(
             let ponds = super::zone_scene::water(s.world.map(&id));
             let donor = zone_water_donor(&id, &scenery.scenes);
             spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
+            // FORM.md's `sea`: the sides that end in water with nothing past them.
+            if let Some((folder, _)) = zones.as_ref().and_then(|zones| zones.0.as_ref()) {
+                let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
+                let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
+                if let Some(out) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                    spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], donor, "zone");
+                }
+            }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
                 c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
                          OuterFoam { map: donor.to_string() }, Transform::from_translation(origin())));

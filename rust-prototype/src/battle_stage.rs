@@ -81,13 +81,16 @@ impl Layout {
     pub(super) fn foe_people(self) -> Vec3 {
         if self.pair { (self.person(1) + self.person(2)) / 2. } else { self.person(1) }
     }
-    /// The main view's eye: a single battle's 0.9 m to the side puts its one Pokemon beside the foe; a double's pair frames the foes.
+    /// The main view's eye (`WIDE_SINGLE`, `WIDE_DOUBLE`).
     pub(super) fn eye(self) -> Vec3 {
-        self.frame.world(if self.double { Vec3::new(0., 1.5, 5.6) } else { MAIN_EYE })
+        self.frame.world(self.wide().eye())
     }
     /// What the main view looks at.
     pub(super) fn aim(self) -> Vec3 {
-        self.frame.world(if self.double { Vec3::new(0., 0.45, -1.0) } else { Vec3::new(-0.1, 0.45, -1.0) })
+        self.frame.world(self.wide().look)
+    }
+    fn wide(self) -> Wide {
+        if self.double { WIDE_DOUBLE } else { WIDE_SINGLE }
     }
 }
 
@@ -226,6 +229,9 @@ struct ArcState {
     /// The arc's own clock and how fast it runs now (0 to 1: eased in over two seconds after it stopped).
     t: f32,
     speed: f32,
+    /// The wide view's answer to the battle, and how many of the director's cues it has heard.
+    answer: battle_camera::Answer,
+    heard: usize,
 }
 
 impl StageState {
@@ -332,8 +338,30 @@ const CATCH_BACK: f32 = 0.40;
 const CATCH_SIDE: f32 = 0.16;
 const CATCH_UP: f32 = 0.11;
 const CATCH_FOV_DEGREES: f32 = 30.;
+/// Where the wide view stands, in numbers, one row each case: how far behind the point it looks at, how high the eye, how far to the side,
+/// and that point (metres, the stage's frame). The fifth number is its lens (the fitting
+/// of the other shots reads the single's); the trainer's opening and the catch have their own numbers
+/// (`VERSUS_*`, `CATCH_*`). Ours until Let's Go's own are measured: the measure goes in here.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Wide {
+    pub distance: f32,
+    pub height: f32,
+    pub side: f32,
+    pub look: Vec3,
+    /// The vertical lens, in degrees.
+    pub lens: f32,
+}
+impl Wide {
+    pub(super) const fn eye(self) -> Vec3 {
+        Vec3::new(self.side, self.height, self.look.z + self.distance)
+    }
+}
+/// One against one: 0.9 m to the side puts its one Pokemon beside the foe.
+pub(super) const WIDE_SINGLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0.9, look: Vec3::new(-0.1, 0.45, -1.0), lens: 42. };
+/// Two against two: straight on, the pair framing the foes.
+pub(super) const WIDE_DOUBLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0., look: Vec3::new(0., 0.45, -1.0), lens: 42. };
 /// The player's camera, relative to the stage (the main view's eye).
-const MAIN_EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
+const MAIN_EYE: Vec3 = WIDE_SINGLE.eye();
 
 /// How far the ball's shadow reaches from its foot, in ball radii (the lowest point on the screen the shot must keep above the text box).
 const CATCH_SHADOW: f32 = 1.5;
@@ -1036,7 +1064,7 @@ pub(super) fn battle_boards(
 }
 
 /// The camera's vertical field of view.
-const FOV_Y_DEGREES: f32 = 42.;
+const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
 /// name cards, above the text box (the box's top edge is about 0.74 of the way down).
 pub(super) const SAFE_TOP: f32 = 0.17;
@@ -1874,13 +1902,35 @@ pub(super) fn camera(
         None if holds => 0.,
         None => battle_camera::arc_degrees(state.arc.t, far),
     };
+    // The wide view answers the battle (design 2.0.0 section 11, B): a lean toward the one who acts, closer for a faint or a catch,
+    // never outside the arc the table allows nor faster than it.
+    let cues = &director.player.answered;
+    if state.arc.heard > cues.len() {
+        state.arc.heard = 0; // another battle: the director began again
+        state.arc.answer = Default::default();
+    }
+    for cue in &cues[state.arc.heard..] {
+        state.arc.answer.cue(*cue);
+    }
+    state.arc.heard = cues.len();
+    let (degrees, share) = if pin.is_none() && !holds && !keep_wide {
+        let arc = &mut state.arc;
+        let table = &arc.table;
+        arc.answer.frame(dt, degrees, far, |share| {
+            let (eye, look) = arc_view(table, layout, degrees, share - 1., &subjects);
+            fits(eye, look, &subjects, cards.as_ref())
+        })
+    } else {
+        (degrees, 1.)
+    };
     // With no room for an arc the distance breathes by three percent over sixteen seconds (BC-4).
     let breath = if far > 0. { 0. } else { battle_camera::BREATH * 0.5 * (1. - (std::f32::consts::TAU * state.arc.t / battle_camera::BREATH_SECS).cos()) };
+    let breath = (1. + breath) * share - 1.;
     let (eye, look) = arc_view(&state.arc.table, layout, degrees, breath, &subjects);
     let (mut eye, mut look) = (eye, look);
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
-        let part = camera_measure::part_of(moving, director.player.idle_or_done() || director.player.waiting_for_button());
+        let part = camera_measure::part_of(moving, director.player.waits_for_the_player());
         if let Some((part, seen)) = state.measure.frame(dt, degrees, part) {
             say_measured(&state, layout.double, &part, seen);
         }
@@ -2804,6 +2854,17 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// The wide view stands where its case's numbers put it: today's, until measured ones go in.
+    #[test]
+    fn the_wide_view_stands_by_its_case_s_numbers() {
+        let double = super::Layout { double: true, ..super::Layout::SINGLE };
+        for (layout, eye, look) in [(super::Layout::SINGLE, [0.9, 1.5, 5.6], [-0.1, 0.45, -1.0]), (double, [0., 1.5, 5.6], [0., 0.45, -1.0])] {
+            assert!((layout.eye() - bevy::prelude::Vec3::from(eye)).length() < 1e-5, "{:?}", layout.eye());
+            assert!((layout.aim() - bevy::prelude::Vec3::from(look)).length() < 1e-5, "{:?}", layout.aim());
+            assert_eq!(layout.wide().lens, 42.);
+        }
+    }
+
     /// Beat 6 on the made lab: the rival's battle stands on the lab's own floor, from whichever cell of his line RED is stopped on. It runs
     /// where FR3D_WORLD_ZONES names a made world with layers.
     #[test]

@@ -537,6 +537,13 @@ pub fn target(zones: &[Zone], id: &str) -> Option<(String, Cell)> {
     zones.iter().find_map(|z| z.spots.iter().find(|s| s.id == id).map(|s| (z.zone.clone(), s.cell)))
 }
 
+/// FORM.md's `sea` of `models/<zone>.json`: the sides of the zone that end in water with nothing past them.
+pub fn sea(folder: &Path, zone: &str) -> Vec<Side> {
+    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
+    let json: Option<serde_json::Value> = text.and_then(|text| serde_json::from_str(&text).ok());
+    json.and_then(|json| serde_json::from_value(json.get("sea")?.clone()).ok()).unwrap_or_default()
+}
+
 /// The top of what stands in the shut cell `cell`, in tiles: `tops` of `models/<zone>.json`, the one the maker writes. None where the
 /// zone says none for it.
 pub fn top(folder: &Path, zone: &str, cell: Cell) -> Option<f32> {
