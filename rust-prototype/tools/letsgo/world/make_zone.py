@@ -590,17 +590,25 @@ def glass_picture(source, shim_dir, picture):
 SHEETS = {}
 
 
-def sheets_into(sheets, out, work):
-    """Every picture of the BNTX `sheets` in the folder `out`, a later sheet's over an earlier one's; a sheet is decoded once in a run."""
+def sheets_into(sheets, out, work, wanted=None):
+    """The pictures of the BNTX `sheets` in the folder `out`, a later sheet's over an earlier one's: those named in `wanted` (the model's
+    own list), or all. A picture is decoded once in a run."""
     for sheet in sheets:
         key = (work, hashlib.sha256(sheet).digest())
         folder = SHEETS.get(key)
         if folder is None or not os.path.isdir(folder):
-            folder = tempfile.mkdtemp(dir=work)
-            bntx.export(sheet, folder)
-            SHEETS[key] = folder
+            folder = SHEETS[key] = tempfile.mkdtemp(dir=work)
+            if wanted is None:
+                bntx.export(sheet, folder)
+        if wanted is not None:
+            for t in bntx.textures(sheet):
+                path = os.path.join(folder, t['name'] + '.png')
+                if t['name'] in wanted and t['fmt'] >> 8 in bntx.FMTS and not os.path.isfile(path):
+                    bntx.to_image(t).save(path + '.part', format='PNG')
+                    os.replace(path + '.part', path)
         for name in os.listdir(folder):      # (copied, not linked: `out` is the caller's own to change)
-            shutil.copyfile(os.path.join(folder, name), os.path.join(out, name))
+            if wanted is None or name[:-len('.png')] in wanted:
+                shutil.copyfile(os.path.join(folder, name), os.path.join(out, name))
 
 
 def read_source(romfs, source, work):
@@ -625,9 +633,8 @@ def read_source(romfs, source, work):
                 with open(os.path.join(top, f), 'rb') as sheet:
                     sheets.append(sheet.read())
     out = tempfile.mkdtemp(dir=work)
-    sheets_into(sheets, out, work)
-
     model, materials = gfbmdl.load(data), make_materials.settings(data)
+    sheets_into(sheets, out, work, wanted=set(model['textures']))
     for part in source.get('more', ()):      # a long zone is several packs (source.py `locate`): all of them are its model, as all are its collision
         other, settings, theirs = read_source(romfs, dict(pack=part), work)
         model, materials = joined(model, materials, out, other, settings, theirs, [(g['bone'], other['meshes'][g['mesh']]) for g in other['groups']])
@@ -2149,6 +2156,15 @@ def ground_drawn(model, origin):
     return skirt.covered(t for t in triangles(model, origin) if not model['materials'][t[0]]['name'].startswith(BACKDROP))
 
 
+def never_shown(world, name, zone):
+    """A zone the game leaves out (no walked cell, none its layer could open) that holds no place of FireRed's (no layers file): Let's Go's GO
+    Park pens. Nothing of it is made. A world with no layers folder is made whole."""
+    layers = os.path.join(world, 'layers')
+    cells = zone.get('cells')
+    return (bool(cells) and not any('.' in row for row in cells) and not zone.get('shut')
+            and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json')))
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -2211,6 +2227,9 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
         left = []
         for name in boxes:
             if only is not None and name not in only:
+                continue
+            if never_shown(world, name, zones[name]):
+                count()
                 continue
             record = goes_on.read_model(world, name) if goes_on.on() else None
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
