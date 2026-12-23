@@ -188,6 +188,7 @@ mod tests {
     #[test]
     fn the_table_is_the_whole_file_with_each_name_once() {
         assert_eq!(TEXTS.len(), 125);
+        // "UsedDive" alone is not the file's own words (FireRed's are Japanese): it is unused, no player of FireRed can DIVE.
         assert_eq!(TEXTS[0], ("PreviouslyOnYourQuest", "Previously on your quest\u{2026}"));
         let mut names: Vec<_> = TEXTS.iter().map(|t| t.0).collect();
         names.sort();

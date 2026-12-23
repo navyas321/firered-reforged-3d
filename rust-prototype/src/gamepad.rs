@@ -363,6 +363,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
                 *row = super::option_screen::change_group(*row, 1);
                 vec![]
             }
+            // LT: the HELP SYSTEM (RT is a letter or a row of these screens).
+            B::LeftTrigger2 => vec![super::help_screen::HELP_KEY],
             // Tab closes settings without the dialogue-cancel side effect Escape can have.
             B::East => vec![KeyCode::Tab],
             _ => vec![],
@@ -386,6 +388,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::SaveQuestion => match button {
+            B::RightTrigger2 => vec![super::team_screen::NICKNAME_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             // SAVE's save to write (H-6): LB and RB, as Q and E.
@@ -400,12 +403,15 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::Welcome => match button {
+            B::LeftTrigger2 => vec![super::help_screen::HELP_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             B::North => vec![KeyCode::KeyB],
             _ => vec![],
         },
         Ctx::StartMenu => match button {
+            // RT: the HELP SYSTEM, FireRed's R button (help_screen::over_screens).
+            B::RightTrigger2 => vec![super::team_screen::NICKNAME_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             B::West => vec![KeyCode::KeyT],
@@ -449,6 +455,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::Boxes => match button {
+            B::RightTrigger2 => vec![super::team_screen::NICKNAME_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
             B::LeftTrigger => vec![KeyCode::KeyQ],
@@ -458,6 +465,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
         // The POKeMON screen's own keys, as it reads them opened from the field (A Space, B Shift, Y the BOXES key, LB / RB), and none
         // of the field's: no camera, no game speed, no text box, no X to close (the script, not X, opened it). Menu stays OPTION.
         Ctx::Chooser => match button {
+            // HELP over the team's list and a name entry a script opened.
+            B::LeftTrigger2 => vec![super::help_screen::HELP_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
             B::North => vec![KeyCode::KeyX],
@@ -594,7 +603,10 @@ pub(super) fn context(
     team: &super::team_screen::Team,
     page_waits: bool,
 ) -> Ctx {
-    if p.menu {
+    if menu.help_showing {
+        // the HELP SYSTEM is up over whatever it was opened on: the directions, A and B
+        Ctx::List { back: true, direct: false }
+    } else if p.menu {
         Ctx::Menu
     } else if launcher.asking() {
         // The launcher's questions and RETURN TO TITLE's, as SAVE's: B and Menu never answer YES.
@@ -2205,6 +2217,8 @@ mod tests {
     fn every_screen_maps_the_documented_buttons() {
         use KeyCode as K;
         // The boxes (BL-3259): B is back, not A; LB and RB change the box.
+        assert_eq!(map(Ctx::Menu, B::LeftTrigger2), [K::F1], "LT: HELP over the OPTION panel");
+        assert_eq!(map(Ctx::Welcome, B::LeftTrigger2), [K::F1], "LT: HELP over the welcome's naming screen");
         assert_eq!(map(Ctx::Boxes, B::South), [K::Space]);
         assert_eq!(map(Ctx::Boxes, B::East), [K::ShiftLeft]);
         assert_eq!(map(Ctx::Boxes, B::LeftTrigger), [K::KeyQ]);
@@ -2219,7 +2233,8 @@ mod tests {
         assert_eq!(map(Ctx::Chooser, B::RightTrigger), [K::KeyE]);
         assert_eq!(map(Ctx::Chooser, B::DPadDown), [K::ArrowDown]);
         assert_eq!(keys_for(Ctx::Chooser, Source::Stick(Dir::Up), true, &mut 0), [K::ArrowUp]);
-        assert!([B::West, B::RightThumb, B::LeftTrigger2, B::RightTrigger2, B::Select].iter().all(|b| map(Ctx::Chooser, *b).is_empty()), "no field button on a script's chooser");
+        assert!([B::West, B::RightThumb, B::RightTrigger2, B::Select].iter().all(|b| map(Ctx::Chooser, *b).is_empty()), "no field button on a script's chooser");
+        assert_eq!(map(Ctx::Chooser, B::LeftTrigger2), [K::F1], "LT: HELP over a script's chooser and name entry");
         assert_eq!(map(Ctx::Field, B::South), [K::Space]);
         assert_eq!(map(Ctx::Field, B::East), [K::ShiftLeft]);
         // Y: the practice battle (when on) and BOXES on the POKeMON screen (BL-3011).

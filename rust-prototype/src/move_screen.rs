@@ -46,12 +46,44 @@ const BEHIND_GAP: f32 = 0.25;
 /// How far along the camera's forward the tint quad stands (metres). A tint of the whole screen (a flash, an invert, an overlay):
 /// `TINT_DISTANCE`, in front of everything. A tint of the backdrop alone (BUG-7b2dfc40: FireRed's blend of the background palette, which
 /// never tints the Pokemon): behind the farthest battler, by its own size, so every model stands in front of the quad and only what is
-/// behind them is tinted. `battlers`: each battler's depth along the camera's forward and its model's height.
-pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)]) -> f32 {
+/// behind them is tinted. `battlers`: each battler's depth along the camera's forward and its model's height. `room`: the free ground
+/// behind the foe; the veil stands in front of a wall there, never behind it.
+pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f32) -> f32 {
     if !on_backdrop {
         return TINT_DISTANCE;
     }
-    battlers.iter().map(|(depth, height)| depth + height * BEHIND_BY + BEHIND_GAP).fold(TINT_DISTANCE, f32::max)
+    let most = (room - 0.05).max(BEHIND_GAP);
+    battlers.iter().map(|(depth, height)| depth + (height * BEHIND_BY + BEHIND_GAP).min(most)).fold(TINT_DISTANCE, f32::max)
+}
+
+/// The veil of the backdrop that lies on the ground (with `TintQuad`, in the same material).
+#[derive(Component)]
+pub(super) struct TintFloor;
+
+/// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
+/// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
+/// line. It lies along the ground from the near battler's feet `near` to the far one's `far` (a sloped route), and ends exactly where
+/// it meets the standing veil, `at` metres along the camera's forward. The unit square's place; None when the camera looks straight up
+/// or down, or the line is behind it.
+pub(super) fn tint_floor(pos: Vec3, forward: Vec3, at: f32, near: Vec3, far: Vec3, width: f32) -> Option<Transform> {
+    let along = Vec3::new(forward.x, 0., forward.z);
+    let flat = along.length();
+    if flat < 0.05 {
+        return None;
+    }
+    let dir = along / flat;
+    let (s_near, s_far) = ((near - pos).dot(dir), (far - pos).dot(dir));
+    let slope = if (s_far - s_near).abs() > 0.5 { ((far.y - near.y) / (s_far - s_near)).clamp(-0.3, 0.3) } else { 0. };
+    // The ground's line under the camera, a finger over the feet.
+    let below = near.y - slope * s_near + 0.02;
+    let length = (at - forward.y * (below - pos.y)) / (flat + slope * forward.y);
+    if length <= 0. {
+        return None;
+    }
+    let tilt = slope.atan();
+    let yaw = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
+    let centre = Vec3::new(pos.x, below + slope * length * 0.5, pos.z) + dir * length * 0.5;
+    Some(Transform::from_translation(centre).with_rotation(yaw * Quat::from_rotation_x(tilt - std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(width, length / tilt.cos(), 1.)))
 }
 
 #[derive(Default)]
@@ -150,7 +182,7 @@ pub(super) fn update(
     roots: Query<&models::Character>,
     camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     stage: Res<battle_stage::StageState>,
-    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
+    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility, Has<TintFloor>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
     backdrop: Query<(Entity, &Backdrop, &MeshMaterial3d<StandardMaterial>), Without<battle_stage::StagePart>>,
     mut backdrop_t: Query<&mut Transform, (With<Backdrop>, Without<battle_stage::StagePart>, Without<TintQuad>)>,
@@ -181,21 +213,30 @@ pub(super) fn update(
     let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
         let forward = rot * Vec3::NEG_Z;
         let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
-        tint_distance(out.tint_on_backdrop, &battlers)
+        tint_distance(out.tint_on_backdrop, &battlers, battle_strip::back_room())
     });
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, Mesh3d(quad.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, TintFloor, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
-    for (_, mut t, m, mut vis) in &mut tint {
-        match (want, cam_pose) {
+    // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
+    let size = 6. / TINT_DISTANCE * tint_at;
+    // Only a veil of the backdrop has a lower edge to close.
+    let floor = cam_pose.filter(|_| out.tint_on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
+    // Written only when the colour or the pose changed, both veils in that frame.
+    let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at));
+    let changed = key.is_some() && last.tint_key != key;
+    last.tint_key = key;
+    for (_, mut t, m, mut vis, on_ground) in &mut tint {
+        match (want.filter(|_| !on_ground || floor.is_some()), cam_pose) {
             (Some(w), Some((pos, rot))) => {
-                if last.tint_key != Some((w, pos, rot, tint_at)) {
-                    last.tint_key = Some((w, pos, rot, tint_at));
-                    // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
-                    let size = 6. / TINT_DISTANCE * tint_at;
-                    *t = Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.));
+                if changed {
+                    *t = match floor.filter(|_| on_ground) {
+                        Some(lying) => lying,
+                        None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
+                    };
                     if let Some(mat) = materials.get_mut(&m.0) {
                         mat.base_color = Color::srgba(w[0], w[1], w[2], w[3]);
                     }
@@ -205,7 +246,6 @@ pub(super) fn update(
                 }
             }
             _ => {
-                last.tint_key = None;
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
@@ -443,6 +483,35 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
+        let (pos, forward, at) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
+        // Flat ground, a foe standing higher, a foe standing lower.
+        for rise in [0., 0.6, -0.6] {
+            let (near, far) = (Vec3::new(0., 0., 1.6), Vec3::new(0., rise, -2.2));
+            let lying = tint_floor(pos, forward, at, near, far, 20.).unwrap();
+            for side in [-0.5, 0.5] {
+                let edge = lying.transform_point(Vec3::new(side, 0.5, 0.));
+                assert!(((edge - pos).dot(forward) - at).abs() < 1e-3, "rise {rise}: its far edge is on the standing veil: {edge}");
+            }
+            // It lies along the two Pokemon's feet, a finger over them.
+            for feet in [near, far] {
+                let normal = lying.rotation * Vec3::Z;
+                let over = (lying.translation - feet).dot(normal) / normal.y;
+                assert!((over - 0.02).abs() < 1e-3, "rise {rise}: {over} over the feet at {feet}");
+            }
+        }
+        assert!(tint_floor(pos, Vec3::NEG_Y, at, Vec3::ZERO, Vec3::NEG_Z, 20.).is_none());
+    }
+
+    #[test]
+    fn the_backdrops_veil_stands_in_front_of_a_wall_behind_the_foe() {
+        let battlers = [(3., 0.7), (7., 1.6)];
+        assert!((tint_distance(true, &battlers, f32::MAX) - 8.85).abs() < 1e-3);
+        assert!(tint_distance(true, &battlers, 1.0) < 8.0, "short of the wall 1 m behind the foe");
+        assert!(tint_distance(true, &battlers, 0.) >= 7.25, "never inside the foe");
+    }
+
     use battle_director::{Beat, Player};
     use firered_native_prototype::show::{AttackClass, ShowEvent};
 
@@ -462,9 +531,9 @@ mod tests {
         assert!(wash.tint_on_backdrop && !whole.tint_on_backdrop, "ABSORB's wash is on the backdrop, ENCORE's tint on the whole screen");
         // The player's battler near the camera, the foe farther, a big foe.
         let battlers = [(3., 0.7), (7., 1.6)];
-        let behind = tint_distance(wash.tint_on_backdrop, &battlers);
+        let behind = tint_distance(wash.tint_on_backdrop, &battlers, f32::MAX);
         assert!(battlers.iter().all(|(depth, height)| behind > depth + height), "behind both models: {behind}");
-        let front = tint_distance(whole.tint_on_backdrop, &battlers);
+        let front = tint_distance(whole.tint_on_backdrop, &battlers, f32::MAX);
         assert!(battlers.iter().all(|(depth, height)| front < depth - height), "in front of everything: {front}");
     }
 

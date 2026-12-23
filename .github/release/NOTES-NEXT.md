@@ -31,6 +31,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Setup**
 
 - When a piece of the water, border or wall steps runs out of memory, Setup makes it again on its own.
+- When memory runs out while Setup makes a Pokémon or a person from Let's Go or Brilliant Diamond, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
 - After a long time without updating, Setup says so in one short line instead of listing every change.
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
@@ -40,10 +41,17 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Game**
 
 - The game needs far less memory to start: rooms, pictures and move effects are loaded only when needed, and each file is read into no more than it needs.
-- Outdoor places run faster.
-- Walking onto a new map pauses less.
-- SEND IT opens the report page with everything already filled in: you only press Submit.
+- SEND IT opens the report page with everything already filled in: you only press Submit. If no browser opens, it says so, and says where the report is saved and where to find the page's address.
 - Outdoors, small things far from you cast no shadow until you come near.
+- PREVIOUSLY ON YOUR QUEST also tells of a new party order, Pokémon moved at a PC, story items, first arrivals and field moves.
+- The HELP system opens over the BAG, a team member's menu and pages, the Pokédex, the TRAINER CARD, SAVE, the PC and a battle's choice; F1 (LT) also on your team's list, the OPTION panel and the naming screen.
+
+**Battles**
+
+- Moves show in their own colour, such as VINE WHIP's whips and PAY DAY's coins; Setup makes the move effects again for this.
+- Moves with two cuts, such as CROSS POISON, draw them crossing.
+- A move's hit stays on screen longer, so you can see it.
+- When a move darkens the scene, the ground darkens with it, with no straight edge.
 
 **Maps: ledges and banks**
 
@@ -63,6 +71,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: trees**
 
 - On Route 17, no bare tree trunk is left where a tree's top was taken away.
+- Trees planted to fill a gap stay in their own place and no longer reach into the row beside them.
+
+**Maps: piers and bridges**
+
+- Piers, quays and jetties are built by one rule: the deck is as wide as FireRed draws it, meets the land at its height, and has no lawn, paving or loose crates on its boards. Wooden ones stand on posts over the water.
+- Nugget Bridge stands where FireRed's bridge is, so no arch is in your way beside it.
 
 **Rooms**
 
@@ -131,6 +145,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's harbor a piece of the pier stands out in the water on its own, and white and orange tile bars lie over the planks.
+- Maps: At Vermilion City's harbor the sides and edges of the pier wear a picture of leaves.
 - Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
 - Maps: In Cerulean City a tan block juts from the west end of the north-east house.
 - Maps: In Saffron City the house beside the Copycat's is partly an open roof on posts, with grassy mounds under it.
@@ -139,6 +154,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 4 the sky shows through the floor by a gate's doorway, torn ground and dark holes lie beside the gate, and a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
+- Maps: The sea is a dull grey-blue with hardly any foam; in Let's Go it is bright blue, with white flecks and a white line round rocks and shores.
+- Maps: Some beaches are flat yellow blocks with straight sides, as on Routes 19 and 20.
+- Maps: Nugget Bridge's golden arches and posts have jagged grey patches.
+- Maps: A Bug Catcher's net is a solid grey cone.
+- Maps: On Route 4, before Mt. Moon, dark boards stand behind the trees and a thin green ring lies on the ground.
+- Maps: Outside, a Pokémon Center's door stands open beside its doorway, as on Route 4.
 - Maps: In the east of the Safari Zone rows of bright green rock lumps stand beside the paths.
 - Maps: In parts of the Safari Zone flowers and their shadows float over the ledge and the path.
 - Maps: On Route 19 the shore is flat dark-green plates with black slits.
@@ -161,14 +182,14 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 16, 19, 22 and 24. Some slopes end in torn edges.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat bright green slab at its foot.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
-- Game: A short pause can still show as you cross between maps.
+- Game: A short pause can show as you cross between maps, most of all when a town with many buildings comes into view.
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
 - Game: Outdoor places with many trees run slower.
 - Game: Breeding and Egg hatching may still have faults.
 - Game: The game may still close by itself at a Gym battle or as you walk into Route 1.
-- Game: Some puzzles may still have faults: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.
+- Game: Two puzzles may still have faults: the thin and sliding ice of the Icefall Cave, and the Dotted Hole.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
 - Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
@@ -233,7 +254,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: OAK's lab does not look like the lab in Let's Go: the starters' table, the floor and the machines are other things, much of the furniture is missing, the bookcase is a blank grey slab and a picture hangs clear of the wall.
 - Maps: In one of Fuchsia City's zoo pens a square blocky head sits in the pond.
 - Maps: Seen from Route 5, the tall building far off in Saffron City is a blank grey block.
-- Maps: The Pokémon Centers do not look like the ones in Let's Go: the walls, floor, nurse's screen, table and seats are other pieces, and the lamps, posters and flowers are missing.
+- Maps: The Pokémon Centers do not look like the ones in Let's Go: red boards hide the orange wall, the nurse's big screen is an empty frame, a ball lamp is missing and the other hangs off the counter, the healing machine sits in the counter top, and the room is darker.
 - Maps: Many rooms lack furniture and wall details that Let's Go has, or show plainer ones, and some things in rooms are plain blocks (the Celadon Hotel's screen, the S.S. ANNE's kitchen counters).
 - Maps: Many signs outdoors are a plain board or another town's sign.
 - Maps: Some mountainsides are rows of single rocks with gaps, and some routes lie in flat steps.
@@ -261,7 +282,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Not built yet:**
 
 - Sevii Islands: Let's Go has no Sevii Islands, so they are built from its other pieces. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, and some have a ceiling picture on top. Outdoors, ground you cannot walk on are tall cliff walls with flat tops.
-- Game: The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 - Maps: In Cerulean City, Pewter City, Viridian City, Saffron City and on Route 24, bare tan earth lies where grass should be.
 - Maps: Loose stone blocks, boards and boulders lie on lawns, paving and open ground, as in Cerulean City, Saffron City, Lavender Town and the Safari Zone.
 - Maps: In Celadon City a paved walk is drawn as dark lawn with a raised brown border round it.

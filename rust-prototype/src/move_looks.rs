@@ -346,6 +346,25 @@ pub struct ModelPart {
     #[serde(rename = "ref")]
     pub on: Side,
     pub r: f32,
+    /// A look in its own colour (a move of tools/move_borrow.json) gives it to its effect models too; any other look's models keep the
+    /// colour Setup made them in.
+    #[serde(default)]
+    pub tint: Option<[f32; 3]>,
+}
+
+impl Row {
+    /// The look's own colour, the one every mesh of it wears (a move of tools/move_borrow.json: its own, not its type's); None for a
+    /// look in its type's colours.
+    pub fn own_colour(&self) -> Option<[f32; 3]> {
+        let mut own = self.parts.iter().filter_map(|p| match p {
+            Piece::Mesh(m) => Some(m.rgb),
+            Piece::Emitter(_) => None,
+        });
+        match own.next() {
+            Some(Some(first)) if own.all(|c| c == Some(first)) => Some(first.map(|v| f32::from(v) / 255.)),
+            _ => None,
+        }
+    }
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.

@@ -459,7 +459,7 @@ pub(super) fn track(
     pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
     (uploads, mip): (Option<Res<super::gpu_uploads::GpuUploads>>, Option<Res<letsgo_material::MipWork>>),
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
-    scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>,
+    scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility, Has<Children>)>,
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
@@ -597,7 +597,7 @@ pub(super) fn track(
                 }
                 if listing {
                     let handle = residency.handles.get(id.as_str()).and_then(|hs| hs.get(i));
-                    let shown = scenes.iter().find(|(sc, _, _)| sc.0 == *id && sc.1 == i).map(|(_, _, v)| *v != Visibility::Hidden);
+                    let shown = scenes.iter().find(|(sc, ..)| sc.0 == *id && sc.1 == i).map(|(_, _, v, _)| *v != Visibility::Hidden);
                     let plain = shown.map(|_| owned.get(&(id.clone(), i)).map_or(0, |(p, d)| p.len() + d.len()));
                     entries.push(entry_line(id, i, file, handle.is_some_and(|h| server.is_loaded_with_dependencies(h)), shown, plain));
                     // vp-scene-not-drawn: how many mesh nodes the scene instance holds and how many of them are not shown, so a run that lost nodes names the scene.
@@ -625,10 +625,12 @@ pub(super) fn track(
                     None => waiting.push(format!("{file} (not asked for yet)")),
                     Some(h) if models::load_failed(&server, h) => failed.push(file.clone()),
                     Some(h) if !server.is_loaded_with_dependencies(h) => waiting.push(format!("{file} (loading)")),
-                    Some(_) => match scenes.iter().find(|(sc, _, _)| sc.0 == *id && sc.1 == i) {
+                    Some(_) => match scenes.iter().find(|(sc, ..)| sc.0 == *id && sc.1 == i) {
                         None => waiting.push(format!("{file} (not made into the world yet)")),
-                        Some((_, None, _)) => waiting.push(format!("{file} (not fitted)")),
-                        Some((_, _, Visibility::Hidden)) => waiting.push(format!("{file} (not shown)")),
+                        // BUG-2eb0e4f3: a scene whose parts stand and hold no mesh has nothing to fit and nothing to draw: `scenery_fit::fit` never marks it.
+                        Some((_, None, _, true)) if scene_mesh_nodes(&mesh_nodes, &parents, &owners, (id.as_str(), i)) == (0, 0) => {}
+                        Some((_, None, ..)) => waiting.push(format!("{file} (not fitted)")),
+                        Some((_, _, Visibility::Hidden, _)) => waiting.push(format!("{file} (not shown)")),
                         Some(_) => {}
                     },
                 }
@@ -637,7 +639,7 @@ pub(super) fn track(
     }
     // Whatever else `rebuild` made for the place: something stands, nothing waits for its scene, every scene is instanced.
     let tag = presentation::map_tag(&map);
-    if !pieces.iter().any(|p| p.0 == tag) && !scenes.iter().any(|(sc, _, _)| sc.0 == map) {
+    if !pieces.iter().any(|p| p.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
         waiting.push("nothing of the place is drawn yet".to_string());
     }
     if !deferred.is_empty() {
@@ -691,9 +693,14 @@ mod tests {
         type Settings = ();
         type Error = std::io::Error;
         async fn load(&self, _: &mut dyn Reader, _: &(), load: &mut LoadContext<'_>) -> Result<Scene, Self::Error> {
+            let bare = format!("{:?}", load.path()).contains("bare");
             let part = || {
                 let mut w = bevy::ecs::world::World::new();
-                w.spawn((Name::new("fixture part"), Mesh3d(Handle::default())));
+                // (a file named "bare" holds a node and no mesh, as a donor's sea file does once the sea is taken out of it)
+                match bare {
+                    true => w.spawn(Name::new("fixture node")),
+                    false => w.spawn((Name::new("fixture part"), Mesh3d(Handle::default()))),
+                };
                 Scene::new(w)
             };
             load.add_labeled_asset("Scene0".to_string(), part());
@@ -711,7 +718,7 @@ mod tests {
     #[test]
     fn the_scenery_signal_is_true_only_once_the_scenery_is_drawn_outdoors_in_caves_and_in_rooms() {
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-scenery-loaded-signal-test-{}", firered_native_prototype::test_run_id()));
-        for f in ["letsgo/kit/tree.glb", "letsgo/kit/tree3.glb", "letsgo/kit/grass.glb", "letsgo/kit/flower.glb", "fx/route1_0.glb", "fx/mt_moon_1f_0.glb", "fx/mt_moon_1f_fills.glb"] {
+        for f in ["letsgo/kit/tree.glb", "letsgo/kit/tree3.glb", "letsgo/kit/grass.glb", "letsgo/kit/flower.glb", "fx/route1_0.glb", "fx/route1_bare.glb", "fx/mt_moon_1f_0.glb", "fx/mt_moon_1f_fills.glb"] {
             std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
             std::fs::write(dir.join(f), b"fixture").unwrap();
         }
@@ -721,7 +728,7 @@ mod tests {
         let mut prefs = Preferences::load(Default::default());
         prefs.letsgo_scenery = true;
         let mut scenery = models::Scenery::default();
-        scenery.scenes.insert("route1".into(), vec!["fx/route1_0.glb".into()]);
+        scenery.scenes.insert("route1".into(), vec!["fx/route1_0.glb".into(), "fx/route1_bare.glb".into()]);
         scenery.scenes.insert("mt_moon_1f".into(), vec!["fx/mt_moon_1f_0.glb".into(), "fx/mt_moon_1f_fills.glb".into()]);
         scenery.caves.insert("mt_moon_1f".into());
         // The places: (what it is, map). The cave without scenery is one of the shipped data's 75; the room one of its 237.
@@ -818,7 +825,7 @@ mod tests {
                 let w = app.world_mut();
                 let signal = w.resource::<SceneryLoaded>().is(&map);
                 // What the world holds for this place, counted here, not by the system under test.
-                let made = w.query::<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>().iter(w).filter(|(s, _, _)| s.0 == map).map(|(_, f, v)| f.is_some() && *v != Visibility::Hidden).collect::<Vec<_>>();
+                let made = w.query::<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>().iter(w).filter(|(s, _, _)| s.0 == map).map(|(s, f, v)| (f.is_some() || (s.0 == "route1" && s.1 == 1)) && *v != Visibility::Hidden).collect::<Vec<_>>();      // (BUG-2eb0e4f3: the bare scene is never fitted)
                 let pieces = w.query::<&presentation::MapPiece>().iter(w).filter(|p| p.0 == tag).count();
                 let unmade = w.query::<(&SceneRoot, Has<SceneInstance>, &presentation::MapPiece)>().iter(w).filter(|(_, instanced, p)| !*instanced && p.0 != 0).count()
                     + w.query::<(&SceneRoot, Has<SceneInstance>, &presentation::LetsGoScene)>().iter(w).filter(|(_, instanced, _)| !*instanced).count();
