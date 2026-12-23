@@ -333,3 +333,45 @@ def test_a_door_s_leaf_keeps_let_s_go_s_own_opening_each_leaf_about_its_joint(tm
     assert turned['L_joint'][-1] == pytest.approx((0, -0.5, 0, 0.866), abs=1e-3) and turned['R_joint'][-1] == pytest.approx((0, 0.5, 0, 0.866), abs=1e-3)
     assert [c['target']['path'] for c in opening['channels']] == ['rotation', 'rotation']      # a joint that does not move is not written
     assert [v[0] for v in rows(opening['samplers'][0]['input'])] == [0.0, pytest.approx(1 / 3)]
+
+
+def test_a_placed_machine_keeps_each_of_its_motion_files_as_a_clip_by_its_suffix(tmp_path, monkeypatch):
+    """The Center's healing machine holds one model and a motion file a step: `<model>_l`, `_r`, `_s`."""
+    corners = [(0, 0, 0), (10, 0, 0), (0, 10, 0)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part(), dict(part(), name='ball_joint1')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    for suffix in ('_l', '_s'):
+        (motions / ('made_machine%s.gfbanm' % suffix)).write_bytes(door_clip([('ball_joint1', rot_track([0, 6], [0.0, 1.0]))], frames=7))
+    (motions / 'made_machine_other.gfbanm').write_bytes(b'not this one')
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = dict(id='A:object:0', kind='object', cell=[1, 1], at=[1, 0, 1], model='made_machine.gfbmdl')
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=[spot])))
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=lambda line: None) == ['A']
+    piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    j, _ = read((world / piece['model']).read_bytes())
+    assert [a['name'] for a in j['animations']] == ['l', 's'] and [n['name'] for n in j['nodes']] == ['ball_joint1']
+
+
+def test_a_joint_under_a_turned_part_turns_about_that_part_s_axes():
+    """The healing machine's ball joints hang from a part turned a quarter about y: a turn about their x is a turn about the model's -z."""
+    bones = [dict(part(), name='ball_root', rot=(0.0, math.pi / 2, 0.0)), dict(part(), name='ball_joint1', parent=0)]
+    j = dict(nodes=[dict(name='ball_joint1', mesh=0)], accessors=[])
+    written = []
+
+    def acc(values, width):
+        written.append(values)
+        j['accessors'].append({})
+        return len(written) - 1
+
+    turn = lambda x: (x, 0.0, 0.0, math.sqrt(1 - x * x))
+    motion = dict(fps=30, bones=dict(ball_joint1=dict(rot=[(0, turn(0.0)), (6, turn(0.5))], trans=None, scale=None)))
+    make_zone.opening(j, {'l': motion}, acc, bones)
+    assert written[-1][-1] == pytest.approx((0.0, 0.0, -0.5, math.sqrt(0.75)), abs=1e-6)
