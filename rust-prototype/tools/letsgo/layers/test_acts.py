@@ -225,3 +225,11 @@ def test_a_hung_thing_goes_to_a_wall_not_to_a_block_in_the_middle_of_the_room():
     wall = [{"name": "made_room/wall_made", "cells": [[3, 2]]}]
     got, left = acts.lay(room({(3, 0): 0x97}), grid, [], {}, taken, FLOOR, (3, 4), (3, 4), None, wall)
     assert got == [{"cell": [3, 2], "behavior": 0x97}], "a partition of the room's own wall is a wall"
+
+
+def test_a_wall_thing_never_hangs_on_a_door():
+    """Silph Co. 7F: a screen hung on a card-key shutter's own cell."""
+    grid = ["#######", "#.....#", "#.....#", "#.....#", "###.###"]
+    shutter = [{"name": "made_room/shutter_made", "cells": [[3, 0]]}]
+    got, left = acts.lay(room({(3, 0): 0x8D}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, shutter)
+    assert got and got[0]["cell"] != [3, 0] and got[0]["cell"][1] == 0 and left == [], got

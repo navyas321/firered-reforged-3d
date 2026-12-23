@@ -1990,14 +1990,26 @@ def made_blocked(rows, zone, pieces, log):
     return out, files
 
 
+def furnished_cells(zone):
+    """The cells the zone's own furniture rows (dress.json `furnished`, not those made by rule) stand on."""
+    with open(DRESS, encoding='utf-8') as f:
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows
+    return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
+    furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
-            source = made_furniture.FROM.get(behavior)
+            source = made_furniture.source(behavior, (x, z), zone, furnished)
+            if source is None and behavior == made_furniture.acts.COMPUTER:
+                continue
             if source in THINGS:
                 stood = pieces.piece(*THINGS[source])
                 made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
