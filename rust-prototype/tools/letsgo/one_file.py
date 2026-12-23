@@ -6,6 +6,8 @@ import json
 import os
 import struct
 
+import goes_on
+
 COMPONENT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
 WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
 PLACES = 4      # a float is compared to this many places: a part cut at another spot of the room differs in the last bits only
@@ -56,7 +58,7 @@ def share(rooms, dest, names):
             rooms_of.setdefault(e['path'], set()).add(name)
     gone = 0
     for name in names:
-        first, spare = {}, set()
+        first, spare, moved = {}, set(), {}
         for e in (rooms.get(name) or {}).get('extras', []):
             path = os.path.join(dest, os.path.basename(e['path']))
             if not path.endswith('.glb') or len(rooms_of[e['path']]) > 1 or not os.path.isfile(path):
@@ -64,7 +66,10 @@ def share(rooms, dest, names):
             kept = first.setdefault(what_it_draws(path), e['path'])
             if kept != e['path']:
                 spare.add(path)
+                moved[e['path']] = kept
                 e['path'] = kept
+        if moved and goes_on.on():      # D-1489: the room's record is rewritten before a file it names goes
+            goes_on.repointed(dest, name, moved)
         for path in spare:
             os.remove(path)
         gone += len(spare)

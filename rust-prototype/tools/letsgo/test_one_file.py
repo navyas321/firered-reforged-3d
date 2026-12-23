@@ -6,6 +6,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import goes_on  # noqa: E402
+import import_letsgo_rooms  # noqa: E402
 import one_file  # noqa: E402
 
 
@@ -50,3 +52,20 @@ def test_a_file_that_another_room_names_too_is_left_where_it_is(tmp_path):
     assert one_file.share(rooms, dest, ['One']) == 0
     assert sorted(os.listdir(dest)) == ['ferry.glb', 'one_extra_0.glb']
     assert [e['path'][-9:] for r in rooms.values() for e in r['extras']][1:] == ['ferry.glb', 'ferry.glb']
+
+
+def test_a_room_whose_things_were_shared_is_still_whole_for_the_run_that_goes_on(tmp_path, monkeypatch):
+    """D-1489: the room's record is written as soon as the room is made, the files are shared when all rooms are. A Setup that stops after the rooms reads
+    the records again: a record that still names a removed file makes its room again."""
+    dest = str(tmp_path)
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    box = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    for i in range(3):
+        glb(os.path.join(dest, f'hall_extra_{i}.glb'), box)
+    entry = {'extras': [{'path': f'letsgo/rooms/hall_extra_{i}.glb', 'at': [i, 0]} for i in range(3)]}
+    made = dict(rooms={'Hall': entry}, scaled=[], walls=[], left=[], unbound={}, copies=[])
+    goes_on.record(dest, 'Hall', made, import_letsgo_rooms.files_of(made['rooms']))
+    assert one_file.share(json.loads(json.dumps(made['rooms'])), dest, ['Hall']) == 2
+    got = goes_on.read(dest, 'Hall')
+    assert got is not None, 'the room is kept'
+    assert [e['path'][-6:] for e in got[0]['rooms']['Hall']['extras']] == ['_0.glb'] * 3 and got[1] == {'hall_extra_0.glb'}
