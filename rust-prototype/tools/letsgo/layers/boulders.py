@@ -94,7 +94,7 @@ def opening(ground, shut, box, goal, starts):
     return None
 
 
-def place_goals(ground, boulders, goals, want, near, starts, opens=None, shut=(), opened=None, blank=()):
+def place_goals(ground, boulders, goals, want, near, starts, opens=None, shut=(), opened=None, blank=(), joins=None):
     """Holes and switches with no cell on the plan, or one no boulder reaches, are set on the nearest floor cell FireRed's place for
     them points at from which the puzzle still works. `goals`: {name: cell or None}; `want`: the names FireRed's boulders reach;
     `near`: {name: where FireRed's cell lies on the plan}. -> ({name: cell}, names with no solution)."""
@@ -110,6 +110,7 @@ def place_goals(ground, boulders, goals, want, near, starts, opens=None, shut=()
         ways_ = []
         for openable in (set(shut), set(shut) | set(blank)):  # Let's Go's walls first; its blank beside the floor where they do not do it
             ways_ = [w for w in (opening(ground - set(boulders) | {b}, openable - set(boulders), b, goal, starts) for b in free) if w] if openable else []
+            ways_ = [w for w in ways_ if not (joins and joins(set(w) | set(opened or ())))]
             if ways_:
                 break
         if ways_ and goal in ground | set(shut) | set(blank):  # Let's Go's walls stand in the push way: they are walked ground here
@@ -155,7 +156,7 @@ def unstick(ground, stones, theirs, starts, taken=()):
     return moved
 
 
-def lay(place, ground, cells, named, field, shut=(), opened=None, blank=()):
+def lay(place, ground, cells, named, field, shut=(), opened=None, blank=(), joins=None):
     """The place's puzzle on the plan: `ground` the zone's walked cells, `cells` FireRed's events on the zone, `named` [[x, y, zone x, z]].
     -> (FireRed's goals' names, {name: the plan's cell}, names with no solution, the acts that make each a switch or a hole). The boulders'
     and FireRed's own numbers come from the place."""
@@ -204,6 +205,6 @@ def lay(place, ground, cells, named, field, shut=(), opened=None, blank=()):
         cells[ids[i][0]] = cell
     mine = [tuple(cells[n]) for n, _ in ids]
     got, bad = place_goals(ground, mine, {n: tuple(cells[n]) if n in cells else None for n in goals}, set(theirs),
-                           {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()}, shut, opened, set(blank) - theirs_stand)
+                           {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()}, shut, opened, set(blank) - theirs_stand, joins)
     made = [{"cell": list(c), "behavior": HOLE if n.startswith("hole") else BUTTON} for n, c in sorted(got.items())]
     return goals, got, bad, made
