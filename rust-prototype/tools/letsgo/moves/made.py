@@ -147,13 +147,19 @@ def prune(out_dir, game, kept):
 
 def own_clip(step, steps):
     """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
-    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts."""
-    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle') and m['at'] == step['at']), None)
+    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts. A state of the model's own name is
+    done at any frame: the player starts its motion over there. So is a settings file sent with such a state."""
+    held = [m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle')]
+    model = next((m for m in held if m['at'] == step['at']), None) or next((m for m in reversed(held) if m['at'] <= step['at']), None)
     if not model:
         return False
     own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
     if step['do'] == 'model_state':
         return step.get('state') == own
+    started = step['do'] == 'model_config' and any(s['do'] == 'model_state' and s.get('handle') == step.get('handle') and s['at'] == step['at']
+                                                   and s.get('state') == own for s in steps)
+    if model['at'] != step['at'] and not started:
+        return False
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 

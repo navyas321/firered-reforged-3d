@@ -1779,6 +1779,83 @@ mod tests {
         assert_eq!((m.shadows_off(5.), m.shadows_off(20.), m.shadows_off(45.)), ([false; 2], [false, true], [false; 2]));
     }
 
+    /// The sources the player is made of, each without its tests: a step it takes is named in one of them.
+    fn player_sources() -> String {
+        [include_str!("made_move.rs"), include_str!("made_play.rs"), include_str!("made_light.rs"), include_str!("move_screen.rs"), include_str!("move_look.rs"), include_str!("feedback.rs"), include_str!("battle_director.rs")]
+            .map(|text| text.split("#[cfg(test)]").next().unwrap_or_default())
+            .concat()
+    }
+
+    /// Every made file in a folder FR3D_MADE_MOVES names (`<it>/letsgo_effects/made`, a run of Setup's stages on the player's own
+    /// files with every gated move; skipped without it) is one the player takes: it reads; each step is named by the player and
+    /// lies within the move; every picture, model and sound it names is in the folder. The faults, by cause, are the failure.
+    #[test]
+    fn every_made_move_of_a_named_folder_is_one_the_player_takes() {
+        let Some(root) = std::env::var_os("FR3D_MADE_MOVES") else { return };
+        let effects = std::path::PathBuf::from(root).join("letsgo_effects");
+        let sources = player_sources();
+        let mut faults: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        let (mut moves, mut used) = (0, std::collections::BTreeSet::new());
+        for entry in std::fs::read_dir(effects.join("made")).expect("the made folder").flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            if name.parse::<u32>().is_err() {
+                continue;
+            }
+            moves += 1;
+            used.insert(path.clone());
+            let mut fault = |cause: String| faults.entry(cause).or_default().push(name.clone());
+            let made = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| Made::parse(&t)) {
+                Ok(made) => made,
+                Err(e) => {
+                    fault(format!("does not read: {e}"));
+                    continue;
+                }
+            };
+            for s in &made.steps {
+                if !sources.contains(&format!("\"{}\"", s.what)) {
+                    fault(format!("a step the player does not name: {}", s.what));
+                }
+                if s.at < 0. || s.at > made.end || s.to < s.at {
+                    fault(format!("a step out of the move's length: {}", s.what));
+                }
+                if s.what == "particle" && !made.files.contains_key(&s.file) {
+                    fault("a particle file that is not in the made file".to_string());
+                }
+                if s.what == "model" && !made.models.contains_key(&s.file) {
+                    fault("a model step with no model made".to_string());
+                }
+                if s.what == "sound" && s.waves.is_empty() {
+                    fault("a sound with no wave".to_string());
+                }
+                for wave in &s.waves {
+                    let file = effects.join(wave);
+                    if !file.is_file() {
+                        fault("a wave named and not there".to_string());
+                    }
+                    used.insert(file);
+                }
+            }
+            let (pictures, models) = made.files_drawn();
+            for file in pictures.iter().map(|p| p.file.as_str()).chain(models) {
+                let file = effects.join(file);
+                if !file.is_file() {
+                    fault(format!("a {} named and not there", file.extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned())));
+                }
+                used.insert(file);
+            }
+        }
+        let bytes: u64 = used.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
+        println!("{moves} made moves; the {} files they are and name: {:.1} MB", used.len(), bytes as f64 / 1e6);
+        for (cause, names) in &faults {
+            println!("{cause}: {} times, moves {:?}", names.len(), names.iter().collect::<std::collections::BTreeSet<_>>());
+        }
+        assert!(moves > 0 && faults.is_empty(), "{} causes of fault", faults.len());
+    }
+
     /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts
     /// it back under the scene's.
     #[test]

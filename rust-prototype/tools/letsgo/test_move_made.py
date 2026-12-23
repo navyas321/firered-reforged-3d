@@ -264,3 +264,12 @@ def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out()
     assert left(settings(2, 'made_hand')) == []
     assert left(settings(5, 'made_hand')) == ['step model_config']     # set again later: it may start the motion over
     assert left(settings(2, 'made_other')) == ['step model_config']
+
+
+def test_a_models_own_motion_started_later_is_what_the_player_does():
+    model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    state = {'do': 'model_state', 'at': 5, 'to': 5, 'handle': 3, 'state': 'made_hand'}
+    settings = {'do': 'model_config', 'at': 5, 'to': 5, 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+    left = lambda *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
+    assert left(state) == [] and left(state, settings) == []
+    assert left(dict(state, state='made_other'), settings) == ['step model_config', 'step model_state']
