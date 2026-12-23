@@ -255,6 +255,8 @@ pub(super) struct LgParams {
     stripe_field: Vec4,
     stripe_edge: Vec4,
     stripe_middle: Vec4,
+    /// The highlight's colour and strength (make_zone: `gleam`); zero, none.
+    gleam: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -1252,11 +1254,11 @@ pub(super) fn swap(
                     flags,
                     discard,
                     light_ref: LIGHT_REF,
-                    shadow: v4(&lg["shadow"], 1.),
+                    shadow: v4(&lg["shadow"], shade_says(lg)),
                     rim_color,
                     rim,
-                    base: v4(&lg["base_color"], 1.),
-                    deep: v4(&lg["deep_color"], 1.),
+                    base: v4(&lg["base_color"], flat_says(lg)),
+                    deep: v4(&lg["deep_color"], edge_says(lg)),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
@@ -1265,6 +1267,7 @@ pub(super) fn swap(
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
                     stripe_middle: Vec4::ZERO,
+                    gleam: gleam_of(lg),
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -1355,6 +1358,7 @@ pub(super) fn fade_made_rock(
                             stripe_field: Vec4::ZERO,
                             stripe_edge: Vec4::ZERO,
                             stripe_middle: Vec4::ZERO,
+                            gleam: Vec4::ZERO,
                         },
                         fade: fade_buffer.0.clone(),
                         ..default()
@@ -1533,6 +1537,7 @@ pub(super) fn pool_water(
                         stripe_field: Vec4::ZERO,
                         stripe_edge: Vec4::ZERO,
                         stripe_middle: Vec4::ZERO,
+                        gleam: Vec4::ZERO,
                     },
                     t0: None,
                     t1: None,
@@ -1690,14 +1695,37 @@ fn own_shading(lg: &serde_json::Value) -> f32 {
     if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
 }
 
+/// 2.0.0: what `shadow.w` says, which no kind reads otherwise: 2 the file carries the shade tint (make_zone: `tint`), 1 it does not.
+fn shade_says(lg: &serde_json::Value) -> f32 {
+    if lg["tint"].as_u64() == Some(1) { 2. } else { 1. }
+}
+
+/// 2.0.0: a made material's highlight colour and strength (make_zone: `gleam`), zero where it has none.
+fn gleam_of(lg: &serde_json::Value) -> Vec4 {
+    let at = |i: usize| lg["gleam"][i].as_f64().unwrap_or(0.) as f32;
+    Vec4::new(at(0), at(1), at(2), at(3))
+}
+
+/// 2.0.0: what `deep.w` says, which no kind reads otherwise: 2 a cliff's edge band (make_zone: `edge`), 1 anything else.
+fn edge_says(lg: &serde_json::Value) -> f32 {
+    if lg["edge"].as_u64() == Some(1) { 2. } else { 1. }
+}
+
+/// 2.0.0: what `base.w` says, which no kind reads otherwise: 2 the shadow ramp is flat white (make_zone: `flat`), 1 it is not.
+fn flat_says(lg: &serde_json::Value) -> f32 {
+    if lg["flat"].as_u64() == Some(1) { 2. } else { 1. }
+}
+
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
 /// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
-/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
+/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes. An object's second picture of light (`mix` 4, slot 2) is below
+/// zero, so none of the readers that ask above takes it.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
+        Some(4) => -1.,
         _ => 0.,
     }
 }
@@ -4404,6 +4432,61 @@ mod picture_turn_tests {
         assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
     }
 
+    /// material-parts (a): `lg.rim` is the file's (RimLight_Min, RimLight_Max, RimLight_Strength; strength 0 with the RimLight switch off).
+    /// The strength is the third. A person's or a Pokemon's triple is ours (char2glb.py) and keeps its first.
+    #[test]
+    fn the_rims_strength_is_the_files_strength_setting_not_its_lowest_value() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);"), "the strength setting, but for people and Pokemon");
+        assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
+    }
+
+    /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
+    /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
+    #[test]
+    fn a_material_that_carries_the_shade_tint_has_it_on_its_shaded_side() {
+        assert_eq!((shade_says(&serde_json::json!({"tint": 1})), shade_says(&serde_json::json!({}))), (2., 1.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let lit = shader.split("out.color = apply_pbr_lighting(pbr_input);").nth(1).expect("the standard lighting").split("if (lg.kind == KIND_WATER) {").next().unwrap();
+        assert!(lit.contains("if (lg.shadow.w > 1.5) {") && lit.contains("shade_tinted(out.color.rgb, pbr_input)"), "{lit}");
+    }
+
+    /// material-parts (c): a made material that names a highlight picture and a light colour says `gleam` (make_zone: the colour and the
+    /// strength), and the shader adds it where the picture says, on the lit side.
+    #[test]
+    fn a_material_s_highlight_picture_is_added_in_its_light_colour_on_the_lit_side() {
+        assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
+        assert_eq!(gleam_of(&serde_json::json!({})), Vec4::ZERO);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        // A flat shadow ramp (material-parts e) has a way of its own, and it keeps the highlight.
+        assert_eq!(shader.matches("+ gleam(in, pbr_input)").count(), 3, "on object shading, on a flat ramp's way and on the standard lighting");
+        let body = shader.split("fn gleam(").nth(1).expect("gleam").split("\n}\n").next().unwrap();
+        assert!(body.contains("lg.gleam.rgb * lg.gleam.w") && body.contains("t3_tex") && body.contains("t5_tex") && body.contains("l.open"), "{body}");
+    }
+
+    /// material-parts (d): a cliff's top takes its second ground as the lawn does (make_zone: `mix` on a cliff), and the edge band's own
+    /// layer (`edge`) is the ground times BorderTex, as far as its alpha says, at the second coordinates.
+    #[test]
+    fn a_cliff_takes_its_second_ground_and_its_edge_band() {
+        assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "the second ground on a cliff's top");
+        let band = shader.split("if (lg.deep.w > 1.5) {").nth(1).expect("the edge band").split('}').next().unwrap();
+        assert!(band.contains("textureSample(t5_tex, t5_smp, in.uv_b)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
+    }
+
+    /// material-parts (e): where a material's shadow ramp is flat white (make_zone: `flat`), Let's Go shades no face by its direction:
+    /// the picture stands as bright as the sun-lit white and only a cast shadow tints it.
+    #[test]
+    fn a_flat_shadow_ramp_leaves_no_face_darker_for_its_direction() {
+        assert_eq!((flat_says(&serde_json::json!({"flat": 1})), flat_says(&serde_json::json!({}))), (2., 1.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("} else if (lg.base.w > 1.5) {"), "a way of its own, ahead of the standard lighting");
+        let body = shader.split("fn flat_shading(").nth(1).expect("flat_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), l.open)") && body.contains("l.full / lg.light_ref"), "{body}");
+        assert!(!body.contains("l.turn") && !body.contains("l.facing"), "nothing of the face's direction: {body}");
+    }
+
     /// The Center counter's gold ball is its material's second picture, laid over the first at the second coordinates.
     #[test]
     fn a_made_world_s_second_picture_is_laid_over_the_first() {
@@ -4438,20 +4521,35 @@ mod picture_turn_tests {
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
         let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
         assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
-        assert!(rim.contains("lg.rim.x"), "at the strength the file gives: {rim}");
+        // The file's strength setting is RimLight_Strength (rim.z); rim.x is RimLight_Min, where the band starts.
+        assert!(rim.contains("lg.rim.z"), "at the strength the file gives: {rim}");
         assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
         assert!(rim.contains("level"), "at the leaf's own level: {rim}");
         let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
     }
 
-    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's) is laid over its first by its own alpha, on the second coordinates.
+    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's: TextureBlendType 2) is multiplied over its first, as strongly as
+    /// its own alpha, on the second coordinates. (Its pictures are white where they say nothing: dirt and shadow sheets, one all white; laid in the
+    /// first's place they painted Silph's marble floor white.)
     #[test]
-    fn an_objects_second_picture_is_laid_over_its_first() {
+    fn an_objects_second_picture_is_multiplied_over_its_first() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read");
         assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
-        assert!(rest.split("\n    }\n").next().unwrap().contains("mix(pbr_input.material.base_color.rgb, over.rgb, over.a)"), "by its alpha");
+        assert!(rest.split("\n    }\n").next().unwrap().contains("pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a)"), "multiplied, by its alpha");
+    }
+
+    /// floor-light-added: a second picture of TextureBlendType 1 is light on black (the gate houses' window light, the Mansion carpet's glow):
+    /// added to the first, so its black adds nothing.
+    #[test]
+    fn an_objects_second_picture_of_light_is_added_to_its_first() {
+        assert_eq!(super::ground_mix(&serde_json::json!({"mix": 4})), -1., "below zero: every other reader of white.w asks above");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let rest = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read").1;
+        let block = rest.split("\n    }\n").next().unwrap();
+        let added = block.split_once("if (lg.white.w < -0.5) {").expect("a way of its own").1;
+        assert!(added.contains("pbr_input.material.base_color.rgb + over.rgb * over.a"), "{block}");
     }
 
     /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
@@ -5059,7 +5157,8 @@ mod ground_mix_tests {
         let of = |v: serde_json::Value| ground_mix(&v);
         assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("if (lg.kind == 1u && lg.white.w > 0.5) {"), "only a ground that says so");
+        // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
         assert!(shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
     }

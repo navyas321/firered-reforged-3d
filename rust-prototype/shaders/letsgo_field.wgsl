@@ -70,6 +70,7 @@ struct LgParams {
     stripe_field: vec4<f32>,
     stripe_edge: vec4<f32>,
     stripe_middle: vec4<f32>,
+    gleam: vec4<f32>, // rgb: the highlight's colour (lightColor); w: its strength; 0 none (make_zone `gleam`)
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -197,6 +198,7 @@ const KIND_WATER: u32 = 5u;
 const KIND_WAVE: u32 = 6u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
+const KIND_CLIFF: u32 = 2u;
 const KIND_GAS: u32 = 10u;
 const KIND_FIRE: u32 = 9u;
 const F_T2: u32 = 4u;
@@ -396,7 +398,7 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
         // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
         let ndv = saturate(abs(dot(p.N, pbr_input.V)));
-        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * level;
+        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.z, 0.0, 1.0) * level;
     }
     return seen;
 }
@@ -446,6 +448,41 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     }
     let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), min(lit, l.open));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
+}
+
+// Let's Go's shade tint (Shadow_Color) on what the standard lighting draws: its hue on the side turned from the light or in a cast shadow,
+// at the brightness the standard lighting gave. The soft step at the terminator is ours (the file's ramp is object shading, not used here).
+fn shade_tinted(seen: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
+    let l = char_light(pbr_input);
+    let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
+    let hue = lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4);
+    return seen * mix(hue, vec3<f32>(1.0), lit);
+}
+
+// Let's Go's highlight picture (HighlightMap, HightlightMap: slot 3 on a cliff or a rock, else 5): grey, laid as the surface's own picture;
+// where it is bright the surface takes its light colour, on the lit side. The files give the picture, the colour and the strength; that
+// they are multiplied and added is our reading of them.
+fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    var mask = 0.0;
+#ifdef VERTEX_UVS_A
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T3) != 0u) {
+        mask = srgb_encode(textureSample(t3_tex, t3_smp, in.uv).rgb).r;
+    } else if (lg.kind == 0u && (lg.flags & F_T5) != 0u) {
+        mask = srgb_encode(textureSample(t5_tex, t5_smp, in.uv).rgb).r;
+    }
+#endif
+    let l = char_light(pbr_input);
+    let lit = min(smoothstep(0.35, 0.65, l.turn), l.open);
+    return pbr_input.material.base_color.rgb * lg.gleam.rgb * lg.gleam.w * mask * lit * (l.full / lg.light_ref);
+}
+
+// Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
+// direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
+// object_shading with a flat ramp; the light ramp these name is not drawn here.
+fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
+    let col = pbr_input.material.base_color.rgb;
+    let l = char_light(pbr_input);
+    return col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open) * (l.full / lg.light_ref);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
@@ -718,10 +755,15 @@ fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 #ifdef VERTEX_UVS_B
-    // An object's second picture (a wall's trim) over its first, by its own alpha, on the second coordinates, counted from the picture's bottom.
+    // An object's second picture (a wall's trim) multiplies its first, as strongly as its alpha says, on the second coordinates from the picture's bottom.
     if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
         let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
-        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.a);
+        var laid = pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a);
+        // A picture of light on black (white.w below zero) is added instead: a gate house's window light, the Mansion carpet's glow.
+        if (lg.white.w < -0.5) {
+            laid = pbr_input.material.base_color.rgb + over.rgb * over.a;
+        }
+        pbr_input.material.base_color = vec4<f32>(laid, pbr_input.material.base_color.a);
     }
 #endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).
@@ -733,7 +775,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef VERTEX_UVS_A
     // 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by GrassBlendTex (slot 4, grey): GrassTex02 (slot 1) over the
     // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
-    if (lg.kind == 1u && lg.white.w > 0.5) {
+    // A cliff's or a rock's top is the lawn again (make_zone: `mix` on kind 2): the same rule.
+    if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {
         let n = srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r;
         var second: vec3<f32>;
         if (lg.white.w > 1.5) {
@@ -745,6 +788,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 #endif
 #ifdef VERTEX_UVS_B
+    // A cliff's edge band, a layer of its own (make_zone: `edge`; letsgo_material::edge_says): the ground times BorderTex (slot 5), seen as
+    // far as that picture's alpha says. That it is a fringe laid over the edge is our reading.
+    if (lg.deep.w > 1.5) {
+        let band = textureSample(t5_tex, t5_smp, in.uv_b);
+        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * band.rgb, band.a);
+    }
     // 2.0.0: Let's Go's object materials lay a second picture over the first by its own alpha, at the second coordinates, counted from the picture's
     // bottom as the first is (white.w 3; make_zone `mix`: the Center counter's gold ball).
     if (lg.kind == 0u && lg.white.w > 2.5) {
@@ -924,11 +973,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
-        out.color = vec4<f32>(object_shading(in, pbr_input), pbr_input.material.base_color.a);
+        out.color = vec4<f32>(object_shading(in, pbr_input) + gleam(in, pbr_input), pbr_input.material.base_color.a);
     } else if ((lg.flags & F_FOLIAGE) != 0u) {
         out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
+    } else if (lg.base.w > 1.5) {
+        out.color = vec4<f32>(flat_shading(pbr_input), pbr_input.material.base_color.a);
+        if (lg.gleam.w > 0.0) {
+            out.color = vec4<f32>(out.color.rgb + gleam(in, pbr_input), out.color.a);
+        }
     } else {
         out.color = apply_pbr_lighting(pbr_input);
+        if (lg.shadow.w > 1.5) {
+            out.color = vec4<f32>(shade_tinted(out.color.rgb, pbr_input), out.color.a);
+        }
+        if (lg.gleam.w > 0.0) {
+            out.color = vec4<f32>(out.color.rgb + gleam(in, pbr_input), out.color.a);
+        }
         if (lg.kind == KIND_WATER) {
             // The sun's highlight on the sea is soft: the brightest channel is rolled off toward WATER_PEAK (never pure white over an area), the hue kept,
             // so a grazing streak reads as a pale blue glint instead of a white slab.
@@ -941,7 +1001,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if (lg.kind != KIND_SKY && on && !toon && !own_water) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
+        // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
+        let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
+        let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;
