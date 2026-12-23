@@ -143,3 +143,22 @@ def test_a_zone_let_s_go_has_a_model_of_is_not_dressed(tmp_path):
     done, said, zone = made(tmp_path, ['######', '#....#', '#....#', '######'], [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)])
     (tmp_path / 'zones' / 'chamber.json').write_text(json.dumps(dict(zone, source=dict(pack='made/up'))))
     assert not sinnoh_dress.make(str(tmp_path), 'chamber', lambda bundle: 1 / 0, said.append)
+
+
+def test_a_grade_b_room_stands_the_set_s_own_pillar_on_each_cell_shut_inside_it():
+    """The dress was the set's floor and wall alone: nothing of the set stood in the room. A shut cell standing free of the outline takes the
+    set's own column or thing, shrunk into its cell, in the block's place."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    pillar = piece('P_D_004_Piller_01', 4, at=(20, 3, 20))
+    meshes = dict(MESHES)
+    meshes[4] = plate(-1, 1, 1.5, -1, 1)      # two cells wide: shrunk to one
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), pillar]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces, meshes.__getitem__)
+    stood_ = [o for o in out if o[0]['name'] == 'm_P_D_004_Piller_01']
+    assert len(stood_) == 1
+    low, high = sinnoh_dress.box(stood_[0][1])
+    assert abs(low[0] - 3.0) < 1e-6 and abs(high[0] - 4.0) < 1e-6 and abs(low[2] - 2.0) < 1e-6 and abs(high[2] - 3.0) < 1e-6 and abs(low[1]) < 1e-6
+    wall = next(o for o in out if o[0]['name'] == 'm_P_D_004_Wall_01_1F_02')
+    assert not [p for p in wall[1] if 3 < p[0] < 4 and 2 < p[2] < 3] and not [p for p in wall[1] if p == (3, 1.2, 2)], 'no block under it'
+    bare = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces[:2], meshes.__getitem__)
+    assert any(p == (3, 1.2, 2) for p in bare[1][1]), 'a set with no pillar keeps the block'
