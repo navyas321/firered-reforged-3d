@@ -574,10 +574,12 @@ pub(super) fn controls(
                     Some(Entry::Quit) => l.pending = Some(Act::Quit),
                     Some(Entry::ReportProblem) => {
                         if let Some(dir) = l.crash_dir.take() {
-                            if let Some(address) = super::report::send_crash(&dir) {
+                            let mut opened = true;
+                            if let Some((address, took)) = super::report::send_crash(&dir) {
+                                opened = took;
                                 l.sent.push(address);
                             }
-                            l.line = Some("IN YOUR BROWSER: PRESS SUBMIT. YOU NEED A GITHUB ACCOUNT.".to_string());
+                            l.line = Some(if opened { "IN YOUR BROWSER: PRESS SUBMIT. YOU NEED A GITHUB ACCOUNT." } else { "NO BROWSER OPENED. THE ADDRESS IS IN report-page.txt IN THE GAME'S FOLDER." }.to_string());
                         }
                     }
                     None => {}

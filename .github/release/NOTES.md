@@ -282,6 +282,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: At the S.S. ANNE's jetty the far half is broken, with gaps and coloured pieces, a loose board lies on the water, and a flat yellow patch of sand lies at the near end, and a yellow rock sits on the planks.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's harbor a piece of the pier stands out in the water on its own, and white and orange tile bars lie over the planks.
+- Maps: At Vermilion City's harbor the sides and edges of the pier wear a picture of leaves.
 - Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
 - Maps: In Cerulean City a tan block juts from the west end of the north-east house.
 - Maps: In Saffron City the house beside the Copycat's is partly an open roof on posts, with grassy mounds under it.
@@ -290,6 +291,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 4 the sky shows through the floor by a gate's doorway, torn ground and dark holes lie beside the gate, and a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
+- Maps: The sea is a dull grey-blue with hardly any foam; in Let's Go it is bright blue, with white flecks and a white line round rocks and shores.
+- Maps: Some beaches are flat yellow blocks with straight sides, as on Routes 19 and 20.
+- Maps: Nugget Bridge's golden arches and posts have jagged grey patches.
+- Maps: A Bug Catcher's net is a solid grey cone.
+- Maps: On Route 4, before Mt. Moon, dark boards stand behind the trees and a thin green ring lies on the ground.
+- Maps: Outside, a Pokémon Center's door stands open beside its doorway, as on Route 4.
 - Maps: In the east of the Safari Zone rows of bright green rock lumps stand beside the paths.
 - Maps: In parts of the Safari Zone flowers and their shadows float over the ledge and the path.
 - Maps: On Route 19 the shore is flat dark-green plates with black slits.
@@ -384,7 +391,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: OAK's lab does not look like the lab in Let's Go: the starters' table, the floor and the machines are other things, much of the furniture is missing, the bookcase is a blank grey slab and a picture hangs clear of the wall.
 - Maps: In one of Fuchsia City's zoo pens a square blocky head sits in the pond.
 - Maps: Seen from Route 5, the tall building far off in Saffron City is a blank grey block.
-- Maps: The Pokémon Centers do not look like the ones in Let's Go: the walls, floor, nurse's screen, table and seats are other pieces, and the lamps, posters and flowers are missing.
+- Maps: The Pokémon Centers do not look like the ones in Let's Go: red boards hide the orange wall, the nurse's big screen is an empty frame, a ball lamp is missing and the other hangs off the counter, the healing machine sits in the counter top, and the room is darker.
 - Maps: Many rooms lack furniture and wall details that Let's Go has, or show plainer ones, and some things in rooms are plain blocks (the Celadon Hotel's screen, the S.S. ANNE's kitchen counters).
 - Maps: Many signs outdoors are a plain board or another town's sign.
 - Maps: Some mountainsides are rows of single rocks with gaps, and some routes lie in flat steps.
@@ -412,7 +419,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Not built yet:**
 
 - Sevii Islands: Let's Go has no Sevii Islands, so they are built from its other pieces. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, and some have a ceiling picture on top. Outdoors, ground you cannot walk on are tall cliff walls with flat tops.
-- Game: The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 - Maps: In Cerulean City, Pewter City, Viridian City, Saffron City and on Route 24, bare tan earth lies where grass should be.
 - Maps: Loose stone blocks, boards and boulders lie on lawns, paving and open ground, as in Cerulean City, Saffron City, Lavender Town and the Safari Zone.
 - Maps: In Celadon City a paved walk is drawn as dark lawn with a raised brown border round it.

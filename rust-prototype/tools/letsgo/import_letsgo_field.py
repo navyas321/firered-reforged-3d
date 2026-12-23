@@ -9818,7 +9818,7 @@ def released_cache_restore(cache, k, out, named):
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
-    timeline = step_clock.Timeline(lambda line: print(line, flush=True))      # `field clock:` lines: when each phase of the run began and ended
+    timeline = step_clock.run_timeline()      # `field clock:` lines: when each phase of the run began and ended (a part's process says none)
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
     timeline.to('door pictures')
     export_door_pictures(romfs, work, log, parent=only is None)

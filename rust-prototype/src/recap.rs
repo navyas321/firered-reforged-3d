@@ -2,10 +2,14 @@
 //! before the field when a save with scenes is loaded (`Recap::begin`, called by the Continue path), and each game frame while it is on `Recap::drive` gives the
 //! screen its buttons and the game its recorded keys. While it is on the field's own events do not run (the trainers do not see the player, nothing is met, no door is
 //! taken: QL_IsTrainerSightDisabled and the locked controls), and the player's own keys do nothing. The real place and the real story are put back for the final
-//! scene (`Rig`). Fades are a count of frames (16 out, 16 in) with the door fade drawn over the arrival; the sentence and the header ride in the field's one-line
-//! notice. Everything that decides what happens is in the library (`quest_log_screen`, `quest_log_continue`, `quest_log_stage`), tested there.
+//! scene (`Rig`). Fades are a count of frames (16 out, 16 in) with the door fade drawn over the arrival; the header and the sentence have
+//! FireRed's own strips (`draw`). Everything that decides what happens is in the library (`quest_log_screen`, `quest_log_continue`, `quest_log_stage`), tested there.
 use super::persistence::Session;
+use bevy::prelude::Local as Local_;
 use bevy::prelude::*;
+use bevy::asset::uuid_handle;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::{Shader, ShaderRef};
 use firered_native_prototype::quest_log_continue::Place;
 use firered_native_prototype::quest_log_more::{NamesMore, Pocket};
 use firered_native_prototype::quest_log_recap::Button;
@@ -19,8 +23,6 @@ use fr3d_app_base::Simulation;
 
 /// Frames of the fade out and of the fade in (the GBA's palette fades run 16 steps).
 const FADE_FRAMES: u8 = 16;
-/// The notice's life while a sentence is up: long enough that only the recap ends it.
-const NOTICE_FRAMES: f32 = 100_000.0;
 /// How long the map name stays after the recap (game frames: 3 seconds).
 const POPUP_FRAMES: f32 = 180.0;
 
@@ -69,10 +71,6 @@ impl Local {
         }
     }
 
-    /// The line the notice shows: the header and, under it, the sentence when one is up.
-    fn line(&self) -> String {
-        if self.say.is_empty() { self.header.clone() } else { format!("{}\n{}", self.header, self.say) }
-    }
 }
 
 #[derive(Default)]
@@ -99,8 +97,8 @@ struct Glue<'a> {
 
 impl Glue<'_> {
     fn refresh(&mut self) {
-        let line = self.st.line();
-        *self.notice = if line.is_empty() { None } else { Some((line, NOTICE_FRAMES)) };
+        // the header and the sentence have their own strips (`draw`): a notice left over from the load must not sit over them
+        *self.notice = None;
     }
 }
 
@@ -232,6 +230,131 @@ impl Recap {
     }
 }
 
+/// The eight badges as the departed gym's sentence asks them (LoadEvent_DepartedLocation's FlagGet).
+fn badges_of(events: &Events) -> Vec<bool> {
+    (0..8).map(|n| events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).collect()
+}
+
+/// GetMapNameGeneric: the map section's name as FireRed writes it.
+fn section_name(id: u8) -> String {
+    firered_native_prototype::quest_log_mapsec::name_of(id).unwrap_or_default()
+}
+
+/// One dark strip of the recap's screen: where it starts and how tall it is (hundredths of the screen's height) and what it says.
+#[derive(Debug, PartialEq)]
+struct Strip {
+    top: f32,
+    height: f32,
+    text: Option<String>,
+}
+
+/// The recap's strips (quest_log.c sWindowTemplates, on the GBA's 20 rows of tiles).
+fn strips(header: &str, say: &str) -> Vec<Strip> {
+    if header.is_empty() && say.is_empty() {
+        return Vec::new();
+    }
+    let strip = |top, height, text: &str| Strip { top, height, text: (!text.is_empty()).then(|| text.to_string()) };
+    let mut out = vec![strip(0., 10., header), strip(90., 10., "")];
+    if !say.is_empty() {
+        out.push(strip(70., 30., say));
+    }
+    out
+}
+
+/// The recap's strips on the screen.
+#[derive(Component)]
+pub(super) struct RecapFrame;
+
+/// Draws the strips while the recap is on, afresh when its header or sentence changes, and takes them down at its end.
+pub(super) fn draw(
+    mut commands: Commands,
+    session: Res<Session>,
+    fonts: Option<Res<super::ui_tokens::Fonts>>,
+    scene: Option<Res<super::display::SceneTarget>>,
+    mut materials: ResMut<Assets<GrayMaterial>>,
+    up: Query<Entity, With<RecapFrame>>,
+    mut shown: Local_<(String, String)>,
+) {
+    let local = &session.recap.local;
+    let now = if session.recap.active() { (local.header.clone(), local.say.clone()) } else { Default::default() };
+    if *shown == now {
+        return;
+    }
+    let Some(fonts) = fonts else { return };
+    for e in &up {
+        commands.entity(e).despawn();
+    }
+    let strips = strips(&now.0, &now.1);
+    if let (Some(scene), false) = (scene, strips.is_empty()) {
+        commands.spawn((
+            RecapFrame,
+            // over the scene's picture (-100), under the darkness (-98) and every HUD node
+            GlobalZIndex(-99),
+            MaterialNode(materials.add(GrayMaterial { scene: scene.0.clone() })),
+            Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
+        ));
+    }
+    for strip in strips {
+        commands
+            .spawn((
+                RecapFrame,
+                GlobalZIndex(super::ui_tokens::FIELD_HUD_Z),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(0),
+                    top: percent(strip.top),
+                    width: percent(100),
+                    height: percent(strip.height),
+                    padding: UiRect::horizontal(percent(1)),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.06, 0.06, 0.08)),
+            ))
+            .with_children(|c| {
+                if let Some(text) = strip.text {
+                    c.spawn((Text::new(text), fonts.font(super::ui_tokens::DIALOGUE), TextColor(Color::WHITE)));
+                }
+            });
+    }
+    *shown = now;
+}
+
+/// The recap's picture is grey (overworld.c QL_TINT_GRAYSCALE, palette.c TintPalette_GrayScale: 0.3 red, 0.59 green, 0.11 blue of the shown colour).
+pub(crate) const GRAY_WGSL: &str = r#"
+#import bevy_ui::ui_vertex_output::UiVertexOutput
+
+@group(1) @binding(0) var scene: texture_2d<f32>;
+@group(1) @binding(1) var scene_sampler: sampler;
+
+@fragment
+fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
+    // the weights are the GBA's, on the colour as shown: the sample is linear
+    let shown = pow(textureSample(scene, scene_sampler, in.uv).rgb, vec3<f32>(1.0 / 2.2));
+    let grey = dot(shown, vec3<f32>(0.3, 0.59, 0.11));
+    return vec4<f32>(vec3<f32>(pow(grey, 2.2)), 1.0);
+}
+"#;
+const GRAY_SHADER: Handle<Shader> = uuid_handle!("7d3f1a9c-2e64-4b0d-9c55-1f8a6b3e4d20");
+
+/// The scene's picture drawn again in grey.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct GrayMaterial {
+    #[texture(0)]
+    #[sampler(1)]
+    scene: Handle<Image>,
+}
+
+impl UiMaterial for GrayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        GRAY_SHADER.into()
+    }
+}
+
+pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
+    let _ = shaders.insert(GRAY_SHADER.id(), Shader::from_wgsl(GRAY_WGSL, "recap_gray.wgsl"));
+}
+
 /// The game's names for the quest log's sentences (FireRed's own spellings where the game has them).
 struct GameNames<'a> {
     data: &'a Data,
@@ -248,7 +371,7 @@ impl<'a> GameNames<'a> {
             player: state.player_name().to_string(),
             rival: state.rival_name().to_string(),
             boxes: state.storage.clone(),
-            badges: Vec::new(),
+            badges: badges_of(&state.events),
         }
     }
 
@@ -265,7 +388,7 @@ impl Names for GameNames<'_> {
         firered_native_prototype::shops::item_name(self.data, id)
     }
     fn map_section(&self, id: u8) -> String {
-        self.key_of("MAPSEC_", u16::from(id)).map_or_else(String::new, |k| k.trim_start_matches("MAPSEC_").replace('_', " "))
+        section_name(id)
     }
     fn trainer(&self, id: u16) -> String {
         self.key_of("TRAINER_", id).and_then(|k| self.data.trainers.get(k)).map_or_else(String::new, |t| t.name.clone())
@@ -326,6 +449,29 @@ impl NamesMore for GameNames<'_> {
 mod tests {
     use super::*;
 
+    /// The sentences say FireRed's own map names (with their full stops and apostrophes), and a gym left with its badge won is told so.
+    #[test]
+    fn a_sentence_gets_the_games_map_names_and_the_badges_held() {
+        use firered_native_prototype::quest_log_mapsec::id_of;
+        assert_eq!(section_name(id_of("MAPSEC_MT_MOON").unwrap()), "MT. MOON");
+        assert_eq!(section_name(id_of("MAPSEC_S_S_ANNE").unwrap()), "S.S. ANNE");
+        let mut events = Events::default();
+        assert_eq!(badges_of(&events), [false; 8]);
+        events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
+        assert_eq!(badges_of(&events), [false, false, true, false, false, false, false, false]);
+    }
+
+    /// FireRed's three windows: a bar across the top with "Previously on your quest", a bar across the bottom (2 of 20 rows each), and while a sentence
+    /// is up its window over the lower 6 rows. Nothing once the recap is over.
+    #[test]
+    fn the_recap_is_framed_by_fireds_bars_with_the_sentence_in_its_window() {
+        let strip = |top, height, text: Option<&str>| Strip { top, height, text: text.map(str::to_string) };
+        assert_eq!(strips("Previously on your quest", ""), [strip(0., 10., Some("Previously on your quest")), strip(90., 10., None)]);
+        assert_eq!(strips("H", "RED used the\nPOTION."), [strip(0., 10., Some("H")), strip(90., 10., None), strip(70., 30., Some("RED used the\nPOTION."))]);
+        assert_eq!(strips("", "saved"), [strip(0., 10., None), strip(90., 10., None), strip(70., 30., Some("saved"))], "the final scene's line");
+        assert!(strips("", "").is_empty());
+    }
+
     #[test]
     fn a_fade_takes_sixteen_frames_and_then_is_over_once() {
         let mut l = Local { fade: Fade::Out(0), ..Local::default() };
@@ -339,14 +485,6 @@ mod tests {
         let mut l = Local { fade: Fade::In(0), ..Local::default() };
         assert_eq!((0..15).filter(|_| l.step_fade()).count(), 0);
         assert!(l.step_fade());
-    }
-
-    #[test]
-    fn the_notice_is_the_header_and_under_it_the_sentence() {
-        let mut l = Local { header: "Previously on your quest\u{2026}2".into(), ..Local::default() };
-        assert_eq!(l.line(), "Previously on your quest\u{2026}2");
-        l.say = "RED used the\nPOTION.".into();
-        assert_eq!(l.line(), "Previously on your quest\u{2026}2\nRED used the\nPOTION.");
     }
 
     #[test]

@@ -115,6 +115,12 @@ def ball_view(romfs, textures):
                 % (SHAKE_CAMERA, ', '.join(str(numbers[k]) for k in sorted(numbers))))
 
 
+def _icon(texture, path):
+    from PIL import Image
+    import bntx
+    bntx.to_image(texture).convert('RGBA').resize((SIZE, SIZE), Image.LANCZOS).save(path)
+
+
 def run(romfs, assets):
     from PIL import Image
     import bntx
@@ -129,8 +135,7 @@ def run(romfs, assets):
     listing = {}
     for key, (row, tex) in sorted(chosen.items()):
         if not model_records.kept(out, 'lg-' + key):
-            im = bntx.to_image(textures[tex]).convert('RGBA').resize((SIZE, SIZE), Image.LANCZOS)
-            im.save(os.path.join(out, key + '.png'))
+            model_records.alone('item ' + key, _icon, textures[tex], os.path.join(out, key + '.png'))
             model_records.keep(out, 'lg-' + key, True, [key + '.png'])
         listing[key] = dict(file='letsgo_items/%s.png' % key, item=row['firered'], lg_id=row['letsgo'], lg_name=row['letsgo_name'])
     with open(os.path.join(out, 'items.json'), 'w', encoding='utf-8') as f:

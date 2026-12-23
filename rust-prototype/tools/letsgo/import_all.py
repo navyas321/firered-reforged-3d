@@ -153,6 +153,9 @@ def write_shares(folder, free, running):
             f.write(str(int(free * share_of(script, running))))
         os.replace(path + '.part', path)
         files[script] = path
+    say('memory share: free %.1f GB, %s' % (free / (1 << 30), ', '.join(
+        '%s %.1f GB' % (s[len('import_letsgo_'):-len('.py')] if s.startswith('import_letsgo_') else s[:-len('.py')], free * share_of(s, running) / (1 << 30))
+        for s in files)))
     return files
 
 
