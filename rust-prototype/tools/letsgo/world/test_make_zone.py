@@ -881,6 +881,29 @@ def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordi
     assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
 
 
+def test_a_sheet_of_ground_over_a_floor_shows_that_floor_in_its_openings(tmp_path):
+    """BUG-1d1559bc, Mt. Moon's grey outlines: a path sheet lies just over the cave's floor, its soil cut along its edges; drawn with a pale grass
+    of its own under the cut, it showed a square grey outline on the floor. Under the cut is the floor's soil, as round the sheet."""
+    data = b''
+    for y in (0.0, 0.5):      # the floor, then the sheet half a unit above it
+        for x, z, u in ((100, 100, 0.1), (300, 100, 0.3), (100, 300, 0.1)):
+            x, z = (x, z) if not y else (x // 2 + 60, z // 2 + 60)
+            data += struct.pack('<3f2f2f2f4f', x, y, z, 0.25, 0.75, 9.0, 9.0, u, 0.2, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    pictures = ('pale', 'earth', 'track', 'holes')
+    of = {'floor': [('GrassTex01', 0), ('GroundTex01', 1), ('BlendTex', 3)], 'sheet': [('GrassTex01', 0), ('GroundTex01', 2), ('BlendTex', 3)]}
+    model = dict(textures=list(pictures), materials=[dict(name=n, shader='FieldGroundShader01', maps=m, switches={}, values={'UV_tex02': 2}, colors={}) for n, m in of.items()],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2]), dict(material=1, faces=[3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name=n, shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
+                     maps=[dict(slot=s, picture=pictures[k], sampler={}) for s, k in m]) for n, m in of.items()]
+    tex = folder(tmp_path / 'tex', **{p: (40 * i + 40, 140, 40, 255) for i, p in enumerate(pictures)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    made = [j['materials'][p['material']] for p in j['meshes'][0]['primitives']]
+    seen = [(first_picture(j, m), m.get('alphaMode') == 'BLEND') for m in made]
+    assert sorted(seen) == [('earth', False), ('earth', True), ('pale', False), ('track', True)], seen
+
+
 def test_a_material_that_carries_let_s_go_s_shade_tint_says_so(tmp_path):
     """A colour the maker fills in by itself (gf2glb.lg_extras) is no tint of the file's: only a carried Shadow_Color is said."""
     def said_of(colours):

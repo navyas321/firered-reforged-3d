@@ -248,6 +248,55 @@ class Textures:
         return at
 
 
+SHEET = 2.1      # model units: a ground this little above another lies on it
+
+
+def laid_on(model):
+    """{ground material: the ground it lies on}: a sheet of ground just over another one wherever it goes (Mt. Moon's paths, Rock Tunnel's),
+    where that one is soil (its vertex weight, red)."""
+    tris = {}      # ground material -> [(corners, the corners' soil weights)]
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        if not any((model['materials'][p['material']]['shader'] or '').startswith('FieldGroundShader') for p in mesh['polys']):
+            continue
+        _, cols = gf2glb.decode_vertices(mesh)
+        area = stood_all(model['bones'], group['bone'], cols[0])
+        for poly in mesh['polys']:
+            if (model['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader') and 7 in cols:
+                f = poly['faces']
+                tris.setdefault(poly['material'], []).extend(([area[v] for v in f[t:t + 3]], [cols[7][v][0] / 255.0 for v in f[t:t + 3]])
+                                                             for t in range(0, len(f) - 2, 3))
+    if len(tris) < 2:
+        return {}
+    grid = {}      # (cell x, cell z) -> [(material, corners, weights)]
+    for index, of_it in tris.items():
+        for c, w in of_it:
+            for x in range(int(min(p[0] for p in c) // UNITS), int(max(p[0] for p in c) // UNITS) + 1):
+                for z in range(int(min(p[2] for p in c) // UNITS), int(max(p[2] for p in c) // UNITS) + 1):
+                    grid.setdefault((x, z), []).append((index, c, w))
+
+    def within(x, z, c):
+        side = [(c[(i + 1) % 3][0] - c[i][0]) * (z - c[i][2]) - (c[(i + 1) % 3][2] - c[i][2]) * (x - c[i][0]) for i in range(3)]
+        return min(side) >= -1e-6 or max(side) <= 1e-6
+
+    out = {}
+    for index, of_it in tris.items():
+        sample = of_it[::max(1, len(of_it) // 60)]
+        under = {}      # the other material -> [samples lying on it, their soil weights' sum]
+        for c, _ in sample:
+            x, y, z = (sum(p[i] for p in c) / 3 for i in range(3))
+            found = {other: sum(w) / 3 for other, o, w in grid.get((int(x // UNITS), int(z // UNITS)), ())
+                     if other != index and 0.05 <= y - max(p[1] for p in o) <= SHEET and within(x, z, o)}
+            for other, weight in found.items():
+                got = under.setdefault(other, [0, 0.0])
+                got[0] += 1
+                got[1] += weight
+        best = max(under, key=lambda k: under[k][0], default=None)
+        if best is not None and under[best][0] > 0.9 * len(sample) and under[best][1] > 0.5 * under[best][0]:
+            out[index] = best
+    return out
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -429,6 +478,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             cards[index] = bake and (bake, gf2glb.mask_alpha_at(os.path.join(pictures.texdir, bake + '.png')) if soft else None)
         return cards[index]
 
+    on = laid_on(model)
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -516,6 +566,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     made[mid_, 'edge'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'edge']
+            if soil is False and not edge and index in on:      # BUG-1d1559bc: under a sheet's cut soil is the floor's soil, as round it
+                low = model['materials'][on[index]]
+                mid_ = material(on[index], gf2glb.choose(low['shader'], low, model, 1.0, 1.0)[0])
+                if (mid_, 'under') not in made:
+                    lg = {k: v for k, v in j['materials'][mid_]['extras']['lg'].items() if k != 'mix'}
+                    if lg['tex'][3] >= 0 and lg['tex'][4] >= 0:
+                        lg['mix'] = 2
+                    made[mid_, 'under'] = len(j['materials'])
+                    j['materials'].append(dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_under',
+                                               extras=dict(j['materials'][mid_]['extras'], lg=lg)))
+                mid_ = made[mid_, 'under']
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             if soil:
