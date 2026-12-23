@@ -129,10 +129,27 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail')
-MODULES = (('SubModule', 'sub-emitter'), ('TrailModule', 'trail'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
+MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
            ('_MultiTextureMode', (0,), 'multi texture'), ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+
+
+def trail_said(e, trail):
+    """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
+    curve and a ratio under one are unread."""
+    life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
+    if trail.get('mode', 0) != 0 or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0 or width.get('minMaxState', 0) != 0:
+        e['unread'].add('trail')
+        return
+    over = trail.get('colorOverTrail') or {}
+    if over.get('minMaxState', 0) == 1:
+        colour, alpha = _keys(over['maxGradient'])
+    else:
+        colour, alpha = _one(over.get('maxColor') or {'r': 1.0, 'g': 1.0, 'b': 1.0, 'a': 1.0})
+    e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
+                  'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
+                  'inherit': bool(trail.get('inheritParticleColor'))}
 
 
 def renderer_said(e, renderer):
@@ -315,6 +332,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
         sheet_said(e, sheet, picture)
+    if (t.get('TrailModule') or {}).get('enabled'):
+        trail_said(e, t['TrailModule'])
     for module, said in MODULES:
         if (t.get(module) or {}).get('enabled'):
             unread.add(said)

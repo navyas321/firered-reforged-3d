@@ -13,6 +13,7 @@ Diamond's into this one form; `example/move.json` is a made-up one. Nothing here
 | `steps` | in time order (of one frame, the file's order) |
 | `solid`, `premultiplied` | Brilliant Diamond: the alpha is taken for 1 (lying over, it is drawn as a solid thing); the picture's colour already carries its alpha |
 | `frames_at`, `first_random`, `fps` | a sheet's cells by the file's own curve `[[time, share], ...]` when it is not one straight rise; `[low, high]`: the share each particle starts from; cells a second when the sheet goes by a rate (a falling curve is taken as written: a reading) |
+| `trail` | a strip drawn behind each particle: `{life, width, colour, alpha, world, dies, inherit}`: `life` a share of the particle's, `width` of its size, `colour` and `alpha` keys along the strip, `world` its points stay where they were, `dies` it goes with its particle, `inherit` it takes the particle's colour |
 | `unread` | `{"code", "count", "frames"}`: what the game has there and the reader does not know, by its opcode or command name |
 | `counts` | `{"read", "likely", "unread"}`: `likely` = read under a name that is the best one, not a sure one |
 

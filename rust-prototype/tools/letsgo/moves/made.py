@@ -335,6 +335,8 @@ def not_drawn(e):
     if picture.get('quarter') and 'quarter' not in DRAWN:
         out.add('quarter is not played')
     out.update('a sheet\'s %s is not played' % key for key in ('frames_at', 'first_random', 'fps') if key in picture and key not in DRAWN)
+    if 'trail' in e and 'trail' not in DRAWN:
+        out.add('a drawn trail is not played')
     if picture.get('play') and picture['play'] not in DRAWN:
         out.add('a sheet %s is not played' % picture['play'])
     return out
