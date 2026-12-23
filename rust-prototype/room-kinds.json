@@ -618,13 +618,6 @@
    ],
    "device": true
   },
-  "microscope": {
-   "class": "piece",
-   "letsgo": [
-    "table",
-    "desk"
-   ]
-  },
   "lab machine": {
    "class": "piece",
    "letsgo": [
@@ -870,6 +863,13 @@
    "class": "piece",
    "letsgo": [],
    "made": "office_desk"
+  },
+  "microscope": {
+   "class": "piece",
+   "letsgo": [
+    "table",
+    "desk"
+   ]
   },
   "quay rail": {
    "class": "piece",
@@ -7469,7 +7469,7 @@
     "2d2"
    ],
    "kind": "walked yellow stool",
-   "note": "rooms-read-c: FireRed's square yellow cushion, the Centers' stool"
+   "note": "rooms-read-c: FireRed's square yellow cushion, a stool"
   },
   {
    "tileset": "secondary/lab",

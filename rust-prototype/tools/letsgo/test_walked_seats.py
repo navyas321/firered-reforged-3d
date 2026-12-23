@@ -115,7 +115,9 @@ def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up(
     path = lambda name: os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", name + ".json")
     with open(path("furniture-on-walked-cells"), encoding="utf-8") as f:
         shipped = json.load(f)["areas"]
-    later = [r for r in want if r not in shipped]
+    with open(path("chairs-with-backs-and-the-copycats-computer"), encoding="utf-8") as f:
+        backed = json.load(f)["areas"]      # (rooms-read-c: these rooms' stools were given their backs, and are named by their own row)
+    later = [r for r in want if r not in shipped and r not in backed]
     if os.environ.get("FR3D_WRITE_ROW"):
         row = {"id": "furniture-on-walked-cells-since", "areas": later, "at": "1.4.0",
                "changes": "Benches and stools FireRed draws where one walks, in rooms the first furniture row did not name, stand there",

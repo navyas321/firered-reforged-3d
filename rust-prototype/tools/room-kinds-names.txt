@@ -304,7 +304,7 @@ FanClubDaycare | 2b7 2f9 | desk | 2x1 desk with an open book
 FanClubDaycare | 2b8 2b9 2d9 2da | plant | potted plant
 FanClubDaycare | 2e1 30e 30f 310 2e9 | fish tank | BUG-57c4942e: the blue tanks with weed in them (the Fan Clubs, the Day Cares): were pot plants
 FanClubDaycare | 2bd 2be 2c4 2c5 2c6 2cc | cupboard | 3x2 yellow glass-front cupboard
-FanClubDaycare | 2c0 2c8 2c1 2c9 | chair | orange armchair (walkable from the side)
+FanClubDaycare | 2c0 2c8 2c1 2c9 | sofa | rooms-read-c: the Fan Clubs' orange side armchairs, two cells long with a sitter on each
 FanClubDaycare | 2c2 2c3 2ca 2cb | sofa | 2x2 orange sofa (walkable from the side)
 FanClubDaycare | 2d3 2d4 | kitchen | sink and stove
 FanClubDaycare | 2e0 | unclear | white rounded object: a pillow, a bed or a sink
@@ -448,7 +448,8 @@ SaffronGym | 29e | gym statue | statue at the entrance
 
 # Rows that had no line of their own: they were edited into room-kinds.json by hand (RC-27 on, 0.17.3 rooms-near,
 # the Sevii harbours and Trainer Tower by rule). Here is their source now: change a row here, make the table again.
-Building | 100 101 | shelf | 0.17.3 rooms-near: named shelf (was unclear: white shape on the wall, perhaps a sink or shelf)
+Building | 100 | PC | rooms-read-c: the top of the Copycat's monitor, standing in the wall row over its computer (no shelf is drawn there)
+Building | 101 | wall | rooms-read-c: plain wall beside the Copycat's monitor
 GenericBuilding1 | 281 | machine | 0.17.3 rooms-near: named machine (was unclear: white and blue object on orange: a sink or a console)
 Building | 071 | wall | 0.17.3 rooms-near: named wall (a railing has no drawn piece in a room) (was unclear: wall foot with brown slats: a railing or low wall (Cinnabar lab))
 PokemonCenter | 360 355 356 | network machine | 0.19.0 rooms-sevii-by-rule: the light blue glass panels inside One Island's 7x5 machine (its other 25 metatiles are the network machine): part of it (was unclear: light blue panels beside the One Island machine)
@@ -456,7 +457,7 @@ PokemonCenter | 36e | cable | 0.19.0 rooms-sevii-by-rule: the grey bars on the w
 Lab | 312 | machine | 0.17.3 rooms-near: named machine (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)
 Lab | 2e0 2e1 2e2 2e8 2e9 2f0 2f1 2f2 2ea | table | the yellow slatted tables of the lounge and the experiment room
 Lab | 311 | table | 0.17.3 rooms-near: named table (was unclear: orange book or box on a yellow top)
-Lab | 31f 326 | table | 0.17.3 rooms-near: named table (was unclear: brown box with a grey object on it: a fossil or a bowl on a stand)
+Lab | 31f 326 | microscope | rooms-read-c: a microscope on its small stand
 Museum | 300 301 | bookshelf | 0.19.0 rooms-sevii-by-rule: the top of the Resort Gorgeous house's green bookshelf (its lower half is Building 033/034, the 2x2 low green bookshelf) (was unclear: green bar at the wall foot)
 PewterGym | 2c7 2cf | notice | 0.17.3 rooms-near: named notice (was unclear: grey scroll or plaque on a stand (Fighting Dojo))
 SilphCo | 3ae 3a8 | statue | 0.17.3 rooms-near: named statue (was unclear: silver sphere on a stand: an ornament or a model)
@@ -508,7 +509,8 @@ School | 288 | chair | walkable-furniture: seen as seat (walked)
 BikeShop | 283 | floor bicycle | walkable-furniture: seen as floor bicycle (walked)
 BurgledHouse | 29a 29b 2a2 2a3 | chair | walkable-furniture: seen as chair (walked)
 Museum | 295 29d | stool | walkable-furniture: seen as stool (walked)
-Lab | 2ca 2d2 | chair | walkable-furniture: seen as seat (walked)
+Lab | 2ca | walked blue stool | rooms-read-c: FireRed's square blue cushion, the Centers' stool
+Lab | 2d2 | walked yellow stool | rooms-read-c: FireRed's square yellow cushion, a stool
 Lab | 29f | unclear | blue and red box with a green tick on the side wall: a machine or a cabinet
 Lab | 2cb 2d8 2f8 30c 310 | stool | walkable-furniture: seen as stool (walked)
 GameCorner | 2aa 2ab 2b2 2b3 2ba 2bb | chair | walkable-furniture: seen as chair (walked)

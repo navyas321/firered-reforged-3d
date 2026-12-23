@@ -5028,6 +5028,8 @@ def maker_for(info, kind):
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k == "microscope":      # rooms-read-c: Let's Go has none
+        return "microscope"
     if k == "diary":
         return "diary"
     if k == "stair panel":
