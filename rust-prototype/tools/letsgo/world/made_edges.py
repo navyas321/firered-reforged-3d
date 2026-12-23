@@ -38,10 +38,11 @@ def only(model, faces):
     return dict(model, meshes=meshes, groups=groups)
 
 
-def straights(model, placed, prefix, length, count, tall=1.2):
+def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
     """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
     fullest first: [(the model with only that length, (middle x, lowest y, line z) in cells)]. Fullest: a face in the most of its half cells,
-    then the most faces; a length with fewer than half of its half cells holding anything is no run."""
+    then the most faces; a length with fewer than half of its half cells holding anything is no run. `prefix`: a name's beginning or a tuple of
+    them. `foot`: the highest level a length may start at (a room's wall stands on its floor, its top trim is not a length of its own)."""
     faces = faced(model, placed, prefix)
     lines = {}      # (line z, level): the half cells along x with a face, and their z
     for _, _, _, (x, _, z), low, way in faces:
@@ -49,6 +50,8 @@ def straights(model, placed, prefix, length, count, tall=1.2):
             lines.setdefault((round(z), math.floor(low + 0.25)), {}).setdefault(math.floor(x * 2), []).append(z)
     found = []
     for (line, level), halves in sorted(lines.items()):
+        if foot is not None and level > foot:
+            continue
         for x0 in sorted({h // 2 for h in halves}):
             held = [z for h in range(2 * x0, 2 * (x0 + length)) for z in halves.get(h, ())]
             score = (sum(h in halves for h in range(2 * x0, 2 * (x0 + length))), len(held))
