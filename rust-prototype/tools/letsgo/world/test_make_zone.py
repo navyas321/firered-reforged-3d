@@ -871,3 +871,21 @@ def test_a_room_copied_under_another_name_wears_the_whole_model_and_so_does_its_
     assert sorted(make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)) == ['five_island_center', 't002pc01']
     for name in ('five_island_center', 't002pc01'):
         assert box_of(tmp_path / 'models' / (name + '.glb'))[1] == ['s'], name
+
+
+def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_cells(tmp_path):
+    """Victory Road's switches (0x20) and the holes a boulder falls through (0x66): walked floor the maker draws by rule, nothing blocking."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], spots=[])))
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=[dict(cell=[1, 1], behavior=0x20), dict(cell=[2, 1], behavior=0x66)])))
+    said = []
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
+    pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
+    by = {tuple(box_of(tmp_path / p['model'])[1]): p for p in pieces if not p.get('dress')}
+    switch, hole = by[('switch_rim', 'switch_plate')], by[('hole_rim', 'hole_dark')]
+    assert switch['at'] == [1.5, 0.0, 1.5] and hole['at'] == [2.5, 0.0, 1.5], said
+    for piece in (switch, hole):      # flat on the floor, inside its own cell
+        box, _ = box_of(tmp_path / piece['model'])
+        assert box[3] <= 0.08 and -0.5 <= box[0] and box[1] <= 0.5 and not [line for line in said if 'nothing made' in line]
+

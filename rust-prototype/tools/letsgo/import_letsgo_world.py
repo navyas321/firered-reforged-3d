@@ -48,8 +48,9 @@ def maker(romfs, world, work, log):
     make_zone.make_world(romfs, world, work, log=log)
 
 
-# FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it) and the map that only
-# holds Saffron's edges (no warp, nobody on it)
+# FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
+# the city's edge as routes 5, 7 and 8 show it past their gate houses: no warp, nobody on it, and no walk reaches it (the gates stand between,
+# and their far doors open into Saffron itself, which Let's Go has)
 NO_PLACE = ('saffron_connection',)
 
 
@@ -126,6 +127,14 @@ def dress(second, world, say):
     return refused
 
 
+# what a player reads on Setup's screen while the world is made: one line as each step starts, in the steps' order
+SCREEN = ("Reading the world from your Let's Go",
+          "Putting FireRed's people, doors and events into it",
+          "Building the places FireRed has and Let's Go lacks",
+          "Making the models and pictures of every place",
+          "Dressing the added places from your Brilliant Diamond")
+
+
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
     be made."""
@@ -136,9 +145,13 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     if lacking:
         raise SystemExit("The world is laid on FireRed's own maps and %s is not in %s: FireRed's part of Setup comes first." % (lacking[0], data))
     os.makedirs(world, exist_ok=True)
+    say(SCREEN[0])
     read_zones(romfs, world, say)
+    say(SCREEN[1])
     say(lay_layers(world, data))
+    say(SCREEN[2])
     add_places(world, data, say)
+    say(SCREEN[3])
     refused = []
 
     def log(line):
@@ -154,6 +167,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         make_models(romfs, world, work, log)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    say(SCREEN[4])
     return refused + [name for name in dress_places(second, world, say) if name not in refused]
 
 

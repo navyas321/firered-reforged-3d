@@ -62,4 +62,29 @@ def test_a_fence_or_a_hedge_runs_through_the_middle_of_its_cells_along_the_way_t
 
 def test_the_table_has_a_length_of_let_s_go_s_own_for_each_kind_that_is_no_tree():
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        assert sorted(json.load(f)['edges']) == ['b', 'f', 'r', 'w']
+        assert sorted(json.load(f)['edges']) == ['b', 'f', 'g', 'h', 'r', 's', 'w']
+
+
+def test_a_tile_in_no_list_is_told_by_what_it_does_or_by_its_tileset_s_own_number():
+    """A signpost, a warp door and a rock in the sea by their behaviour; the Safari's hedge edge and a Sevii roof by tileset and number."""
+    place = dict(cells=[0x2, 0x62, 0x1d3, 0x304, 0x2f1, 0x304], behaviors=[0x84, 0x69, 0x15, 0, 0, 0], tilesets=['primary/general', 'secondary/fuchsia_city'])
+    assert wall_kinds.of(place, ['######']) == ['shwb?b']      # 0x2f1 is a roof in the Sevii tileset alone
+    assert wall_kinds.of(dict(place, tilesets=['primary/general', 'secondary/sevii_islands_123']), ['######']) == ['shw?h?']
+
+
+def test_a_sign_s_cell_gets_let_s_go_s_signboard_and_a_building_s_front_only_ground():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        edges = json.load(f)['edges']
+    assert edges['s']['material'] == 'signboard' and 'from' not in edges['h']
+    dress = dict(floor=dict(ground='floor.glb'), wall='tree.glb', edges=dict(h=dict(model=None, top=0, length=1)))
+    zone = dict(cells=['##', '..'], walls=['h?', '  '])
+    got = [p['model'] for p in make_zone.dressed(zone, dress)]
+    assert got == ['floor.glb', 'floor.glb', 'floor.glb', 'tree.glb']      # the floor, the front's ground, no tree on it
+
+
+def test_the_next_tiles_looked_at_are_house_fronts_roofs_ruin_stone_and_a_path_s_sand_edge():
+    cells = [0x296, 0x2ae, 0x2ad, 0x2af, 0x29e, 0x28e]
+    assert wall_kinds.of(dict(cells=cells, tilesets=['primary/general', 'secondary/sevii_islands_123']), ['######']) == ['hhhhhh']
+    assert wall_kinds.of(dict(cells=[0x2e9, 0x2d9, 0xdb, 0xdd], tilesets=['primary/general', 'secondary/sevii_islands_67']), ['####']) == ['hrgg']
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        assert json.load(f)['edges']['g'] == {'top': 0}

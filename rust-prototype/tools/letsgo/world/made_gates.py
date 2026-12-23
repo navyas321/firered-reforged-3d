@@ -9,7 +9,7 @@ from PIL import Image
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255)}
+OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_rim': (110, 94, 76, 255), 'hole_dark': (16, 12, 14, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
 
@@ -20,6 +20,10 @@ def parts(kind, length):
     a, b = -length / 2, length / 2
     if kind == 'wall_phone':      # on the wall behind it (z 0): its box, the handset across it
         return [('phone_body', (-0.16, 0.16, 0.55, 0.95, 0.0, 0.08)), ('phone_hand', (-0.14, 0.14, 0.82, 0.9, 0.08, 0.14))]
+    if kind == 'floor_switch':      # a pressure plate in its rim, low enough to walk on
+        return [('switch_rim', (-0.36, 0.36, 0.0, 0.03, -0.36, 0.36)), ('switch_plate', (-0.26, 0.26, 0.03, 0.06, -0.26, 0.26))]
+    if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
+        return [('hole_rim', (-0.44, 0.44, 0.0, 0.012, -0.44, 0.44)), ('hole_dark', (-0.34, 0.34, 0.012, 0.016, -0.34, 0.34))]
     if kind == 'dress_floor':
         return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
     if kind == 'dress_wall':
