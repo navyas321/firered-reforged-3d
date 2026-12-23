@@ -207,3 +207,10 @@ def test_with_no_bare_wall_a_hung_thing_goes_over_a_shelf_not_over_a_window_or_a
 def test_a_telephone_hangs_on_a_wall():
     """Silph Co.: the wall phone floated over a desk."""
     assert 0x96 in acts.HUNG
+
+
+def test_grass_is_never_laid_on_a_door_s_or_a_warp_s_cell():
+    """Rock Tunnel's mouth and four more doors lay under tall grass."""
+    place = {"tiles": [[0] * 3], "behaviors": [2, 2, 2]}
+    zone = {"doors": [{"cells": [[0, 0]]}], "grass": []}
+    assert acts.grass(place, zone, {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)}, [((0, 0), (0, 0))], {(1, 0)}) == [[2, 0], [3, 0], [4, 0]][:3]
