@@ -11,6 +11,7 @@ from PIL import Image
 
 import make_materials
 import made_buildings
+import gf2glb
 import make_zone
 import made_land
 import made_gates
@@ -1603,3 +1604,33 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
     assert make_zone.floored(cells, taken)[2] == '#...#'
     assert make_zone.mounds(zone, 'cave', Pieces(), lambda line: None) == ([], set(), set())
+
+
+def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['furnished']
+    assert [(r['from'], r['cells'], r.get('turn')) for r in rows['two_island_game_corner'] if r['part'] == 'door01_t007r0401'] == [('t007r0401', [5, 1, 1, 0], 270)]
+    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairsup_1'] == [('t011r0402', [0, 4, 2, 3])]
+
+
+def test_a_sheet_s_long_triangle_is_cut_at_the_zone_s_box_and_not_taken_or_left_whole(tmp_path):
+    """Pallet's pond: the area pack's sheet has triangles from inside the zone to past it; kept by their middle, half of each quad was left
+    out: long blades across the pond."""
+    u = make_zone.UNITS
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=3, count=4)]
+    rows = [(x * u, 0.0, z * u, 0, 0, 0, a) for x, z, a in ((1, 1, 0), (3, 1, 0), (1, 7, 240), (3, 7, 240))]
+    data = b''.join(struct.pack('<3f4B', *r) for r in rows)
+    mesh = dict(attrs=attrs, data=data, polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])])
+    water = dict(bones=[], groups=[dict(bone=0, mesh=0)], meshes=[mesh], textures=[], materials=[dict(name='sea', maps=[])])
+    theirs = tmp_path / 'their'
+    theirs.mkdir()
+    model, _ = make_zone.with_water(dict(bones=[], groups=[], meshes=[], textures=[], materials=[]), [], str(tmp_path), [(water, [{}], str(theirs))], (0, 0, 4, 4))
+    cut = model['meshes'][0]
+    _, cols = gf2glb.decode_vertices(cut)
+    area, faces = 0.0, cut['polys'][0]['faces']
+    for t in range(0, len(faces), 3):
+        a, b, c = (cols[0][i] for i in faces[t:t + 3])
+        area += abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 / u / u
+        assert all(cols[0][i][2] / u <= 4 + 1e-4 for i in faces[t:t + 3])
+    assert abs(area - 6) < 1e-3, area      # the whole 2 x 3 of the quad inside the box
+    assert {cols[3][i][3] for i in faces if abs(cols[0][i][2] / u - 4) < 1e-4} == {120}
