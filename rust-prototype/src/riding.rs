@@ -173,6 +173,8 @@ pub fn fast_line_mps() -> f32 {
 /// The game's own camera (presentation.rs): the vertical field of view, the pitch and the longest boom, and what a ridden mount may
 /// ask of it.
 pub const CAMERA_FOV: f32 = 60. * std::f32::consts::PI / 180.;
+/// The one angle the camera looks down at, outdoors and in rooms, until the player turns it (radians; 0.42 is 24 degrees). Ours: Let's
+/// Go's files give no camera angle. An angle measured from footage goes here and nowhere else.
 pub const CAMERA_PITCH: f32 = 0.42;
 pub const CAMERA_BOOM: f32 = 4.6;
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.

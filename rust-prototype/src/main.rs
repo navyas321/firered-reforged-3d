@@ -2382,7 +2382,7 @@ fn input(
         }
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
-            p.pitch = 0.42;
+            p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
