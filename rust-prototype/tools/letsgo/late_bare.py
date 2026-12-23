@@ -141,7 +141,7 @@ def run(out, mids, maps_, log=print):
     import stopped
     with stopped.keeping(out):
         for got in par.run_ordered(stopped.Guard('late bare', unit, others=tuple(maps_)), [(out, m) for m in todo], memory=True, initializer=imp.pool_world, initargs=(maps_,),
-                                   longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]])):
+                                   longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]]), again_alone=True):
             if stopped.note(got):
                 continue      # stop-named-not-fatal: the map keeps the files the wet rules left
             mid, lines = got

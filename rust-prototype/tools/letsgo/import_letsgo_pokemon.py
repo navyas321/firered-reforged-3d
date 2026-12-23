@@ -312,7 +312,7 @@ def make_kind(job):
             ops.append(('update', dict(ride_s={c: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for c, a in clips.items() if c.startswith('Ride') and a is not None})))
         sizes += os.path.getsize(dst)
         got = dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
-        model_records.keep(models, 'pokemon-' + key, got, ['%s/%s.glb' % (key, key)] + (['%s/%s_shiny.glb' % (key, key)] if os.path.exists(sdst) else []))
+        model_records.keep(models, 'lg-' + key, got, ['%s/%s.glb' % (key, key)] + (['%s/%s_shiny.glb' % (key, key)] if os.path.exists(sdst) else []))
         return got
     except Exception as e:  # one bad pack must not stop the other 150
         return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=str(e)[:120] or type(e).__name__)
@@ -393,7 +393,7 @@ def main(romfs, only=None):
     # after, in the kinds' own order, so the list and each entry's keys come out as they did one after another: the manifest is the one a
     # single core makes.
     # A kind a stopped Setup finished (one record for the model and its shiny one) is taken as it is.
-    results = model_records.run(make_kind, [(romfs, models, k) for k in todo], ['pokemon-' + k['key'] for k in todo], models, progress, memory=True)
+    results = model_records.run(make_kind, [(romfs, models, k) for k in todo], ['lg-' + k['key'] for k in todo], models, progress, memory=True)
     for made in results:
         apply_made(manifest, by_key, made)
         sizes += made['size']

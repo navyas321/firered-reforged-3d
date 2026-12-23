@@ -1640,9 +1640,10 @@ def _rows(j, b, start, i):
 
 
 def _append(j, b, start, rows, like, indices=False):
-    """A new accessor of `rows` at the end of the file's binary chunk (b, a bytearray of the whole file), of the type of accessor `like` (or
-    unsigned ints for `indices`); its index."""
-    a = j['accessors'][like] if like is not None else dict(type='SCALAR', componentType=5125)
+    """A new accessor of `rows` at the end of the file's binary chunk (b, a bytearray of the whole file), of the type of accessor `like` (its
+    index, or a dict of its type and componentType; or unsigned ints for `indices`); its index. A `like` is never added to the file: an
+    accessor without a count makes the game refuse the whole file."""
+    a = like if isinstance(like, dict) else j['accessors'][like] if like is not None else dict(type='SCALAR', componentType=5125)
     comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
     ct = 5125 if indices else a['componentType']
     fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B', 5122: 'h', 5120: 'b'}[ct]
