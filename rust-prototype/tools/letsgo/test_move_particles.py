@@ -461,3 +461,26 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
     assert as_said['sheet'] == [1, 8] and 'quarter' not in as_said and 'unread' not in as_said
     for said in (None, set(), {(8, 1), (1, 8)}, {(4, 2)}):
         assert 'sheet grid' in of(said)['unread'], said
+
+
+def with_part(data, tag, body):
+    """`vfxb`'s file with one plugin part on its first emitter."""
+    none, head, emitter, held = 0xffffffff, 0x20, 0x40 + 0x100, bytearray(data)
+    part = bytearray(head) + body
+    part[:4] = tag
+    struct.pack_into('<IIIIIIH', part, 4, len(part), none, none, none, head, 0, 0)
+    struct.pack_into('<I', held, emitter + 0x10, len(held) - emitter)
+    for at in (0x40, emitter):                          # the set and the emitter hold it
+        struct.pack_into('<I', held, at + 4, struct.unpack_from('<I', held, at + 4)[0] + len(part))
+    return bytes(held) + bytes(part)
+
+
+def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
+    plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
+    assert 'trail' not in lg_particles.read(plain)[0]
+    for tag, size, at, frames, share in ((b'EP02', 44, 0x14, 10, 0.25), (b'EP03', 132, 0x18, 100, 1.0)):
+        body = bytearray(size)
+        struct.pack_into('<I', body, at, frames)
+        made = lg_particles.read(with_part(plain, tag, body))[0]
+        assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
+                                 'world': True, 'dies': True, 'inherit': True}, tag

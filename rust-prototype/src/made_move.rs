@@ -2650,6 +2650,24 @@ mod tests {
     }
 
     #[test]
+    fn a_trail_runs_back_along_the_particles_own_way() {
+        let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"direction":[0,0,1],"push":0.5{more}}}"#)).sprites(frame, anchor);
+        let trail = r#","trail":{"life":0.5,"width":2,"world":true,"dies":true,"inherit":true}"#;
+        let drawn = of(trail, 16.);
+        assert_eq!((drawn.len(), drawn[0].strip.len(), drawn[1].strip.len()), (2, 12, 0));
+        // From where the particle is now back to where it was half its life (ten frames) ago, twice as wide as it is.
+        assert_eq!((drawn[0].strip[0].0, drawn[0].strip[11].0), (of("", 16.)[0].pos, of("", 6.)[0].pos));
+        assert!((drawn[0].size[0] - 2. * drawn[1].size[0]).abs() < 1e-5);
+        // Not yet as long as that: it starts where the particle was born.
+        assert_eq!(of(trail, 4.)[0].strip[11].0, of("", 0.)[0].pos);
+        let alone = of(&format!(r#","draw":"none"{trail}"#), 16.);
+        assert_eq!((alone.len(), alone[0].strip.len()), (1, 12));
+        // One that does not die with its particle goes on until its tail has reached the particle's end.
+        let stays = r#","trail":{"life":0.5,"width":2,"world":true}"#;
+        assert_eq!((of(stays, 24.).len(), of(stays, 30.).len(), of(trail, 24.).len()), (1, 0, 0));
+    }
+
+    #[test]
     fn a_solid_picture_is_drawn_with_no_see_through() {
         let of = |solid: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.25]]{solid}}}"#)).sprites(0., anchor)[0].rgba[3];
         assert_eq!((of(r#","solid":true"#), of("")), (1., 0.25));

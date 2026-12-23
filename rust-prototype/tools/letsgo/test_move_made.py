@@ -344,3 +344,8 @@ def test_a_child_emitter_holds_its_move_where_the_player_does_not_play_it(monkey
     assert made.lacks(move, {'a.ptcl': [{}, {'born_of': {'emitter': 0}}]}, {}) == ['a child emitter is not played']
     monkeypatch.setattr(made, 'PLAYS_CHILDREN', True, raising=False)
     assert made.lacks(move, {'a.ptcl': [{}, {'born_of': {'emitter': 0}}]}, {}) == []
+
+
+def test_a_trail_the_player_draws_holds_no_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}}]}, {}) == []
