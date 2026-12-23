@@ -2506,7 +2506,7 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_spawns.py", "wild Pokémon spawn numbers"),
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
-    ("import_letsgo_effects.py", "move effects"),
+    ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
 ];
 
@@ -3712,7 +3712,7 @@ mod tests {
         assert_eq!(letsgo_stage(&after, all), Some((6, "people")), "the scenery has ended: of the people and the move effects, still running, the people come first");
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((7, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
-        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects")));
+        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects and sounds")));
         // The last stage's own "took" line is still that stage.
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((7, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.

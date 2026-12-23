@@ -105,3 +105,15 @@ def test_a_folder_of_banks_and_loose_waves_is_read_and_only_where_setup_brings_a
     assert wwise.of_game(str(tmp_path / 'nowhere')) is None
     table, decode = wwise.of_game(str(tmp_path / 'banks'))
     assert (table.waves('one'), table.wave(7)) == ([7], b'whole') and callable(decode)
+
+
+def test_setup_is_told_in_plain_words_why_moves_keep_our_sounds(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(wwise.DECODER, raising=False)
+    assert wwise.of_game(str(tmp_path), "Let's Go's") is None
+    assert capsys.readouterr().out == "moves: no decoder for Let's Go's sounds: those moves play this game's sounds\n"
+    exe = tmp_path / 'decoder.exe'
+    exe.write_bytes(b'')
+    monkeypatch.setenv(wwise.DECODER, str(exe))
+    assert wwise.of_game(str(tmp_path / 'empty'), "Brilliant Diamond's") is None
+    assert capsys.readouterr().out == "moves: no sound bank of Brilliant Diamond's in these files: those moves play this game's sounds\n"
+    assert wwise.of_game(str(tmp_path / 'empty')) is None and capsys.readouterr().out == ''      # asked quietly: nothing said

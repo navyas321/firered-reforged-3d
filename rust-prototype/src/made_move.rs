@@ -523,6 +523,11 @@ impl Made {
         now
     }
 
+    /// It has sound steps and not every one has its wave (made where Setup had no decoder or no bank): ours play for those looks.
+    pub fn sounds_unmade(&self) -> bool {
+        self.steps.iter().any(|s| s.what == "sound" && s.waves.is_empty())
+    }
+
     /// The move's own sounds in hit `turn`'s look, as (seconds in, wave file); None unless it has some and every one is made
     /// (our own cues play then).
     pub fn own_sounds(&self, turn: u8) -> Option<Vec<(f32, String)>> {
@@ -808,6 +813,9 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
                 for wave in made.steps.iter_mut().flat_map(|s| s.waves.iter_mut()) {
                     *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
                 }
+                if made.sounds_unmade() {
+                    eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
+                }
                 out.insert(name, made);
             }
             Err(e) => eprintln!("{}: not read: {e}", path.display()),
@@ -880,6 +888,8 @@ mod tests {
         let wave = |n: u32| dir.join("letsgo_effects").join(format!("made/sounds/lg-{n}.wav")).to_string_lossy().into_owned();
         assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), Some(vec![(0., wave(1)), (0.5, wave(2)), (0.5, wave(3))]));
         assert_eq!(found["MOVE_FLAMETHROWER"].own_sounds(0), None);
+        // Said once, as the folder is read: the one that lacks a wave, not the whole one.
+        assert!(found["MOVE_FLAMETHROWER"].sounds_unmade() && !found["MOVE_JUMP_KICK"].sounds_unmade() && !made().sounds_unmade());
         assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
     }
 

@@ -225,7 +225,7 @@ def make_bd_from(romfs, out_dir, moves=BD_MOVES):
         return bd_model.read(held('Effects', 'effmodel', stem), shared)
 
     return make_bd(sequence, system, out_dir, moves, model=model,   # `moves`: others, to look at by hand
-                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/'))))
+                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
 
 
 def needed_bd(game):

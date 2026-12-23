@@ -120,11 +120,13 @@ def program():
     return exe if exe and os.path.isfile(exe) else None
 
 
-def of_game(folder):
+def of_game(folder, whose=None):
     """(Banks, decoder) of a game's sound folder (its banks and its loose <wave id>.wem files, at any depth), or None where Setup
-    brought no decoder or the folder holds no bank: the moves then keep our sounds."""
+    brought no decoder or the folder holds no bank: the moves then keep our sounds, and with `whose` given that is said."""
     exe = program()
     if not exe:
+        if whose:
+            print("moves: no decoder for %s sounds: those moves play this game's sounds" % whose)
         return None
     banks, waves = [], {}
     for where, _, names in os.walk(folder):
@@ -142,4 +144,6 @@ def of_game(folder):
             return None
         with open(waves[wid], 'rb') as f:
             return f.read()
+    if not banks and whose:
+        print("moves: no sound bank of %s in these files: those moves play this game's sounds" % whose)
     return (Banks(banks, loose), decoder([exe])) if banks else None

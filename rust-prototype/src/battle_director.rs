@@ -1966,11 +1966,7 @@ impl Player {
                     Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
                     _ => 0.,
                 };
-                // A made move that brings its own sounds plays them, and none of ours.
-                match made.and_then(|m| m.own_sounds(turn)) {
-                    Some(theirs) => self.start_own_cues(theirs, delay),
-                    None => self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay),
-                }
+                self.start_move_cues(made, &move_id, turn, side, if at_self { side } else { target }, delay);
                 use firered_native_prototype::big_moments::{self, Scenes};
                 // PLAIN (MO-26) plays the look at its own length: the step's wind-up and aftermath are taken out again.
                 let plain = self.battle_scenes == Scenes::Plain;
@@ -2131,6 +2127,13 @@ impl Player {
             } else {
                 self.later.push((delay + t.frame as f32 / firered_native_prototype::move_sounds::FRAMES_PER_SEC, ask));
             }
+        }
+    }
+    /// The look's sounds: a made move that brings its own plays them and none of ours; every other move plays ours.
+    fn start_move_cues(&mut self, made: Option<&firered_native_prototype::made_move::Made>, move_id: &str, turn: u8, side: usize, target: usize, delay: f32) {
+        match made.and_then(|m| m.own_sounds(turn)) {
+            Some(theirs) => self.start_own_cues(theirs, delay),
+            None => self.start_cues(move_id, turn, side, target, delay),
         }
     }
     /// A made move's own waves, each at its time from the look's start, as `start_cues` asks ours.
@@ -3960,13 +3963,28 @@ fainted!".into(), id: None },
         assert_eq!(p.act_serial, acts, "no attack clip for a stat change");
     }
 
-    /// A move that brings its own sounds: each is asked at its time, the look's cues counted, none of ours with them.
+    /// A move that brings its own sounds plays each at its step's time and none of ours; a move with no made file, and a made move
+    /// whose sounds were not all made, play ours whole.
     #[test]
-    fn a_moves_own_waves_are_asked_at_their_times() {
-        let mut p = player_with_boxes();
-        p.start_own_cues(vec![(0., "a".into()), (0.5, "b".into())], 0.);
-        assert_eq!((p.look_cues, p.sounds.clone()), (2, vec![Ask::Wave("a".into())]));
-        assert_eq!(p.later, [(0.5, Ask::Wave("b".into()))]);
+    fn a_moves_own_sounds_stand_in_ours_place_only_when_all_are_made() {
+        let made = |second: &str| {
+            firered_native_prototype::made_move::Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":0,"do":"sound","cue":"a","waves":["a"]}},{{"at":30,"to":30,"do":"sound","cue":"b"{second}}}]}},"files":{{}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let cues = |m: Option<&firered_native_prototype::made_move::Made>| {
+            let mut p = player_with_boxes();
+            p.sounds.clear();
+            p.later.clear();
+            p.start_move_cues(m, "MOVE_EMBER", 0, 0, 1, 0.);
+            (p.look_cues, p.sounds, p.later)
+        };
+        let theirs = cues(Some(&made(r#","waves":["b"]"#)));
+        assert_eq!(theirs, (2, vec![Ask::Wave("a".into())], vec![(0.5, Ask::Wave("b".into()))]));
+        let ours = cues(None);
+        assert!(ours.0 == 3 && ours.2.iter().all(|(_, a)| !matches!(a, Ask::Wave(_))), "{ours:?}");
+        assert_eq!(cues(Some(&made(""))), ours);
     }
 
     /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who

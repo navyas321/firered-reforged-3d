@@ -1193,7 +1193,7 @@ mod tests {
     /// not there is silence.
     #[test]
     fn a_moves_own_wave_is_played_from_its_file() {
-        let (mut s, dir) = installed(&[("made.wav", 8000, &[1000; 800])]);
+        let (mut s, dir) = sounds_with(&[("made.wav", vec![1000; 800], 8000)]);
         let path = dir.join("made.wav").to_string_lossy().into_owned();
         s.wave(&path);
         s.wave("nowhere.wav");
