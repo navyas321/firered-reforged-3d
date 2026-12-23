@@ -855,7 +855,10 @@ def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path
     assert lg['toon'] == 1 and lg['deep_color'] == pytest.approx([0.3, 0.25, 0.15]) and lg['shadow'][:3] == pytest.approx([0.45, 0.45, 0.45])
     assert [j['images'][j['textures'][lg['tex'][i]]['source']]['name'] for i in (3, 4)] == ['shade', 'high']
     assert [j['samplers'][j['textures'][lg['tex'][i]]['sampler']]['wrapS'] for i in (3, 4)] == [33071, 33071]
-    assert 'toon' not in card['extras']['lg']
+    # A home's wall names no ramp picture and is still Let's Go's object shading: as bright in the sun as turned from it, darkened by cast
+    # shadows only. (This asserted no `toon` before: such a wall was lit by falloff and came out greyer than Let's Go's, BUG-11729a3a.)
+    lg = card['extras']['lg']
+    assert lg['toon'] == 1 and lg['deep_color'] == [0.0, 0.0, 0.0] and lg['tex'][3:5] == [-1, -1]
 
 
 def test_a_room_copied_under_another_name_wears_the_whole_model_and_so_does_its_source(tmp_path, monkeypatch):
@@ -888,4 +891,41 @@ def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_
     for piece in (switch, hole):      # flat on the floor, inside its own cell
         box, _ = box_of(tmp_path / piece['model'])
         assert box[3] <= 0.08 and -0.5 <= box[0] and box[1] <= 0.5 and not [line for line in said if 'nothing made' in line]
+
+
+
+def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
+    """gf2glb keeps every mesh it has decoded until it is told to let go. The maker makes every zone of the world in one process: held over
+    them all, the stage's memory passed 11 GB."""
+    import gc
+    import weakref
+    import gf2glb
+
+    class Alive(dict):      # a mesh that can be counted as long as anything holds it
+        pass
+    meshes, alive = [], []
+    maps = [('Texture01', 0)]
+    settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+
+    def read_source(romfs, source, work):      # a model of its own for every zone
+        model = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[Alive(mesh(((100, 100), (300, 100), (100, 300))))])
+        meshes.append(weakref.ref(model['meshes'][0]))
+        return model, settings, folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_source', read_source)
+    (tmp_path / 'zones').mkdir()
+    names = ['z%d' % n for n in range(6)]
+    for name in names:
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], width=4, height=4, source=dict(pack='made/' + name))))
+    held = []
+    caches = lambda: (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY, gf2glb._OWNERS, gf2glb._PICTURES, gf2glb._SOURCES, gf2glb._KEPT)
+    for cache in caches():
+        cache.clear()
+    def after_each(line):
+        if ' made (' in line:
+            gc.collect()
+            held.append(sum(map(len, caches())))
+            alive.append(sum(ref() is not None for ref in meshes))
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=after_each)
+    assert held == [0] * len(names) and max(alive) <= 1 and len(meshes) == len(names), 'no zone\'s mesh outlives the next zone'
 

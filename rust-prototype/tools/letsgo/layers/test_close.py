@@ -1,0 +1,134 @@
+"""A gate Let's Go's ground is walked round is widened to the gap, and things stand on their own side (close.py); made up."""
+import close
+
+
+def floor(*rows):
+    return {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c == "."}
+
+
+def test_the_fewest_cells_that_part_the_way_from_what_lies_behind():
+    """A tree in a gap three wide: Let's Go's path goes round it."""
+    room = floor(".......",
+                 ".......",
+                 "...#...",
+                 "...#...")
+    got = close.cut(room, {(0, 0)}, {(6, 0)}, {(3, y) for y in range(4)})
+    assert got == {(3, 0), (3, 1)}
+
+
+def test_no_cells_where_they_are_already_parted_and_none_where_it_cannot_be_done():
+    assert close.cut(floor(".#."), {(0, 0)}, {(2, 0)}, {(1, 0)}) == set()
+    assert close.cut(floor("..."), {(0, 0)}, {(2, 0)}, set()) is None
+
+
+def case(kind, room, layer, ways, things, connected=None, **more):
+    ways = {k: {v} for k, v in ways.items()}
+    return dict({"place": "town", "kind": kind, "layer": dict({"firered": "town", "zone": "z"}, **layer), "floor": room, "walls": set(), "ways": ways,
+                 "connected": connected or {k: {k} for k in ways}, "things": {k: set(v) for k, v in things.items()}, "lines": set(), "people": [], "gate": None}, **more)
+
+
+ROOM = floor(".......",
+             ".......",
+             ".......")
+
+
+def test_a_tree_gate_gets_trees_across_the_gap_and_the_person_behind_it_stays_behind():
+    room = floor(".......",
+                 ".......",
+                 "...#...",
+                 "...#...")
+    one = case("cut", room, {"trees": [[3, 0]], "cells": {"npc:2": [5, 1]}}, {"warp:0,0": (0, 0)}, {"npc:2": []})
+    assert close.widen([one]) == []
+    assert sorted(map(tuple, one["layer"]["trees"])) == [(3, 0), (3, 1)] and one["layer"]["cells"]["npc:2"] == [5, 1]
+
+
+def test_a_card_key_door_parts_two_ways_and_the_item_stands_behind_it():
+    one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier"}], "cells": {"npc:1": [1, 1]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:1": ["warp:6,0"]}, gate="cardkey")
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)}
+    assert close._touches(tuple(one["layer"]["cells"]["npc:1"]), close._flood(ROOM - shut, {(6, 0)}))
+
+
+def test_a_guard_s_line_is_widened_and_the_house_behind_him_stays_behind():
+    lines = [{"events": ["trigger:3,0"], "cells": [[3, 0]]}]
+    one = case("badge1", ROOM, {"triggers": lines, "cells": {"trigger:3,0": [3, 0], "sign:9,9": [5, 1]}},
+               {"the west join": (0, 0), "warp:6,2": (6, 2)}, {"sign:9,9": ["warp:6,2"]}, lines={"trigger:3,0"})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["triggers"][0]["cells"]}
+    assert len(shut) == 3 and not close._flood(ROOM - shut, {(0, 0)}) & {(6, 2)} and one["layer"]["cells"]["sign:9,9"] == [5, 1]
+
+
+def test_a_thing_no_side_answers_to_is_named_not_put_across():
+    one = case("cut", floor("......."), {"trees": [[3, 0]], "cells": {"npc:2": [1, 0]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": []})
+    assert close.widen([one]) == [("town", "cut", "npc:2 has no cell on its own side")]
+
+
+def test_a_gate_the_ways_touch_takes_the_touching_cell():
+    one = case("cut", floor("..."), {"trees": [], "cells": {"npc:9": [1, 0]}}, {"warp:0,0": (0, 0), "warp:2,0": (2, 0)}, {}, people=["npc:9"])
+    assert close.widen([one]) == [] and one["layer"]["trees"] == []
+
+
+def test_a_person_who_holds_a_way_stands_in_its_narrowest_cell():
+    """Snorlax on a road Let's Go made a cell wider: no wall is made on FireRed's open road, he is moved into the gap."""
+    room = floor("....#..",
+                 ".......",
+                 "....#..")
+    one = case("flute", room, {"cells": {"npc:1": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1"])
+    assert close.widen([one]) == [] and one["layer"]["cells"]["npc:1"] in ([3, 1], [4, 1])
+    wide = case("flute", ROOM, {"cells": {"npc:1": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1"])
+    assert close.widen([wide]) == [("town", "flute", "a gap of 2 cells and 1 to stand in it")]
+
+
+def test_what_firered_has_on_a_cell_stands_there_for_good_and_open_ground_widens_the_gate():
+    one = case("cut", ROOM, {"trees": [[3, 1]], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, fr_shut=lambda c: "fence" if c == (3, 0) else None)
+    assert close.widen([one]) == []
+    assert one["layer"]["blocked"] == [{"cell": [3, 0], "what": "fence"}] and sorted(map(tuple, one["layer"]["trees"])) == [(3, 1), (3, 2)]
+
+
+def test_a_plan_cell_stands_for_the_firered_cell_as_far_from_its_nearest_anchor():
+    place = {"tiles": ["a" * 8] * 8, "cells": [0x3000 | 1] * 64, "behaviors": [0] * 64, "fence_metatiles": [7], "npcs": [], "signs": [], "coords": [], "warps": []}
+    place["cells"][2 * 8 + 5] = 0x0400 | 7
+    place["cells"][2 * 8 + 6] = 0x0400 | 9
+    shut = close.stands_on(place, {"named": [[1, 2, 11, 12]], "cells": {}})
+    assert shut((15, 12)) == "fence" and shut((16, 12)) == "wall" and shut((12, 12)) is None
+
+
+def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
+    import held
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": []}')
+    (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}}')
+
+    def leaks(maps, zones, layers, gates, cases):
+        cases.append(dict(place="town", kind="cut", layer=layers[0], floor=floor(".......") | {(x, 1) for x in range(7)}, walls=set(), things={}, people=[], lines=set(), gate=None,
+                          ways={"warp:0,0": {(0, 0)}, "warp:6,0": {(6, 0)}}, connected={"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0"}}))
+
+    monkeypatch.setattr(held, "leaks", leaks)
+    place = {"tiles": ["a"], "cells": [0], "npcs": [], "signs": [], "coords": [], "warps": []}
+    assert close.lay(str(tmp_path), {"town": place}) == []
+    assert '[3,1]' in (tmp_path / "layers" / "z.json").read_text()
+
+
+
+
+def test_the_cells_beside_a_trigger_line_are_named_on_the_line_s_own_side():
+    """A scene starts a cell past FireRed's line: moved by the event's offset that cell is a table, and the nearest walked one is across the line."""
+    place = {"tiles": ["..."] * 3, "cells": [0] * 9, "coords": [{"at": [1, 1]}]}
+    layer = {"cells": {"trigger:1,1": [3, 3]}, "triggers": [{"events": ["trigger:1,1"], "cells": [[3, 3], [4, 3]]}], "named": []}
+    walked = floor(".......", ".......", ".......", ".......", "...##..", ".......")
+    close.approach(layer, place, walked)
+    near = {(n[0], n[1]): (n[2], n[3]) for n in layer["named"]}
+    assert near[(1, 2)][1] > 3 and near[(1, 2)] in walked, "below the line stays below it"
+    assert near[(1, 0)] == (3, 2) and near[(0, 1)] == (2, 3)
+    was = [list(n) for n in layer["named"]]
+    close.approach(layer, place, walked)
+    assert layer["named"] == was, "named once"
+
+
+def test_ways_that_cannot_be_parted_are_one_side_and_no_thing_is_named_for_it():
+    one = case("cut", floor("....."), {"trees": [[4, 0]], "cells": {"npc:2": [3, 0]}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0)}, {"npc:2": ["warp:0,0"]})
+    left = close.widen([one])
+    assert [why for _, _, why in left if "npc:2" in why] == [] and left and one["layer"]["cells"]["npc:2"] == [3, 0]

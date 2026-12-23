@@ -117,3 +117,31 @@ def test_setup_s_screen_reads_one_plain_line_before_each_step(tmp_path):
     # each stands before its step
     order = [e[1] if e[0] == 'said' else e[0] for e in ran if e[0] != 'said' or e[1] in stage.SCREEN]
     assert order == [x for pair in zip(stage.SCREEN, ('read', 'lay', 'added', 'make', 'dress')) for x in pair]
+
+
+def test_a_step_is_not_started_without_the_memory_it_needs(tmp_path, monkeypatch):
+    """The stage reads what the PC can still give ahead of each step and each zone, and stops with a plain line rather than run the PC out."""
+    left = [8 << 30, 8 << 30, 1 << 30]
+    monkeypatch.setattr(stage.par, 'free_commit', lambda: left.pop(0) if len(left) > 1 else left[0])
+    ran = []
+    with pytest.raises(SystemExit) as stop:
+        stage.make('romfs', game(tmp_path), say=lambda line: None, steps=fakes(ran))
+    assert [step for step, _ in ran] == ['read', 'lay']
+    assert str(stop.value) == ('world: not enough memory to go on (about 1.0 GB can still be given, 3 GB is needed): '
+                               'close other programs (a browser, a game) and run Setup again')
+
+
+def test_the_maker_stops_between_two_zones_when_the_memory_runs_low(tmp_path, monkeypatch):
+    left = [8 << 30]
+    monkeypatch.setattr(stage.par, 'free_commit', lambda: left[0])
+    said = []
+    read, lay, add, make, dress = fakes([])
+
+    def two_zones(romfs, world, work, log):
+        log('world: a made (3 files, 0 objects placed)')
+        left[0] = 1 << 30
+        log('world: b made (3 files, 0 objects placed)')
+        log('world: c made (3 files, 0 objects placed)')
+    with pytest.raises(SystemExit):
+        stage.make('romfs', game(tmp_path), say=said.append, steps=(read, lay, add, two_zones, dress))
+    assert [line.split()[1] for line in said if ' made (' in line] == ['a', 'b']

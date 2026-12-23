@@ -2,7 +2,7 @@
 import anchors
 import walks
 
-NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm"]
+NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm", "checkflag", "checktrainerflag", "addvar", "copyvar"]
 HANDLERS = ["ScrCmd_" + n for n in NAMES]
 UP, DOWN, LEFT, RIGHT = 0x11, 0x10, 0x12, 0x13
 
@@ -204,3 +204,30 @@ def test_every_cracking_ice_cell_is_named():
     fr = dict(wide(warps=[{"at": [0, 0], "map": "made_town"}]), behaviors=behaviors)
     laid = walks.lay(walks.read(fr, build({})), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, anchors.Anchored({"warp:0,0": (0, 0)}, {}, []))
     assert [c[:2] for c in laid.named] == [[3, 2], [5, 4]]
+
+
+def test_an_actor_an_earlier_scene_leaves_somewhere_comes_to_the_player_from_there():
+    """The lab: the rival stands where he took his ball when he walks up to challenge, not where the map set him, and leaves from before the player."""
+    field = build({
+        "Made_EventScript_Talk": [move(1, "Made_Movement_ToTable"), ("end",)],
+        "Made_EventScript_Line": [move(1, "Made_Movement_Come"), move(1, "Made_Movement_Leave"), ("end",)],
+        "Made_Movement_ToTable": [RIGHT, RIGHT, 0xFE],
+        "Made_Movement_Come": [LEFT, LEFT, LEFT, LEFT, DOWN, DOWN, 0xFE],
+        "Made_Movement_Leave": [RIGHT, DOWN, DOWN, DOWN, 0xFE],
+    })
+    town = place(npcs=[{"local_id": 1, "at": [5, 1], "script": "Made_EventScript_Talk"}], coords=[{"at": [3, 4], "script": "Made_EventScript_Line"}])
+    ends = {w["label"]: w["ends"] for w in walks.read(town, field).walks}
+    assert ends["Made_Movement_Come"] == [((7, 1), (3, 3))]
+    assert ends["Made_Movement_Leave"] == [((3, 3), (4, 6))]
+
+
+def test_a_switch_on_a_variable_the_script_set_takes_its_one_case():
+    """The mansion's statue is one script for four floors: each floor's barriers were laid on every floor."""
+    case = lambda k, label: [("compare_var_to_value", (2, 0x8000), (2, k)), ("call_if", (1, 1), (4, label))]
+    field = build({
+        "Made_EventScript_Statue": [("setvar", (2, 0x8004), (2, 1)), ("copyvar", (2, 0x8000), (2, 0x8004))] + case(0, "Made_Ground") + case(1, "Made_Upper") + [("end",)],
+        "Made_Ground": [("setmetatile", (2, 1), (2, 1), (2, 0), (2, 1)), ("return",)],
+        "Made_Upper": [("setmetatile", (2, 2), (2, 2), (2, 0), (2, 1)), ("return",)],
+    })
+    town = place(signs=[{"at": [4, 4], "script": "Made_EventScript_Statue"}])
+    assert set(walks.read(town, field).tiles) <= {(2, 2)} and (1, 1) not in walks.read(town, field).named

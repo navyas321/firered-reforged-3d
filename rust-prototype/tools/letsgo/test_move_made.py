@@ -110,13 +110,16 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     def move(*steps, unread=()):
         return {'steps': [dict(do=do, **more) for do, more in steps], 'unread': [{'code': c, 'count': 1, 'frames': [0]} for c in unread]}
 
-    hit = [('camera_to', {}), ('particle', {'file': 'a'}), ('knock_back', {}), ('motion', {'motion': 16}), ('damage', {}), ('sound', {})]
+    hit = [('camera_to', {}), ('particle', {'file': 'a'}), ('knock_back', {}), ('motion', {'motion': 16}), ('damage', {}),
+           ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
     assert made.lacks(move(('turn_to', {}), ('float', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
         'a model not made', 'step float', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+    # A move's own sound counts only once its wave is made.
+    assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
 
     # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
     def read(number, game):

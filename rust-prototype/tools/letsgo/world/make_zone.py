@@ -42,7 +42,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 33
+MADE = 34
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -246,7 +246,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
-        if shader in OBJECT_SHADERS and ramps:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp
+        if shader in OBJECT_SHADERS:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named
             for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
                 if slot in ramps:
                     lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
@@ -1221,6 +1221,8 @@ def make_world(romfs, world, work, log=print):
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)
+                # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
+                gf2glb.clear_caches()
                 if goes_on.on():
                     goes_on.record_model(world, name, held[name], files)
                 if files:
@@ -1229,6 +1231,7 @@ def make_world(romfs, world, work, log=print):
             except Exception as e:
                 if stopped.not_the_maps(e):
                     raise
+                gf2glb.clear_caches()
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
     return made
 

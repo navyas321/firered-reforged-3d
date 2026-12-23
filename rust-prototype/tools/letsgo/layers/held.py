@@ -161,6 +161,16 @@ def plan_world(maps, zones, layers, held):
         grids[name] = (walked - shut, z["ledges"])
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
+    for layer in layers:  # a clerk or a nurse is talked to across the counter before them (world_layer.rs `counters`)
+        for n in maps.get(layer["firered"], {}).get("npcs", []):
+            at = layer["cells"].get("npc:%d" % n["local_id"])
+            if not at or not str(n.get("graphics", "")).endswith(("_CLERK", "_NURSE")):
+                continue
+            walked = grids[layer["zone"]][0]
+            for dx, dz in STEPS:
+                mid, far = (at[0] + dx, at[1] + dz), (at[0] + 2 * dx, at[1] + 2 * dz)
+                if mid not in walked and far in walked and not any((at[0] + a, at[1] + b) in walked for a, b in STEPS):
+                    events[(layer["firered"], "npc:%d" % n["local_id"])] = (layer["zone"], far)
     for name, z in made.items():
         for door in zones[name].get("doors", []):
             to = door["to"]
@@ -185,6 +195,8 @@ def plan_world(maps, zones, layers, held):
                 continue
             warp = next((w for w in place.get("warps", []) if "warp:%d,%d" % tuple(w["at"]) == door["event"]), None) if place else None
             back = warp and cell_of.get((to, "warp:%d,%d" % tuple(warp.get("to") or (0, 0))))
+            if warp and not back and to in LIFTS and to in made:  # a made lift: FireRed's grid, the cell named is its own
+                back = (to, tuple(warp.get("to") or (0, 0)))
             if back:
                 edges.setdefault(layer["zone"], []).append(([tuple(door["cell"])], back[0], back[1]))
                 if to in LIFTS:
@@ -236,7 +248,7 @@ def walk(fr, plan, seeds_of):
     return earlier, later
 
 
-def leaks(maps, zones, layers, gates):
+def leaks(maps, zones, layers, gates, cases=None):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
     everything = {a for _, adds in STAGES for a in adds}
@@ -272,19 +284,37 @@ def leaks(maps, zones, layers, gates):
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
                     ways["the %s join" % side] = (sorted(theirs), sorted(ours))
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place)}
+            connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
+
+            def got(far, cells):
+                return any(x in far for x in cells) if isinstance(cells, list) else anchors._met(far, cells) < anchors.FAR
+
             for a, (theirs, ours) in sorted(ways.items()):
                 fr_far, far = {}, {}
                 for cell in theirs:
                     fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
                 for cell in ours:
                     far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
+                connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
+                for ident in reaching:
+                    if got(fr_far, targets[ident][0]):
+                        reaching[ident].add(a)
                 found = {b: v for b, v in targets.items() if b != a}
                 for b, (t, o) in ways.items():
                     if b != a and b.startswith("the "):
                         found[b] = (t, o)
                 for b, (t, o) in sorted(found.items()):
-                    def got(far, cells):
-                        return any(x in far for x in cells) if isinstance(cells, list) else anchors._met(far, cells) < anchors.FAR
                     if not got(fr_far, t) and got(far, o):
                         out.setdefault((name, kind), []).append("%s reaches %s" % (a, b))
+                        found_any = True
+            if cases is not None and found_any:
+                rows = zones[zone]["cells"]
+                cases.append({
+                    "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected,
+                    "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
+                    "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"]},
+                    "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
+                    "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
+                    "people": sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"]),
+                    "gate": gate_needs(name)})
     return out

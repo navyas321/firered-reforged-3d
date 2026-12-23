@@ -6,13 +6,15 @@ import os
 
 import lg_particle
 
-from . import bd, lg, lg_particles
+from . import bd, lg, lg_particles, wwise
 
 MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
 FORMAT = 1
 SHARED = ('effect_common', 'fxparticle')      # Brilliant Diamond's bundles of pictures many moves wear
 BD_MOVES = (172,)           # FLAME WHEEL, the third test move: Brilliant Diamond alone has it
 SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
+LG_BANKS = 'bin/sound/NX64/wwise/bank'                              # where each game's sound banks and loose waves lie
+BD_BANKS = 'Data/StreamingAssets/Audio/GeneratedSoundBanks/Switch'
 
 
 def merge(move, records, manifest):
@@ -97,7 +99,7 @@ PLAYED = frozenset('camera_to camera_reset camera_pos camera_shake particle part
                    'particle_turn_to particle_follow particle_shake particle_stop model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others turn scale tint move_to move_pos '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to'.split())
-STOOD_IN = frozenset(('damage', 'sound'))
+STOOD_IN = frozenset(('damage',))
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
@@ -107,7 +109,10 @@ def lacks(move, files, models):
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     for step in move['steps']:
         do = step['do']
-        if do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)):
+        if do == 'sound':
+            if not step.get('waves'):
+                out.add('a sound not made')
+        elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)):
             out.add('step ' + do)
         if do == 'model' and step['file'] not in models:
             out.add('a model not made')
@@ -140,11 +145,11 @@ def whole_list(numbers, lets_go_has, diamond_has, read):
     return tuple(out)
 
 
-def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None):
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
-    None for one that draws nothing."""
+    None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
     done = []
     for number in moves:
         try:
@@ -169,6 +174,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None):
                 models[step['file']] = rel
                 if made[1]:
                     animated.append(rel)
+            if sounds:
+                wwise.give_waves(move, *sounds, out_dir, 'bd')
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in files:
                     files[step['file']] = system(step['file'].rsplit('.', 1)[0], images)
@@ -217,7 +224,8 @@ def make_bd_from(romfs, out_dir, moves=BD_MOVES):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
         return bd_model.read(held('Effects', 'effmodel', stem), shared)
 
-    return make_bd(sequence, system, out_dir, moves, model=model)   # `moves`: others, to look at by hand
+    return make_bd(sequence, system, out_dir, moves, model=model,   # `moves`: others, to look at by hand
+                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
 
 
 def needed_bd(game):
@@ -229,10 +237,35 @@ def needed_bd(game):
         want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
     want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
+    if wwise.program():                                 # the sound banks; their waves follow once the banks say which
+        want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
     return want
 
 
-def make(waza, out_dir, manifest, moves=MOVES):     # `moves`: others, to look at by hand
+def needed_bd_waves(game, romfs, commands=None):
+    """The wave files the moves' sound events play, to be read once `needed_bd`'s files lie under `romfs`; none without the
+    decoder. `commands(number)` gives a move's sequence (default: read from `romfs`)."""
+    sounds = wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')))
+    if not sounds:
+        return []
+    if commands is None:
+        def commands(number):
+            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
+                return bd.load(f.read())
+    there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
+    want = set()
+    for number in BD_MOVES:
+        try:
+            steps = bd.convert(commands(number), number)['steps']
+        except Exception:                               # the move is said and left when it is made
+            continue
+        for step in steps:
+            if step['do'] == 'sound':
+                want.update(there.get('%d.wem' % wid) for wid in sounds[0].waves(step['cue']) or ())
+    return sorted(want - {None})
+
+
+def make(waza, out_dir, manifest, moves=MOVES, sounds=None):     # `moves`: others, to look at by hand
     """Writes made/<number>.json for the MOVES from the game's files under `waza`; returns the numbers made. A move whose files do
     not read is left out (it keeps our look) and said."""
     done = []
@@ -252,6 +285,8 @@ def make(waza, out_dir, manifest, moves=MOVES):     # `moves`: others, to look a
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
+            if sounds:
+                wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
