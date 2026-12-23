@@ -62,6 +62,7 @@ import decal_late  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
+import goes_on  # noqa: E402
 import far_reach  # noqa: E402
 import late_bare  # noqa: E402
 import stopped  # noqa: E402
@@ -9764,6 +9765,18 @@ def main(romfs, out, work, only=None, log=print):
         whole = None
         cascade = None      # an update: the maps that read a named map, made only when what they read of it changed (Cascade)
         say = lambda line: print(line, flush=True)      # noqa: E731
+        standing = set()
+        if not named and goes_on.on():      # D-1426: the maps a stopped run finished are taken as they are
+            maps_ = world()
+            remade = keyed_plan(out, romfs, [], maps_)
+            carried, keys = map_keys.unpassed(out)['maps'], map_keys.load(out)
+            covered = [m for m in field_order(None)[0] if m in plan() and m in maps_]
+            if goes_on.stage_done(carried, covered, keys, remade):
+                named = sorted(m for m, v in MAPS.items() if v.get('released'))      # an update of the released maps only: every other map stays
+                say('field: every map was finished by the run that stopped: kept')
+            else:
+                standing = set(goes_on.standing_maps(carried, keys, remade))
+                say(f'field: {len(standing)} maps were finished by the run that stopped: kept')
         if named:
             # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
             # import makes them against its new files, when what they read of it changed (Cascade; all of them with parts of several maps).
@@ -9817,7 +9830,7 @@ def main(romfs, out, work, only=None, log=print):
                 stamps = mips.file_stamps(out) if os.path.isdir(out) else {}      # what this stage writes is what it hashes again
                 if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
                     path_ = os.path.join(out, 'scenery.json')
-                    held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
+                    held = json.load(open(path_, encoding='utf-8')) if (named or standing) and os.path.exists(path_) else {}
                     subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
@@ -9849,7 +9862,9 @@ def main(romfs, out, work, only=None, log=print):
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         timeline.to('clear the maps to be made')
         if not named:
-            map_keys.set_unpassed(out, [])      # a whole run makes every map
+            if goes_on.on():      # a map made again never keeps the key of its old files
+                map_keys.forget(out, [m for m in map_keys.load(out) if m not in standing])
+            map_keys.set_unpassed(out, standing)      # a whole run makes every map but those a stopped run finished
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
@@ -9867,13 +9882,14 @@ def main(romfs, out, work, only=None, log=print):
         timeline.to('door table')
         hand_over_doors(romfs, work, log=log)
         timeline.to('the parts')
+        keep = cascade.keep if cascade else goes_on.keeps(standing) if standing else None
         if count <= 1:
             done = 0
             made_now = set()
             if cascade:
                 cascade.hold()
             for part in parts:
-                why = cascade.keep(part, made_now) if cascade else None      # one after another: every map before it is done
+                why = keep(part, made_now) if keep else None      # one after another: every map before it is done
                 if why is not None:
                     done += len(part)
                     say(field_parts.kept_line(part, why, done, len(order)))
@@ -9921,7 +9937,7 @@ def main(romfs, out, work, only=None, log=print):
         # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
-                              keep=cascade.keep if cascade else None, first=FIRST_UNIT, finished=lambda: keep_made(out, romfs))
+                              keep=keep, first=FIRST_UNIT, finished=lambda: keep_made(out, romfs))
         if cascade:
             cascade.finish()
         field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3

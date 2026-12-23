@@ -35,6 +35,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
 - Setup no longer leaves its working folder in Windows' Temp folder.
+- Setup stopped part way goes on from the maps and rooms it had finished.
 
 **Game**
 
@@ -46,6 +47,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ledges and banks**
 
 - A row of ledges ends square where you cannot walk on, with no thin wedge.
+
+**Maps: ground**
+
+- Rock and road edges laid on the ground are drawn over it, never level with it.
 
 **Maps: caves**
 
