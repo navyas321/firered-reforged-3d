@@ -53,7 +53,7 @@ KINDS = [
     K('move_back_all', 0x06, 'PokemonMoveResetAll', [ease(0)], True),
     K('turn_to', 0x09, 'PokemonRotatePoke', [who(0, 'trgPoke'), ('toward', 'i', 1, 'dirPoke')]),
     K('turn', 0x08, 'PokemonRotate', [who(), ('rot', '3', 1, 'scale'), ('relative', 'i', 4, 'relative'), ease(6)]),
-    K('turn_special', 0x0a, 'PokemonRotateSpecialPos', []),
+    K('turn_special', 0x0a, 'PokemonRotateSpecialPos', [who(0, 'trgPoke'), ('spot', 'i', 1, 'pos')], True),   # spot 1: the other side's middle (a reading)
     K('scale', 0x07, 'PokemonScale', [who(), ('scale', '3', 1, 'scale'), ('relative', 'i', 4, 'relative'), ease(5)]),
     K('shake', 0x1c, 'PokemonSpMoveShake', [who()] + shaken(1)),
     K('visible', 0x0c, 'PokemonVisible', [who(), ('visible', 'i', 1, 'visible')]),
@@ -88,11 +88,15 @@ KINDS = [
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
+    # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
+    K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
                                                                 ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    # The Pokemon's voice, its cry. Let's Go's 0x74 stands in four of the five moves where Brilliant Diamond has the command (likely).
+    K('cry', 0x74, 'Sound3DPlayVoice', [('who', 'i', None, 'trg')], True),
     K('model_light', 0x62, 'ModelLightDir', [('dir', '3', 1, 'dir')], True),
     K('model', 0x4d, 'ModelCreate', []),
     K('model_place', 0x51, 'ModelMoveRelativePoke', placed(), True),
@@ -102,6 +106,17 @@ KINDS = [
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),
+    # The screen's feedback, the last picture kept and laid back over the new one (Brilliant Diamond's alone: no opcode). What `move`
+    # (here `way`: 0 to 9) picks is not known.
+    K('feedback_on', None, 'EffFeedbackEffectFlg', [('visible', 'i', None, 'enable')]),
+    K('feedback', None, 'EffFeedbackEffectSet', [(n, 'f', None, v) for n, v in (('weight', 'weight'), ('zoom', 'Scale'), ('turn', 'Rotation'),
+                                                ('bright', 'Brightness'), ('contrast', 'Contrast'), ('saturation', 'Saturation'),
+                                                ('hue', 'Hue'))] + [('way', 'i', None, 'move')]),
+    # The picture smeared out from a point: how strongly, over how many takes (`move` of it is not known).
+    # Every particle of the move multiplied by a colour (Brilliant Diamond's alone).
+    K('tint_particles', None, 'DprParticleMultiplyColorSet', [('colour', '3', None, 'col'), ('alpha', 'f', None, 'alpha'), ('reset', 'i', None, 'reset')]),
+    K('blur_on', None, 'PostEffectRadialBlurFlg', [('visible', 'i', None, 'isEnable')]),
+    K('blur', None, 'PostEffectRadialBlurSet', [('pos', '3', None, 'center'), ('weight', 'f', None, 'intensity'), ('samples', 'i', None, 'numSamples')]),
 ]
 BY_OP = {k.op: k for k in KINDS}
 BY_COMMAND = {k.command: k for k in KINDS}

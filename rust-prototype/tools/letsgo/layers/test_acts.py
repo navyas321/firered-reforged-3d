@@ -90,3 +90,33 @@ def test_tall_grass_is_laid_by_cell_where_let_s_go_s_zone_has_none():
     assert acts.grass(place, {"grass": []}, walked, pairs) == [[2, 2], [3, 2]]
     assert acts.grass(place, {"grass": [[5, 5]]}, walked, pairs) == []
     assert len(acts.grass(place, {}, {(2, 2), (6, 4)}, pairs)) == 2, "none is dropped while a walked cell is left"
+
+
+def sea(marks, npcs=(), width=8, height=6):
+    """A FireRed sea with `marks` {cell: behaviour} of land in it."""
+    n = width * height
+    cells = [(x % width, x // width) for x in range(n)]
+    return {"id": "made_sea", "tiles": ["a" * width] * height, "cells": [0x3000] * n, "behaviors": [marks.get(c, 0) for c in cells],
+            "terrains": [(1 if marks[c] == 0x02 else 0) if c in marks else 2 for c in cells], "npcs": list(npcs), "signs": [], "coords": [], "warps": []}
+
+
+def test_firered_land_with_something_on_it_that_falls_on_the_sea_is_laid_as_land():
+    """Route 21 north: Let's Go's half is all sea. The islet keeps FireRed's shape round where its trainer stands."""
+    place = sea({(1, 1): 0x02, (2, 1): 0x02, (1, 2): 0}, [{"local_id": 1, "at": [1, 2]}])
+    rows = ["~" * 8] * 6
+    land, grass = acts.land(place, rows, {"npc:1": (5, 3)})
+    assert sorted(land) == [[5, 2], [5, 3], [6, 2]] and sorted(grass) == [[5, 2], [6, 2]]
+
+
+def test_an_islet_nothing_places_stands_as_far_along_the_zone_as_firered_has_it():
+    place = sea({(4, 3): 0x02})
+    assert acts.land(place, ["~" * 16] * 12, {}) == ([[8, 6]], [[8, 6]])
+    assert acts.land(place, ["~" * 8] * 6, {}, part=[0, 0, 4, 6]) == ([[2, 3]], [[2, 3]])
+
+
+def test_no_land_is_made_of_ground_bare_land_or_the_shore():
+    """Nothing on it: no islet. On Let's Go's ground already: none either."""
+    bare = sea({(1, 1): 0})
+    assert acts.land(bare, ["~" * 8] * 6, {}) == ([], [])
+    place = sea({(1, 1): 0x02})
+    assert acts.land(place, ["." * 8] * 6, {}) == ([], [])

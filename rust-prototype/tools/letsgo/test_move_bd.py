@@ -1,5 +1,5 @@
 """Brilliant Diamond's move sequence read into the move form, on made-up commands: nothing here is from either game."""
-from moves import bd
+from moves import bd, form
 
 
 def command(start, name, group=0, end=None, active=1, **values):
@@ -25,11 +25,11 @@ def test_steps_come_in_time_order_and_a_particle_owns_its_groups_place():
 
 
 def test_a_command_of_no_kind_is_named_and_counted_and_an_inactive_one_is_nothing():
-    move = bd.convert([command(2, 'EffFeedbackEffectSet', weight='0.5'), command(9, 'EffFeedbackEffectSet', weight='0'),
+    move = bd.convert([command(2, 'MadeUpCommand', weight='0.5'), command(9, 'MadeUpCommand', weight='0'),
                        command(3, 'PokemonMotion', active=0, trg='1', motion='16'), command(0, 'DummyLabel'),
                        command(0, 'SoundLoadBank', event='made')], 7)
     assert move['steps'] == []
-    assert move['unread'] == [{'code': 'EffFeedbackEffectSet', 'count': 2, 'frames': [2, 9]}]
+    assert move['unread'] == [{'code': 'MadeUpCommand', 'count': 2, 'frames': [2, 9]}]
     assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
 
 
@@ -63,3 +63,53 @@ def test_a_chain_attacks_windows_are_each_hits_own_part():
     move = bd.convert([define, command(5, 'HitBack', trg='1'), command(43, 'HitBack', trg='1', end=90)], 7)
     assert move['hits'] == [[0, 39], [40, 69]] and move['unread'] == []
     assert 'hits' not in bd.convert([command(5, 'HitBack', trg='1')], 7)
+
+
+def test_a_special_turns_values_are_who_and_the_spot():
+    command = {'Macro': {'Name': 'PokemonRotateSpecialPos', 'Values': [{'Name': 'pos', 'Values': ['1']}, {'Name': 'trgPoke', 'Values': ['0']}]},
+               'IsActive': True, 'StartFrame': 5, 'EndFrame': 16, 'group': 1}
+    assert bd.convert([command], 178)['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_special', 'who': 0, 'spot': 1}]
+
+
+def test_the_screen_feedbacks_two_commands_are_read_at_their_frames():
+    """The kept picture: on and off, and how much of it shows, its size, turn and colour."""
+    values = dict(weight='0.500000', Scale='0.950000', Rotation='-2.000000', Brightness='1.100000', Contrast='1.050000',
+                  Saturation='0.900000', Hue='1.000000', move='6', subCamera='0')
+    move = bd.convert([command(2, 'EffFeedbackEffectFlg', enable='1', subCamera='0'),
+                       command(5, 'EffFeedbackEffectSet', end=8, **values),
+                       command(75, 'EffFeedbackEffectFlg', enable='0')], 172)
+    assert move['unread'] == []
+    assert move['steps'] == [
+        {'at': 2, 'to': 2, 'do': 'feedback_on', 'visible': 1},
+        {'at': 5, 'to': 8, 'do': 'feedback', 'weight': 0.5, 'zoom': 0.95, 'turn': -2.0, 'bright': 1.1, 'contrast': 1.05,
+         'saturation': 0.9, 'hue': 1.0, 'way': 6},
+        {'at': 75, 'to': 75, 'do': 'feedback_on', 'visible': 0}]
+    assert form.check(move) == []
+
+
+def test_a_sound_command_that_names_no_event_is_no_sound():
+    move = bd.convert([command(3, 'Sound3DPostEvent', event=''), command(4, 'SoundPostEvent', event='Play_made')], 7)
+    assert [s['cue'] for s in move['steps']] == ['Play_made'] and move['end'] == 4
+
+
+def test_the_voice_command_is_the_pokemons_cry_and_a_species_own_voice_event_is_the_same_voice():
+    move = bd.convert([command(16, 'Sound3DPlayVoice', trg='0', voiceType='00'), command(16, 'Sound3DPostEvent', event='Play_PV_Btl_999_00_00'),
+                       command(19, 'SoundPostEvent', event='Play_made')], 7)
+    assert [(s['do'], s.get('who'), s.get('cue')) for s in move['steps']] == [('cry', 0, None), ('sound', None, 'Play_made')]
+
+
+def test_the_radial_blurs_two_commands_are_read_at_their_frames():
+    move = bd.convert([command(27, 'PostEffectRadialBlurFlg', isEnable='1'),
+                       command(28, 'PostEffectRadialBlurSet', end=34, center='0.500000,0.250000,0.000000', intensity='0.080000', numSamples='3', move='0'),
+                       command(62, 'PostEffectRadialBlurFlg', isEnable='0')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'] == [
+        {'at': 27, 'to': 27, 'do': 'blur_on', 'visible': 1},
+        {'at': 28, 'to': 34, 'do': 'blur', 'pos': [0.5, 0.25, 0.0], 'weight': 0.08, 'samples': 3},
+        {'at': 62, 'to': 62, 'do': 'blur_on', 'visible': 0}]
+
+
+def test_the_colour_all_particles_are_multiplied_by_is_read():
+    move = bd.convert([command(3, 'DprParticleMultiplyColorSet', end=9, col='1.000000,0.500000,0.000000', alpha='0.500000', move='0', reset='0')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'] == [{'at': 3, 'to': 9, 'do': 'tint_particles', 'colour': [1.0, 0.5, 0.0], 'alpha': 0.5, 'reset': 0}]

@@ -173,6 +173,12 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
     return files
 
 
+def state_anims(names, stem, main):
+    """The motion files of `names` a model has besides its own (`main`, a file name or none): those named after it. A move asks
+    for one by its name (`model_state`)."""
+    return sorted(n[:-len('.gfbanm')] for n in names if n.startswith(stem) and n.endswith('.gfbanm') and n != main)
+
+
 def convert_model(romfs, model_rel, anim_rel, out_path):
     """One effect model (+ its animation) to .glb through the Pokemon/people path (char2glb.convert): a pack of the model and the
     pictures of its folder stands in for the .gfpak the path reads. Returns (the convert's info dict, the model's pictures that
@@ -188,13 +194,18 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
         if f.endswith('.bntx'):
             with open(os.path.join(folder, f), 'rb') as fh:
                 parts.append((f, fh.read()))
-    clips = {}
+    clips, main = {}, None
     if anim_rel:
         p = os.path.join(romfs, WAZA, 'model', re.sub(r'\.gfbanmcfg$', '.gfbanm', anim_rel))
         if os.path.exists(p):
+            main = os.path.basename(p)
             with open(p, 'rb') as fh:
                 clips['Play'] = gfbanm.load(fh.read())
     stem = os.path.splitext(os.path.basename(model_rel))[0]
+    motions = os.path.join(romfs, WAZA, 'model', 'anm')
+    for name in state_anims(os.listdir(motions) if os.path.isdir(motions) else [], stem, main):
+        with open(os.path.join(motions, name + '.gfbanm'), 'rb') as fh:
+            clips[name] = gfbanm.load(fh.read())
     named = set(gfbmdl.load(parts[0][1])['textures'])
     gaps = []
     for _n, blob in parts[1:]:
@@ -272,6 +283,9 @@ def build(romfs, out_dir):
                         # incomplete (`complete` false) and the game must not draw it as if it were whole.
                         models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
                                             complete=not gaps, textures_not_made=gaps)
+                        # The motions the .glb holds, in its order: a move's `model_state` names one.
+                        if len(_info.get('clips', ())) > 1:
+                            models[stem]['clips'] = _info['clips']
                         model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
                     except MemoryError:
                         raise

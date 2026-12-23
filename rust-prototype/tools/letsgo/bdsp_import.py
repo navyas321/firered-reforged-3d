@@ -301,8 +301,8 @@ def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, erro
         else:
             paths = needed_paths(game)
         written = game.materialize(paths, dest)
-        from moves import made                        # the moves' own waves: the banks just read say which
-        waves = made.needed_bd_waves(game, dest)
+        from moves import made                        # what the moves just read say they need more: other effects, their waves
+        waves = made.needed_bd_worn(game, dest) + made.needed_bd_waves(game, dest)
         if waves:
             written += game.materialize(waves, dest)
             paths = list(paths) + waves

@@ -44,6 +44,7 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_light;
 mod made_material;
 mod made_play;
 mod move_screen;
@@ -129,6 +130,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod feedback;
 mod darkness;
 mod battle_start;
 mod versus_backdrop;
@@ -183,6 +185,7 @@ use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
+mod scene_chain;
 mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;
@@ -331,6 +334,19 @@ fn stand_behind_the_launcher(session: &mut persistence::Session, p: &mut Prefere
 /// player's own switches: config.ini's values are read and written back unchanged, and nothing a player plays obeys them.
 fn play_the_story(p: &mut Preferences) {
     (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
+}
+
+/// A session just made takes the game's place (a load, a new game, the next scene): the field, the battle and the walk begin again.
+fn swap_in(p: &mut Preferences, s: &mut Simulation, field: &mut field_screen::Field, battle: &mut battle_screen::Screen, session: &mut persistence::Session) {
+    play_the_story(p);
+    field.reset_world(s);
+    *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
+    battle.active = false;
+    s.free = firered_native_prototype::free::Controller::new(&s.game);
+    s.free_vector = [0., 0.];
+    let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+    s.place(&map, cell, Some(facing));
+    s.dirty = true;
 }
 
 /// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
@@ -803,7 +819,18 @@ fn main() {
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
     }
-    if scene_smoke || args.iter().any(|a| a == "--actor-scenes") {
+    // `--scene <list>#<id>`: the game at a story scene's start, its scripts and scenes on as a player has them.
+    let scene_start = args.iter().position(|a| a == "--scene").and_then(|i| args.get(i + 1)).cloned();
+    // A comma list (or a file of ids) plays in this one start (scene_chain.rs): the game starts on the first.
+    let (scenes, scene_start) = match scene_start.as_deref().map(scene_chain::Scenes::new) {
+        Some(Ok((scenes, first))) => (Some(scenes), Some(first)),
+        Some(Err(e)) => {
+            eprintln!("[scene] refused: {e}");
+            firered_native_prototype::log_out::exit(1)
+        }
+        None => (None, None),
+    };
+    if scene_smoke || scene_start.is_some() || args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = true;
         prefs.field_scripts = true;
     }
@@ -816,12 +843,13 @@ fn main() {
         && !field_smoke
         && !field_dialogue
         && !scene_smoke
+        && scene_start.is_none()
         && !args.iter().any(|a| a == "--field-scripts")
         && !args.iter().any(|a| a == "--actor-scenes")
     {
         prefs.field_scripts = false;
     }
-    if qa && !scene_smoke && !args.iter().any(|a| a == "--actor-scenes") {
+    if qa && !scene_smoke && scene_start.is_none() && !args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = false;
     }
     if args.iter().any(|a| a == "--story-smoke") {
@@ -855,6 +883,12 @@ fn main() {
     } else {
         persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke || report_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
+    if let Some(spec) = &scene_start {
+        persistence = state_maker::scene(spec, &mut game, &world, &intro).unwrap_or_else(|e| {
+            eprintln!("[scene] refused: {e}");
+            firered_native_prototype::log_out::exit(1)
+        });
+    }
     // E-2b (D-360): a test run on FireRed original's rules (a new game starts on Modern), so a smoke such as
     // --battle-flow-smoke runs once under each preset. Test runs only; a player's save keeps its own rules.
     if test_run(&args) && args.iter().any(|a| a == "--rules-firered") {
@@ -1436,6 +1470,10 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(made_light::plugin())
+        .add_systems(Startup, made_light::setup)
+        .add_systems(Update, made_light::apply.after(made_play::draw))
+        .add_systems(Update, made_light::shadows.after(made_play::draw))
         .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
@@ -1641,6 +1679,11 @@ fn main() {
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
         .add_systems(Update, made_play::pose.after(made_play::draw))
+        // The screen's feedback of a made move (feedback.rs).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
+        .add_systems(Startup, feedback::setup)
+        .add_systems(Update, feedback::update.after(made_play::draw))
+        .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
@@ -1653,6 +1696,8 @@ fn main() {
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
         .insert_resource(walk_check::Walk::from_args(&args))
+        .insert_resource(scene_chain::Running(scenes))
+        .add_systems(Update, scene_chain::drive)
         .insert_resource(long_run::LongRun::from_args(&args))
         .add_systems(PreUpdate, long_run::drive.after(gamepad::translate))
         .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
@@ -1932,15 +1977,7 @@ fn input(
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
-            play_the_story(&mut p);
-            field.reset_world(&mut s);
-            *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
-            battle.active = false;
-            s.free = firered_native_prototype::free::Controller::new(&s.game);
-            s.free_vector = [0., 0.];
-            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
-            s.place(&map, cell, Some(facing));
-            s.dirty = true;
+            swap_in(&mut p, &mut s, &mut field, &mut battle, &mut session);
             // An old save turned into a story save says so, in the field's text box, waiting for A.
             if let Some(pages) = session.converted_card() {
                 s.game.dialogue = Some((String::new(), pages, 0));
@@ -3145,7 +3182,7 @@ mod font_safe_tests {
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the
 /// 3D scene shows. The scene itself is a full-window UI image, so that one root stays visible.
 /// Only for that one run; normal play always shows the text box.
-fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>)>) {
+fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<feedback::FeedbackPass>)>) {
     for (mut visibility, is_scene) in &mut roots {
         let want = if is_scene { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {

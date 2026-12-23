@@ -75,6 +75,45 @@ def grass(place, zone, walked, pairs):
     return out
 
 
+def land(place, rows, cells, part=None):
+    """FireRed land with something on it where Let's Go has open sea (no FireRed thing is dropped, R15): each islet of FireRed's in its own
+    shape, round the plan cell of a thing on it, else as far between the zone's (or its part's) ends as it lies between FireRed's.
+    `rows`: the zone's cell rows; `cells`: event id -> plan cell. -> (land [[x, z]], the tall grass among them)."""
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    dry = {(i % width, i // width) for i, c in enumerate(place["cells"]) if not (c >> 10) & 3 and (place.get("terrains") or [0] * len(place["cells"]))[i] != 2}
+    things = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", [])}
+    things.update({tuple(s["at"]): "sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", [])})
+    things.update({tuple(s["at"]): "hidden:%d,%d" % tuple(s["at"]) for s in place.get("hidden_items", [])})
+    x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
+    at = lambda x, z: rows[z][x] if 0 <= z < len(rows) and 0 <= x < len(rows[z]) else " "
+    out, grass = set(), set()
+    while dry:
+        first = min(dry)
+        dry.remove(first)
+        islet = [first]
+        for x, y in islet:
+            for dx, dy in anchors.STEPS:
+                if (x + dx, y + dy) in dry:
+                    dry.remove((x + dx, y + dy))
+                    islet.append((x + dx, y + dy))
+        tall = {c for c in islet if place["behaviors"][c[1] * width + c[0]] == TALL_GRASS}
+        held = sorted(c for c in islet if c in things)
+        if not tall and not held:
+            continue
+        placed = next(((c, cells[things[c]]) for c in held if things[c] in cells), None)
+        if placed:
+            move = (placed[1][0] - placed[0][0], placed[1][1] - placed[0][1])
+        else:
+            mx, my = sum(x for x, _ in islet) / len(islet), sum(y for _, y in islet) / len(islet)
+            move = (round(x0 + mx * (x1 - x0) / width - mx), round(z0 + my * (z1 - z0) / height - my))
+        there = {c: (c[0] + move[0], c[1] + move[1]) for c in islet}
+        if sum(at(*c) == "~" for c in there.values()) * 2 <= len(islet):  # it lies on Let's Go's own ground (or wall): not the sea's
+            continue
+        out |= {c for c in there.values() if at(*c) == "~"}
+        grass |= {there[c] for c in tall if at(*there[c]) == "~"}
+    return [list(c) for c in sorted(out)], [list(c) for c in sorted(grass)]
+
+
 def _beside(cell, floor, sides):
     return any((cell[0] + dx, cell[1] + dy) in floor for dx, dy in sides)
 
