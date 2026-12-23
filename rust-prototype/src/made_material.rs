@@ -11,7 +11,7 @@ use bevy::shader::{Shader, ShaderRef};
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
-const WGSL: &str = r#"
+pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 
 struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32> };
@@ -22,8 +22,25 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
-    let colour = mix(p.second.rgb, p.first.rgb, t.rgb);
+    // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
+    var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
+    if (p.added.y > 1.5) {
+        colour = p.first.rgb * t.rgb + p.second.rgb;
+    } else if (p.added.y > 0.5) {
+        colour = p.first.rgb * t.rgb;
+    }
+    // z: the numbers are screen values: made linear light once put together.
+    if (p.added.z > 0.5) {
+        colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
+    }
     let alpha = clamp(t.a * p.first.a, 0.0, 1.0);
+    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
+    if (p.added.x > 2.5) {
+        return vec4<f32>(colour * p.first.a, alpha);
+    }
+    if (p.added.x > 1.5) {
+        return vec4<f32>(colour, 1.0);
+    }
     // An added picture is given multiplied by its own alpha, with none to cover what is behind.
     if (p.added.x > 0.5) {
         return vec4<f32>(colour * alpha, 0.0);
@@ -38,7 +55,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x above a half: added.
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values.
     pub added: Vec4,
 }
 
@@ -57,7 +74,12 @@ impl Material for TwoColour {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        if self.particle.added.x > 0.5 { AlphaMode::Add } else { AlphaMode::Blend }
+        match self.particle.added.x as u8 {
+            1 => AlphaMode::Add,
+            2 => AlphaMode::Opaque,
+            3 => AlphaMode::Premultiplied,
+            _ => AlphaMode::Blend,
+        }
     }
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
@@ -69,7 +91,7 @@ impl Material for TwoColour {
 
 const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");
 
-const GLOW_WGSL: &str = r#"
+pub(super) const GLOW_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
@@ -129,7 +151,76 @@ impl Material for Glow {
     }
 }
 
+const BEND_SHADER: Handle<Shader> = uuid_handle!("6c1e9b52-04a7-4d3f-8e56-1b9a7f2c4d08");
+
+/// The scene's own colour, taken from a little beside where the particle stands: the offset is the map's red and green about
+/// their middle, fading to nothing at the particle's rim, so no edge of it shows. How far the game's strength reaches is not
+/// known: a share `REACH` of it is taken for the picture's width.
+pub(super) const BEND_WGSL: &str = r#"
+#import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
+
+struct Bend { strength: vec4<f32>, cell: vec4<f32> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Bend;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+
+// A stand-in: no field of the material says how far its strength reaches (the game's shader does, and it is not read).
+const REACH: f32 = 0.25;
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
+    let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
+    let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+    let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * REACH;
+    return vec4<f32>(textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + off, 0.0).rgb, 1.0);
+}
+"#;
+
+#[derive(Clone, Debug, ShaderType)]
+pub(super) struct Bending {
+    /// x, y: how strongly across and down; z: how much of the particle is left (its alpha).
+    pub strength: Vec4,
+    /// The cell's corner and size in the picture.
+    pub cell: Vec4,
+}
+
+/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after the solid scene, from a copy of it.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct Bend {
+    #[uniform(0)]
+    pub bending: Bending,
+    #[texture(1)]
+    #[sampler(2)]
+    pub map: Handle<Image>,
+}
+
+impl Material for Bend {
+    fn fragment_shader() -> ShaderRef {
+        BEND_SHADER.into()
+    }
+
+    fn reads_view_transmission_texture(&self) -> bool {
+        true
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // It hides nothing behind it, and is seen from both sides.
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = false;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn bend_plugin() -> MaterialPlugin<Bend> {
+    MaterialPlugin::<Bend>::default()
+}
+
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
+    let _ = shaders.insert(BEND_SHADER.id(), Shader::from_wgsl(BEND_WGSL, "made_bend.wgsl"));
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "made_two_colour.wgsl"));
     let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
 }

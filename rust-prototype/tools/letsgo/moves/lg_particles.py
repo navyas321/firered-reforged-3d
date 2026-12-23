@@ -89,6 +89,38 @@ def emitter(name, block):
     return e
 
 
+# A child emitter (an `EMTR` under another): the share of its parent particle's life, in hundredths, at which it starts, and what
+# it takes over from that particle. Read against Brilliant Diamond's sub-emitters of the same files and names (135 pairs): the
+# start is 0 to 60 where Diamond's is born with its parent, 90 to 100 where it is born at the parent's death; the byte at 0x7da goes
+# with Diamond's "takes the rotation" (123 of 135) and 0x7de with "takes the colour" (120 of 135). Both are readings.
+CHILD_AT = 0x7f8
+TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
+
+
+# The plugin parts that are taken for trails, and where each says how many frames its trail holds (a reading of the parts'
+# values over the game's files)
+TRAILS = {'EP02': 0x14, 'EP03': 0x18}
+
+
+def trail(e, tag, body):
+    """Adds the trail a plugin part gives the particles (`trail`, moves/FORM.md): as long as the frames it says, a share of
+    their life; as wide as they are, of their own colour (readings)."""
+    at = TRAILS.get(tag)
+    frames = struct.unpack_from('<I', body, at)[0] if at is not None and len(body) >= at + 4 else 0
+    if frames:
+        e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
+                      'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+        e['trail_part'] = tag
+
+
+def child(e, block, parent, life):
+    """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
+    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each."""
+    e['born_of'] = {'emitter': parent, 'at': round(min(max(_i(block, CHILD_AT), 0), 100) / 100, 4),
+                    'inherit': [what for at, what in TAKES if block[at]]}
+    e['duration'] = life
+
+
 def path_of(held):
     """[[frame, x, y, z]] of an emitter's own movement (its `EAET` part: three words, the second the number of keys, then a
     position and its frame each, the frames from the emitter's start); empty where the bytes are not that."""
@@ -101,12 +133,97 @@ def path_of(held):
     return [[round(t, 4), round(x, 4) + 0.0, round(y, 4) + 0.0, round(z, 4) + 0.0] for x, y, z, t in keys]
 
 
+# An emitter's primitive: the mesh each of its particles is drawn as, named by its number at 0x8c8 of its block. READ: on every
+# one of the game's particle files the numbers there are the ones the file's primitive table (`G3NT`) lists, or none.
+PRIMITIVE = 0x8c8
+_PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
+_PICTURE = {0x0517: '<2f', 0x0512: '<2e'}
+
+
+def _model_mesh(d, model, base):
+    """The first shape of the model at `model` of a FRES, or None where it is not one that is read."""
+    shape = struct.unpack_from('<Q', d, model + 0x30)[0]
+    if d[shape:shape + 4] != b'FSHP':
+        return None
+    vertices, mesh = struct.unpack_from('<QQ', d, shape + 0x18)
+    attributes = struct.unpack_from('<Q', d, vertices + 0x10)[0]
+    sizes, strides = struct.unpack_from('<QQ', d, vertices + 0x38)
+    start, wanted, buffers, _, count = struct.unpack_from('<IBBHI', d, vertices + 0x50)
+    at, held = base + start, []
+    for k in range(buffers):
+        held.append((at, struct.unpack_from('<I', d, strides + 16 * k)[0]))
+        at += (struct.unpack_from('<I', d, sizes + 16 * k)[0] + 7) // 8 * 8
+    found = {}
+    for k in range(wanted):
+        text = struct.unpack_from('<Q', d, attributes + 16 * k)[0]
+        name = d[text + 2:text + 2 + struct.unpack_from('<H', d, text)[0]]
+        form = struct.unpack_from('>H', d, attributes + 16 * k + 8)[0]
+        offset, buffer = struct.unpack_from('<HH', d, attributes + 16 * k + 12)
+        found[name] = form, held[buffer][0] + offset, held[buffer][1]
+    face, shapes, wide, indices = struct.unpack_from('<IIII', d, mesh + 0x20)
+    if shapes != 3 or wide not in (1, 2) or b'_p0' not in found or found[b'_p0'][0] not in _PLACE:
+        return None                                                     # triangles only
+    form, first, stride = found[b'_p0']
+    pos = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PLACE[form], d, first + stride * i)] for i in range(count)]
+    uv = [[0.0, 0.0] for _ in range(count)]
+    if b'_u0' in found and found[b'_u0'][0] in _PICTURE:
+        form, first, stride = found[b'_u0']
+        uv = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PICTURE[form], d, first + stride * i)] for i in range(count)]
+    tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
+    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+
+
+def primitives(d):
+    """The meshes of a particle file's primitives (a FRES), a model each, in the order the file lists them; None for one that is
+    not read; [] where the bytes are no such file."""
+    try:
+        if d[:8] != b'FRES    ':
+            return []
+        relocation = struct.unpack_from('<I', d, 0x18)[0]
+        base = struct.unpack_from('<I', d, relocation + 0x10 + 24 + 8)[0]   # its second section holds the buffers
+        out, model = [], d.find(b'FMDL', struct.unpack_from('<Q', d, 0x28)[0])
+        while 0 <= model < relocation:
+            out.append(_model_mesh(d, model, base))
+            model = d.find(b'FMDL', model + 4)
+        return out
+    except (struct.error, IndexError):
+        return []
+
+
+def flattened(mesh, size):
+    """`mesh` for an emitter of `size`: the player makes a mesh `size[0]` times as large every way, so its depth takes the
+    emitter's own share of that here."""
+    k = size[2] / size[0] if size[0] else 1.0
+    return dict(mesh, pos=[[x, y, round(z * k, 4) + 0.0] for x, y, z in mesh['pos']])
+
+
+def _meshes(data, flat):
+    """{a primitive's number: its mesh} of a particle file."""
+    held = next((s for s in flat if s['tag'] == 'G3PR'), None)
+    table = next((s for s in flat if s['tag'] == 'G3NT'), None)
+    if held is None or table is None:
+        return {}
+    numbers, at = [], table['data']
+    while at + 12 <= len(data):
+        number, ahead = struct.unpack_from('<QI', data, at)
+        if not number:
+            break
+        numbers.append(number)
+        if not ahead:
+            break
+        at += ahead
+    return {n: m for n, m in zip(numbers, primitives(data[held['data']:])) if m}
+
+
 def read(data):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
     out = []
+    meshes = _meshes(data, flat)
+    parents = {k['at']: e['at'] for e in flat if e['tag'] == 'EMTR' for k in e['kids'] if k['tag'] == 'EMTR'}
+    placed = {}                                             # an emitter's place in `out`, by its section's
     for es in (s for s in flat if s['tag'] == 'ESET'):
         for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
             cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
@@ -118,5 +235,12 @@ def read(data):
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
                 if path:
                     made['path'] = path
+                trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
+            mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
+            if mesh:
+                made['mesh'] = flattened(mesh, made['size'])
+            if parents.get(e['at']) in placed:
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
+            placed[e['at']] = len(out)
             out.append(made)
     return out

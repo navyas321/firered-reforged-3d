@@ -5,6 +5,7 @@ import math
 import struct
 
 import gf2glb
+import made_gates
 
 UNITS = 100.0
 REACH = 0.5      # cells: how far the sand runs out from the land
@@ -52,6 +53,30 @@ def sample(model, wanted):
                 if rows:
                     best = abs(area), poly['material'], rows
     return best and best[1:]
+
+
+PATH_SIDES = ((-1, 0), (0, 1), (1, 0), (0, -1))      # west, south, east, north: the bits 1, 2, 4, 8 of a path tile's sides
+MASK_SOIL = 0.01      # the blend picture's row (from its top) where it is clear: the soil whole
+MASK_GRASS = 0.09      # past its leaf band: the grass whole
+MASK_ALONG = 0.24      # the picture's width a cell takes, as Let's Go lays it
+
+
+def path_tile(material, textures, materials, sides, repeat):
+    """A path cell about its middle whose soil opens over the grass along each side of `sides` (PATH_SIDES' bits): four triangles from the
+    middle, each side's outer corners past the leaf band where that side meets grass, and in the clear soil where not. Let's Go's own ground
+    material, so the soil layer is its GroundTex01 opened by its BlendTex (make_zone: soil_mask). `repeat`: the ground pictures a cell."""
+    corner = ((-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5))
+    data, faces = bytearray(), []
+    for side in range(4):
+        band = MASK_GRASS if sides >> side & 1 else MASK_SOIL
+        for x, z, v, along in ((0.0, 0.0, MASK_SOIL, 0.5), (*corner[side], band, 0.0), (*corner[(side + 1) % 4], band, 1.0)):
+            faces.append(len(faces))
+            uv = ((x + 0.5) * repeat, (z + 0.5) * repeat)
+            data += struct.pack('<3f3f2f2f4f', x * UNITS, 0.0, z * UNITS, 0.0, 1.0, 0.0, *uv, along * MASK_ALONG, 1.0 - v, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2),
+             dict(type=7, fmt=0, count=4)]
+    return dict(textures=textures, materials=materials, bones=[made_gates.BONE], groups=[dict(bone=0, mesh=0)],
+                meshes=[dict(polys=[dict(material=material, faces=faces)], attrs=attrs, data=bytes(data))])
 
 
 def ground_of(source):

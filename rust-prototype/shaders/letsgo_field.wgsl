@@ -24,7 +24,7 @@
 //   the same hue with the saturation raised as Let's Go's own shadow textures raise it; the rim keeps
 //   classic's brightness in the texture's own colour. Classic greys the shade because colourless light (the white rim, the reflections)
 //   is added on top of a dimmed texture.
-// It does not reproduce Let's Go's water scrolling or multi-layer blends.
+// It does not reproduce Let's Go's multi-layer blends; a made world's water scrolls and is put together from its own numbers.
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
@@ -181,6 +181,8 @@ const SOIL_LO: f32 = 0.4;
 const SOIL_HI: f32 = 0.8;
 const SOIL_AMP: f32 = 0.4;
 const SOIL_CLOUD_SCALE: f32 = 0.25;
+// 2.0.0: repeats of the ground's blend picture per world unit (one cell): one picture over eight cells. Our scale: the material names none.
+const GROUND_MIX_SCALE: f32 = 0.125;
 // A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
 const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
@@ -198,9 +200,12 @@ const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
 // Rule C: made rock whose vertex stage lowers it (letsgo_lowered.wgsl); the camera-line fade never thins it.
 const F_LOWERED: u32 = 64u;
-// 2.0.0: a made world's water in its material's own two colours (letsgo_material::own_water).
+// 2.0.0: a made world's water, drawn from its material's own numbers (letsgo_material::own_water, water_params).
 const F_OWN_WATER: u32 = 128u;
-const WATER_FLECK: f32 = 0.25;
+// Let's Go's scroll speeds (letsgo_material::WATER_RATE and BAND_RATE, readings): the sheet's as cells a second, its picture over
+// six cells; the white band's as picture widths a second.
+const WATER_RATE: f32 = 0.16666667;
+const BAND_RATE: f32 = 1.0;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -469,6 +474,48 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // puffs' shape with soft edges; two layers of the fill's smoke texture, at its two UV scales, slide at
 // different speeds; the colour runs from the base to the layer colour of each pair by the smoke; it fades
 // where the surface turns edge-on to the eye, so the face behind shows through.
+// A made world's water (letsgo_material::water_colour is its twin): the two soft nets slide by their speeds; the body runs from
+// deep to base by the first and each net's colour is added as light; white comes where the crest picture, sliding by the first and
+// third speeds against itself, passes the band's Min to Max; the sky picture, pushed by the normal map, shows more at a flat view;
+// all times the vertex colour (teal out at sea), at the vertex's alpha. Not lit as a glossy surface: the day's light multiplies it.
+// What the numbers are is read from Let's Go's files; how they are put together is a reading.
+fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+#ifdef VERTEX_UVS_A
+    let uv = in.uv;
+#else
+    let uv = vec2<f32>(0.0);
+#endif
+    let t = globals.time * WATER_RATE;
+    let s1 = lg.scroll_a.xy;
+    let s2 = lg.scroll_a.zw;
+    var n1 = 0.0;
+    var n2 = 0.0;
+    if ((lg.flags & F_T0) != 0u) {
+        n1 = textureSample(t0_tex, t0_smp, uv + s1 * t).r;
+    }
+    if ((lg.flags & F_T1) != 0u) {
+        n2 = textureSample(t1_tex, t1_smp, uv + s2 * t).r;
+    }
+    var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
+    if ((lg.flags & F_T2) != 0u) {
+        let crest = textureSample(t2_tex, t2_smp, uv + s1 * t).r * textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t).r;
+        col = col + lg.rim_color.rgb * smoothstep(lg.rim.x, lg.rim.y, crest) * lg.rim.z;
+    }
+    if ((lg.flags & F_T3) != 0u) {
+        var push = vec2<f32>(0.0);
+        if ((lg.flags & F_T4) != 0u) {
+            push = (textureSample(t4_tex, t4_smp, uv + s1 * t).xy * 2.0 - 1.0) * 0.05;
+        }
+        let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
+        col = mix(col, textureSample(t3_tex, t3_smp, uv + push).rgb, 0.5 * (1.0 - ndv));
+    }
+    var vc = vec4<f32>(1.0);
+#ifdef VERTEX_COLORS
+    vc = in.color;
+#endif
+    return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)) * vc.rgb, vc.a);
+}
+
 // S2 (the owner on Route 19's sea): Let's Go's water instead of a flat pale plane. Two of its wave pictures slide across each other at its two scroll
 // speeds (calmed: WATER_SPEED), their mix picks the colour between its deep and base colours, the mesh's vertex colour (teal out at sea, white and
 // clearer at the shore, its alpha the sheet's edge) tints it, its normal map gives small moving glints, and the surface is glossy.
@@ -509,12 +556,8 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     // Far water is smooth (the bands alias into thin stripes toward the horizon): their strength fades out with the distance from the eye.
     let calm = 1.0 - smoothstep(12.0, 40.0, length(view_bindings::view.world_position - wp));
     let bands = 0.5 + calm * (0.25 * b1 + 0.25 * b2);
-    var deep = vec3<f32>(0.03, 0.18, 0.46);
-    var shallow = mix(vec3<f32>(0.14, 0.42, 0.72), tone * vec3<f32>(0.7, 0.9, 1.0), 0.3);
-    if ((lg.flags & F_OWN_WATER) != 0u) {
-        deep = lg.deep.rgb;
-        shallow = lg.base.rgb;
-    }
+    let deep = vec3<f32>(0.03, 0.18, 0.46);
+    let shallow = mix(vec3<f32>(0.14, 0.42, 0.72), tone * vec3<f32>(0.7, 0.9, 1.0), 0.3);
     let lift = clamp(0.15 + 0.7 * fres + 0.35 * (smoothstep(0.25, 0.75, w) - 0.5), 0.0, 1.0);
     var col = mix(deep, shallow, lift);
     col = col * mix(0.78, 1.22, bands);
@@ -527,12 +570,6 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
         col = mix(pool_deep, pool_shallow, 0.35 + 0.65 * lift) * mix(0.88, 1.12, bands);
         alpha = 0.72;
     }
-    // 2.0.0, a made world's water: its fleck picture (slot 2, WaterLightTex01) laid over it, drifting against the first wave; only its brightest
-    // spots show, and like the bands they fade out far from the eye.
-    if ((lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u) {
-        let fleck = textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t).r;
-        col = col + vec3<f32>(WATER_FLECK) * smoothstep(0.6, 1.0, fleck) * calm;
-    }
     (*pbr_input).material.base_color = vec4<f32>(col, alpha);
     if ((lg.flags & F_T4) != 0u) {
         let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;
@@ -544,13 +581,25 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
-// S2c: the foam (Let's Go's wave kind) reads as white foam on the new water: its picture's light and dark kept, pulled toward white, its edge breathing
-// slowly with the swell (the importer already keeps it to the shore half of a shore cell and around things standing in the water).
+// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer sliding by its
+// own speed (one along the shore, one across it), white, at the stronger layer's alpha times the vertex's. A material without the
+// picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
-    let wp = in.world_position.xyz;
-    let breathe = 0.8 + 0.2 * sin(globals.time * 1.1 + dot(wp.xz, vec2<f32>(1.7, 1.3)));
     let c = (*pbr_input).material.base_color;
-    (*pbr_input).material.base_color = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65), c.a * breathe);
+    var white = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65), c.a);
+#ifdef VERTEX_UVS_A
+    if ((lg.flags & F_T0) != 0u) {
+        let t = globals.time * BAND_RATE;
+        let a1 = textureSample(t0_tex, t0_smp, in.uv + lg.scroll_b.xy * t).a;
+        let a2 = textureSample(t0_tex, t0_smp, in.uv + lg.scroll_b.zw * t).a;
+        var va = 1.0;
+#ifdef VERTEX_COLORS
+        va = in.color.a;
+#endif
+        white = vec4<f32>(vec3<f32>(1.0), max(a1, a2) * va);
+    }
+#endif
+    (*pbr_input).material.base_color = white;
 }
 
 fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
@@ -641,6 +690,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(in.world_normal);
         pbr_input.world_normal = normalize(in.world_normal);
     }
+#ifdef VERTEX_UVS_A
+    // 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by GrassBlendTex (slot 4, grey): GrassTex02 (slot 1) over the
+    // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
+    if (lg.kind == 1u && lg.white.w > 0.5) {
+        let n = srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r;
+        var second: vec3<f32>;
+        if (lg.white.w > 1.5) {
+            second = textureSample(t3_tex, t3_smp, in.uv).rgb;
+        } else {
+            second = textureSample(t1_tex, t1_smp, in.uv).rgb;
+        }
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, second, n), pbr_input.material.base_color.a);
+    }
+#endif
 #ifdef VERTEX_UVS_B
     // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
     if (lg.kind == 1u && lg.rim.w > 0.5) {
@@ -775,7 +838,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         return out;
     }
     let on = (lg.flags & F_ON) != 0u;
-    if (lg.kind == KIND_WATER) {
+    let own_water = lg.kind == KIND_WATER && (lg.flags & F_OWN_WATER) != 0u;
+    if (lg.kind == KIND_WATER && !own_water) {
         water_surface(in, &pbr_input);
     }
     if (lg.kind == KIND_WAVE) {
@@ -802,6 +866,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let cloud = clamp(dot(out.color.rgb, vec3<f32>(0.33)) / max(lg.light_ref, 0.05), 0.0, 1.0);
             out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.9, 0.95, 1.0) * stars(normalize(seen)) * lg.white.y * (1.0 - 0.8 * cloud), 1.0);
         }
+    } else if (own_water) {
+        let water = own_water_colour(in, pbr_input);
+        out.color = vec4<f32>(water.rgb * char_light(pbr_input).full, water.a);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
@@ -820,12 +887,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.kind != KIND_SKY && on && !toon) {
+    if (lg.kind != KIND_SKY && on && !toon && !own_water) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;
+        // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour
+        // is far over 1 (green 6.9): added alone it painted the firs a pale mint. Trees and hedges; the encounter grass keeps its rim.
+        if ((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) {
+            edge = rim * pbr_input.material.base_color.rgb;
+        }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded

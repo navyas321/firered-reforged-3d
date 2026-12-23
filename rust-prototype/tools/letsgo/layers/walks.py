@@ -2,6 +2,8 @@
 tied to the nearest anchor and laid from that anchor's cell on the zone. Also the other cells the scripts name. Read from the player's own field.json."""
 from typing import NamedTuple
 
+import collections
+
 import anchors
 import zone_form
 
@@ -354,6 +356,24 @@ def cracking(place):
     return {(i % width, i // width) for i, b in enumerate(place.get("behaviors", ())) if b in THIN_ICE}
 
 
+def together(named):
+    """`named` rows [FireRed x, z, zone x, z]: cells that touch in FireRed (a barrier and the shade under it) move as one, by the offset
+    most of them were laid by."""
+    at = {(n[0], n[1]): (n[2] - n[0], n[3] - n[1]) for n in named}
+    left, out = set(at), {}
+    while left:
+        group = [left.pop()]
+        for x, z in group:
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in left:
+                    left.remove(c)
+                    group.append(c)
+        ranked = collections.Counter(at[c] for c in group).most_common(2)
+        if len(ranked) == 1 or ranked[0][1] > ranked[1][1]:
+            out.update({c: ranked[0][0] for c in group})
+    return [[x, z, x + out[(x, z)][0], z + out[(x, z)][1]] if (x, z) in out else [x, z, zx, zz] for x, z, zx, zz in named]
+
+
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
     events, walked, faults = anchors.events(place), zone["walked"], []
@@ -397,5 +417,5 @@ def lay(found, place, zone, plan, rows=()):
                 laid["beside"] = list(sides.pop())  # he comes to the player: his end from the player's cell, wherever on the line that is
                 break
         out.append(laid)
-    named = [[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
+    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None])
     return Laid(out, named, sorted(set(faults)))

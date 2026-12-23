@@ -12,7 +12,7 @@ THE STEPS, in the order `make` calls them when the stage is switched on, and wha
   2. layers  (layers/lay.py lay): those zones, and FireRed's world.json and field.json from the data folder beside `assets`. Writes <world>/layers.
   3. added   (layers/added/make.py write): world.json, field.json and step 1's zones. The places FireRed has and Let's Go lacks.
   4. maker   (world/make_zone.py make_world): Let's Go's files, the zones and layers. Writes models, pieces and pictures. What it takes from
-             another zone (dress.json: road001, r010d0101, t001r0101, gogo_park01, road010_1, town001, town002; made_furniture.FROM) is read
+             another zone (dress.json: road001, r010d0101, t001r0101, gogo_park01, road010_1, town001, town002, t006r0301; made_furniture.FROM) is read
              from that zone's file in <world>/zones, so step 1 reads the whole world.
   5. dress   (world/sinnoh_dress.py make): Brilliant Diamond's unpacked files (argv 3); without them the added places keep step 4's look.
 
@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
+import arenas  # noqa: E402
 import par  # noqa: E402
 import stopped  # noqa: E402
 for folder in ('layers', 'world'):
@@ -62,6 +63,8 @@ def layers(world, data):
 def maker(romfs, world, work, log, only=None):
     import make_zone
     make_zone.make_world(romfs, world, work, log=log, only=only, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
+    from world import made_effects
+    made_effects.make(romfs, world, log=log)      # Let's Go's cave drips, mists, fires and jet, for every zone that places one
 
 
 # FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
@@ -75,6 +78,7 @@ def added(world, data, say):
     import alias
     import wall_kinds
     from added import copy, make as maker_of_added
+    from world.read import light_keys
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
     with open(os.path.join(data, 'field.json'), encoding='utf-8') as f:
@@ -94,16 +98,19 @@ def added(world, data, say):
             rooms[name] = zones[source]
     heals = {r['map']: (r['x'], r['y']) for r in game.get('respawns', [])}
     faults = maker_of_added.write(world, [maps[name] for name in lacking], {'floor': 'ground', 'light': 'room'}, field, rooms, heals)
-    for name in lacking:      # what FireRed draws on each blocked cell of an open-air place: the maker's edges
+    with open(os.path.join(world, 'lights.json'), encoding='utf-8') as f:
+        sets = json.load(f)['sets']
+    for name in lacking:      # each added place: the light of its kind, and what FireRed draws on each blocked cell of an open-air one (the maker's edges)
         path = os.path.join(world, 'zones', name + '.json')
-        if name in rooms or not os.path.isfile(path):
+        if not os.path.isfile(path):
             continue
         with open(path, encoding='utf-8') as f:
             zone = json.load(f)
-        if zone['kind'] in ('town', 'route'):
+        zone.update(light_keys(zone['kind'], sets))
+        if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(zone, f)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(zone, f)
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
     for name, found in faults.items():
         say('world: %s: %s' % (name, found[0]))
@@ -228,6 +235,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     say(SCREEN[2])
     room()
     add_places(world, data, say)
+    arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
     say(SCREEN[3])
     forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []

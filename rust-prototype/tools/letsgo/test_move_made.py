@@ -326,3 +326,31 @@ def test_a_slot_whose_picture_the_file_does_not_name_is_said():
     struct.pack_into('<Q', block, lg_particle.SLOT_ID, 7)
     struct.pack_into('<Q', block, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 8)
     assert lg_particle.unnamed(bytes(block), {8: 'here'}) == [(0, 7)]
+
+
+def test_an_emitter_with_an_unread_colour_or_drawing_holds_its_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    held = lambda e: made.lacks(move, {'a.ptcl': [e]}, {})
+    assert held({'unread': ['colour state']}) == ["an emitter's colour state is not read"]
+    assert held({'draw': 'ribbon'}) == ['an emitter drawn ribbon is not drawn']
+    assert held({'combine': 'add', 'picture': {'quarter': True}, 'orbit': [0.1, 0, 0]}) == []
+    assert held({'picture': {'play': 'along'}}) == ['a sheet along is not played']
+    assert held({'unread': ['noise'], 'combine': 'mix', 'draw': 'mesh'}) == []
+
+
+def test_a_child_emitter_holds_its_move_where_the_player_does_not_play_it(monkeypatch):
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    monkeypatch.setattr(made, 'PLAYS_CHILDREN', False, raising=False)
+    assert made.lacks(move, {'a.ptcl': [{}, {'born_of': {'emitter': 0}}]}, {}) == ['a child emitter is not played']
+    monkeypatch.setattr(made, 'PLAYS_CHILDREN', True, raising=False)
+    assert made.lacks(move, {'a.ptcl': [{}, {'born_of': {'emitter': 0}}]}, {}) == []
+
+
+def test_a_trail_the_player_draws_holds_no_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}}]}, {}) == []
+
+
+def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}, 'trail_part': 'EP02'}]}, {}) == ["a trail's length and width are not settled"]

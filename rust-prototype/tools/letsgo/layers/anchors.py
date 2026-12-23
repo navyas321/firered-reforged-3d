@@ -280,7 +280,7 @@ SIDE_STEPS = {"south": (0, 1), "north": (0, -1), "east": (1, 0), "west": (-1, 0)
 COUNTERS = ("counter", "showcase", "acecase")  # words of Let's Go's part names that are one
 
 
-def across_counters(place, cells, spots, walked, grid, furniture):
+def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None):
     """One FireRed puts behind a counter stands behind Let's Go's: on a cell with the counter before him and a walked cell past it, where
     the press reaches him. Its own person spot there first, then FireRed's way of facing, then nearest where he was anchored. Moves the
     anchor in `cells`. `grid`: the zone's rows; `furniture`: its named parts. -> {event: the side he faces}."""
@@ -301,8 +301,9 @@ def across_counters(place, cells, spots, walked, grid, furniture):
     out = {}
     for n in place.get("npcs", []):
         ident, (x, y) = "npc:%d" % n["local_id"], n["at"]
-        if not str(n.get("graphics", "OBJ_EVENT_GFX_CLERK")).endswith(("_CLERK", "_NURSE")):
-            continue  # the game reaches across a counter for these alone
+        serving = str(n.get("graphics", "OBJ_EVENT_GFX_CLERK")).endswith(("_CLERK", "_NURSE"))
+        if not serving and (fr_walked is None or (x, y) in fr_walked or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES)):
+            continue  # another is behind a counter only where FireRed lets nobody walk up to him
         ways = [s for s, (dx, dy) in SIDE_STEPS.items() if 0 <= x + dx < width and 0 <= y + dy < height and place["behaviors"][(y + dy) * width + x + dx] == COUNTER]
         here = cells.get(ident)
         if not ways or here is None:
@@ -313,6 +314,77 @@ def across_counters(place, cells, spots, walked, grid, furniture):
         if found:
             best = next(((here, s) for s in ways + list(SIDE_STEPS) if serves(here, s)), None) or min(found, key=lambda f: f[1])[0]
             cells[ident], out[ident] = best
+    return out
+
+
+OBSTACLES = ("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "SS_ANNE")
+# words of Let's Go's part names that are furniture one cannot stand in; a room's floor, carpet, walls and hung things are not
+FURNITURE = frozenset("counter showcase acecase table desk bed chair sofa stool bench shelf bookshelf woodshelf kitchen kitchenset cupboard icebox machine planter plant dustbox".split())
+
+
+def furnished(furniture):
+    """The cells Let's Go's furniture stands on."""
+    return {tuple(c) for f in furniture if FURNITURE & set(re.findall("[a-z]+", f["name"].lower().split("/", 1)[-1].replace("_room", ""))) for c in f["cells"]}
+
+
+def console(cells, furniture, walked, start, thing):
+    """FireRed's new game starts beside its console (`start`, one step from the console's sign at `thing`): the sign goes onto Let's Go's
+    own console and the start to the walked cell on FireRed's side of it. Moves `cells`; -> the `named` row of the start, or None."""
+    sign = "sign:%d,%d" % thing
+    side = (start[0] - thing[0], start[1] - thing[1])
+    on = sorted({tuple(c) for f in furniture if "switch" in f["name"].split("/")[-1] for c in f["cells"]}, key=lambda c: (-c[1], c[0]))
+    found = next((c for c in on if (c[0] + side[0], c[1] + side[1]) in walked), None)
+    if found is None or sign not in cells:
+        return None
+    for other, at in list(cells.items()):
+        if tuple(at) == found and other != sign:
+            cells[other] = cells[sign]
+    cells[sign] = found
+    return [start[0], start[1], found[0] + side[0], found[1] + side[1]]
+
+
+LEADERS = ("_BROCK", "_MISTY", "_LT_SURGE", "_ERIKA", "_KOGA", "_SABRINA", "_BLAINE", "_GIOVANNI")
+
+
+def leaders(place, cells, spots, walked):
+    """A gym's leader stands on Let's Go's leader spot: a standing one that faces south, the northmost, where he is not on one already.
+    Moves `cells`; -> {event: spot id}."""
+    own = sorted((s for s in spots if s["kind"] == "person" and not s.get("pose") and s.get("facing") == "south"
+                  and {tuple(s["cell"]), (s["cell"][0], s["cell"][1] + 1)} & walked),  # his cell, or the one he is pressed from
+                 key=lambda s: (s["cell"][1], s["cell"][0]))
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) for s in own):
+            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for c in cells.values()}]
+            if free:
+                cells[ident], out[ident] = tuple(free[0]["cell"]), free[0]["id"]
+    return out
+
+
+def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep=(), spots=()):
+    """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
+    side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.
+    Moves `cells`; -> the events moved."""
+    under = furnished(furniture) | {tuple(s["cell"]) for s in spots if str(s.get("pose", "")).startswith("chair")}  # a seat is for one who sits
+    floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
+    if not floor:
+        return []
+    middle = [(min(c[i] for c in floor) + max(c[i] for c in floor)) / 2 for i in (0, 1)]
+    fr_middle = [(len(place["tiles"][0]) - 1) / 2, (len(place["tiles"]) - 1) / 2]
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if here is None or ident in keep or tuple(here) not in under or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+            continue
+        side = [n["at"][i] - fr_middle[i] for i in (0, 1)]
+        taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held} | {tuple(entrance)}
+        reached = set(distances(floor - taken, entrance))
+        free = [c for c in floor - under - taken if len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1]
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), -sum((c[i] - middle[i]) * side[i] for i in (0, 1)), c[1], c[0]))
+            out.append(ident)
     return out
 
 

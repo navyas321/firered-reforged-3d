@@ -8,11 +8,11 @@ import sys
 
 import numpy as np
 
-from . import furniture, gfbcol, grid, source, spots, zones
+from . import furniture, gfbcol, grid, made_effects, made_fog, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
-LISTS = tuple(spots.KINDS)
+LISTS = tuple(spots.KINDS) + (made_effects.LIST, made_fog.LIST)
 
 
 def kind_of(zone, where):
@@ -47,6 +47,16 @@ def directions(light_set):
     return {'directed': [d['toward'] for d in light_set['directed']], 'shadow': light_set['shadow']['toward']}
 
 
+# The share of full daylight a kind of place is drawn at (`light_level`). Let's Go's three light sets are all white and no file of it dims a cave:
+# no ambient, colour or fog. Its own picture does (Mt. Moon's floor 97,83,64 against ours lit whole, 165,143,111: 0.30 of the light in each channel).
+LEVELS = {'cave': 0.3}
+
+
+def light_keys(kind, sets):
+    """What a zone's file says of its light: the set's name, its directions and how much of full daylight the place has."""
+    return {'light': light_of(kind), 'toward': directions(sets[light_of(kind)]), 'light_level': LEVELS.get(kind, 1.0)}
+
+
 def _write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.part', 'w', encoding='utf-8', newline='\n') as f:
@@ -60,6 +70,12 @@ def _reaches(floor, frame):
     x1, z1 = x0 + frame['width'] * zones.CELL, z0 + frame['height'] * zones.CELL
     return any(((t[:, :, 0].max(1) > x0) & (t[:, :, 0].min(1) < x1) & (t[:, :, 2].max(1) > z0) & (t[:, :, 2].min(1) < z1)).any()
                for _, t in floor)
+
+
+def water_of(floor):
+    """The water of a zone's collision by Let's Go's name (a pool of its own before the sea), or None: the zone's kind then says which arena."""
+    named = {kind for kind, _ in floor}
+    return next((k for k in ('poolhanada', 'poolice', 'sea') if 'col_' + k in named), None)
 
 
 def shut(name, g, walked):
@@ -89,6 +105,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             for number in LISTS:
                 mine.setdefault(number, []).extend(source.rows(b, record, number))
     built = source.buildmodel(romfs)
+    dex = source.species(romfs)
 
     def patch_of_zone(folder):
         """The meshes of a patch's collision file: a zone's own, else a shared one."""
@@ -154,14 +171,19 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             placed = spots.patches({5: [row]}, f['origin'], patch_of_zone(f['area']))
             return sorted(list(c) for c in grid.grass(f['origin'], f['width'], f['height'], np.array(placed)) & on)
         kind = kind_of(name, where[name])
+        made = spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of, dex)
+        cells = spots.shut_under(cells, made)
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
+            **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
+            **({'effects': found} if (found := made_effects.placed(lists.get(name, {}).get(made_effects.LIST, []), f['origin'])) else {}),
+            **({'fog': fog} if (fog := made_fog.placed(lists.get(name, {}).get(made_fog.LIST, []), f['origin'])) else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
-            'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
+            'spots': made,
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
-            'light': light_of(kind), 'toward': directions(lights['sets'][light_of(kind)]),
+            **light_keys(kind, lights['sets']),
             'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:
