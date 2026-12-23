@@ -48,6 +48,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ledges and banks**
 
 - A row of ledges ends square where you cannot walk on, with no thin wedge.
+- Where a cliff face runs into a bank over water it ends on the bank, with no flap or slit, as beside Route 12's boardwalk.
 
 **Maps: ground**
 
