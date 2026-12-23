@@ -2011,7 +2011,7 @@ def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
             for p in values(prim['attributes']['POSITION']):
                 x, y, z = ((p[i] + off[i]) * scale[i] for i in range(3))
                 points.append((at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos))
-            order = [v[0] for v in values(prim['indices'])]
+            order = [v[0] for v in values(prim['indices'])] if 'indices' in prim else range(len(points))
             for t in range(0, len(order) - 2, 3):
                 yield shader, [points[i] for i in order[t:t + 3]]
 
