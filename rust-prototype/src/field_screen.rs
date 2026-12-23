@@ -2356,6 +2356,12 @@ fn day_care_hand_over(
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
 /// A script's warp (`warp`, and the warp `setwarp` set up once its script is over: FireRed's WarpIntoMap): the map by FireRed's group and number, the
 /// tile, and the map's entry scripts that follow as with any warp.
+/// The cell a script names as `x`, `y` on `map`: FireRed's, so on a laid zone the zone's (world_layer.rs "FireRed cell to plan cell").
+fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -> firered_native_prototype::Cell {
+    let at = firered_native_prototype::Cell(i32::from(x), i32::from(y));
+    world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
+}
+
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
@@ -5642,8 +5648,8 @@ pub(super) fn update(
                     // The Sea Cottage's teleporter doors slide (field_door.c: SE_SLIDING_DOOR as it opens, 20 frames): the script's
                     // waitdooranim follows at once, so the wait is made here. Every other door is the field's own, as before.
                     Host::Door { open, x, y } => {
+                        let cell = on_zone(&simulation.world, &simulation.game.map, x, y);
                         let here = simulation.world.map(&simulation.game.map);
-                        let cell = firered_native_prototype::Cell(i32::from(x), i32::from(y));
                         if let Some(frames) = field.teleporter.door(open, cell, here) {
                             if open {
                                 sound.sounds.effect("SE_SLIDING_DOOR");
@@ -5669,8 +5675,10 @@ pub(super) fn update(
                     }
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
+                        // On a laid zone the cell is the zone's; only whether it blocks tells there (it has no metatiles).
+                        let cell = on_zone(&simulation.world, &here, x, y);
                         if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                            m.set_metatile(firered_native_prototype::Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                            m.set_metatile(cell, metatile, impassable);
                             simulation.dirty = true;
                         }
                     }
@@ -5714,7 +5722,9 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::PlayerXy { x, y } => {
+                        // The script compares with FireRed's cells.
                         let at = simulation.game.position;
+                        let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.firered_cell(&simulation.game.map, at));
                         session.state.events.var_set(x, at.0 as u16)?;
                         session.state.events.var_set(y, at.1 as u16)?;
                     }
@@ -5806,12 +5816,14 @@ pub(super) fn update(
                     // setdynamicwarp: where the lift's doors lead now (the map by FireRed's group and number, as `warp` has it).
                     Host::DynamicWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                        let cell = on_zone(&simulation.world, &target_map, x, y);
+                        simulation.game.dynamic_warp = Some((target_map, cell));
                     }
                     // setescapewarp: where the ESCAPE ROPE and DIG lead from here on (the map by FireRed's group and number, as `warp` has it).
                     Host::EscapeWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                        let cell = on_zone(&simulation.world, &target_map, x, y);
+                        simulation.game.escape_warp = Some((target_map, cell));
                     }
                     Host::FixedWarp { hole, map } => {
                         if hole {

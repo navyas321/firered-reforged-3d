@@ -2,6 +2,7 @@
 //! `layers/<zone>.json` takes FireRed's place id: its grid, heights, doors and joins stay the zone's, and FireRed's place gives its
 //! people, signs, hidden items, scripts, music and weather, each moved to the zone's cell the layer names. FireRed's warps are dropped:
 //! the zone's doors are the warps. The world alone is what stands with no layer.
+use crate::world_zone::Side;
 use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -36,6 +37,19 @@ pub struct Walk {
     pub ends: Vec<WalkEnd>,
 }
 
+/// The Center's PC on a zone: the machine's cell (blocked) and where one stands to use it, facing north.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pc {
+    pub cell: Cell,
+}
+
+/// A FireRed way Let's Go has no door for: the door the maker stands on `cell`; the game takes FireRed's warp `event` there.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DoorMade {
+    pub cell: Cell,
+    pub event: String,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -50,6 +64,20 @@ pub struct Layer {
     pub named: Vec<[i32; 4]>,
     #[serde(default)]
     pub walks: Vec<Walk>,
+    /// The zone's spot or door an event stands on.
+    #[serde(default)]
+    pub spots: HashMap<String, String>,
+    /// A trainer turned this way whatever his spot says.
+    #[serde(default)]
+    pub faces: HashMap<String, Side>,
+    #[serde(default)]
+    pub stands: Vec<Cell>,
+    #[serde(default)]
+    pub trees: Vec<Cell>,
+    #[serde(default)]
+    pub doors_made: Vec<DoorMade>,
+    #[serde(default)]
+    pub pc: Option<Pc>,
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -58,6 +86,8 @@ pub struct Laid {
     layers: Vec<Layer>,
     /// By FireRed place: the FireRed cells of its events that the layer put on a zone cell, each with that cell.
     known: HashMap<String, Vec<(Cell, Cell)>>,
+    /// By FireRed place and local id: the way a person faces on the zone, and whether it holds for one who is not a standing trainer.
+    turned: HashMap<String, HashMap<u16, (Side, bool)>>,
 }
 
 /// `layers/*.json` under the made world's folder, in the files' name order; none where there is no such folder.
@@ -111,6 +141,17 @@ impl Laid {
         self.layers.iter().find(|l| l.zone == zone).map_or(zone, |l| &l.firered)
     }
 
+    /// FireRed's cell `at` of `place` on its zone as it is, walked or not (a floor change, a door); `at` for a place that is not laid.
+    pub fn exact(&self, place: &str, at: Cell) -> Cell {
+        self.known.get(place).and_then(|k| plan_cell(k, at)).unwrap_or(at)
+    }
+
+    /// The way back: FireRed's cell for the zone's cell `at` (what `getplayerxy` hands a script), by the nearest pair on the zone.
+    pub fn firered_cell(&self, place: &str, at: Cell) -> Cell {
+        let back: Option<Vec<(Cell, Cell)>> = self.known.get(place).map(|k| k.iter().map(|(from, to)| (*to, *from)).collect());
+        back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
+    }
+
     /// Where FireRed's cell `at` of `place` lies on its zone; `at` itself for a place that is not laid.
     pub fn cell(&self, map: &Map, at: Cell) -> Cell {
         let Some(found) = self.known.get(&map.id).and_then(|k| plan_cell(k, at)) else { return at };
@@ -153,6 +194,9 @@ impl Laid {
         for layer in &self.layers {
             if let Some(map) = data.maps.get_mut(&layer.firered) {
                 lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
+                turn(map, self.turned.get(&layer.firered));
+                // After the move: the trees stand on the zone's cells already.
+                more_trees(map, &layer.trees);
             }
         }
     }
@@ -192,9 +236,80 @@ fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     }
 }
 
+/// MOVEMENT_TYPE_FACE_UP, _DOWN, _LEFT, _RIGHT (event_object_movement.h): the standing types.
+fn facing_type(side: Side) -> u8 {
+    match side {
+        Side::North => 0x07,
+        Side::South => 0x08,
+        Side::West => 0x09,
+        Side::East => 0x0a,
+    }
+}
+
+/// A trainer on a Let's Go trainer's spot takes its facing (design 4 rule 4; `faces` over it). One who looks about keeps his own type.
+/// His sight stays FireRed's and the game cuts it at the first blocked cell (field_screen.rs, the trainer's look).
+fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>) {
+    for object in &mut map.objects {
+        if let Some(&(side, forced)) = turned.and_then(|t| t.get(&object.local_id)) {
+            if forced || (object.trainer_type != 0 && (0x07..=0x0a).contains(&object.movement)) {
+                object.movement = facing_type(side);
+            }
+        }
+    }
+}
+
+/// A cut tree's graphics: what `trees` stands more of.
+const CUT_TREE: &str = "OBJ_EVENT_GFX_CUT_TREE";
+/// The first local id of a tree the layer adds.
+const ADDED_TREE: u16 = 200;
+
+/// More cut trees than FireRed has: each a copy of the nearest one (its script and hide flag, so CUT takes them all).
+fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
+    for (i, &at) in trees.iter().enumerate() {
+        let near = map.objects.iter().filter(|o| o.graphics == CUT_TREE && o.local_id < ADDED_TREE).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
+        if let Some(tree) = near.cloned() {
+            map.objects.push(actors::Object { at, local_id: ADDED_TREE + i as u16, ..tree });
+        }
+    }
+}
+
+/// A cell's collision bit (bits 10 and 11 of its word).
+const BLOCKED: u16 = 0x0400;
+
+/// The things the maker stands on a zone (FORM.md): blocked, and the PC answers to A.
+fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
+    let width = map.width();
+    let index = |m: &Map, c: Cell| m.in_bounds(c).then(|| c.1 as usize * width + c.0 as usize).ok_or_else(|| format!("Layer {}: a thing past the zone at {c:?}", layer.zone));
+    for &at in &layer.stands {
+        let i = index(map, at)?;
+        map.cells[i] |= BLOCKED;
+    }
+    if let Some(pc) = &layer.pc {
+        let i = index(map, pc.cell)?;
+        map.cells[i] |= BLOCKED;
+        map.behaviors[i] = crate::MB_PC;
+    }
+    Ok(())
+}
+
+/// FireRed's nurses and clerks talk across a counter (MB_COUNTER), and a zone's cells only say blocked: the blocked cell between such a
+/// person and a walked cell two away is a counter.
+fn counters(map: &mut Map) {
+    let width = map.width();
+    let served: Vec<Cell> = map.npcs.iter().filter(|n| matches!(n.graphics.as_str(), "OBJ_EVENT_GFX_NURSE" | "OBJ_EVENT_GFX_CLERK")).map(|n| n.at).collect();
+    for at in served {
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let (between, far) = (at.offset(d), at.offset(d).offset(d));
+            if map.in_bounds(far) && !map.terrain_walkable(between) && map.terrain_walkable(far) {
+                map.behaviors[between.1 as usize * width + between.0 as usize] = crate::MB_COUNTER;
+            }
+        }
+    }
+}
+
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
-pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>) -> Result<World, String> {
-    let mut laid = Laid { layers, known: HashMap::new() };
+pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
+    let mut laid = Laid { layers, ..Default::default() };
     for (i, layer) in laid.layers.iter().enumerate() {
         if laid.layers[..i].iter().any(|other| other.firered == layer.firered) {
             return Err(format!("{}: two zones for one FireRed place are not laid yet", layer.firered));
@@ -237,8 +352,36 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         (new.terrains, new.alt_layouts, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
         (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
+        stand_things(&mut new, layer)?;
+        counters(&mut new);
+        let turned = place.npcs.iter().map(|n| n.local_id).chain(layer.faces.keys().filter_map(|k| k.strip_prefix("npc:")?.parse().ok())).filter_map(|id| {
+            let event = format!("npc:{id}");
+            let forced = layer.faces.get(&event).map(|s| (*s, true));
+            forced.or_else(|| layer.spots.get(&event).and_then(|s| facing.get(s)).map(|s| (*s, false))).map(|t| (id, t))
+        }).collect();
+        laid.turned.insert(new.id.clone(), turned);
         laid.known.insert(new.id.clone(), known);
         *map = new;
+    }
+    // The ways the maker stands a door for: FireRed's own warp, to its cell on the zone it leads to.
+    let mut made = Vec::new();
+    for layer in &laid.layers {
+        let Some(place) = present.maps.iter().find(|m| m.id == layer.firered) else { continue };
+        for door in &layer.doors_made {
+            let warp = cell_of(&door.event).and_then(|at| place.warps.iter().find(|w| w.at == at)).ok_or_else(|| format!("Layer {}: no warp {}", layer.zone, door.event))?;
+            let Some(to) = world.maps.iter().find(|m| m.id == warp.map) else { continue };
+            made.push((layer.firered.clone(), door.cell, warp.map.clone(), laid.cell(to, warp.to)));
+        }
+    }
+    for (place, at, to, cell) in made {
+        let Some(map) = world.maps.iter_mut().find(|m| m.id == place) else { continue };
+        let width = map.width();
+        if !map.terrain_walkable(at) {
+            return Err(format!("{place}: a made door on a cell that is not walked, {at:?}"));
+        }
+        map.behaviors[at.1 as usize * width + at.0 as usize] = 0x64; // MB_NORTH_ARROW_WARP: the door is in the wall north of the cell
+        map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
+        map.door_faces.push(crate::SOUTH);
     }
     // Where one wakes after a heal: the laid zone's heal spot. A heal place that is not laid has none.
     world.respawns = present.respawns.iter().map(|r| {
@@ -255,6 +398,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
         warp.to_indoor = indoor.get(&warp.map).copied();
     }
+    // The TOWN MAP and FLY are FireRed's own, by place id.
+    world.town_map = present.town_map.clone();
     world.laid = Some(Arc::new(laid));
     world.validate()?;
     Ok(world)
@@ -263,7 +408,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world_zone::{Door, Side, Zone, ZonePlaces, PlaceSource};
+    use crate::world_zone::{Door, Zone, ZonePlaces, PlaceSource};
     use serde_json::json;
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
@@ -302,7 +447,7 @@ mod tests {
 
     fn laid_world() -> World {
         let (zones, layers, present) = made();
-        lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))])).unwrap()
+        lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap()
     }
 
     #[test]
@@ -343,10 +488,72 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_goes_to_the_zone_and_back() {
+        let world = laid_world();
+        let laid = world.laid.as_deref().unwrap();
+        assert_eq!(laid.exact("town", Cell(8, 1)), Cell(3, 4), "as it is, walked or not");
+        assert_eq!(laid.firered_cell("town", Cell(4, 2)), Cell(2, 0), "person 1's cell is FireRed's (2, 0)");
+        assert_eq!(laid.firered_cell("town", Cell(3, 2)), Cell(1, 0), "beside it, the same step over");
+        assert_eq!((laid.exact("mr", Cell(1, 0)), laid.firered_cell("mr", Cell(1, 0))), (Cell(1, 0), Cell(1, 0)));
+    }
+
+    #[test]
+    fn a_nurse_is_talked_to_across_the_blocked_cell_before_her() {
+        let (zones, mut layers, mut present) = made();
+        // The house's zone is "....": two blocked cells are stood so that (1, 1) lies between the nurse at (1, 0) and the walked (1, 2).
+        layers[1].stands = vec![Cell(1, 0), Cell(1, 1)];
+        layers[1].cells.insert("npc:1".into(), Cell(1, 0));
+        let nurse = serde_json::from_value(json!({"local_id": 1, "at": [1, 0], "name": "", "lines": [], "script": "Nurse", "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_NURSE"})).unwrap();
+        present.maps[1].npcs.push(nurse);
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let house = world.map("house");
+        assert_eq!((house.behavior(Cell(1, 1)), house.behavior(Cell(0, 0))), (crate::MB_COUNTER, 0));
+    }
+
+    #[test]
     fn two_zones_for_one_place_are_refused() {
         let (zones, mut layers, present) = made();
         layers[1].firered = "town".into();
-        assert!(lay(zones, layers, &present, &HashMap::new()).unwrap_err().contains("two zones"));
+        assert!(lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap_err().contains("two zones"));
+    }
+
+    #[test]
+    fn the_things_the_maker_stands_are_blocked_the_pc_answers_and_a_made_door_leads_on() {
+        let (zones, mut layers, present) = made();
+        layers[0].stands = vec![Cell(1, 1)];
+        layers[0].pc = Some(Pc { cell: Cell(3, 1) });
+        layers[0].doors_made = vec![DoorMade { cell: Cell(0, 2), event: "warp:9,0".into() }];
+        let mut present = present;
+        present.maps[0].warps[0].map = "house".into();
+        present.maps[0].warps[0].to = Cell(9, 0);
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let town = world.map("town");
+        assert!(!town.terrain_walkable(Cell(1, 1)) && !town.terrain_walkable(Cell(3, 1)));
+        assert_eq!((town.behavior(Cell(3, 1)), town.behavior(Cell(1, 1))), (crate::MB_PC, 0));
+        let door = town.warps.last().unwrap();
+        assert_eq!((door.at, door.map.as_str(), door.to, town.behavior(door.at)), (Cell(0, 2), "house", Cell(1, 2), 0x64), "the house's own warp cell on its zone");
+        assert_eq!(town.door_faces.len(), town.warps.len());
+    }
+
+    #[test]
+    fn a_trainer_takes_his_spot_s_facing_and_more_trees_are_cut_together() {
+        let object = |id: u16, x: i32, movement: u8, trainer: u8, graphics: &str, flag: u16| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": flag, "movement": movement, "graphics": graphics, "script": "S", "trainer_type": trainer, "trainer_sight": 3});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {"number": [0, 0], "script": "", "coords": [], "hidden": [],
+            "objects": [object(1, 0, 8, 1, "", 0), object(2, 1, 1, 1, "", 0), object(3, 2, 8, 0, "", 0), object(4, 3, 8, 1, "", 0), object(5, 4, 1, 0, "OBJ_EVENT_GFX_CUT_TREE", 17)]}}})).unwrap();
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "trees": [[2, 2]]}])).unwrap();
+        laid.turned.insert("town".into(), HashMap::from([(1, (Side::West, false)), (2, (Side::West, false)), (3, (Side::West, false)), (4, (Side::North, true))]));
+        laid.lay_actors(&mut data);
+        let town = &data.maps["town"];
+        assert_eq!(town.objects.iter().take(4).map(|o| o.movement).collect::<Vec<_>>(), [0x09, 1, 8, 0x07], "standing trainer turned; one who looks about and one who is none keep theirs; faces holds");
+        let added = town.objects.iter().find(|o| o.local_id == ADDED_TREE).unwrap();
+        assert_eq!((added.at, added.flag, added.graphics.as_str()), (Cell(2, 2), 17, CUT_TREE));
+        let core = crate::core::Data::source();
+        let mut state = crate::core::State::new(&core, 42, 1234);
+        let mut shown = actors::Actors::default();
+        shown.load(&data, "town", &state, &[]).unwrap();
+        shown.remove(5, &mut state);
+        assert!(!shown.object(ADDED_TREE).unwrap().present, "CUT on the one takes them all");
     }
 
     #[test]

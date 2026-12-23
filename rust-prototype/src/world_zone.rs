@@ -84,6 +84,8 @@ pub struct Spot {
     pub id: String,
     pub kind: String,
     pub cell: Cell,
+    #[serde(default)]
+    pub facing: Option<Side>,
 }
 
 /// One zone as `zones/<zone>.json` holds it (what the game reads of it).
@@ -284,11 +286,12 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
             let layers = if off { Vec::new() } else { world_layer::read(folder)? };
+            let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
             let zones = ZonePlaces(made.zones).world(keep)?;
             if layers.is_empty() {
                 return Ok(zones);
             }
-            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal)
+            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing)
         }
     }
 }
