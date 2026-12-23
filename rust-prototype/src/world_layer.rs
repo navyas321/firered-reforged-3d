@@ -852,6 +852,11 @@ pub fn lay_what_holds(zones: World, mut layers: Vec<Layer>, present: &World, hea
     (Ok(zones), left)
 }
 
+/// A line for each place of FireRed's that stands as its old map in a laid world.
+pub fn fallbacks(_world: &World) -> Vec<String> {
+    Vec::new()
+}
+
 /// The ways between an old map and a laid place (D-1543): FireRed's own warps, their laid end on the zone's cell for FireRed's. A way
 /// with no walked cell there, or to a place that is in neither form, is left out and named. Old maps meet laid places by no edge.
 fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
@@ -1157,6 +1162,15 @@ mod tests {
     fn laid_world() -> World {
         let (zones, layers, present) = made();
         lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap()
+    }
+
+    /// A place of FireRed's that no zone holds stands as its old map, and the log says so by name.
+    #[test]
+    fn a_place_that_falls_back_to_its_old_map_is_named() {
+        let (zones, layers, present) = made();
+        let town = layers.into_iter().filter(|l| l.firered == "town").collect();
+        let world = lay(zones, town, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(fallbacks(&world), ["house: no zone of the made world holds it, FireRed's old map stands"]);
     }
 
     #[test]

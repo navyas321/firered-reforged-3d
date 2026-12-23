@@ -166,6 +166,11 @@ fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// How many of the folder's zones the game takes, and the others by their cause.
+pub fn coverage(_made: &Made) -> String {
+    String::new()
+}
+
 /// Reads `index.json` and every zone it lists. Each file is opened through `read_place_file`.
 pub fn read(folder: &Path) -> Result<Made, String> {
     let index: Index = parsed(&folder.join("index.json"))?;
@@ -780,6 +785,32 @@ mod tests {
             std::fs::write(dir.join("layers").join(format!("{id}.json")), text).unwrap();
         }
         dir
+    }
+
+    /// The Safari's meadow is shut all over until its layer opens it (`shut`): a zone like that is taken.
+    #[test]
+    fn a_zone_that_is_shut_all_over_until_its_layer_opens_it_is_taken() {
+        let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
+        let made = read(&folder("shut-zone", &[("meadow", meadow.into())], &[])).unwrap();
+        assert_eq!((made.zones.len(), made.left), (1, Vec::<String>::new()));
+    }
+
+    #[test]
+    fn the_count_of_zones_drawn_names_the_others_by_cause() {
+        let room = |id: &str, rest: &str| format!(r##"{{"zone": "{id}", "kind": "room", "cells": [".#"], "heights": [[0, 0]]{rest}}}"##);
+        let walled = |id: &str| (room(id, r#", "doors": [{"id": "d", "cells": [[1, 0]], "to": "good", "arrive": [0, 0], "face": "north"}]"#));
+        let zones = [("good", room("good", "")), ("one", walled("one")), ("two", walled("two"))];
+        assert_eq!(coverage(&read(&folder("counted", &zones, &[])).unwrap()),
+            "1 of 3 zones are drawn from the made world; not drawn: 2 for a door on a cell that is neither walked nor water (one, two)");
+    }
+
+    /// The one command for a whole made world: FR3D_WORLD_ZONES=<folder> ... -- zones_drawn --nocapture (the kept small world otherwise).
+    #[test]
+    fn the_zones_drawn_of_the_made_world_are_counted() {
+        let folder = setting(std::env::var_os(SETTING)).unwrap_or_else(|| Path::new(crate::PROJECT_ROOT).join("tests").join("fixtures").join("made-world"));
+        let made = read(&folder).unwrap();
+        eprintln!("{}", coverage(&made));
+        assert!(!made.zones.is_empty());
     }
 
     /// D-1543: one zone the game cannot take never refuses the world: it is named with its cause and left out, and the rest loads.
