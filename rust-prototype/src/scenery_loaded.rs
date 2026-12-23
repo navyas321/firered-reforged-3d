@@ -473,7 +473,7 @@ pub(super) fn track(
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility, Has<Children>)>,
     roots: Query<(&SceneRoot, Option<&SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>, Has<super::zone_scene::ZonePiece>)>,
-    (pieces, zone_pieces, spawner): (Query<&presentation::MapPiece>, Query<(&super::zone_scene::ZonePiece, Option<&SceneInstance>)>, Res<bevy::scene::SceneSpawner>),
+    (pieces, zone_pieces, spawner): (Query<&presentation::MapPiece>, Query<(&super::zone_scene::ZonePiece, Option<&SceneInstance>, Has<super::zone_scene::GivenUp>)>, Res<bevy::scene::SceneSpawner>),
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
     listing: (
         Option<Res<super::world_shots::WorldShots>>,
@@ -653,7 +653,7 @@ pub(super) fn track(
     }
     // Whatever else `rebuild` made for the place: something stands, nothing waits for its scene, every scene is instanced.
     let tag = presentation::map_tag(&map);
-    if !pieces.iter().any(|p| p.0 == tag) && !zone_pieces.iter().any(|(z, _)| z.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
+    if !pieces.iter().any(|p| p.0 == tag) && !zone_pieces.iter().any(|(z, ..)| z.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
         waiting.push("nothing of the place is drawn yet".to_string());
     }
     if !deferred.is_empty() {
@@ -674,7 +674,7 @@ pub(super) fn track(
             waiting.push(format!("{path} (not instanced)"));
         }
     }
-    out.made_zone = zone_pieces.iter().filter(|(z, instance)| z.0 == tag && made(*instance, &spawner)).count();
+    out.made_zone = zone_pieces.iter().filter(|(z, instance, _)| z.0 == tag && made(*instance, &spawner)).count();
     let loaded = waiting.is_empty() && failed.is_empty();
     if listing && out.entries != entries {
         out.entries = entries;

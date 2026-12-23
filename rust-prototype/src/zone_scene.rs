@@ -76,14 +76,21 @@ pub(super) struct ZonePiece(pub u64);
 #[derive(Component)]
 pub(super) struct Stood(pub String);
 
+/// A zone's model or piece whose file would not load after every try: nothing waits for it any longer.
+#[derive(Component)]
+pub(super) struct GivenUp;
+
+/// A zone's file that failed to load is asked for again.
+pub(super) fn retry_failed_zone_files() {}
+
 /// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
 /// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
-pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
-    let mut mine = pieces.iter().filter(|(piece, _)| piece.0 == tag).peekable();
+pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
+    let mut mine = pieces.iter().filter(|(piece, ..)| piece.0 == tag).peekable();
     if mine.peek().is_none() {
         return 1;
     }
-    mine.filter(|(_, instance)| !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+    mine.filter(|(_, instance, _)| !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
 }
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
@@ -817,6 +824,68 @@ mod tests {
         assert_eq!(playing, [1], "the model, once, with its one moving material");
     }
 
+    /// BUG-7a1f75ef: a zone's file that fails to load is asked for again, three times a second apart; then it is given up and not waited for.
+    #[test]
+    fn a_zone_s_file_that_fails_to_load_is_asked_for_again() {
+        use bevy::asset::{AssetLoader, LoadContext, LoadState, io::Reader};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::scene::ScenePlugin;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        #[derive(Asset, TypePath)]
+        struct Flaky;
+        /// Fails its first `bad` reads, then holds a scene.
+        #[derive(TypePath)]
+        struct Loader {
+            reads: Arc<AtomicUsize>,
+            bad: usize,
+        }
+        impl AssetLoader for Loader {
+            type Asset = Flaky;
+            type Settings = ();
+            type Error = std::io::Error;
+            async fn load(&self, _: &mut dyn Reader, _: &(), context: &mut LoadContext<'_>) -> Result<Flaky, std::io::Error> {
+                if self.reads.fetch_add(1, SeqCst) < self.bad {
+                    return Err(std::io::Error::other("a slow disk"));
+                }
+                context.add_labeled_asset("Scene0".into(), Scene::new(World::new()));
+                Ok(Flaky)
+            }
+            fn extensions(&self) -> &[&str] {
+                &["flaky"]
+            }
+        }
+        for (bad, reads_wanted) in [(2, 3), (99, 4)] {
+            let dir = firered_native_prototype::TestPath::new(format!("zone-retry-{}-{bad}", firered_native_prototype::test_run_id()));
+            std::fs::create_dir_all(&*dir).unwrap();
+            std::fs::write(dir.join("x.flaky"), b"x").unwrap();
+            let reads = Arc::new(AtomicUsize::new(0));
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
+                .init_asset::<Flaky>()
+                .register_asset_loader(Loader { reads: reads.clone(), bad })
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)))
+                .add_systems(Update, retry_failed_zone_files);
+            let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("x.flaky#Scene0");
+            let root = app.world_mut().spawn((SceneRoot(scene.clone()), ZonePiece(7), Stood("pallet x".into()))).id();
+            for _ in 0..120 {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(reads.load(SeqCst), reads_wanted, "bad reads: {bad}");
+            let state = app.world().resource::<AssetServer>().load_state(&scene);
+            assert_eq!(matches!(state, LoadState::Loaded), bad == 2, "bad reads: {bad}: {state:?}");
+            assert_eq!(app.world().get::<GivenUp>(root).is_some(), bad == 99, "given up only when every try failed");
+            if bad == 99 {
+                let left = app.world_mut()
+                    .run_system_once(|pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, 7))
+                    .unwrap();
+                assert_eq!(left, 0, "nothing waits for what was given up");
+            }
+        }
+    }
+
     /// The door's darkness counts a made zone's model and pieces as the arriving place's scenery: it holds while they are not placed (the
     /// made-up model never is) and, the pieces being placed, no longer counts them.
     #[test]
@@ -834,7 +903,7 @@ mod tests {
         let tag = crate::presentation::map_tag("pallet");
         let left = |app: &mut App, tag: u64| {
             app.world_mut()
-                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
+                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
                 .unwrap()
         };
         assert_eq!((left(&mut app, tag), left(&mut app, tag ^ 1)), (1, 1), "the model on its way; a place with nothing spawned");
