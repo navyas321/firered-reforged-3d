@@ -808,6 +808,13 @@ mod tests {
         assert_eq!((plain, open), ([(Cell(12, 3), 4.5)].into(), [(Cell(12, 3), 0.8)].into()));
     }
 
+    use crate::{Collision, Game, Input, collision, place_reads, route};
+
+    /// The made-up world beside the form (tools/letsgo/world/example): a town and the room behind its door.
+    fn example() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/letsgo/world/example")
+    }
+
     fn walk(game: &mut Game, world: &World, d: Cell) {
         for _ in 0..12 {
             game.tick(world, Input { direction: Some(d), run: false, interact: false });
