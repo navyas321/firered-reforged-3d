@@ -489,7 +489,13 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False):
+def memory_line(peak_line, unit, peak):
+    """The log's line for the most a worker had held by the end of `unit` (`run_ordered`'s `peak_line`: the unit's name), as the field's parts say theirs."""
+    print('field memory: %s %d bytes at most' % (peak_line(unit), peak), flush=True)
+
+
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False,
+                peak_line=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -504,12 +510,13 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     `longest_first(unit)`: a figure for how long a unit will take (a size of what it reads: nothing measured in this run); the units are handed to the
     workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
     still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out.
+    `peak_line(unit)` (memory only): the unit's name in a "field memory:" line, said as each unit ends; it changes nothing the gate decides.
     `unit_key(unit)` (memory only): the unit's name for MemoryGate's kept figures: a unit starts when ITS own peak of an earlier run (plus a margin) fits, each
     running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`)."""
     units = list(units)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
-        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, gate, unit_key, fresh, peak_line)
         results = [None] * len(units)
         for place, i in enumerate(order):
             results[i] = got[place]
@@ -523,6 +530,8 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
             if started:
                 started(i, unit)
             results[i] = func(unit)
+            if peak_line and memory:
+                memory_line(peak_line, unit, peak_memory())
             if finished:
                 finished(i, unit, results[i])
         return results
@@ -538,7 +547,7 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
         sys.path.insert(0, here)
     try:
         if memory:
-            return _run_gated(func, units, n, started, finished, initializer, initargs, results, gate, unit_key, fresh)
+            return _run_gated(func, units, n, started, finished, initializer, initargs, results, gate, unit_key, fresh, peak_line)
         # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
         # so a broken pool can name them.
         seen = {}
@@ -576,7 +585,7 @@ def _died(seen, e):
                       'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
 
 
-def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False):
+def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False, peak_line=None):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
     gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
@@ -608,6 +617,8 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         i = futures.pop(fut)
                         results[i], peak = fut.result()
                         gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
+                        if peak_line:
+                            memory_line(peak_line, units[i], peak)
                         if unit_key is not None:      # the log keeps each unit's own peak: what start figures are taken from (field_peaks.py)
                             print('unit memory: %s %d bytes at most' % (unit_key(units[i]), peak), flush=True)
                         if finished:
