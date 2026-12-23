@@ -37,6 +37,7 @@ mod battle_screen;
 use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
+mod picture_share;
 mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
@@ -1594,6 +1595,7 @@ fn main() {
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
+        .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
@@ -1744,6 +1746,7 @@ fn main() {
         // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
         // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
         .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
+        .add_systems(Update, models::hold_rooms.after(input).before(presentation::rebuild))
         .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
@@ -1771,6 +1774,7 @@ fn main() {
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .init_resource::<cpu_copies::MeshBounds>()
         .add_plugins(cpu_copies::GpuWatch { on: qa })
+        .add_plugins(picture_share::PictureShare)
         .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
         .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
