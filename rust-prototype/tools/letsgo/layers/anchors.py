@@ -50,14 +50,34 @@ def events(place):
 
 
 class Ledges(dict):
-    """FireRed's ledges {cell: way}, with `walls`: the (cell, way) steps a cell's one-way wall shuts (from either side)."""
+    """A place's ledges {cell: way}, with `walls`: the (cell, way) steps a cell's one-way wall shuts (from either side), and
+    `movers`: {cell: (way or None for a stop tile, "arrow" or "current")}."""
     walls = frozenset()
+    movers = {}
+
+
+def _ride(walked, movers, walls, cell, way):
+    """Where one who steps `way` onto the mover `cell` is put down. An arrow carries over plain floor to a stop tile or a wall, another arrow turns it;
+    a current carries only along its own cells and lets go on the first one past them."""
+    seen, kind = set(), movers[cell][1]
+    while True:
+        if cell in movers:
+            if movers[cell][0] is None:
+                return cell
+            way, kind = movers[cell]
+        elif kind == "current":
+            return cell
+        ahead = (cell[0] + way[0], cell[1] + way[1])
+        if ahead not in walked or (cell, way) in walls or (ahead, (-way[0], -way[1])) in walls or (cell, way) in seen:
+            return cell
+        seen.add((cell, way))
+        cell = ahead
 
 
 def distances(walked, start, ledges=None):
     """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto. A ledge is jumped its one way."""
     far = {start: 0}
-    walls = getattr(ledges, "walls", ())
+    walls, movers = getattr(ledges, "walls", ()), getattr(ledges, "movers", None)
     queue = deque([start])
     while queue:
         x, y = queue.popleft()
@@ -67,6 +87,8 @@ def distances(walked, start, ledges=None):
                 continue
             if ledges and ledges.get(cell) == (dx, dy):
                 cell = (cell[0] + dx, cell[1] + dy)
+            if movers and cell in movers and cell in walked:
+                cell = _ride(walked, movers, walls, cell, (dx, dy))
             if cell in walked and cell not in far:
                 far[cell] = far[(x, y)] + 1
                 queue.append(cell)
@@ -111,6 +133,17 @@ def _by_place(doors, spots):
             if best is None or (cost, abs(dx) + abs(dy)) < best[0]:
                 best = ((cost, abs(dx) + abs(dy)), pairs)
     return best[1] if best else {}
+
+
+def sides(place_events, cells, fr_walked, fr_ledges, ground, ledges):
+    """Which part of a zone a FireRed cell's thing belongs on: the cells walked to from the doors that reach it in FireRed. Returns at -> set, empty when
+    no anchored door tells."""
+    doors = [(distances(fr_walked, e["at"], fr_ledges), distances(ground, cells[e["id"]], ledges)) for e in place_events if e["kind"] == "warp" and e["id"] in cells]
+
+    def side(at):
+        return set().union(*[there for here, there in doors if _met(here, at) < FAR])
+
+    return side
 
 
 def door_of(place, zone, at, to, alias):
@@ -175,6 +208,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     landmarks = [e for e in all_events if e["id"] in cells]
     taken = set(cells.values())
     unplaced = []
+    side = sides(all_events, cells, fr_walked, fr_ledges, ground, zone.get("ledges"))
     for e in open_events:
         if e["id"] in cells:
             continue
@@ -182,7 +216,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         if (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
             by = min(landmarks, key=lambda o: abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]))
             want = (cells[by["id"]][0] + e["at"][0] - by["at"][0], cells[by["id"]][1] + e["at"][1] - by["at"][1])
-            cell = _free(zone["walked"], taken, want)
+            cell = _free(zone["walked"] & side(e["at"]), taken, want) or _free(zone["walked"], taken, want)
         if cell is None:
             unplaced.append(e["id"])
         else:
