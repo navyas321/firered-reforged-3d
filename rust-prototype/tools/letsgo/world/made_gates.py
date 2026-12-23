@@ -63,6 +63,13 @@ def parts(kind, length):
                 ('stone', (-0.4, 0.4, 1.46, 1.6, -0.4, 0.4))]
     if kind == 'rug':      # a mat one cell square, stretched by its row; a border about it
         return [('rug_edge', (-0.5, 0.5, 0.0, 0.008, -0.5, 0.5)), ('rug_cloth', (-0.44, 0.44, 0.008, 0.012, -0.44, 0.44))]
+    if kind == 'ice_spike':      # FireRed's pointed ice: a tall point and two lower ones, each three blocks narrowing upward
+        out = []
+        for cx, cz, high, wide in ((0.0, -0.05, 1.45, 0.3), (-0.24, 0.2, 0.85, 0.2), (0.26, 0.14, 1.0, 0.22)):
+            for i, (low, top, part) in enumerate(((0.0, 0.45, 1.0), (0.45, 0.75, 0.62), (0.75, 1.0, 0.28))):
+                half = wide * part
+                out.append(('ice', (cx - half, cx + half, low * high, top * high, cz - half, cz + half)))
+        return out
     if kind == 'electric_beam':
         posts = [('gate_post', (x, x + 0.25, 0.0, 1.2, -0.125, 0.125)) for x in (a, b - 0.25)]
         return posts + [('gate_beam', (a + 0.25, b - 0.25, y, y + 0.1, -0.05, 0.05)) for y in (0.45, 0.85)]

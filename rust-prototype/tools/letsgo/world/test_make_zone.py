@@ -1166,7 +1166,7 @@ def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('cave'), of('generic_building_2'), of(None)] == [
         'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'room', 'room']
     # the Seven Island house is the one room with the Seafoam pictures (FireRed's shut door): a home, not a cave
-    assert of('seafoam_islands', name='seven_island_house_room1') == 'room'
+    assert of('seafoam_islands', name='seven_island_house_room1') == 'room_warden'      # the warden's home: the nearest Let's Go room
     assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
@@ -1921,3 +1921,82 @@ def test_altering_cave_and_dunsparce_tunnel_wear_their_caves_rock_and_the_safari
         assert {(x, 6) for x in range(8, 13)} | {(8, z) for z in (7, 8, 9)} | {(10, 8), (11, 7), (12, 9)} <= taken
     rows, _, taken = of('safari_secret_house')
     assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said
+
+
+def test_fire_red_s_ice_spikes_stand_as_made_cones_in_seafoam_s_rock(tmp_path, monkeypatch):
+    """Icefall's pointed ice (metatile 0x2a7: 1F (5,9), (5,10), (14,9); B1F (21,3), (21,5)): Let's Go has no icicle, so one is made by rule
+    and wears Seafoam's wall material; no rock of the mounds' rule stands in it."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r020d0101.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', ice=(150, 190, 230, 255))
+    colours = {}
+    model = dict(textures=['ice'], materials=[dict(name='rock', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
+    settings = [dict(name='rock', shader='FieldObjectShader', switches={}, values={}, colors=colours, render={}, maps=[dict(slot='Texture01', picture='ice', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    made = pieces.worn_rule('ice_spike', 'r020d0101', 'rock')
+    j, _ = read((tmp_path / made[0]).read_bytes())
+    assert [m['name'] for m in j['materials']] == ['rock']
+    assert pieces.worn_rule('ice_spike', 'r020d0101', 'no_such') is None
+    heights = [box[3] for _, box in make_zone.made_gates.parts('ice_spike', 1)]
+    assert max(heights) >= 1.2 and min(box[2] for _, box in make_zone.made_gates.parts('ice_spike', 1)) == 0.0
+
+    said = []
+
+    class Rows(make_zone.Pieces):
+        def worn_rule(self, kind, zone, material):
+            self.size['spike'] = [1.0, 1.0]
+            return 'spike', set(), 0, True
+    cells = ['#' * 30] * 30
+    for room, at in (('icefall_cave_1f', [(5, 9), (5, 10), (14, 9)]), ('icefall_cave_b1f', [(21, 3), (21, 5)])):
+        rows, _, taken = make_zone.furnished(dict(zone=room, width=30, height=30, cells=cells), Rows('', str(tmp_path), str(tmp_path)), said.append)
+        assert sorted((int(r['at'][0]), int(r['at'][2])) for r in rows) == sorted(at) and taken == set(at), room
+    assert not said
+
+
+def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    for name, kind, zone in (('resort_gorgeous_house', 'room_museum', 't003r0102'), ('seven_island_house_room2', 'room_gate', 'r022g0101'),
+                             ('four_island_lorelei_house', 'room_lodge', 's001r0101'), ('two_island_game_corner', 'room_corner', 't007r0601'),
+                             ('seven_island_house_room1', 'room_warden', 't008r0201')):
+        assert make_zone.dress_kind(dict(zone=name, kind='room', tileset='house')) == kind, name
+        entry = table['kinds'].get(kind, {})
+        assert kind in table['made'] and entry.get('from') == zone, name
+        if kind != 'room_gate':      # the gate house's wall has nothing to cut: the block stands
+            assert entry['rock']['from'] == zone and entry['wall'] in entry['rock']['material'] and entry['rock']['faces'] == [0, 90, 270], name
+    assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room'
+
+
+def test_a_model_without_indices_is_read_as_its_corners_in_order():
+    """Two Pokemon models carry none: the solid heights' reader stopped Route 24 and Cinnabar Island (KeyError)."""
+    binary = struct.pack('<9f', 0, 0, 0, 256, 0, 0, 0, 0, 256)
+    j = dict(accessors=[dict(bufferView=0, componentType=5126, type='VEC3', count=3)], bufferViews=[dict(buffer=0, byteLength=36)],
+             nodes=[dict(mesh=0)], meshes=[dict(primitives=[dict(attributes=dict(POSITION=0))])])
+    head = json.dumps(j).encode()
+    head += b' ' * (-len(head) % 4)
+    data = struct.pack('<III', 0x46546C67, 2, 28 + len(head) + 36) + struct.pack('<II', len(head), 0x4E4F534A) + head + struct.pack('<II', 36, 0x004E4942) + binary
+    ((_, corners),) = make_zone.made_triangles(data)
+    assert corners == [(0, 0, 0), (256, 0, 0), (0, 0, 256)]
+
+
+def test_a_picture_already_written_for_one_zone_is_not_encoded_again_for_the_next(tmp_path, monkeypatch):
+    """Every place encoded its area's pictures anew, most of step 4's minutes. The same pixels and sampler give the same file."""
+    from PIL import Image
+    world = tmp_path / 'world'
+    for folder in ('one', 'two'):
+        (tmp_path / folder).mkdir()
+        Image.new('RGBA', (8, 8), (10, 200, 30, 255)).save(tmp_path / folder / 'leaf.png')
+    real, encoded = make_zone.mips.picture, []
+
+    def counted(data, name=''):
+        encoded.append(name)
+        return real(data, name)
+    monkeypatch.setattr(make_zone.mips, 'picture', counted)
+    first = make_zone.Pictures(str(world), str(tmp_path / 'one')).uri('leaf', {'wrap': 1})
+    again = make_zone.Pictures(str(world), str(tmp_path / 'two')).uri('leaf', {'wrap': 1})
+    other = make_zone.Pictures(str(world), str(tmp_path / 'two')).uri('leaf', {'wrap': 2})
+    assert first == again != other and (world / first).read_bytes() == real((tmp_path / 'two' / 'leaf.png').read_bytes()) and len(encoded) == 2
+    (world / first).unlink()      # a world folder emptied since: the file is written again
+    assert make_zone.Pictures(str(world), str(tmp_path / 'one')).uri('leaf', {'wrap': 1}) == first and (world / first).is_file()

@@ -61,3 +61,11 @@ def test_a_way_anchored_on_a_shut_cell_with_no_door_there_gets_a_made_door_befor
     made = []
     got = doors.unled(place, zone, cells, made, {"house": ["zh"], "warehouse": ["zw"], "back": ["zb"]}, {"warp:6,6"})
     assert got == [{"cell": (2, 2), "to": "warehouse", "event": "warp:2,1"}] and made == got and cells["warp:2,1"] == (2, 2)
+
+
+def test_only_a_door_of_fire_red_s_gets_a_leaf():
+    """Silph Co.: single green doors stood before walls where FireRed has stairs and warp pads."""
+    place = {"tiles": [[0] * 3], "behaviors": [0x69, 0x6B, 0x67]}
+    made = [{"cell": (0, 0), "event": "warp:0,0"}, {"cell": (1, 0), "event": "warp:1,0"}, {"cell": (2, 0), "event": "warp:2,0"}]
+    doors.marked(place, made)
+    assert [d.get("mark", True) for d in made] == [True, False, False]
