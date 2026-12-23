@@ -108,8 +108,8 @@ const TUNE: Vec4 = Vec4::new(1.7, 0.6, 0.93, 1.0);
 /// the surface's colour, as strong as the outline against grass needs); z: overall gain.
 const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 
-/// How people and Pokemon are shaded. The default is classic-colour (D-54): classic lighting, the shaded
-/// side's colour from the texture. Hidden switches, with no Settings row: `--char-shading classic` (the
+/// How people and Pokemon are shaded (`char_flags`). By default a Pokemon is classic-colour (D-54: classic lighting, the shaded
+/// side's colour from the texture) and a person Let's Go's own way. Hidden switches, with no Settings row: `--char-shading classic` (the
 /// 0.4.0 look, grey in the shade) and `--char-shading letsgo` (Let's Go's own shading, D-48).
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
 pub(super) struct CharShading {
@@ -158,6 +158,21 @@ pub(super) struct LookOnly(pub Option<String>);
 /// LEye...) and of a person (eye) has "eye" in its name.
 fn is_eye_material(name: Option<&str>) -> bool {
     name.is_some_and(|n| n.to_ascii_lowercase().contains("eye"))
+}
+
+/// Which shading a person's or a Pokemon's material takes. A person takes Let's Go's own (their colour as bright as the scene's sun-lit white, their
+/// shade colour turned away): by the standard lighting they stood in grey shade beside a world lit its own way (BUG-3bfe5ac0). A Pokemon keeps the
+/// classic brightness in its own colour. `--char-shading classic` is the 0.4.0 look for both, `letsgo` Let's Go's for both.
+fn char_flags(kind: u32, pokemon: bool, shading: &CharShading) -> u32 {
+    if kind != KIND_CHAR {
+        0
+    } else if shading.letsgo || (shading.classic_colour && !pokemon) {
+        F_LETSGO_CHAR
+    } else if shading.classic_colour {
+        F_CLASSIC_COLOUR
+    } else {
+        0
+    }
 }
 
 /// Whether a material's painted darks are kept (F_PAINTED_DARKS): a Pokemon's (Let's Go's Pokemon shaders all start with
@@ -1216,8 +1231,7 @@ pub(super) fn swap(
         if blend5 { flags |= F_BLEND5; }
         if lg["side_uv"].as_u64() == Some(1) { flags |= F_SIDE_UV1; }
         if cloud.is_some() { flags |= F_CLOUD; }
-        if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
-        if kind == KIND_CHAR && shading.classic_colour { flags |= F_CLASSIC_COLOUR; }
+        flags |= char_flags(kind, keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")), &shading);
         if kind == KIND_CHAR { flags |= look.mode; }
         let eye = kind == KIND_CHAR && is_eye_material(material_name.map(|n| n.0.as_str()));
         if eye { flags |= F_EYE; }
@@ -1288,7 +1302,7 @@ pub(super) fn swap(
                     deep: v4(&lg["deep_color"], edge_says(lg)),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
-                    tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
+                    tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., 0., ground_mix(lg)),
                     stripe: Vec4::ZERO,
                     stripe_field: Vec4::ZERO,

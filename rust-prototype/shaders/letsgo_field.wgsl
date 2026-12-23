@@ -11,14 +11,14 @@
 // - honours the importer's alpha-test threshold (`discard`);
 // - draws the sky dome unlit (still through post-lighting processing);
 // - with Settings H (F_ON) adds the material's own rim colour and the overall gain (`tune`);
-// - with `--char-shading letsgo` (hidden, off by default: the owner kept the classic look, D-48),
-//   people and Pokemon (KIND_CHAR) are shaded the Let's Go way instead of with PBR (BL-2946): the lit side is the colour texture, the shaded side the shadow-colour
+// - people are shaded the Let's Go way (letsgo_material::char_flags), and with `--char-shading letsgo` (hidden) Pokemon too,
+//   instead of with PBR (BL-2946): the lit side is the colour texture, the shaded side the shadow-colour
 //   texture (t1), the back the shadow colour times the material's deep-shadow colour, blended by the
 //   material's light table (t3) at the sun's angle and shadow. A material without a shadow-colour
 //   texture (people) gets one derived from its colour: darker and more saturated, by the median
 //   relation of Let's Go's own shadow textures to their colour textures. The rim is the surface's own
 //   colour times the material's rim colour, never plain white.
-// - with `--char-shading classic-colour` (hidden, off by default, BL-2954 / D-49), people and Pokemon
+// - by default (BL-2954 / D-49) Pokemon
 //   keep the classic lighting's brightness at every pixel, so shadows fall exactly as in classic, but
 //   take their colour from their own texture: on the lit side its hue and saturation, on the shaded side
 //   the same hue with the saturation raised as Let's Go's own shadow textures raise it; the rim keeps
@@ -235,8 +235,6 @@ const SHADOW_SIDE: f32 = 0.45;
 // luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
 const DERIVED_DARK: f32 = 0.64;
 const DERIVED_SAT: f32 = 1.55;
-// What the standard lighting gives a fully rough face seen head on of the even (ambient) light.
-const AMBIENT_ON_ROUGH: f32 = 0.45;
 // Foliage's shaded side: this bright against its lit side (Let's Go's trees keep their shade light).
 const FOLIAGE_SHADE: f32 = 0.8;
 const FOLIAGE_GAIN: f32 = 1.0;
@@ -1009,12 +1007,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 out.color = vec4<f32>(out.color.rgb * (capped / m), out.color.a);
             }
         }
-    }
-    // A person takes the even light whole.
-    // The made world's own shading takes it whole; the standard lighting gives a rough face less than half, so a person in a room of
-    // mostly even light stood grey. (A Pokemon's colour is its own mix and is left.)
-    if (lg.kind == KIND_CHAR && (lg.flags & F_POKEMON) == 0u && !toon) {
-        out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * view_bindings::lights.ambient_color.rgb / lg.light_ref * (1.0 - AMBIENT_ON_ROUGH), out.color.a);
     }
     if (lg.kind != KIND_SKY && on && !toon && !own_water) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
