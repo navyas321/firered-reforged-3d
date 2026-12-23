@@ -2064,7 +2064,9 @@ pub(super) fn images(
     let mut ids: Vec<AssetId<Image>> = Vec::new();
     for e in events.read() {
         match e {
-            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => ids.push(*id),
+            // `Added` alone, never `LoadedWithDependencies`: that one is sent in PreUpdate of the frame the file lands, `Added` in its PostUpdate,
+            // so a chain started on it took the pixels before the render world had cloned them, and the card got an empty picture (BUG-b68869bf).
+            AssetEvent::Added { id } => ids.push(*id),
             // A picture the render world took out of the main world (its extraction, `Assets::remove`) is gone with what was done for it:
             // if its file is read again the fresh copy arrives as an `Added` of the same id, and when it has one level (a .glb written
             // before its pictures carried their chains) it is to be mipped, clamped and made GPU-only again, not skipped as done.
@@ -3261,8 +3263,18 @@ mod chain_tests {
     /// Whether `images` runs (a test that must see a picture as its file wrote it, before any chain is built, starts it itself).
     #[derive(Resource)]
     struct ImagesOn(bool);
-    fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
-        sent.0.extend(events.read().cloned());
+    /// Pictures announced as new whose pixels were already gone at the end of that frame.
+    #[derive(Resource, Default)]
+    struct Bare(Vec<AssetId<Image>>);
+    fn record(mut events: MessageReader<AssetEvent<Image>>, images: Res<Assets<Image>>, mut sent: ResMut<Sent>, mut bare: ResMut<Bare>) {
+        for e in events.read() {
+            if let AssetEvent::Added { id } = e {
+                if images.get(*id).is_some_and(|i| i.data.is_none()) {
+                    bare.0.push(*id);
+                }
+            }
+            sent.0.push(e.clone());
+        }
     }
 
     /// The file's two pictures (leaf, ramp), each held from inside the read that makes it.
@@ -3343,6 +3355,7 @@ mod chain_tests {
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
+            .init_resource::<Bare>()
             .insert_resource(ImagesOn(images_on))
             .add_systems(Update, images.run_if(|on: Res<ImagesOn>| on.0))
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
@@ -3371,6 +3384,19 @@ mod chain_tests {
     /// fresh copy a `Modified`) and with them taken out first, as the game's extraction takes them (each fresh copy an `Added`); either
     /// way each fresh copy (both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering, the ramp
     /// clamped, by the end of the frame it arrives.
+    #[test]
+    fn a_picture_the_chain_is_built_for_has_its_pixels_when_the_render_world_first_takes_it() {
+        // BUG-b68869bf: the render world clones a picture at the end of the frame its `Added` is sent. `images` took the pixels of one
+        // without a chain on `LoadedWithDependencies`, sent earlier in that same frame: the card got an empty picture, drawn black.
+        let (mut app, _dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id } if *id == leaf.id())), "the leaf was announced");
+        assert!(app.world().resource::<Bare>().0.is_empty(), "pictures announced with no pixels: {:?}", app.world().resource::<Bare>().0);
+    }
+
+    /// Row scenery-textures-decoded: (see below).
     #[test]
     fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
         let (mut app, dir, file, leaf, ramp) = tree_app("--write", true);
