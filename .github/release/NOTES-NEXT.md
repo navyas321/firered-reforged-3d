@@ -31,7 +31,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Setup**
 
 - When a piece of the water, border or wall steps runs out of memory, Setup makes it again on its own.
-- When memory runs out while Setup makes a Pokémon or a person from Let's Go, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
+- When memory runs out while Setup makes a Pokémon or a person from Let's Go or Brilliant Diamond, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
 - After a long time without updating, Setup says so in one short line instead of listing every change.
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
@@ -148,6 +148,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 4 the sky shows through the floor by a gate's doorway, torn ground and dark holes lie beside the gate, and a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
+- Maps: The sea is a dull grey-blue with hardly any foam; in Let's Go it is bright blue, with white flecks and a white line round rocks and shores.
+- Maps: Some beaches are flat yellow blocks with straight sides, as on Routes 19 and 20.
+- Maps: Nugget Bridge's golden arches and posts have jagged grey patches.
+- Maps: A Bug Catcher's net is a solid grey cone.
+- Maps: On Route 4, before Mt. Moon, dark boards stand behind the trees and a thin green ring lies on the ground.
+- Maps: Outside, a Pokémon Center's door stands open beside its doorway, as on Route 4.
 - Maps: In the east of the Safari Zone rows of bright green rock lumps stand beside the paths.
 - Maps: In parts of the Safari Zone flowers and their shadows float over the ledge and the path.
 - Maps: On Route 19 the shore is flat dark-green plates with black slits.
