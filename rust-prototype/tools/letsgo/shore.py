@@ -407,6 +407,70 @@ def drop_behind(path, edges):
     return taken
 
 
+END_REACH = 0.3     # a cliff face that runs into a made face's end and stops this near its line is brought to it
+END_GOES_ON = 0.5   # ... when it goes on this far into the land
+
+
+def square_ends(path, edges):
+    """Route 12's boardwalk (maps-read): the model's cliff faces stand a quarter of a tile off the cells the made faces stand on. A steep face that runs across a
+    made face's line at one of its ends and on into the land, ending within END_REACH of the line, ends ON it: past it, it lay as a flap over the water; short of
+    it, a slit led into the underside. The number of points moved (a point two triangles share counts once). The file's nodes each have their own mesh (`unshare`)."""
+    import low_over_walked
+    ends = [(e['a'], e['b'], e['d'], max(e['tops']), e['bottom']) for e in edges if not (e['d'][0] and e['d'][1])]
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    moved = 0
+    for i, m in list(low_over_walked._nodes(j)):
+        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
+            name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+            own = name.split('|')[0]
+            if 'indices' not in p or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+                continue
+            local = harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])
+            pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3)) for v in local]
+            idx = [r[0] for r in harbour_rules._accessor(j, b, start, p['indices'])]
+            to = {}
+            for k in range(0, len(idx) - 2, 3):
+                tri = [pos[idx[k + n]] for n in range(3)]
+                for a, c, (dx, dz), top, bottom in ends:
+                    across = [(v[0] - a[0]) * dx + (v[2] - a[1]) * dz for v in tri]
+                    if not (min(abs(x) for x in across) <= END_REACH and max(across) >= END_GOES_ON and min(across) >= -END_REACH):
+                        continue
+                    along = [v[2] if dx else v[0] for v in tri]
+                    if max(along) - min(along) > 0.1 or min(abs(along[0] - (a[1] if dx else a[0])), abs(along[0] - (c[1] if dx else c[0]))) > END_REACH:
+                        continue
+                    if max(v[1] for v in tri) > top + 0.1 or min(v[1] for v in tri) < bottom - 1.0:
+                        continue
+                    for n, x in enumerate(across):
+                        if 1e-4 < abs(x) <= END_REACH:
+                            to[idx[k + n]] = (pos[idx[k + n]][0] - x * dx, pos[idx[k + n]][1], pos[idx[k + n]][2] - x * dz)
+            if not to:
+                continue
+            rows = [tuple(v) for v in local]
+            for n, w in to.items():      # back into the node's own frame
+                rows[n] = _unplaced(m, w)
+            p['attributes']['POSITION'] = wet_rules._append(j, b, start, rows, p['attributes']['POSITION'])
+            moved += len(set(to.values()))
+    if moved:
+        _put(path, j, b, start)
+    return moved
+
+
+def _unplaced(m, w):
+    """The point of a node's own frame that its matrix `m` (rows of 4) puts at `w`."""
+    r = [[m[i][k] for k in range(3)] for i in range(3)]
+    d = [w[i] - m[i][3] for i in range(3)]
+    det = (r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0]) + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]))
+    out = []
+    for k in range(3):
+        s = [row[:] for row in r]
+        for i in range(3):
+            s[i][k] = d[i]
+        out.append((s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) - s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0])
+                    + s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0])) / det)
+    return tuple(out)
+
+
 def cut(got, files, levels):
     """Rule b and c on the files: nothing of ground stays over any water cell's water, cut at the cells' edges; the model's pieces behind a made face go.
     The files changed."""
@@ -416,6 +480,7 @@ def cut(got, files, levels):
         n = unshare(f) if levels else False
         n = bool(wet_rules.cut_ground(f, dict(levels))) or n if levels else n
         n = bool(drop_behind(f, made)) or n
+        n = bool(square_ends(f, made)) or n
         if n:
             changed.append(f)
     return changed
