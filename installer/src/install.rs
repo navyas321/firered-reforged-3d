@@ -978,6 +978,12 @@ fn letsgo_made(scripts: &[&str]) -> u64 {
     LETSGO_MADE + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
 }
 
+/// What Setup says of Let's Go once its files are chosen, `program` their program files' size.
+pub(crate) fn letsgo_note(program: u64) -> String {
+    let gb = letsgo_peak(program, false).div_ceil(1 << 30);
+    format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 9 GB.")
+}
+
 /// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
 /// game is as large (4,282 MiB kept from 4,294 MiB of files). `kept`: the unpacked game of the last run is there already and is reused.
 ///   - at the unpack: the copies of the program files and the unpacked game beside them;
@@ -2993,6 +2999,18 @@ mod tests {
         assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 8);
         // Larger program files: the unpack is the peak.
         assert_eq!(letsgo_peak(8 << 30, false), (16 << 30) + LETSGO_SPARE);
+    }
+
+    /// What Setup says beside the chosen files, and its refusal, with the made world among what is made: the figures are the
+    /// check's own, and the peak is no longer said to be the unpack's.
+    #[test]
+    fn what_setup_says_of_lets_gos_disk_counts_the_made_world() {
+        let program = 4_294u64 << 20;
+        let note = letsgo_note(program);
+        assert!(note.contains("needs about 12 GB of free space while it unpacks and is made"), "{note}");
+        assert!(note.contains("Afterwards it uses about 11 GB"), "{note}");
+        let fresh = letsgo_space_message(false, 12 << 30);
+        assert!(fresh.contains("needs about 12 GB while it unpacks and is made"), "{fresh}");
     }
 
     /// The free-disk check asks for what the stage holds at its peak: the copies of the program files and the unpacked game beside them
