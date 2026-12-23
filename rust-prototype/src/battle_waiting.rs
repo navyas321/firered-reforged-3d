@@ -335,6 +335,7 @@ mod tests {
         assert!((pose.eye[0] - 2.).abs() < 0.01 || (pose.eye[0] - 1.).abs() < 0.01, "half a second into the first clip: {:?}", pose.eye);
     }
 
+    // (The default clip is asked for by its name: the clips are in the order of their names, so its place is not the first.)
     #[test]
     fn a_faint_takes_the_camera_from_a_waiting_clip_which_then_starts_again() {
         let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
@@ -348,7 +349,7 @@ mod tests {
         run(&mut answer, &mut wait, &clips, 0.25);
         answer.cue(crate::battle_camera::Cue::Menu);
         let pose = (0..60).find_map(|_| run(&mut answer, &mut wait, &clips, 0.05)).expect("the clip comes back");
-        assert!(pose.eye[0] < 0.5 && wait.now == Some(0), "from its own start: {:?}", pose.eye);
+        assert!(pose.eye[0] < 0.5 && wait.now.map(|i| clips[i].name.as_str()) == Some(FIRST), "from its own start: {:?}", pose.eye);
     }
 
     #[test]
@@ -359,7 +360,7 @@ mod tests {
         assert!(run(&mut answer, &mut wait, &clips, 0.25).is_none());
         answer.cue(crate::battle_camera::Cue::Menu);
         let pose = (0..60).find_map(|_| run(&mut answer, &mut wait, &clips, 0.05)).expect("the clip comes back");
-        assert!(pose.eye[0] < 0.5 && wait.now == Some(0), "{:?}", pose.eye);
+        assert!(pose.eye[0] < 0.5 && wait.now.map(|i| clips[i].name.as_str()) == Some(FIRST), "{:?}", pose.eye);
     }
 
     #[test]

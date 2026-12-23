@@ -774,7 +774,8 @@ def test_preflight_names_every_file_the_chosen_stages_read():
             make_romfs(root, all_, skip=(what,))
             miss = all_.romfs_misses(root, stages)
             assert len(miss) == 1 and what in miss[0] and "does not look like a Let's Go RomFS root" in miss[0], (what, miss)
-            if what not in roots and what != 'bin/archive/field/buildmodel.gfpak':
+            # (two stages read each of these two, and the miss names the first: the catch's cameras joined the items' ball camera)
+            if what not in roots and what not in ('bin/archive/field/buildmodel.gfpak', 'bin/archive/capture/capture_game.gfpak'):
                 assert script in miss[0], (what, script, miss)   # the kit and the rooms both read buildmodel.gfpak: named once, for the first stage
             if what not in roots:
                 # a run of only the stages that never read it does not need it
