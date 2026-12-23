@@ -100,6 +100,11 @@ def placed(bones, bone, p, direction=False):
     return tuple(p)
 
 
+# (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
+# encoding one (its chain, deflated) took most of the minutes the models are made in
+WRITTEN = {}
+
+
 class Pictures:
     """The world's one folder of pictures: each written once under the name of its bytes and sampler."""
 
@@ -117,8 +122,11 @@ class Pictures:
         key = (name, json.dumps(sampler, sort_keys=True))
         if key not in self.made:
             data = self.source(name)
+            seen = data and (self.world, hashlib.sha256(data).digest(), key[1])
             if data is None:
                 self.made[key] = None
+            elif seen in WRITTEN and os.path.isfile(os.path.join(self.world, WRITTEN[seen])):
+                self.made[key] = WRITTEN[seen]
             else:
                 data = mips.picture(data, name)
                 uri = '%s/%s.ktx2' % (PICTURES, hashlib.sha256(data + key[1].encode()).hexdigest()[:24])
@@ -129,7 +137,7 @@ class Pictures:
                     with open(tmp, 'wb') as f:
                         f.write(data)
                     os.replace(tmp, into)
-                self.made[key] = uri
+                self.made[key] = WRITTEN[seen] = uri
         return self.made[key]
 
 
