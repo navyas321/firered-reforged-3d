@@ -52,6 +52,7 @@ walk of the world alone begins (the bedroom).
 | `joins` | see below |
 | `spots` | see below |
 | `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
+| `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...]}]`, the model's named parts (the hashes left out) and the cells their faces lie over; the layers lay FireRed's answering furniture by it |
 | `light` | a name in `lights.json` |
 | `toward` | that set's directions as numbers: `{"directed": [[x, y, z], x4], "shadow": [x, y, z]}`, the way each light travels |
 | `model` | `"models/<zone>.glb"`, from the folder above |
@@ -126,7 +127,10 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `trees` | `[[x, z], ...]`: more cut trees than FireRed has, across a way its one tree shut and Let's Go leaves wider: the maker stands `iaigiri_tree` on each, and CUT on the tree beside them takes them all |
 | `open` | `[[x, z], ...]`, only where the zone lists `shut`: those cells, ground with the layer on (FireRed's story opens what stands before them) |
 | `blocked` | `[{"cell": [x, z], "what": model}]`, only where a row shuts cells: a way FireRed shuts with one thing and Let's Go leaves wider. The cell is blocked and the maker stands `what` on it (nothing blocks unseen); extra cut trees are under `trees` instead |
-| `gates` | `[{"cells": [[x, z], ...], "model": name, "spot": id, "at": [x, y, z], "turn": t}]`: what a script opens or shuts (its set-tile commands change the walking of those cells); it stands while a cell of it is shut. `model` is the zone's own object spot's model name (the maker knows its `pieces/<hash>.glb`); `null` when no object spot stands within 2 cells (the gate is part of the zone's model, or has no look yet) |
+| `gates` | `[{"cells": [[x, z], ...], "model": name, "spot": id, "at": [x, y, z], "turn": t}]`: what a script opens or shuts (its set-tile commands change the walking of those cells); it stands while a cell of it is shut. `model` is the zone's own object spot's model name (the maker knows its `pieces/<hash>.glb`); `null` when no object spot stands within 2 cells, and then `"make"` names what the maker stands on each cell while it is shut: `rock_barrier`, `counter`, `electric_beam`, `shutter`, `gym_barrier`, `mansion_gate`, `league_door`, `barrier` |
+| `steps` | `false` on the Safari's first field alone (GO Park's meadow, place `safari_meadow`, D-1507): no step of the Safari Game is counted on it |
+| `acts` | `[{"cell": [x, z], "behavior": n}]`: FireRed furniture that answers by its cell's behaviour (bookshelf, Mart shelf, TV, trash can, ...; `metatile_scripts.rs`): A facing `cell` runs what behaviour `n` runs there, when no person, sign or hidden item answers first (FireRed's own order and facing rule) |
+| `dress2` | `{"set": name, "grade": "A" / "B" / "C" / "B slide, C rest"}`, only on the added places that have a second dress from Sinnoh's pieces (`layers/dress2.py`); a dress maker writes `models/<zone>.sinnoh.glb` beside the zone's model and changes neither zone nor layer |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
@@ -155,5 +159,14 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
 | `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
+| `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the model for it is the maker's (`models/<zone>@<name>.glb`) |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.
+
+### The dress of one added place (what the maker must do; `make_zone.dressed`, not written)
+1. In: `zones/<zone>.json` (no `source`) and the dress of its kind: `{"floor": {floor kind: piece uri}, "wall": piece uri}`, each piece one cell wide, cut once from a Let's Go zone.
+2. Out: `models/<zone>.json` `pieces`, the same rows a spot's model makes (`model`, `at`, `turn`, `scale`). The place has no model of its own: no `.glb`.
+3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height.
+4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
+5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
+To check in the game's code (seat of the game): that a zone with no `models/<zone>.glb` is drawn from its pieces.

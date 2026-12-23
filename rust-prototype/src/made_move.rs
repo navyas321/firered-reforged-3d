@@ -1,0 +1,550 @@
+//! A move played as its own game made it (D-1522): the file Setup makes from that game (tools/letsgo/moves/made.py, the steps of
+//! moves/FORM.md and each particle emitter's record) read, and what it shows at a frame: the camera, the sprites of its particles.
+//! Plain numbers: places are metres in the world, a Pokemon's `Anchor` turns the game's own places (x, y up, z ahead) into them.
+//! What of the game's move is not shown yet: the Pokemon's own motions and hiding, the effect models, the screen's colour, tints,
+//! a picture's second colour, and child emitters.
+use serde::Deserialize;
+use std::collections::HashMap;
+
+/// The file's lengths are the game's units, 100 to a metre.
+const UNIT: f32 = 0.01;
+/// No emitter keeps more particles than this alive (a guard, not the game's).
+const MOST: usize = 200;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Step {
+    pub at: f32,
+    pub to: f32,
+    #[serde(rename = "do")]
+    pub what: String,
+    pub who: usize,
+    pub node: u32,
+    pub pos: [f32; 3],
+    pub look: [f32; 3],
+    pub fov: f32,
+    pub handle: u32,
+    pub file: String,
+    pub scale: Option<[f32; 3]>,
+    pub variant: u32,
+    pub srate: f32,
+    pub erate: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Picture {
+    pub file: String,
+    pub across: u32,
+    pub down: u32,
+    pub frames: u32,
+    /// Its values are not sRGB ones (a mask, which is its own alpha).
+    #[serde(default)]
+    pub linear: bool,
+}
+
+/// How a particle's picture is laid on what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blend {
+    Over,
+    #[default]
+    Add,
+    Subtract,
+    Screen,
+    Multiply,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Emitter {
+    pub delay: f32,
+    pub duration: f32,
+    pub count: f32,
+    pub every: f32,
+    pub life: f32,
+    pub life_random: f32,
+    pub size: [f32; 3],
+    pub size_random: [f32; 3],
+    pub speed: f32,
+    pub push: f32,
+    pub direction: [f32; 3],
+    pub radius: [f32; 3],
+    pub position_random: f32,
+    pub turn_random: f32,
+    pub follows: bool,
+    pub blend: Blend,
+    /// The colour is multiplied by this (0: not said).
+    pub bright: f32,
+    /// Added to a particle's speed each frame.
+    pub fall: [f32; 3],
+    /// The share of its speed a particle keeps each frame (0: not said, all of it).
+    pub drag: f32,
+    /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
+    pub shape: String,
+    pub arc: f32,
+    /// Radians a frame, the width of its random part, and the share of it kept each frame.
+    pub spin: f32,
+    pub spin_random: f32,
+    pub spin_drag: f32,
+    /// Radians at birth, and the share they may fall short.
+    pub rotation: f32,
+    pub rotation_random: f32,
+    pub colour: Vec<[f32; 4]>,
+    pub alpha: Vec<[f32; 2]>,
+    pub grow: Vec<[f32; 4]>,
+    pub picture: Option<Picture>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Move {
+    rate: f32,
+    end: f32,
+    steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct File {
+    format: u32,
+    #[serde(rename = "move")]
+    made: Move,
+    files: HashMap<String, Vec<Emitter>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Made {
+    pub rate: f32,
+    pub end: f32,
+    steps: Vec<Step>,
+    pub files: HashMap<String, Vec<Emitter>>,
+}
+
+/// Where a Pokemon's point stands and which way its owner faces (radians about the up axis; 0 looks along +z).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    pub pos: [f32; 3],
+    pub yaw: f32,
+}
+
+impl Anchor {
+    /// A place the game gives beside this one, in the world.
+    pub fn place(&self, local: [f32; 3]) -> [f32; 3] {
+        let (s, c) = self.yaw.sin_cos();
+        let [x, y, z] = local.map(|v| v * UNIT);
+        [self.pos[0] + x * c + z * s, self.pos[1] + y, self.pos[2] - x * s + z * c]
+    }
+}
+
+/// The camera of a move at one step: whom it is placed by, its own place and the place it looks at, and its lens (0: the battle's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shot {
+    pub who: usize,
+    pub node: u32,
+    pub eye: [f32; 3],
+    pub look: [f32; 3],
+    pub fov: f32,
+}
+
+/// Between two cameras; `None` is the battle's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub from: Option<Shot>,
+    pub to: Option<Shot>,
+    pub k: f32,
+}
+
+/// One particle as it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sprite {
+    pub file: String,
+    pub emitter: usize,
+    pub pos: [f32; 3],
+    /// Metres across and up.
+    pub size: [f32; 2],
+    pub rgba: [f32; 4],
+    /// The cell of the picture's sheet.
+    pub cell: u32,
+    pub turn: f32,
+    pub blend: Blend,
+}
+
+/// A number from 0 to 1 that is the same for the same particle every frame.
+fn roll(a: u32, b: u32, c: u32, d: u32) -> f32 {
+    let mut x = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77) ^ c.wrapping_mul(0xC2B2_AE3D) ^ d.wrapping_mul(0x27D4_EB2F);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x >> 8) as f32 / 16_777_216.
+}
+
+/// How far `age` frames carry a particle that keeps `keep` of its speed each frame: per unit of the speed it starts with, and per
+/// unit added to its speed each frame.
+fn travel(keep: f32, age: f32) -> (f32, f32) {
+    if keep <= 0. || keep >= 1. {
+        return (age, (age * (age - 1.) * 0.5).max(0.));
+    }
+    let run = (1. - keep.powf(age)) / (1. - keep);
+    (run, (age - run) / (1. - keep))
+}
+
+/// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
+/// own numbers from 0 to 1.
+fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let (up, turn) = (r[0] * 2. - 1., r[1]);
+    let round = turn * std::f32::consts::TAU;
+    let flat = (1. - up * up).max(0.).sqrt();
+    let any = [flat * round.cos(), up, flat * round.sin()];
+    let angle = turn * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let level = [angle.sin(), 0., angle.cos()];
+    let side = |v: f32| v * 2. - 1.;
+    let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
+    match shape {
+        "point" => ([0.; 3], any),
+        "circle" => (level, level),
+        "disc" => (times(level, r[2].sqrt()), level),
+        "sphere" => (any, any),
+        "hemisphere" => ([any[0], any[1].abs(), any[2]], [any[0], any[1].abs(), any[2]]),
+        "cylinder" => ([level[0], side(r[3]), level[2]], level),
+        "drum" => ([level[0] * r[2].sqrt(), side(r[3]), level[2] * r[2].sqrt()], level),
+        "box" | "block" => ([side(r[1]), side(r[2]), side(r[3])], any),
+        "line" => ([side(r[2]), 0., 0.], any),
+        _ => (times(any, r[2].cbrt()), any),
+    }
+}
+
+/// The value of keys `[time, value..]` at `t`, held before the first and after the last.
+fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -> f32 {
+    let Some(first) = keys.first() else { return none };
+    if t <= first[0] {
+        return first[value];
+    }
+    for pair in keys.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if t <= b[0] {
+            let k = if b[0] > a[0] { (t - a[0]) / (b[0] - a[0]) } else { 1. };
+            return a[value] + (b[value] - a[value]) * k;
+        }
+    }
+    keys[keys.len() - 1][value]
+}
+
+impl Made {
+    pub fn parse(text: &str) -> Result<Made, String> {
+        let file: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if file.format != 1 {
+            return Err(format!("format {}", file.format));
+        }
+        let Move { rate, end, mut steps } = file.made;
+        if rate <= 0. || end <= 0. {
+            return Err("no length".into());
+        }
+        // Of records of one frame with two numbers the lower one plays (moves/FORM.md, `variant`).
+        let lowest: Vec<bool> = steps
+            .iter()
+            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant < s.variant))
+            .collect();
+        let mut keep = lowest.into_iter();
+        steps.retain(|_| keep.next() == Some(true));
+        Ok(Made { rate, end, steps, files: file.files })
+    }
+
+    pub fn secs(&self) -> f32 {
+        self.end / self.rate
+    }
+
+    /// When the move lands: its first knock back, else its damage.
+    pub fn hit_secs(&self) -> f32 {
+        let first = |what: &str| self.steps.iter().find(|s| s.what == what).map(|s| s.at);
+        first("knock_back").or_else(|| first("damage")).map_or(self.secs() * 0.6, |f| f / self.rate)
+    }
+
+    /// The camera at a frame: a step that takes no time is a cut.
+    pub fn camera(&self, frame: f32) -> Camera {
+        let mut now = Camera { from: None, to: None, k: 1. };
+        for s in self.steps.iter().filter(|s| s.at <= frame) {
+            let to = match s.what.as_str() {
+                "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov }),
+                "camera_reset" => None,
+                _ => continue,
+            };
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            now = Camera { from: now.to, to, k };
+        }
+        now
+    }
+
+    /// How far the camera is shaken off its place at a frame, metres up (and down).
+    pub fn shake(&self, frame: f32) -> f32 {
+        let Some(s) = self.steps.iter().rev().find(|s| s.what == "camera_shake" && s.at <= frame && frame < s.to) else { return 0. };
+        let k = (frame - s.at) / (s.to - s.at).max(1.);
+        let size = (s.srate + (s.erate - s.srate) * k) * UNIT;
+        if (frame / 2.) as u32 % 2 == 0 { size } else { -size }
+    }
+
+    /// A place or a size of a particle step's handle at a frame: each step of that kind moves it from where it stood.
+    fn along(&self, what: &str, handle: u32, frame: f32, value: impl Fn(&Step) -> [f32; 3], none: [f32; 3]) -> [f32; 3] {
+        let mut now: Option<[f32; 3]> = None;
+        for s in self.steps.iter().filter(|s| s.what == what && s.handle == handle && s.at <= frame) {
+            let to = value(s);
+            let from = now.unwrap_or(to);
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
+        }
+        now.unwrap_or(none)
+    }
+
+    /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
+    pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
+        let mut out = Vec::new();
+        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
+            let Some(emitters) = self.files.get(&s.file) else { continue };
+            let origin = |f: f32| {
+                let place = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= f);
+                let yaw = place.map_or(anchor(0, 0).yaw, |p| anchor(p.who, p.node).yaw);
+                let world = self.along("particle_place", s.handle, f, |p| anchor(p.who, p.node).place(p.pos), anchor(0, 0).pos);
+                (world, yaw)
+            };
+            for (n, e) in emitters.iter().enumerate() {
+                self.emit(frame, s, n, e, &origin, &mut out);
+            }
+        }
+        out
+    }
+
+    fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), out: &mut Vec<Sprite>) {
+        let start = s.at + e.delay;
+        let waves = if e.every > 0. { (e.duration.max(1.) / e.every).ceil() as u32 } else { 1 };
+        // Only the waves that can still be alive are looked at.
+        let first = if e.every > 0. { ((frame - start - e.life) / e.every).floor().max(0.) as u32 } else { 0 };
+        let scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        let mut alive = 0;
+        for wave in first..waves {
+            let born = start + wave as f32 * e.every.max(0.);
+            if born > frame {
+                break;
+            }
+            for i in 0..(e.count.round() as u32).max(1) {
+                let r = |d: u32| roll(s.handle, n as u32, wave * 1009 + i, d);
+                let life = e.life * (1. - e.life_random * r(0));
+                let age = frame - born;
+                if life <= 0. || age >= life || alive >= MOST {
+                    continue;
+                }
+                alive += 1;
+                let t = age / life;
+                // Where it is born and the way out of the emitter, the same all its life.
+                let (from, way) = birth(&e.shape, e.arc, [r(1), r(2), r(3), r(10)]);
+                let (run, fell) = travel(e.drag, age);
+                let local: [f32; 3] = std::array::from_fn(|a| {
+                    let speed = way[a] * e.speed + e.direction[a] * e.push;
+                    scale[a] * (from[a] * e.radius[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
+                });
+                let (world, yaw) = origin(if e.follows { frame } else { born });
+                let pos = Anchor { pos: world, yaw }.place(local);
+                let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
+                let bright = if e.bright > 0. { e.bright } else { 1. };
+                let colour = |a: usize| at_keys(&e.colour, t, a, 1.) * bright;
+                let rgba = [colour(1), colour(2), colour(3), at_keys(&e.alpha, t, 1, 1.)];
+                let cell = e.picture.as_ref().map_or(0, |p| {
+                    let cells = (p.across * p.down).max(1);
+                    if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
+                });
+                let spin = e.spin + (r(11) - 0.5) * e.spin_random;
+                let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
+                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend });
+            }
+        }
+    }
+}
+
+/// The moves that are played as their games made them, by the game's name for them and the number of Setup's file (the test moves,
+/// D-1522: JUMP KICK and FLAMETHROWER of Let's Go).
+pub const MOVES: [(&str, u32); 2] = [("MOVE_JUMP_KICK", 26), ("MOVE_FLAMETHROWER", 53)];
+
+static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
+
+/// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
+pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
+    let mut out = HashMap::new();
+    for (name, number) in MOVES {
+        let path = assets.join(format!("letsgo_effects/made/{number}.json"));
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        match Made::parse(&text) {
+            Ok(made) => {
+                out.insert(name, made);
+            }
+            Err(e) => eprintln!("{}: not read: {e}", path.display()),
+        }
+    }
+    out
+}
+
+/// Takes the folder's made moves for the run (main, before anything draws).
+pub fn install(assets: &std::path::Path) {
+    let _ = MADE.set(read(assets));
+}
+
+/// The made move a look plays, if Setup made it. The charging turn of a two-turn move keeps our look.
+pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
+    MADE.get().filter(|_| !charging).and_then(|m| m.get(move_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn made() -> Made {
+        Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":120,"steps":[
+                {"at":0,"to":0,"do":"camera_to","who":0,"node":2,"pos":[100,60,300],"look":[0,25,0]},
+                {"at":10,"to":20,"do":"camera_to","who":1,"node":5,"pos":[200,60,300],"look":[0,25,0],"variant":112},
+                {"at":10,"to":20,"do":"camera_to","who":1,"node":5,"pos":[900,900,900],"look":[0,0,0],"variant":113},
+                {"at":10,"to":90,"do":"particle","handle":1,"file":"made.ptcl"},
+                {"at":10,"to":10,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+                {"at":20,"to":40,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,200]},
+                {"at":10,"to":10,"do":"particle_scale","handle":1,"scale":[2,2,2]},
+                {"at":50,"to":50,"do":"knock_back","who":1},
+                {"at":60,"to":70,"do":"camera_shake","srate":20,"erate":0},
+                {"at":100,"to":100,"do":"camera_reset"}]},
+              "files":{"made.ptcl":[{"delay":0,"duration":10,"count":3,"every":5,"life":20,"size":[50,40,50],"follows":true,
+                  "alpha":[[0,1],[1,0]],"picture":{"file":"pictures/p.png","across":4,"down":1,"frames":4}}]}}"#,
+        )
+        .expect("the made-up move reads")
+    }
+
+    fn anchor(who: usize, _node: u32) -> Anchor {
+        if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [0., 1., -2.], yaw: 0. } }
+    }
+
+    #[test]
+    fn a_folder_gives_the_moves_it_holds_and_a_broken_file_is_left_out() {
+        let dir = std::env::temp_dir().join(format!("made-move-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        std::fs::write(dir.join("letsgo_effects/made/26.json"), r#"{"format":1,"move":{"rate":60,"end":30,"steps":[]},"files":{}}"#).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/53.json"), "{").expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), ["MOVE_JUMP_KICK"]);
+    }
+
+    #[test]
+    fn a_move_is_as_long_as_its_frames_and_lands_at_its_knock_back() {
+        let m = made();
+        assert!((m.secs() - 2.).abs() < 1e-4 && (m.hit_secs() - 50. / 60.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_camera_that_takes_no_time_cuts_one_that_takes_time_goes_there_and_the_lower_of_two_plays() {
+        let m = made();
+        let first = m.camera(0.);
+        assert_eq!((first.k, first.from, first.to.map(|s| s.eye)), (1., None, Some([100., 60., 300.])));
+        let half = m.camera(15.);
+        assert_eq!((half.k, half.from.map(|s| s.eye), half.to.map(|s| (s.who, s.eye))), (0.5, Some([100., 60., 300.]), Some((1, [200., 60., 300.]))));
+        assert_eq!(m.camera(110.).to, None);
+    }
+
+    #[test]
+    fn a_place_beside_a_pokemon_is_turned_the_way_it_faces() {
+        let p = anchor(0, 0).place([100., 50., 300.]);
+        for (got, want) in p.iter().zip([-1., 1.5, -2.]) {
+            assert!((got - want).abs() < 1e-4, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn particles_are_born_in_waves_follow_their_emitter_grow_old_and_die() {
+        let m = made();
+        assert!(m.sprites(9., anchor).is_empty());
+        let born = m.sprites(10., anchor);
+        assert_eq!(born.len(), 3);
+        assert!((born[0].pos[2] - 1.).abs() < 1e-4 && born[0].size[0] == 1. && (born[0].size[1] - 0.8).abs() < 1e-4, "{born:?}");
+        assert_eq!((born[0].rgba[3], born[0].cell), (1., 0));
+        // Half a life on: both waves, the emitter 2 m ahead of the user (towards -z), the older half faded and on its third cell.
+        let later = m.sprites(20., anchor);
+        assert_eq!(later.len(), 6);
+        assert_eq!((later[0].rgba[3], later[0].cell), (0.5, 2));
+        assert!((m.sprites(25., anchor).first().expect("alive").pos[2] - 0.5).abs() < 1e-4);
+        assert!(m.sprites(35., anchor).is_empty());
+        assert!(m.sprites(95., anchor).is_empty());
+    }
+
+    #[test]
+    fn a_picture_is_laid_on_as_its_emitter_says_and_its_colour_brightened() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":1,"life":20,"size":[50,50,50],"blend":"over","bright":2.0,"colour":[[0,0.5,0.25,1]],"alpha":[[0,0.5]],
+                   "picture":{"file":"made/pictures/p.png","across":1,"down":1,"frames":1,"linear":true}},
+                  {"count":1,"life":20,"size":[50,50,50],"blend":"subtract"},
+                  {"count":1,"life":20,"size":[50,50,50]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let born = m.sprites(0., anchor);
+        assert_eq!(born.iter().map(|s| s.blend).collect::<Vec<_>>(), [Blend::Over, Blend::Subtract, Blend::Add]);
+        assert_eq!(born[0].rgba, [1., 0.5, 2., 0.5]);
+        assert_eq!(born[2].rgba, [1.; 4]);
+        assert!(m.files["made.ptcl"][0].picture.as_ref().expect("its picture").linear);
+    }
+
+    #[test]
+    fn a_particle_keeps_a_share_of_its_speed_and_falls_as_its_emitter_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1],"drag":0.5},
+                  {"count":1,"life":100,"size":[50,50,50],"fall":[0,-2,0]},
+                  {"count":1,"life":100,"size":[50,50,50],"fall":[0,-2,0],"drag":0.5}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |got: f32, want: f32| assert!((got - want).abs() < 1e-4, "{got} {want}");
+        // The user faces towards -z: 10 + 5 units forward after two frames.
+        near(m.sprites(2., anchor)[0].pos[2], 1. - 0.15);
+        // Nothing, then 2, then 4 units a frame down.
+        near(m.sprites(3., anchor)[1].pos[1], 1. - 0.06);
+        near(m.sprites(2., anchor)[2].pos[1], 1. - 0.02);
+    }
+
+    #[test]
+    fn particles_are_born_on_their_emitters_shape_and_fly_out_of_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"circle","radius":[10,10,10],"speed":5},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"cylinder","radius":[10,50,10],"speed":5},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"point","radius":[10,10,10]},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"disc","radius":[10,10,10]},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"circle","radius":[10,10,10],"arc":1.0}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let from = anchor(0, 0);
+        let of = |frame: f32, n: usize| -> Vec<[f32; 3]> {
+            m.sprites(frame, anchor).iter().filter(|s| s.emitter == n).map(|s| std::array::from_fn(|a| s.pos[a] - from.pos[a])).collect()
+        };
+        let out = |p: &[f32; 3]| p[0].hypot(p[2]);
+        assert!(of(2., 0).iter().all(|p| p[1].abs() < 1e-4 && (out(p) - 0.2).abs() < 1e-4), "{:?}", of(2., 0));
+        assert!(of(2., 1).iter().all(|p| p[1].abs() <= 0.5 && (out(p) - 0.2).abs() < 1e-4) && of(2., 1).iter().any(|p| p[1].abs() > 0.1));
+        assert!(of(0., 2).iter().all(|p| out(p) < 1e-4 && p[1].abs() < 1e-4));
+        assert!(of(0., 3).iter().all(|p| p[1].abs() < 1e-4 && out(p) <= 0.1001) && of(0., 3).iter().any(|p| out(p) < 0.08));
+        // An arc of one radian from straight ahead (the user's ahead is -z), towards its -x.
+        assert!(of(0., 4).iter().all(|p| p[2] < -0.05 && p[0] <= 1e-4), "{:?}", of(0., 4));
+    }
+
+    #[test]
+    fn a_particle_turns_as_its_emitter_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":1,"life":100,"size":[50,50,50],"spin":0.1,"spin_drag":0.5},
+                  {"count":1,"life":100,"size":[50,50,50],"rotation":1.0,"spin":0.1}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let turned = m.sprites(2., anchor);
+        assert!((turned[0].turn - 0.15).abs() < 1e-4 && (turned[1].turn - 1.2).abs() < 1e-4, "{turned:?}");
+    }
+
+    #[test]
+    fn a_shake_goes_up_and_down_and_dies_away() {
+        let m = made();
+        assert_eq!(m.shake(59.), 0.);
+        assert!(m.shake(60.) > 0.19 && m.shake(62.) < 0. && m.shake(68.).abs() < 0.05);
+    }
+}

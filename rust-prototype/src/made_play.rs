@@ -1,0 +1,162 @@
+//! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
+//! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
+//! (move_look.rs, battle_stage.rs).
+use super::move_kit::Kit;
+use super::*;
+use super::{battle_director, battle_screen, battle_stage, models};
+use bevy::image::ImageLoaderSettings;
+use bevy::math::Affine2;
+use firered_native_prototype::made_move::{self, Anchor, Blend, Shot};
+use std::collections::HashMap;
+
+/// A Pokemon whose model says no height counts as this tall (metres).
+const HEIGHT_M: f32 = 0.7;
+/// Where a camera of the game's looks from the battle's own place, the point looked at is this far ahead.
+const AHEAD_M: f32 = 4.;
+
+#[derive(Component)]
+pub(super) struct MadeSprite;
+
+/// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
+#[derive(Default)]
+pub(super) struct Made {
+    quad: Option<Handle<Mesh>>,
+    materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
+}
+
+/// The game's numbers for a Pokemon's points are not named: 0 is taken for the ground under it, 2 for its mouth, any other for
+/// its middle.
+fn node_height(node: u32) -> f32 {
+    match node {
+        0 => 0.,
+        2 => 0.65,
+        _ => 0.5,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    catalog: Option<Res<models::Catalog>>,
+    mut kit: ResMut<Kit>,
+    server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut made: Local<Made>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), With<MadeSprite>>,
+) {
+    if !screen.active {
+        made.materials.clear();
+    }
+    let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
+    let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
+    let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
+        for (e, ..) in &live {
+            c.entity(e).despawn();
+        }
+        return;
+    };
+    let layout = battle_stage::Layout::of(&screen);
+    let sides = [look.side, if look.at_self { look.side } else { look.target }];
+    let heights = sides.map(|b| {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
+    });
+    let anchor = |who: usize, node: u32| {
+        let who = who.min(1);
+        let b = sides[who];
+        let ahead = battle_stage::facing(b) * Vec3::Z;
+        let pos = layout.battler(b) + Vec3::Y * (heights[who] * node_height(node));
+        Anchor { pos: pos.to_array(), yaw: ahead.x.atan2(ahead.z) }
+    };
+    let frame = look.t * m.rate;
+
+    // The camera: the game's own where the move has it, the battle's own (as it stands this frame) where it does not.
+    let at = m.camera(frame);
+    let (eye, forward) = (camera.0.translation, *camera.0.forward());
+    let lens = match &*camera.1 {
+        Projection::Perspective(p) => p.fov,
+        _ => 42_f32.to_radians(),
+    };
+    let pose = |shot: Option<Shot>| {
+        shot.map_or((eye, eye + forward * AHEAD_M, lens), |s| {
+            let a = anchor(s.who, s.node);
+            (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { lens })
+        })
+    };
+    if at.from.is_some() || at.to.is_some() {
+        let (from, to) = (pose(at.from), pose(at.to));
+        let k = at.k * at.k * (3. - 2. * at.k);
+        let shake = Vec3::Y * m.shake(frame);
+        *camera.0 = Transform::from_translation(from.0.lerp(to.0, k) + shake).looking_at(from.1.lerp(to.1, k) + shake, Vec3::Y);
+        if let Projection::Perspective(p) = &mut *camera.1 {
+            p.fov = from.2 + (to.2 - from.2) * k;
+        }
+    }
+
+    // The particles, on the entities of the frame before as far as they go.
+    let turned = camera.0.rotation;
+    let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
+    let mut entities = live.iter_mut();
+    for s in m.sprites(frame, anchor) {
+        let Some(picture) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)).and_then(|e| e.picture.as_ref()) else { continue };
+        let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+        if step[3] == 0 {
+            continue;
+        }
+        let material = made
+            .materials
+            .entry((picture.file.clone(), s.cell, step, s.blend))
+            .or_insert_with(|| {
+                // In the kit's own list, so a grey picture is widened and it is let go with the battle's others.
+                let path = format!("letsgo_effects/{}", picture.file);
+                let image = kit
+                    .external
+                    .entry(format!("made:{}", picture.file))
+                    .or_insert_with(|| {
+                        let linear = picture.linear;
+                        if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) }
+                    })
+                    .clone();
+                let (across, down) = (picture.across.max(1), picture.down.max(1));
+                let size = Vec2::new(1. / across as f32, 1. / down as f32);
+                let corner = Vec2::new((s.cell % across) as f32, (s.cell / across % down) as f32) * size;
+                let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                // The material cannot take light away: a subtracting picture darkens by its shape instead.
+                let ([r, g, b], alpha_mode) = match s.blend {
+                    Blend::Over => ([r, g, b], AlphaMode::Blend),
+                    Blend::Add | Blend::Screen => ([r, g, b], AlphaMode::Add),
+                    Blend::Subtract => ([0.; 3], AlphaMode::Blend),
+                    Blend::Multiply => ([r, g, b], AlphaMode::Multiply),
+                };
+                materials.add(StandardMaterial {
+                    base_color: Color::linear_rgba(r, g, b, a.min(1.)),
+                    base_color_texture: Some(image),
+                    uv_transform: Affine2::from_scale_angle_translation(size, 0., corner),
+                    unlit: true,
+                    alpha_mode,
+                    double_sided: true,
+                    cull_mode: None,
+                    ..default()
+                })
+            })
+            .clone();
+        let place = Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) };
+        match entities.next() {
+            Some((_, mut transform, mut worn, mut seen)) => {
+                *transform = place;
+                worn.0 = material;
+                *seen = Visibility::Visible;
+            }
+            None => {
+                c.spawn((MadeSprite, Mesh3d(quad.clone()), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            }
+        }
+    }
+    for (_, _, _, mut seen) in entities {
+        *seen = Visibility::Hidden;
+    }
+}

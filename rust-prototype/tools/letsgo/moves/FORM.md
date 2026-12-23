@@ -102,7 +102,7 @@ not give, or the reader does not know in that game, is left out.
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
-| `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 |
+| `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |
 | `alpha`, `alpha_2` | `[[time, a], ...]` |
 | `grow` | `[[time, x, y, z], ...]`: the size's share over a life |
 

@@ -48,6 +48,11 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
     sheets
 }
 
+/// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
+/// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
+#[derive(Component)]
+pub(super) struct ZonePiece(pub u64);
+
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
@@ -84,7 +89,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 for p in placed {
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), SceneRoot(scene), at));
                     if let Some((_, cells)) = gates.iter().find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
                         root.insert(ZoneGate(cells.clone()));
                     }

@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import gfbcol, grid, source, spots, zones
+from . import furniture, gfbcol, grid, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -63,8 +63,9 @@ def _reaches(floor, frame):
 
 
 def shut(name, g, walked):
-    """A gym's cells that are free in the collision and are not come to: behind walls its story may open."""
-    if not re.match(r'[a-z]\d{3}gym', name):
+    """A gym's cells that are free in the collision and are not come to: behind walls its story may open. So are GO Park's: its files give no way
+    in, and the layer that makes it the Safari's first field opens it."""
+    if not re.match(r'[a-z]\d{3}gym|gogo_park', name):
         return []
     return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
 
@@ -159,6 +160,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
+            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'])) else {}),
             'light': light_of(kind), 'toward': directions(lights['sets'][light_of(kind)]),
             'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}

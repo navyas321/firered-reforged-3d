@@ -44,6 +44,7 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_play;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -588,6 +589,8 @@ fn main() {
     } else {
         PathBuf::from("assets")
     };
+    // D-1522: the moves Setup made as their own games made them (letsgo_effects/made).
+    firered_native_prototype::made_move::install(&asset_root);
     // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
     // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
     if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
@@ -1631,6 +1634,7 @@ fn main() {
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
+        .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))

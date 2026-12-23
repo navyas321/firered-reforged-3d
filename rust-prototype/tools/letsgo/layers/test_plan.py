@@ -236,3 +236,15 @@ def test_the_cells_lets_gos_story_opens_are_ground_in_the_layer(tmp_path):
     out = json.loads((tmp_path / "lg" / "layers" / "made009.json").read_text(encoding="utf-8"))
     assert out["open"] == [[1, 1], [2, 1], [3, 1]] and out["cells"]["npc:1"] == [1, 1]
     assert got.places["made_gym"].faults == []
+
+
+def test_a_room_whose_zone_has_no_door_and_whose_way_in_is_no_place_of_the_table_is_still_laid(tmp_path):
+    """The Condominiums' roof room: Let's Go's room has no door read, and the roof that leads to it is not in the table."""
+    attic = {"id": "made_attic", "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0x69 if i == 17 else 0 for i in range(20)],
+             "npcs": [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}], "warps": [{"at": [2, 3], "map": "made_roof"}]}
+    put(tmp_path / "rows" / "made003.json", {"zone": "made003", "firered": "made_attic", "rows": []})
+    put(tmp_path / "lg" / "zones" / "made003.json", dict(made_zone("made003", "x", [1, 1], [{"id": "made003:person:0", "kind": "person", "cell": [1, 1]}]), doors=[]))
+    got = world(tmp_path, extra=(attic,))
+    attic = got.places["made_attic"]
+    assert got.no_way == [] and attic.faults == []
+    assert [(d["event"], d["to"]) for d in attic.doors_made] == [("warp:2,3", "made_roof")]

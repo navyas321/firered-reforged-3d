@@ -1930,7 +1930,7 @@ pub(super) fn camera(
     // back (a Stream's is the arc itself, run faster, above). The two keys are made once, when the look begins, and fitted (BC-16).
     // BATTLE SCENES FULL and BATTLE CAMERA DYNAMIC only; the pictures keep the camera still (BC-7); the 69 big moves keep their own three shots (BC-17).
     {
-        let playing = director.player.look.as_ref().filter(|_| !holds && director.player.shot.is_none() && director.player.battle_scenes == firered_native_prototype::big_moments::Scenes::Full);
+        let playing = director.player.look.as_ref().filter(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none() && !holds && director.player.shot.is_none() && director.player.battle_scenes == firered_native_prototype::big_moments::Scenes::Full);
         if let Some(l) = playing {
             if state.path.serial != Some(l.serial) {
                 state.path = PathState { serial: Some(l.serial), move_k: state.path.move_k, last: state.path.last, ..PathState::default() };
