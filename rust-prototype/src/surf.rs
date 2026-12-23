@@ -214,7 +214,8 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     // on the Seafoam Islands' B3F and B4F surfable water (MetatileBehavior_IsSurfableInSeafoamIslands, overworld.c 898-908) he comes in on
     // foot, and only a fall onto it puts him on the water (FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): field_screen.rs).
     let on_foot_there = (state.events.flag_get(FLAG_SYS_CRUISE_MODE) && world.map(&game.map).map_type != "MAP_TYPE_INDOOR")
-        || matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f");
+        // A made floor (it has heights of its own) has Let's Go's ways in, which end on the water itself (D-1543).
+        || (here.heights.is_empty() && matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f"));
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
