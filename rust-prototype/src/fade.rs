@@ -36,6 +36,8 @@ pub(super) struct Fade {
     /// The extract number (`GpuUploads::extracts`) of the first frame every drawn map's Let's Go scene was placed in the world
     /// (`SceneInstance`); None while one is not (held-map-set-door-lift).
     placed_at: Option<u64>,
+    /// The "Loading" word on the darkness, while a made zone's model is slow to come.
+    word: Option<Entity>,
 }
 
 impl Fade {
@@ -68,7 +70,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         if fade.root.is_none() {
             let root = c
                 .spawn((
-                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(if fade.white { Color::WHITE } else { Color::BLACK }),
                     // Over the scene and the field's HUD, under the menus and the text box's question.
                     GlobalZIndex(super::ui_tokens::MENU_Z - 1),
@@ -100,7 +102,15 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             // A room come to from afar (Fly, a script, Escape Rope, a lift) was not asked for beforehand: its files are waited for.
             let room = usize::from(p.letsgo_scenery && rooms.as_ref().zip(materials.as_ref()).is_some_and(|(r, m)| r.waiting(&s.world.map(&s.game.map).source, &server, m)));
             let waiting = people_left + scenes + meshes + placing + room;
-            if lifts(fade.calm, fade.dark, waiting) {
+            let (hold, says_loading) = zone_holds(fade.dark, zone_left);
+            if says_loading && fade.word.is_none() {
+                let word = c.spawn((ChildOf(root), Text::new("Loading"), TextFont { font_size: 28., ..default() }, TextColor(if fade.white { Color::BLACK } else { Color::WHITE }))).id();
+                fade.word = Some(word);
+            }
+            if !hold && lifts(fade.calm, fade.dark, waiting) {
+                if let Some(word) = fade.word.take() {
+                    c.entity(word).try_despawn();
+                }
                 if waiting > 0 {
                     eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}, scenes being placed: {}",
                         fade.dark, meshes > 0, placing > 0);
@@ -215,8 +225,9 @@ pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
 pub const ZONE_HOLD_MAX: f32 = 30.0;
 /// Whether the darkness, `dark` seconds old, holds for `zone_left` models and pieces of a made zone still on their way, and whether it says
 /// "Loading" while it does.
-pub(super) fn zone_holds(_dark: f32, _zone_left: usize) -> (bool, bool) {
-    (false, false)
+pub(super) fn zone_holds(dark: f32, zone_left: usize) -> (bool, bool) {
+    let hold = zone_left > 0 && dark < ZONE_HOLD_MAX;
+    (hold, hold && dark >= MODELS_HOLD_MAX)
 }
 
 #[cfg(test)]
