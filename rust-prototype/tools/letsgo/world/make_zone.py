@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 43
+MADE = 45
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
 # floor: drawn as it stands it is a pale sheet over the whole forest
@@ -179,6 +179,17 @@ def said(s, key):
 def blends(name):
     """A cut-out that is blended by its own alpha and not cut: glass, a light card, a shadow picture (the scenery's and the rooms' rules)."""
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
+
+
+def soft_card(path):
+    """Whether what a picture draws is hardly anywhere whole: under a fifth of its pixels with any alpha are solid (Route 2's stones: 2%)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        counts = im.convert('RGBA').getchannel('A').histogram()
+    drawn = sum(counts[1:])
+    return drawn > 0 and sum(counts[250:]) * 5 < drawn
 
 
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
@@ -449,7 +460,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         if light:      # light laid over the room: added (letsgo_material::lg_blend), its black adds nothing; it casts no shadow
             lg.update(blend='add', blend5=False, no_cast=1)
             out['alphaMode'] = 'BLEND'
-        elif mask and blends(s['name']):
+        elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
+                       and soft_card(os.path.join(pictures.texdir, first + '.png'))):
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'
