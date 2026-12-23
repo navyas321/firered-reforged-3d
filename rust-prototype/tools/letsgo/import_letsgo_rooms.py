@@ -2952,6 +2952,8 @@ def fitting_flight(kind, cells, words, places, model, side, group):
     for place, keys in places:
         best = None
         for key in keys:
+            if not getattr(model, "may_hold", lambda key, words: True)(key, words):
+                continue      # no part of it can be a flight's candidate: not read
             try:
                 mdl = model(key)
             except Exception:
@@ -7122,6 +7124,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         if key not in cache:
             cache[key] = Model(romfs, key)
         return cache[key]
+
+    model.may_hold = lambda key, words: may_hold(romfs, key, words, ())
 
     def models_of(folder):
         base = os.path.join(romfs, "bin", "field", "model", folder)

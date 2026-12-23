@@ -61,3 +61,15 @@ def test_a_blended_materials_picture_is_opened_once_however_many_triangles_wear_
     Image.new('RGB', (16, 16), (200, 40, 40)).save(grey)
     assert rooms.is_grey(grey) is False, 'a picture written again is read again'
     assert rooms.is_grey(str(tmp_path / 'none.png')) is False
+
+
+def test_the_search_for_a_whole_flight_asks_the_names_before_it_reads():
+    """The stairs search reads every other room's model too."""
+    read = []
+
+    def model(key):
+        read.append(key)
+        raise KeyError(key)
+    model.may_hold = lambda key, words: key == 'f/has_stairs'
+    assert rooms.fitting_flight('stairs up', (1, 4), ['stairs'], [('anywhere', ['f/none', 'f/has_stairs'])], model, 'south', []) is None
+    assert read == ['f/has_stairs']
