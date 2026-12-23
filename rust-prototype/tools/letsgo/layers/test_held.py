@@ -342,3 +342,12 @@ def test_what_firered_reaches_through_a_gate_house_is_no_leak():
     zones = {"z": zone("z", [".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "npc:1": [1, 0], "npc:2": [3, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_a_gate_house_door_walked_to_from_another_way_leads_through_too():
+    """Route 12: the north join walks to the house's door, and on through it."""
+    doors = [{"at": [0, 0], "map": "c", "to": [0, 0]}, {"at": [1, 0], "map": "b_gate_1f", "to": [0, 0]}, {"at": [4, 0], "map": "b_gate_1f", "to": [1, 0]}]
+    maps = {"a": place("a", ["..#..", "..#.."], npcs=[thing(1, 0, 1, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0)], warps=doors), "b_gate_1f": place("b_gate_1f", [".."])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,0": [1, 0], "warp:4,0": [4, 0], "npc:1": [0, 1], "npc:2": [3, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}

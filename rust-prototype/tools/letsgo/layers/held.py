@@ -533,8 +533,13 @@ def leaks(maps, zones, layers, gates, cases=None):
 
             for a, (theirs, ours) in sorted(ways.items()):
                 fr_far, far = {}, {}
-                for cell in theirs + [c for b in sorted(rounds.get(a, ())) if b in ways for c in ways[b][0]]:  # and on through a gate house
-                    fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
+                todo, through = list(theirs), set()
+                while todo:  # and on through a gate house, from any of its doors walked to
+                    for cell in todo:
+                        fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
+                    on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
+                    through |= on
+                    todo = [c for b in sorted(on) for c in ways[b][0]]
                 for cell in ours:
                     far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
