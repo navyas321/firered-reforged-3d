@@ -114,8 +114,9 @@ fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
         let have = note["recipe"].as_u64().unwrap_or(0);
         let held: Vec<&str> = note["rows"].as_array().into_iter().flatten().filter_map(|id| id.as_str()).collect();
         // A newer version's import (a number past the last one, or a row this table does not list): no line for it.
+        // (A group born after the numbering stopped has no numbered row: its frozen number is its last one, as Setup reads it.)
         let last = rows.iter().filter_map(|row| row["was"].as_u64()).max().unwrap_or(0);
-        if have > last || held.iter().any(|id| !rows.iter().any(|row| row["id"] == *id)) {
+        if have > last.max(r["recipe"].as_u64().unwrap_or(1)) || held.iter().any(|id| !rows.iter().any(|row| row["id"] == *id)) {
             continue;
         }
         // In the table's order, which is the order the rows were added in.
