@@ -142,7 +142,21 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 #[derive(Resource, Default)]
 pub(super) struct ZoneSun(pub Option<Vec3>);
 
-pub(super) fn zone_sun() {}
+/// Reads the zone's light when the zone the player stands in changes.
+pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>) {
+    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+    let map = s.world.map(&s.game.map);
+    let zone = folder.filter(|_| !map.heights.is_empty()).map(|_| {
+        let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        s.world.laid.as_deref().map_or(map.id.as_str(), |laid| laid.file_at(&map.id, cell).0).to_owned()
+    });
+    if *read == zone {
+        return;
+    }
+    let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
+    sun.0 = said.map(Vec3::from);
+    *read = zone;
+}
 
 /// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
 const AT_DOOR: f32 = 1.2;

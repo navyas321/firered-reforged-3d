@@ -427,6 +427,13 @@ pub fn top(folder: &Path, zone: &str, cell: Cell, floor: f32) -> Option<f32> {
     })
 }
 
+/// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
+pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    serde_json::from_value(json["toward"]["shadow"].clone()).ok()
+}
+
 /// Whether a GLB holds a motion of its own.
 pub fn animated(file: &Path) -> bool {
     let json = || -> Option<serde_json::Value> {
