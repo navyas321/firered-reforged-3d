@@ -193,7 +193,16 @@ def widen_one(case):
         if len(gaps) > len(case["people"]) + WALLED:
             return left + ["a gap of %d cells and %d to stand in it" % (len(gaps), len(case["people"]))]
         was = [tuple(layer["cells"][i]) for i in case["people"]]
+        cannot = left + ["a gap of %d cells and %d to stand in it" % (len(gaps), len(case["people"]))]
         gaps.sort(key=lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in was))  # they stand nearest where they stood
+        # a wall never goes: with them gone and the gate open, all that was walked from a way still is, and every thing still touched
+        walls = set(gaps[len(case["people"]):])
+        full = (case["floor"] | set(was)) - {c for c, what in stood.items() if what}
+        things = [tuple(c) for i, c in layer["cells"].items() if i not in case["people"]]
+        for mine in cells:
+            before, after = _flood(full, mine, pads), _flood(full - walls, mine, pads)
+            if walls and (before - walls - after or any(_touches(t, before) and not _touches(t, after) for t in things)):
+                return cannot
         for ident, cell in zip(case["people"], gaps):
             layer["cells"][ident] = list(cell)
         # the rest of the gap is shut for good: FireRed's way is as wide as those who hold it, and stays open when they leave

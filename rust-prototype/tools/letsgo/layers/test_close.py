@@ -213,3 +213,13 @@ def test_where_only_a_thing_s_own_cell_parts_the_ways_the_gate_takes_it_and_the_
     one["ways"] = {"warp:0,0": {(0, 0), (1, 0)}, "warp:4,0": {(3, 0), (4, 0)}}
     assert close.widen([one]) == []
     assert [c for g in one["layer"]["gates"][1:] for c in g["cells"]] == [[2, 0]] and one["layer"]["cells"]["npc:1"] == [3, 0]
+
+
+def test_no_wall_is_built_that_shuts_something_for_good():
+    """Cerulean Cave: two passages to two places; a wall on the one its holder does not stand in would keep that place shut for ever."""
+    room = floor(".......",
+                 ".######",
+                 ".......")
+    one = case("flute", room, {"cells": {"npc:1": [3, 0]}}, {"warp:0,1": (0, 1), "warp:6,0": (6, 0), "warp:6,2": (6, 2)}, {}, people=["npc:1"])
+    left = close.widen([one])
+    assert "blocked" not in one["layer"] and left and "a gap of" in left[0][2] and one["layer"]["cells"]["npc:1"] == [3, 0]
