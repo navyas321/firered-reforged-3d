@@ -1610,6 +1610,7 @@ fn main() {
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
+        .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))

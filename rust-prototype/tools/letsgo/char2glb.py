@@ -139,6 +139,35 @@ def char_extras(g, m, mat, texdir, base_tex):
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
 
+def fx_colour(m, mat, texdir):
+    """Let's Go's effect shaders (FxDefault01, FxMulti01 ...) keep a piece's colour where the character reader does not look, so the effect
+    models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
+    egg); else the picture in the Tex01 slot where it is not plain white (the coins, the shells), times Tex01_Multiply_Color; else that colour alone where
+    the picture is plain white (the scissors, the bone); else
+    ConstantColor02 (the beams). Returns (picture name or None, colour or None)."""
+    if not (mat['shader'] or '').startswith('Fx'):
+        return None, None
+    def constant(key):
+        c = mat['colors'].get(key)
+        return tuple(c[:3]) if c and min(c[:3]) < 0.99 else None
+    first = constant('ConstantColor01')
+    if first:
+        return None, first
+    if mat['switches'].get('Tex01Enable'):
+        slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)
+        name = tex_name(m, mat, slot) if slot else None
+        path = os.path.join(texdir, name + '.png') if name else None
+        if path and os.path.exists(path):
+            from PIL import Image
+            with Image.open(path) as img:
+                if min(low for low, _ in img.convert('RGB').getextrema()) < 250:
+                    return name, mat['colors'].get('Tex01_Multiply_Color')
+            # A plain white picture: what multiplies it is the colour (the scissors, the bone).
+            if constant('Tex01_Multiply_Color'):
+                return None, constant('Tex01_Multiply_Color')
+    return None, constant('ConstantColor02')
+
+
 def char_extras_drawn(mat, m):
     """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
     shader = mat['shader'] or ''
@@ -1174,6 +1203,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
             # The eye, translate and clearness rules run only on the kinds of model they were counted for (MR-8).
             tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v, pair_rests.get(poly['material']))
+            fx_picture, fx_factor = (None, None) if tn else fx_colour(m, mat, texdir)
+            tn = tn or fx_picture
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
@@ -1207,7 +1238,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
                 # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
-                mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
+                mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut,
+                                 [*fx_factor[:3], 1.0] if fx_factor else None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).

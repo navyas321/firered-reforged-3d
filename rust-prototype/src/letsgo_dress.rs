@@ -314,7 +314,7 @@ pub fn dress(row: &Row, fx: &Effects) -> Option<Row> {
         let t1 = clock.at(m.end.max(m.start + 1)).max(t0 + 0.06).min(1.0);
         let before = m.start < part.hit.as_ref().map_or(u32::MAX, |h| h.frame);
         let (place, on) = if before { (Place::Start, Side::User) } else { (Place::End, Side::Target) };
-        out.models.push(ModelPart { file: format!("letsgo_effects/{}", model.file), t0, t1, from: place, to: place, on, r: 0.5 });
+        out.models.push(ModelPart { file: format!("letsgo_effects/{}", model.file), t0, t1, from: place, to: place, on, r: 0.5, tint: row.own_colour() });
     }
     // Cameras the timeline names: the look cuts there.
     let mut cuts: Vec<f32> = part.cameras.iter().map(|c| clock.at(c.frame).clamp(0.02, 0.95)).collect();
