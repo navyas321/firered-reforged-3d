@@ -5,6 +5,8 @@
 
 /// The frames a scene has: at 60 a second, ten minutes, for a battle played by hand.
 pub(super) const FRAMES: u32 = 36_000;
+/// The frames a scene has at the most, a battle and all.
+pub(super) const CAP: u32 = 36_000;
 /// The frames with no script, battle or line before a scene that ran is over.
 const STILL: u32 = 90;
 /// The frames between a scene's picture and the next one's building: the picture is of the scene left.
@@ -28,6 +30,10 @@ pub(super) struct Frame<'a> {
     pub next: bool,
     /// The script and command the game stands at.
     pub at: &'a str,
+    /// A battle is under way.
+    pub battle: bool,
+    /// A mark of what moves in the scene (the command, the line up, where the player and its people stand): the same while nothing does.
+    pub mark: u64,
 }
 
 /// What the chain asks of the game this frame.
@@ -232,6 +238,21 @@ mod tests {
         assert_eq!(run(&mut chain, 1, next), []);
         assert_eq!(run(&mut chain, 2000, idle), [], "no more scenes, and nothing is stuck");
         assert_eq!(chain.tally(), "3 scenes: 2 played, 1 stuck");
+    }
+
+    /// A scene is stuck when nothing of it has moved for the quiet frames, not for being long: one that goes on (another command, a line,
+    /// a person walking) and a battle are waited for, to the cap.
+    #[test]
+    fn a_long_scene_that_goes_on_is_not_stuck_and_a_still_one_is() {
+        let mut chain = Chain::new(vec!["a".into(), "b".into()], 100);
+        let moving = |chain: &mut Chain, frames: u64| (0..frames).map(|n| chain.frame(Frame { ready: true, script: true, mark: n / 60, at: "S+0x1", ..Default::default() })).filter(|a| *a != Asked::default()).count();
+        assert_eq!(moving(&mut chain, 3000), 0, "thirty quiet limits long, and going on");
+        let fight = Frame { ready: true, script: true, battle: true, mark: 7, at: "S+0x9", ..Default::default() };
+        assert_eq!(run(&mut chain, 3000, fight), [], "a battle is the player's own time");
+        assert_eq!(run(&mut chain, 100, Frame { battle: false, ..fight }), [ended("a", "a: stuck at S+0x9")]);
+        assert_eq!(run(&mut chain, 20, Frame { ready: true, ..Default::default() }), [build("b")]);
+        let got = run(&mut chain, CAP, Frame { ready: true, script: true, battle: true, at: "S+0x9", ..Default::default() });
+        assert_eq!(got, [ended("b", "b: stuck at S+0x9")], "a battle that never ends is left at the cap");
     }
 
     #[test]
