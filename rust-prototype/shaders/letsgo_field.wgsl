@@ -893,6 +893,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;
+        // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour
+        // is far over 1 (green 6.9): added alone it painted the firs a pale mint. Trees and hedges; the encounter grass keeps its rim.
+        if ((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) {
+            edge = rim * pbr_input.material.base_color.rgb;
+        }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded

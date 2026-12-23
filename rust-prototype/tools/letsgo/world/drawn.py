@@ -69,7 +69,7 @@ COLORS = {
     **_each('ShadowColor LightColor lightColor DirlightColor', NOT, 'the shade\'s and light\'s tint'),
     **_each('EmissionColor', NOT, 'with the emissive picture'),
     **_each('Color01 Color02 GreenColor rimColor02 Alpha_light', NOT, 'tree, grass and ground tints'),
-    **_each('WaterLight_Color WaterNetTex01_Color WaterNetTex02_Color', NOT, 'the water\'s net and fleck colours (the shader draws an invented blue)'),
+    **_each('WaterLight_Color WaterNetTex01_Color WaterNetTex02_Color', PART, 'in extras.lg of a water sheet (net_color, light_color); the shader reads them with the water design\'s own piece'),
     **_each('OnGameColor', NOT, 'the tint the game sets while playing'),
 }
 
