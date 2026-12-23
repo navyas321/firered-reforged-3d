@@ -167,7 +167,12 @@ def _lay(key, place, table, zone_id, data, firered, field):
     made.trees.extend(c for c in trees if c not in made.trees)
     hand = {r.get("event") for r in file["rows"]}
     served = anchors.across_counters(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells,
-                                     data[zone_id]["spots"], set(anchors.distances(zone["walked"], tuple(zone_from), zone.get("ledges"))), data[zone_id]["cells"], data[zone_id].get("furniture", ()))
+                                     data[zone_id]["spots"], set(anchors.distances(zone["walked"], tuple(zone_from), zone.get("ledges"))), data[zone_id]["cells"], data[zone_id].get("furniture", ()), walked)
+    counters = []  # another than a clerk or nurse behind a counter: the layer says the counter, the game reaches across it for those two alone
+    for ident, side in sorted(served.items()):
+        if not str(next(n for n in place["npcs"] if "npc:%d" % n["local_id"] == ident).get("graphics", "")).endswith(("_CLERK", "_NURSE")):
+            dx, dy = anchors.SIDE_STEPS[side]
+            counters.append({"cell": [made.cells[ident][0] + dx, made.cells[ident][1] + dy], "behavior": anchors.COUNTER})
     for ident in served:
         spot = next((s["id"] for s in data[zone_id]["spots"] if s["kind"] == "person" and tuple(s["cell"]) == made.cells[ident]), None)
         made.spot_of.pop(ident, None)
@@ -199,6 +204,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     zone["walked"] |= {tuple(c) for c in land}
     acts.ashore(place, made.cells, data[zone_id]["cells"], zone["walked"])
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
+    for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held, set(served) | hand):
+        made.spot_of.pop(ident, None)
     unmatched = []
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)
     # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)
@@ -219,7 +226,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + [{"cell": list(c), "behavior": fr_drops.BEHAVIORS[w]} for c, w in sorted(drops.items())], answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown,
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters + [{"cell": list(c), "behavior": fr_drops.BEHAVIORS[w]} for c, w in sorted(drops.items())], answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named])[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],

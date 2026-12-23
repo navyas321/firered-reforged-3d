@@ -32,6 +32,8 @@ def lacking(asked, zone):
     out = {}
     for a in asked:
         cell = tuple(a['cell'])
+        if a['behavior'] == 0x80:      # a counter the layers say: Let's Go's own, nothing to make
+            continue
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
         if cell not in theirs and not (theirs and a['behavior'] in acts.HUNG | acts.SMALL):      # a room with its own is not given a second
             out.setdefault(cell, a['behavior'])
