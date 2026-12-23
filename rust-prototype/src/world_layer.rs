@@ -56,6 +56,17 @@ pub struct Shut {
     pub cell: Cell,
 }
 
+/// What stands on cells a script shuts and opens (a gate, a barrier, a door after a switch): a model of the made world, stood while a
+/// cell of it is shut.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Gate {
+    pub cells: Vec<Cell>,
+    pub model: String,
+    pub at: [f32; 3],
+    #[serde(default)]
+    pub turn: f32,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -92,6 +103,8 @@ pub struct Layer {
     /// The zone's other FireRed places.
     #[serde(default)]
     pub also: Vec<Layer>,
+    #[serde(default)]
+    pub gates: Vec<Gate>,
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -162,6 +175,16 @@ impl World {
 }
 
 impl Laid {
+    /// The gates of `place`'s layer.
+    pub fn gates(&self, place: &str) -> impl Iterator<Item = &Gate> {
+        self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.gates.iter())
+    }
+
+    /// A laid world's layers alone (a test of what draws them).
+    pub fn of(layers: Vec<Layer>) -> Laid {
+        Laid { layers, ..Default::default() }
+    }
+
     /// The zone a laid place stands on: what its model and pieces are named by.
     pub fn zone_of(&self, place: &str) -> Option<&str> {
         self.layers.iter().find(|l| l.firered == place).map(|l| l.zone.as_str())
