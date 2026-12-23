@@ -951,6 +951,20 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// What a scene's script can read that flags, vars and items do not hold: the rival's name, the coins, the Safari game.
+    #[test]
+    fn a_scene_s_start_holds_the_rival_s_name_the_coins_and_the_safari_game() {
+        let (world, intro) = (world(), intro());
+        let list = std::env::temp_dir().join(format!("fr3d-scene-fields-{}.json", std::process::id()));
+        std::fs::write(&list, r#"{"scenes": {"s": {"rival_name": "GARY", "coins": 500, "safari": {"balls": 12, "steps": 340}}}}"#).unwrap();
+        let mut game = Game::new_game(&world, &intro);
+        let session = scene(&format!("{}#s", list.display()), &mut game, &world, &intro);
+        std::fs::remove_file(&list).unwrap();
+        let state = session.unwrap().state;
+        assert_eq!((state.rival_name(), state.coins, state.safari_balls, state.safari_steps), ("GARY", 500, 12, 340));
+        assert!(state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG), "in the game: FireRed's own mode flag");
+    }
+
     /// A start at a scene is the state a played game has there, in what the scene's script reads: here the lab's own script gives the
     /// starter to one new game, and the scene's recipe names it for another.
     #[test]
