@@ -264,7 +264,7 @@ pub(super) enum Pick {
 pub(super) fn pick(n: usize, card: &super::files::Card, own: bool) -> Pick {
     use super::files::Card;
     match card {
-        Card::Empty | Card::NeedsWorld => Pick::SaveNow,
+        Card::Empty => Pick::SaveNow,
         Card::Newer => Pick::Ask(SaveAsk::Newer(n)),
         _ if own => Pick::Ask(SaveAsk::Firered(n)),
         Card::Game(s) | Card::Damaged(s) => Pick::Ask(SaveAsk::Other(n, super::files::facts(s))),

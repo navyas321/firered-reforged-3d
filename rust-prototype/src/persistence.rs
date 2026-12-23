@@ -406,8 +406,6 @@ fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String
 
 /// The format a game on the made world with FireRed's layer writes; a game on world.json goes on writing `SAVE_FORMAT`.
 pub(super) const NEW_WORLD_FORMAT: u32 = 4;
-/// A save of the made world where the made world is not whole.
-pub(super) const NEEDS_WORLD_LINE: &str = "This save is from the new world. Run Setup again to make the world, then load it.";
 pub(super) const REHOMED_LINE: &str = "The world is new. You are at the place where you last healed.";
 
 /// The format a game played on `world` writes and reads up to.
@@ -445,9 +443,6 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let new_world = world.laid.is_some();
-    if !new_world && saved.save_format == NEW_WORLD_FORMAT {
-        return Err(NEEDS_WORLD_LINE.into());
-    }
     if saved.save_format > format_of(new_world) {
         return Err(format!("it was made by a newer version (format {})", saved.save_format));
     }
@@ -870,7 +865,6 @@ impl Session {
         // V3-5: write a temporary file, keep the save it replaces as the one previous file, then move the new one
         // in. A save that could not be read does not replace its previous file (the last good one). The AUTOSAVE
         // keeps none (V3-13).
-        self.leave_the_new_world_s(path)?;
         let pending = path.with_extension("pending");
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
         if path == self.path {
@@ -1045,7 +1039,6 @@ impl Session {
         }
         let (path, record) = (self.recovery_path(), self.save_record(game)?);
         finish_writing(&path)?;
-        self.leave_the_new_world_s(&path)?;
         let file = path.clone();
         let write = std::thread::spawn(move || {
             let bytes = encode(&record)?;
@@ -1055,14 +1048,6 @@ impl Session {
             std::fs::write(&pending, bytes).and_then(|()| std::fs::rename(&pending, &path)).map_err(|e| e.to_string())
         });
         WRITING.lock().unwrap_or_else(|e| e.into_inner()).push((file, write));
-        Ok(())
-    }
-    /// A game on the old maps never writes over a save of the made world: it waits for Setup to make that world again.
-    fn leave_the_new_world_s(&self, path: &Path) -> Result<(), String> {
-        let format = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v["save_format"].as_u64());
-        if !self.new_world && format == Some(u64::from(NEW_WORLD_FORMAT)) {
-            return Err(NEEDS_WORLD_LINE.into());
-        }
         Ok(())
     }
     /// The quiet recovery point (never asked for; see the module notes).
@@ -2174,8 +2159,7 @@ pub(crate) mod tests {
         let mut third = Game::new(&new, "pallet");
         let loaded = Session::open(save.clone(), true, &mut third, &new);
         assert_eq!((third.map.clone(), third.position, loaded.converted_card()), (map, again.position, None));
-        // (the words now say what to do: the save is not of a newer version, its world is not there)
-        assert_eq!(read_save(&save, &Data::source(), &old).err().as_deref(), Some(NEEDS_WORLD_LINE));
+        assert!(read_save(&save, &Data::source(), &old).err().unwrap().contains("newer version"));
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 

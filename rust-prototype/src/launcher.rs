@@ -113,7 +113,7 @@ pub(super) fn card_buttons(card: &Card) -> Vec<CardButton> {
     use CardButton::*;
     match card {
         Card::Game(_) | Card::Damaged(_) => vec![Load, Remove, Cancel],
-        Card::Unreadable | Card::Newer | Card::NeedsWorld => vec![Remove, Cancel],
+        Card::Unreadable | Card::Newer => vec![Remove, Cancel],
         Card::Empty => vec![Cancel],
     }
 }
@@ -129,7 +129,6 @@ pub(super) fn card_line(card: &Card) -> Option<&'static str> {
         Card::Empty => Some("No save here yet."),
         Card::Unreadable => Some("This save can't be read."),
         Card::Newer => Some("Made by a newer version of the game."),
-        Card::NeedsWorld => Some(super::persistence::NEEDS_WORLD_LINE),
         Card::Damaged(_) => Some(super::persistence::DAMAGED_LINE),
         Card::Game(_) => None,
     }
@@ -599,7 +598,6 @@ fn card_row(slot: Slot, card: &Card) -> (String, String) {
         Card::Empty => "NO SAVE".to_string(),
         Card::Unreadable => "CAN'T BE READ".into(),
         Card::Newer => "NEWER VERSION".into(),
-        Card::NeedsWorld => "NEEDS SETUP".into(),
         Card::Game(s) | Card::Damaged(s) => short_place(&s.place),
     };
     (slot.name(), what)
