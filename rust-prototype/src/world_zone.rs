@@ -563,6 +563,50 @@ mod removable_tests {
         std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/tree.glb","at":[3.5,0,4.5],"removable":[3,4]},{"model":"pieces/post.glb","at":[8.5,0,4.5]}]}"#).unwrap();
         assert_eq!(removable(&dir, "t", Cell(10, 0)).unwrap(), [(placed([13.5, 0., 4.5]), Cell(13, 4))]);
         assert_eq!(removable(&dir, "none", Cell::default()).unwrap(), []);
+    }
+}
+
+/// The S.S. ANNE where a zone stands her as a piece of its own: the file, where it is placed, and the box of its model.
+#[derive(Debug, PartialEq)]
+pub struct Ship {
+    pub file: String,
+    pub at: [f32; 3],
+    pub lo: [f32; 3],
+    pub hi: [f32; 3],
+}
+
+/// The ship among the zone's pieces (her parts are named `..._ship_body...`), None where the zone stands none.
+pub fn ship(_folder: &Path, _zone: &str, _offset: Cell) -> Option<Ship> {
+    None
+}
+
+#[cfg(test)]
+mod ship_tests {
+    use super::*;
+
+    fn glb(path: &Path, nodes: &str) {
+        let json = format!(r#"{{"nodes":[{nodes}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"accessors":[{{"min":[-13,0,-4],"max":[13,10,4]}}]}}"#);
+        let mut out = b"glTF\x02\0\0\0\0\0\0\0".to_vec();
+        out.extend((json.len() as u32).to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(json.as_bytes());
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// The ground of the harbour is named `field_ship_...`: it is no ship.
+    #[test]
+    fn the_ship_is_the_piece_that_holds_her_hull() {
+        let dir = crate::TestPath::new(format!("zone-ship-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        glb(&dir.join("models").join("h.glb"), r#"{"name":"field_ship_005","mesh":0}"#);
+        glb(&dir.join("pieces").join("crate.glb"), r#"{"name":"box","mesh":0}"#);
+        glb(&dir.join("pieces").join("anne.glb"), r#"{"name":"h_00_ship_body_001","mesh":0}"#);
+        std::fs::write(dir.join("models").join("h.json"), r#"{"pieces":[{"model":"pieces/crate.glb","at":[1,0,1]},{"model":"pieces/anne.glb","at":[40,-0.5,25]}]}"#).unwrap();
+        let found = ship(&dir, "h", Cell(2, 3)).expect("the ship");
+        assert_eq!((found.file.as_str(), found.at), ("pieces/anne.glb", placed([42., -0.5, 28.])));
+        assert_eq!((found.lo, found.hi), ([-13., 0., -4.], [13., 10., 4.]));
+        assert_eq!(ship(&dir, "none", Cell(0, 0)), None);
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 }
