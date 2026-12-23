@@ -249,3 +249,12 @@ def test_ways_firered_never_joins_in_the_place_are_walled_apart_where_nothing_ho
     assert not close._flood(ROOM - shut, {(0, 0)}) & {(6, 0)} and {b["what"] for b in apart["layer"]["blocked"]} == {"wall"}
     joined = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, never=set())
     assert close.widen([joined]) == [("town", "cut", "nothing of the layer holds it")]
+
+
+def test_a_later_guard_s_line_lies_behind_the_earlier_one():
+    """Route 23: with a badge missing the player walked on to the next guards' lines, which FireRed has beyond this one."""
+    one = case("badge2", floor("......."), {"triggers": [{"events": ["trigger:5,0"], "cells": [[5, 0]]}], "cells": {"trigger:5,0": [5, 0], "trigger:2,0": [3, 0]}},
+               {"the south join": (0, 0), "warp:6,0": (6, 0)}, {"trigger:2,0": ["warp:6,0"]}, lines={"trigger:5,0"})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for line in one["layer"]["triggers"] for c in line["cells"]}
+    assert not close._flood(floor(".......") - shut, {(0, 0)}) & {(3, 0)}

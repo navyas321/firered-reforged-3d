@@ -179,7 +179,7 @@ def widen_one(case):
             if kept is not None:
                 mine, got = own_side, kept
         for ident, reaching in sorted(moved):  # what FireRed keeps from this side and Let's Go already has beyond the gap
-            if set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+            if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
                 continue
             x, y = layer["cells"][ident]
             beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
