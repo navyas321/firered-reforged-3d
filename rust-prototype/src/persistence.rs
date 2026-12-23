@@ -2087,6 +2087,30 @@ pub(crate) mod tests {
         world
     }
 
+    /// A save made in a place of the game's own (the Safari's meadow) loads there, with the people's list it may hold of that place.
+    #[test]
+    fn a_save_made_in_the_meadow_loads_there() {
+        let mut world = new_world();
+        let mut meadow = world.map("pallet").clone();
+        meadow.id = "safari_meadow".into();
+        world.maps.push(meadow);
+        let layer = serde_json::from_str(r#"{"zone": "mm", "firered": "safari_meadow"}"#).unwrap();
+        world.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-meadow-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = Game::new(&world, "safari_meadow");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        session.actor_initialized = true;
+        session.actors.insert("safari_meadow".into(), Vec::new());
+        game.position = Cell(10, 12);
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut again, &world);
+        assert_eq!(loaded.error, "");
+        assert_eq!((again.map.as_str(), again.position), ("safari_meadow", Cell(10, 12)));
+    }
+
     #[test]
     fn a_save_from_before_the_new_world_wakes_at_the_last_heal() {
         let (old, new) = (world(), new_world());

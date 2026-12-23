@@ -12547,6 +12547,37 @@ mod songs_reach_the_music_tests {
     use crate::music::{Music, MAP_SONGS};
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
 
+    /// D-1507: no step of the Safari game is counted where the layer says `steps: false` (the meadow); every other map counts down from 600.
+    #[test]
+    fn no_safari_step_is_counted_where_the_layer_says_so() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("safari-steps", &[]);
+        let layer = serde_json::from_str(r#"{"zone": "mm", "firered": "safari_zone_center", "steps": false}"#).unwrap();
+        let mut laid = world.clone();
+        laid.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
+        let left_after_a_step = |world: &firered_native_prototype::World, place: &str| {
+            let map = world.map(place);
+            let at = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)))
+                .find(|c| map.terrain_walkable(*c) && map.terrain_walkable(Cell(c.0 + 1, c.1)) && map.encounter_type(*c) == 0 && map.encounter_type(Cell(c.0 + 1, c.1)) == 0)
+                .expect("two plain cells side by side");
+            let mut app = app(world, place, at, firered_native_prototype::EAST, &dir, &[], false);
+            app.world_mut().resource_mut::<Preferences>().wild_encounters = false;
+            app.update();
+            {
+                let mut session = app.world_mut().resource_mut::<Session>();
+                session.state.events.flag_set(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+                session.state.safari_steps = firered_native_prototype::safari::START_STEPS;
+            }
+            app.world_mut().resource_mut::<Simulation>().game.position = Cell(at.0 + 1, at.1);
+            app.update();
+            app.world().resource::<Session>().state.safari_steps
+        };
+        let start = firered_native_prototype::safari::START_STEPS;
+        assert_eq!(left_after_a_step(&laid, "safari_zone_center"), start, "the layer says no step here");
+        assert_eq!(left_after_a_step(&laid, "safari_zone_east"), start - 1, "counted on a map the layer says nothing of");
+        assert_eq!(left_after_a_step(&world, "safari_zone_center"), start - 1, "and counted with no layer");
+    }
+
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
     fn songs(tag: &str, skip: &[&str]) -> firered_native_prototype::TestPath {
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-songs-{tag}-{}", firered_native_prototype::test_run_id()));

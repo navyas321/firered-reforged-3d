@@ -564,6 +564,35 @@ mod tests {
         assert!(models.len() == 1 && models[0].contains("pallet@doubles.glb"), "{models:?}");
     }
 
+    /// A script changes the layout while one stands on the floor: the floor is drawn again by that layout's model, and back.
+    #[test]
+    fn a_floor_is_drawn_again_when_its_layout_changes() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            std::fs::write(world.join("models").join("pallet@doubles.glb"), b"fixture").unwrap();
+            let mut cells = pallet.cells.clone();
+            cells[0] ^= 0x0400;
+            pallet.alt_layouts.push(firered_native_prototype::AltLayout { name: "doubles".into(), id: 1, tiles: pallet.tiles.clone(), cells,
+                behaviors: pallet.behaviors.clone(), terrains: Vec::new(), encounter_types: pallet.encounter_types.clone() });
+        });
+        let drawn = |app: &mut App, layout: Option<&str>| {
+            {
+                let mut s = app.world_mut().resource_mut::<Simulation>();
+                assert!(s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_layout_named(layout));
+                s.dirty = true;
+            }
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w)
+                .filter_map(|r| r.0.path().map(|p| p.to_string())).filter(|p| p.contains("models/")).collect::<Vec<_>>()
+        };
+        let doubles = drawn(&mut app, Some("doubles"));
+        assert!(doubles.len() == 1 && doubles[0].contains("pallet@doubles.glb"), "{doubles:?}");
+        let first = drawn(&mut app, None);
+        assert!(first.len() == 1 && first[0].contains("pallet.glb"), "{first:?}");
+    }
+
     /// D-1539: a thing on a cell that holds furniture stands on the model's top there, not inside it on the floor; what hangs well above
     /// (a shelf, a lamp) is not the top.
     #[test]
