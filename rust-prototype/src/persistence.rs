@@ -2184,6 +2184,32 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
+    /// The made world is made again by an update: a save of it whose place is no longer walked (or no longer there) is not refused,
+    /// its player wakes where he last healed.
+    #[test]
+    fn a_save_whose_place_the_new_world_no_longer_has_wakes_at_the_last_heal() {
+        let new = new_world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-lost-place-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (map, cell) = new.respawn(1).unwrap();
+        for (name, at) in [("gone", ("no_such_place", [3, 3])), ("shut", ("pallet", [0, 0]))] {
+            let save = dir.join(format!("native-state-{name}.json"));
+            let mut game = Game::new(&new, "pallet");
+            let mut session = Session::new_game(save.clone(), &mut game, &new);
+            game.position = Cell(10, 12);
+            session.save_now(&game).unwrap();
+            let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+            written["exploration_fixture"]["map"] = at.0.into();
+            written["exploration_fixture"]["cell"] = serde_json::json!(at.1);
+            std::fs::write(&save, serde_json::to_vec(&written).unwrap()).unwrap();
+            let read = read_save(&save, &Data::source(), &new).unwrap();
+            let got = &read.exploration_fixture;
+            assert_eq!((got.map.clone(), got.cell), (map.clone(), cell), "{name}");
+            assert_eq!(read.state.map, map, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
     /// A save this version writes is never converted when it is loaded: it stands where it was saved, with no card.
     #[test]
     fn a_save_this_version_writes_is_never_converted() {
