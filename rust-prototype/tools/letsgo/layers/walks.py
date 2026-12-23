@@ -146,6 +146,59 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
             pc = after
 
 
+OPS = ("<", "==", ">", "<=", ">=", "!=")
+
+
+def _block(data, names, at):
+    """The commands of one straight block, from `at` to where it returns: (name, argument reader)."""
+    while 0 <= at < len(data):
+        name = names[data[at]] if data[at] < len(names) else None
+        if name not in SIZE or name in ("end", "return", "returnram", "endram", "goto"):
+            return
+        arg = lambda offset, size=2, pc=at: int.from_bytes(data[pc + 1 + offset:pc + 1 + offset + size], "little")
+        if name == "call":
+            yield from _block(data, names, arg(0, 4))
+        else:
+            yield name, arg
+        at += 1 + SIZE[name]
+
+
+def opened(field, label, walked):
+    """What a map's on-load script shuts and opens: {cell: what is true when it is open}: a flag ({"flag", "set"}), a variable
+    ({"var", "op", "value"}) or trainers beaten ({"trainers"}: a count the script makes of them). `walked`: the template's walked cells."""
+    data = bytes(field["bytes"])
+    names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
+    check, counted, out = None, {}, {}
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name in ("checkflag", "checktrainerflag"):
+            check = ("flag" if name == "checkflag" else "trainer", arg(0))
+        elif name == "compare_var_to_value":
+            check = ("var", arg(0), arg(2))
+        elif name == "setvar":
+            counted.pop(arg(0), None)
+        elif name in ("call_if", "goto_if") and check:
+            code = arg(0, 1)
+            for inner, value in _block(data, names, arg(1, 4)):
+                if inner == "addvar" and check[0] == "trainer":
+                    counted.setdefault(value(0), []).append(check[1])
+                elif inner == "setmetatile":
+                    cell, shut = (value(0), value(2)), value(6) == 1
+                    if shut != (cell in walked):
+                        continue  # it changes the picture, not the way
+                    if check[0] == "var":
+                        op = OPS[code]
+                        if shut:  # open when the script does not shut it
+                            op = {"==": "!=", "!=": "==", "<": ">=", ">=": "<", ">": "<=", "<=": ">"}[op]
+                        got = {"var": check[1], "op": op, "value": check[2]}
+                        if check[1] in counted and op == "==" and len(counted[check[1]]) == check[2]:
+                            got = {"trainers": counted[check[1]]}
+                    else:
+                        is_set = (code == 1) != shut
+                        got = {"flag": check[1], "set": is_set} if check[0] == "flag" else {"trainers": [check[1]]}
+                    out[cell] = got
+    return out
+
+
 # Where the ferry puts the player ashore (seagallop.c sSeag): no warp tile of the map, so no way in of its own.
 FERRY = dict({"%s_island_harbor" % n: (8, 5) for n in ("one", "two", "three", "four", "five", "six", "seven")},
              vermilion_city=(23, 32), cinnabar_island=(21, 7), navel_rock_harbor=(8, 5), birth_island_harbor=(8, 5))
