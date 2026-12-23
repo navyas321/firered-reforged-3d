@@ -1669,7 +1669,7 @@ impl Player {
     }
     /// Nothing moves on until the player does: the command menu, a page or box that waits for a button, or nothing left to play.
     pub fn waits_for_the_player(&self) -> bool {
-        self.idle_or_done() || self.waiting_for_button()
+        self.idle_or_done() || self.waiting_for_button() || self.choosing()
     }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
