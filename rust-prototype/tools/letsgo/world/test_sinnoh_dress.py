@@ -89,6 +89,27 @@ def test_turnback_cave_dresses_a_lost_cave_on_its_own_shape_with_the_layer_pictu
     assert abs(box[0]) < 1e-4 and abs(box[1] - 4.0) < 1e-4      # the plan's cells and the blocks beside them, not the room's 8
 
 
-def test_every_set_the_layers_name_has_its_room_but_the_villa():
-    """The villa is a house front (a piece on house cells), not a floor and a wall: no maker yet."""
-    assert {pieces for _, pieces, _ in dress2.RULES} - set(sinnoh_dress.SETS) == {'villa'}
+def test_every_set_the_layers_name_has_its_bundle():
+    assert {pieces for _, pieces, _ in dress2.RULES} - set(sinnoh_dress.SETS) == set()
+
+
+def test_the_villa_s_house_front_stands_on_the_door_that_leads_into_it(tmp_path):
+    """The layer marks the house's inside; the front stands outside, on FireRed's door cell, and on no walked cell."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    cells = ['########', '########', '########', '###.####', '........']      # the door cell is (3, 3), the house's rows above and on it
+    door = dict(id='isle:door:0', cells=[[3, 3]], to='isle_house', dir=None)
+    (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(dict(zone='isle', origin=[0, 0], width=8, height=5, cells=cells, doors=[door])))
+    (tmp_path / 'layers' / 'isle.json').write_text('{}')
+    (tmp_path / 'zones' / 'isle_house.json').write_text(json.dumps(dict(zone='isle_house', origin=[0, 0], width=1, height=1, cells=['.'])))
+    (tmp_path / 'layers' / 'isle_house.json').write_text(json.dumps(dict(dress2=dict(set='villa', grade='C'))))
+    # the house as Sinnoh's mesh has it: 4 squares wide from its own x 0, 3 deep behind z 0, its door in the second square
+    front = plate(-4, 0, 2.0, -3, 0)      # (plate mirrors x: the mesh's surfaces run 0..4)
+    house = piece('P_D_014_House_01', 1, at=(-815, 1, 470))      # where its own area stands it: not ours
+    asked, said = [], []
+    scene = lambda bundle: (asked.append(bundle) or ([house], lambda mesh: front, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255))))
+    assert sinnoh_dress.make(str(tmp_path), 'isle', scene, said.append), said
+    box, names = box_of(tmp_path / 'models' / 'isle.sinnoh.glb')
+    assert asked == ['fields/area014'] and names == ['m_P_D_014_House_01']
+    assert abs(box[0] - 2.0) < 1e-4 and abs(box[1] - 6.0) < 1e-4      # one square left of the door cell, three right of it
+    assert not sinnoh_dress.make(str(tmp_path), 'isle_house', scene, said.append)      # the inside is Let's Go's room

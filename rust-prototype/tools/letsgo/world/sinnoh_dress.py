@@ -1,5 +1,5 @@
 """The second dress: models/<zone>.sinnoh.glb of Brilliant Diamond's pieces for a place whose layer says `dress2` (layers/dress2.py). It reads the
-zone and writes neither zone nor layer nor Let's Go's model. Made: every set of dress2 but `villa`; all but `ruin_room` are grade B (the set's floor and wall on the plan's shape). `ruin_room`
+zone and writes neither zone nor layer nor Let's Go's model. Made: every set of dress2. `villa` is a house front on the door that leads into the place marked so; the others but `ruin_room` are grade B (the set's floor and wall on the plan's shape). `ruin_room`
 (the Tanoby chambers: one Sinnoh ruin room whole,
 as the shell round FireRed's walked cells; where its floor is smaller than them, as FireRed's chambers are, its floor and wall pictures on the plan's
 own shape). Not wired into Setup."""
@@ -10,12 +10,15 @@ import shutil
 import struct
 import tempfile
 
+import made_buildings
 import made_gates
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
 SETS = {'ruin_room': 'prefab_map/d07r0103', 'turnback': 'prefab_map/d17r0102', 'stark': 'prefab_map/d16r0101', 'battle_tower': 'prefab_map/d31r0205',
-        'ruin_hall': 'prefab_map/d07r0101', 'icefall': 'prefab_map/d20r0102', 'spear_pillar': 'prefab_map/d05r0114', 'legend_room': 'prefab_map/d10r0502'}
+        'ruin_hall': 'prefab_map/d07r0101', 'icefall': 'prefab_map/d20r0102', 'spear_pillar': 'prefab_map/d05r0114', 'legend_room': 'prefab_map/d10r0502',
+        'villa': 'fields/area014'}
+HOUSE = 'P_D_014_House_01'      # a Resort Area house: 4 squares wide from its mesh's x 0, 3 deep behind z 0, its door in the second square
 PICTURE = ('_MainTex', '_LayerTex')      # a material's picture; Sinnoh's floors and walls bind only their second layer's
 
 
@@ -163,22 +166,46 @@ def read_bundle(open_bundle):
     return scene
 
 
+def set_of(world, name):
+    """The layer's `dress2` row of a zone, {} where none."""
+    path = os.path.join(world, 'layers', name + '.json')
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return json.load(f).get('dress2') or {}
+
+
+def front(zone, door, pieces, mesh_of):
+    """The villa's house front (grade C) on FireRed's `door` cell, where it stands on no walked cell (made_buildings.fit): [built's rows]."""
+    house = next((p for p in pieces if p['name'].startswith(HOUSE)), None)
+    if not house:
+        raise ValueError('no %s in the area' % HOUSE)
+    surface = mesh_of(house['mesh'])
+    x, z = door['cells'][0]
+    others = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
+    size, south = made_buildings.fit(zone['cells'], (x, z), (-1, -3, 3, 0), -0.5, others)
+    height = zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0
+    at = (x - size, height, z + south)      # its own place in the area is Sinnoh's: the mesh alone is taken
+    positions = [tuple(at[i] + size * q[i] for i in range(3)) for q in surface['positions']]
+    return [(m, positions, surface['normals'], surface['uvs'], t) for m, t in zip(house['materials'], surface['triangles']) if t and pictured(m) is not None]
+
+
 def make(world, name, scene, log=print):
     """models/<name>.sinnoh.glb; False where the zone has no set made here or the set cannot dress it (said why).
     `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
-    layer = os.path.join(world, 'layers', name + '.json')
-    if not os.path.isfile(layer):
-        return False
-    with open(layer, encoding='utf-8') as f:
-        asked = json.load(f).get('dress2') or {}
-    bundle = SETS.get(asked.get('set'))
-    if not bundle:
-        return False
+    asked = set_of(world, name)
     with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
         zone = json.load(f)
+    # the villa's row stands on the house's inside, which is Let's Go's room: what is made is the front, on the door that leads there
+    door = next((d for d in zone.get('doors', []) if d.get('cells') and set_of(world, d.get('to', '')).get('set') == 'villa'), None)
+    bundle = SETS['villa'] if door else SETS.get(asked.get('set')) if asked.get('set') != 'villa' else None
+    if not bundle:
+        return False
     pieces, mesh_of, picture_of = scene(bundle)
     try:
-        if asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
+        if door:
+            drawn = front(zone, door, pieces, mesh_of)
+        elif asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
             drawn = tiled(zone, pieces, mesh_of)
         else:
             try:
