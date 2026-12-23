@@ -519,16 +519,48 @@ def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path)
     assert 'a card open at its edge' not in made.lacks(move, {'a': emitters[1:3]}, {})
 
 
+def test_a_mesh_that_slides_wears_its_two_pictures_each_as_it_lies(tmp_path):
+    from PIL import Image
+    slot = lambda n, stem, wrap, repeat: {'slot': n, 'picture': stem, 'file': stem, 'across': 1, 'down': 1, 'frames': 1,
+                                          'wrap': wrap, 'repeat': repeat}
+    manifest = {'f': {'emitters': [{'name': 'a', 'slots': [slot(0, 'grain', ['repeat', 'repeat'], [1, 1]),
+                                                           slot(1, 'shape', ['mirror', 'clamp'], [2, 1])]}]}}
+    record = {'name': 'a', 'mesh': {}, 'slide': [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]}
+    e, = made.merge({'steps': []}, {'f': [record]}, manifest)['files']['f']
+    # the slot's own "twice across" lays the second picture twice as often; the record read from the file is left as it was
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [4.0, 1.0, -0.005, -0.025]] and record['slide'][1][0] == 2.0
+    assert e['picture']['second'] == {'file': 'pictures/shape.png', 'across': 1, 'down': 1, 'frames': 1}
+    assert e['picture']['wrap'] == [['repeat', 'repeat'], ['mirror', 'clamp']] and 'mask' not in e['picture']
+    # the second picture is sampled as the game samples it too
+    os.makedirs(tmp_path / 'pictures')
+    for stem in ('grain', 'shape'):
+        Image.new('RGBA', (2, 1), (200, 100, 50, 255)).save(tmp_path / 'pictures' / (stem + '.png'))
+    made.lay({'f': [e]}, {'f': {'shape': {'map': (2, 2, 2, 2), 'fmt': 6}}}, str(tmp_path))
+    assert e['picture']['second']['file'] == 'made/pictures/shape.png'
+    assert e['picture']['file'] == 'pictures/grain.png'
+
+
+def test_a_sliding_mesh_that_takes_from_what_is_behind_it_holds_its_move():
+    # The player lays two pictures on an added or a plain blended mesh only.
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    mesh = {'mesh': {}, 'slide': [[1.0, 1.0, 0.0, 0.01]] * 2, 'blend': 'add'}
+    assert 'a sliding mesh of that blend' not in made.lacks(move, {'f': [mesh]}, {})
+    assert 'a sliding mesh of that blend' in made.lacks(move, {'f': [dict(mesh, blend='subtract')]}, {})
+
+
 def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
     """Seen as grey sheets up to the sky and a faceted dome (numbers 93, 94): the mesh's first picture repeats both ways, so what
-    shapes and fades it is in the further pictures, which are not read."""
+    shapes and fades it is in the further pictures. Changed: the player now wears the second one over it, so such a mesh is held
+    only where that one is not there to wear."""
     wraps = lambda *ws: [{'slot': i, 'file': 'p%d' % i, 'wrap': [w, w]} for i, w in enumerate(ws)]
     manifest = {'f': {'emitters': [{'name': 'a', 'slots': wraps('repeat', 'repeat')}, {'name': 'b', 'slots': wraps('clamp', 'repeat')},
                                    {'name': 'c', 'slots': wraps('repeat')}]}}
     files = made.merge({}, {'f': [{'name': 'a', 'mesh': {}}, {'name': 'b', 'mesh': {}}, {'name': 'c', 'mesh': {}}]}, manifest)['files']['f']
     assert [bool(e['picture'].get('tiles')) for e in files] == [True, False, False]
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'f'}]}
-    assert 'a mesh whose picture tiles' in made.lacks(move, {'f': files[:1]}, {})
+    assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[:1]}, {})
+    bare = dict(files[0], picture={k: v for k, v in files[0]['picture'].items() if k != 'second'})
+    assert 'a mesh whose picture tiles' in made.lacks(move, {'f': [bare]}, {})
     assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[1:]}, {})
     assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': [{'picture': {'file': 'x', 'tiles': True}}]}, {})
 

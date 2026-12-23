@@ -693,6 +693,9 @@ def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
     plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
     assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
     assert 'slide' not in lg_particles.emitter('made', block())            # a picture that says nothing lies once and stands
+    # only a mesh is drawn sliding: a card's is left out, so that no card is held for it
+    assert 'slide' not in lg_particles.cards_stand({'slide': [[1.0, 1.0, 0.0, 0.1]] * 2})
+    assert 'slide' in lg_particles.cards_stand({'slide': [[1.0, 1.0, 0.0, 0.1]] * 2, 'mesh': {}})
 
 
 def test_an_emitter_without_depth_test_says_so():
