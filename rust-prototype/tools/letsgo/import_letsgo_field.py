@@ -49,7 +49,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons, building_foot  # noqa: E402
+import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons, building_foot  # noqa: E402
 import sevii_fronts
 import stand_in  # noqa: E402
 import cave_marks
@@ -62,6 +62,7 @@ import decal_late  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
+import goes_on  # noqa: E402
 import far_reach  # noqa: E402
 import late_bare  # noqa: E402
 import stopped  # noqa: E402
@@ -132,8 +133,8 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
-    'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
-    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs)
+    'cerulean': dict(bridge_shift=(0.75, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge (0.75 west with it)
+    'route24': dict(north=True, bridge_frame='road024_00', bridge_shift=(-0.75, 0.0)),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs). Nugget Bridge stands over FireRed's walk: its arch stood on the cells one walks on east of it (maps-read, 12-22)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -601,6 +602,13 @@ def hole_never(md, fm, w, h, res, cut_mark, walk_holes, lay=False):
             if on and (wet[j][i] or ((i // res, j // res) in ledges and (i, j) not in paved)):
                 never.add((i, j))
     return never
+
+
+def bridge_follows(lead, root, shift):
+    """The second model of one bridge takes the first's root, and the map's shift of the bridge with it: (the move of its bridge pieces in model units, the root its
+    bridge is read at)."""
+    dx, dz = shift or (0.0, 0.0)
+    return ((lead[0] + dx - root[0]) / SCALE, (lead[1] + dz - root[1]) / SCALE), (lead[0] + dx, lead[1] + dz, SCALE)
 
 
 def bridge_offset(md):
@@ -4149,6 +4157,14 @@ def over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log):
     elif res['slide'] is not None or res['left']:
         left = res['left'] or 'a slide that the join does not allow'
         log(f'{mid}: REPORT: {mid} building at entry {tuple(e["at"])} keeps {len(res["left"])} walked cell(s) {left} (OVER-WALKED rule B)')
+    if e.get('kind') == 'cave':      # D-1460: a gate too wide for its block stands on the cells both sides of it
+        stood = [dict(p, tris=[(n, tuple(area_rules._world(v, pl['src'], pl['dst'], pl['scale'], pl['dy'], kx, kz) for v in tri)) for n, tri in p['tris']])
+                 for key, p in orig.items() if key in pl['keep']]
+        k = area_rules.narrowed_gate(stood, fm, ground_final, free, OUTWARD[d['opening']], pl['dst'])
+        if k is not None:
+            across_x = OUTWARD[d['opening']][1] != 0
+            pl = dict(pl, axis=(kx * k if across_x else kx, kz if across_x else kz * k))
+            log(f'{mid}: entry {e["at"]} (cave): {rec["name"]} {d["node"]} narrowed to {k:.2f} of its width about its way in: no side face on a walked cell')
     return pl
 
 
@@ -5444,8 +5460,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
-            md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
-            md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            md['bridge_move'], root = bridge_follows(lead['root'], md['root'], shift)
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], root)
             md['bridge_lead'] = lead
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
@@ -5539,6 +5555,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     bridge_cells = set()
     for md in md_list:
         bridge_cells |= bridge_footprint(models.aparts(md['bridge_rec']), md['bridge_skip'])
+    if fm.get('cells'):
+        bridge_cells |= deck.cells(fm)      # design 3i: CE-3 asks deck.py too: the sea stays under a deck no model's bridge covers
     dry = set(W_cells) if not firered or stand or laid_sea else set()
     model_wet = set()
     for md in md_list:
@@ -6120,6 +6138,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 log(f'{mid}: entry {list(at_o)} (cave): a black doorway behind the arch, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
+        # V10 (BUG-ba8e76dc): a way in no gate fits is FireRed's black doorway, never nothing (sevii_fronts.bare_mouths)
+        notches, mouth_records, mouth_lines = sevii_fronts.bare_mouths(out, mid, fm, all_entries, report.get('no_building', []), lambda x, z: terrain.sample(res, grid, x, z))
+        gate_openings += notches
+        entries_out.extend(mouth_records)
+        for line in mouth_lines:
+            log(line)
     forced_holes, wet_raised = set(), None
     if md_list:
         reshaped, forced_holes, wet_raised = finish_ground(dict(fm, id=mid), md_list, w, h, res, grid, walked['bridge_o'] if firered else map_offset,
@@ -6468,6 +6492,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         built = sevii_built(fm, world_fit.building_boxes(building_tris), gate_cells)
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps, world_fit.building_plan(building_tris)))
         rock_cells = made_rock_cells(fm, built)
+        open_ = cave_plan.open_falls(fm, lambda x, z: terrain.sample(res, grid, x, z))     # FireRed's falling water, never lawn
+        if open_:
+            work = os.path.join(models.work, 'sevii')
+            os.makedirs(work, exist_ok=True)
+            entries_out.append(sevii_fall_sheet(out, mid, models, stand[0]['rec']['area'], open_, work))
+            log(f"{mid}: {len(open_)} waterfall(s) one walks round: a sheet of water on the cells")
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
@@ -6828,6 +6858,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
     clock.mark('cover')
+    on = deck.cells(fm)
+    if on:      # design 3b: every deck's level is set here, from its land joins and the maps made before this one, and the top is drawn from it
+        deck_drawn = dict(deck_drawn)
+        deck_drawn.update(deck.set_levels(fm, res, heights['grid'], deck_level.deck_held(fm, res, on, maps, made)))
     edge_samples = deck_level.deck_edge(fm, res, deck_drawn)
     if edge_samples:
         heights['deck_edge'] = edge_samples      # PIER-DECK-1221: the drawn deck at each border it reaches, for the map made after this one
@@ -7849,6 +7883,7 @@ def make_exterior(mid, models, out):
                 grid[j][i2] = t_grid[j][i2]      # the walking height; the sample stays a hole (the game draws no kit ground on a neighbour's cells, and sea where the model has no piece)
                 taken += 1
     heights['grid'] = grid
+    deck.set_levels(world()[mid], res, grid)      # design 3b: the dock's deck too
     heights['wet_raised'] = level_dock(dict(fm, id=mid), pier['m'], root, grid, res)
     heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
     s = SCALE
@@ -8511,10 +8546,11 @@ def make_sevii(mid, fm, models, out, log=print):
         scenes += mine
         log(f"{mid}: {'' if len(shown) == 1 else lname + ' layout: '}{len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, "
             f"{len(holes)} hole(s) (SV-6)")
-    if falls:
-        sheet = sevii_fall_sheet(out, mid, models, area, falls, work)
+    faces = cave_plan.wall_falls(fm, ground, looks['wall_height'])      # FireRed's falling water, never bare rock
+    if falls or faces:
+        sheet = sevii_fall_sheet(out, mid, models, area, falls + faces, work)      # one file a map
         scenes.append(sheet)
-        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b)")
+        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b); {len(faces)} stream(s) down a rock face")
     if ponds:
         log(f"{mid}: {len(water)} water cell(s) in {len(ponds)} pond(s) on a bed under the water (SV-11)")
     return dict(scenes=scenes,
@@ -8570,7 +8606,7 @@ def write_walls(out, mids=None, log=print):
             log(line)
 
     with stopped.keeping(out):
-        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),)):
+        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),), again_alone=True):
             stopped.note(got)
 
 
@@ -8898,6 +8934,11 @@ def keyed_plan(out, romfs, named, maps_):
     named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
     (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
     carried = map_keys.unpassed(out)      # import-stop-keeps: the maps a run that stopped had finished
+    if carried['passing'] and goes_on.on() and goes_on.restore(out):      # D-1454: it stopped inside the steps after the maps: the maps as they were before them
+        carried = map_keys.unpassed(out)
+        print(f'field: the steps after the maps stopped: {len(carried["maps"])} maps put back as they were before them', flush=True)
+    if goes_on.on() and goes_on.forget_rows(out):      # D-1457: a newer Setup's rows name these: made again
+        carried = map_keys.unpassed(out)
     if carried['passing']:      # it stopped inside the passes over them: their files are part passed, so they are made again
         map_keys.forget(out, carried['maps'], fragments=False)
         map_keys.set_unpassed(out, [])
@@ -8949,6 +8990,8 @@ def passes_over(out, made):
     carried = map_keys.unpassed(out)['maps']
     if not carried:
         return made
+    if goes_on.on():      # D-1454: the maps are whole here and the steps change their files: a copy to go on from after a stop inside them
+        goes_on.snapshot(out)
     map_keys.set_unpassed(out, carried, passing=True)
     return None if made is None else sorted(set(made) | (set(carried) & set(held_entries(out))))
 
@@ -8965,6 +9008,7 @@ def finish_keys(out, romfs, maps_, remade=()):
             map_keys.forget(out, map_keys.load(out))
         except Exception as e2:  # noqa: BLE001
             print(f'field: the old keys stay unread: {e2}', flush=True)
+    goes_on.drop_snapshot(out)      # the steps after the maps have ended: the copy from before them goes
 
 
 def write_keys(out, romfs, maps_, remade=()):
@@ -9106,7 +9150,7 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
         end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
 
     for unit, result in zip(units, par.run_ordered(stopped.Guard('borders', border_unit, whole=False), units, started=started, memory=True, gate='borders', initializer=pool_world, initargs=(maps_,),
-                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True)):      # speed review rec 9: each map's own peak, in a process of its own
+                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True, again_alone=True)):      # speed review rec 9: each map's own peak, in a process of its own
         if stopped.note(result):
             continue      # stop-named-not-fatal: this map's own rule raised: it keeps its files, the others go on, the end names it
         for line in result[0]:
@@ -9119,7 +9163,9 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
 def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
     """one-island-rock-house: a building of one map that stands out over its neighbour is not run through by the neighbour's made rock. For every made map (`mids`,
     or every map of `manifest`) the rock of its ground file under the plan of a connected map's buildings is cut away, as under its own (sevii_ground). The buildings'
-    files are only read. The entries' hashes are set."""
+    files are only read. The entries' hashes are set. A map writes its own ground file alone, so the maps go to all workers; the hashes and the lines are taken in the
+    maps' own order."""
+    units, entries = [], {}
     for mid in sorted(manifest):
         if (mids is not None and mid not in mids) or mid not in maps_:
             continue
@@ -9127,7 +9173,7 @@ def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
         entry = [e for e in manifest[mid]['scenes'] if os.path.basename(e['path']) == os.path.basename(ground)]
         if not entry or not os.path.exists(ground):
             continue
-        fm, plan = maps_[mid], []
+        fm, beside = maps_[mid], []
         for c in fm.get('connections') or ():
             nb = maps_.get(c['map'])
             if nb is None or c['map'] not in manifest:
@@ -9137,13 +9183,36 @@ def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
             for e in manifest[c['map']]['scenes']:
                 f = os.path.join(out, os.path.basename(e['path']))
                 if e.get('building') and os.path.exists(f):
-                    plan += [(n, mat, [(v[0] + dx, v[1], v[2] + dz) for v in t]) for n, mat, t in world_fit.glb_triangles(f, materials=True)]
-        plan = world_fit.building_plan(plan)
-        cut = fence_run.cut_samples(ground, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')) if plan else 0
+                    beside.append((f, dx, dz))
+        if beside:
+            units.append((out, mid, ground, beside))
+            entries[mid] = entry[0]
+    for mid, cut, sha in par.run_ordered(under_neighbour_unit, units, memory=True, gate='under', longest_first=under_neighbour_size, unit_key=under_neighbour_key):
         if cut:
-            with open(ground, 'rb') as fh:
-                entry[0]['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+            entries[mid]['sha256'] = sha
             log(f"{mid}: made rock: {cut} triangle(s) under a neighbour's building cut away")
+
+
+def under_neighbour_unit(unit):
+    """One map of `under_neighbour_buildings` in a worker process: (map, triangles cut, sha256 of the ground file as left or None)."""
+    _, mid, ground, beside = unit
+    plan = []
+    for f, dx, dz in beside:
+        plan += [(n, mat, [(v[0] + dx, v[1], v[2] + dz) for v in t]) for n, mat, t in world_fit.glb_triangles(f, materials=True)]
+    plan = world_fit.building_plan(plan)
+    cut = fence_run.cut_samples(ground, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')) if plan else 0
+    if not cut:
+        return mid, 0, None
+    with open(ground, 'rb') as fh:
+        return mid, cut, hashlib.sha256(fh.read()).hexdigest()
+
+
+def under_neighbour_size(unit):
+    return os.path.getsize(unit[2]) + sum(os.path.getsize(f) for f, _, _ in unit[3])
+
+
+def under_neighbour_key(unit):
+    return 'under:' + unit[1]
 
 
 def border_key(unit):
@@ -9251,10 +9320,20 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
     with stopped.keeping(out):      # one folder of kept copies for the three passes: none of them makes it while the last one's is being taken away
         step('water pass')
         water_pass(out, log=print, mids=mids)
-        late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
-        far_reach.run(out, mids, world(), log=log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
+        water_clock('late bare', lambda: late_bare.run(out, mids, world(), log=log), log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
+        water_clock('far reach', lambda: far_reach.run(out, mids, world(), log=log), log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
         step('walls')
         write_walls(out, mids, log=log)
+
+
+def water_clock(name, step, log=print):
+    """`field clock: water: <name> began|ended`, round one step of the water pass: the log of a whole run says which of them the pass's time went to."""
+    t0 = time.time()
+    log(step_clock.clock_line('water: ' + name, 'began', t0))
+    got = step()
+    t1 = time.time()
+    log(step_clock.clock_line('water: ' + name, 'ended', t1, t1 - t0))
+    return got
 
 
 def water_pass(out, log=print, mids=None):
@@ -9264,8 +9343,8 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
-    under_neighbour_buildings(out, manifest, maps_, mids, log=log)
-    over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
+    water_clock('neighbour buildings', lambda: under_neighbour_buildings(out, manifest, maps_, mids, log=log), log)
+    water_clock('borders', lambda: over_neighbour_pass(out, manifest, maps_, mids, log=log), log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     def bare(step, func):
         # A step over the whole run is no map's: never stopped.note'd (the updater would ask for a map of that name). It is said, and the run goes on.
         try:
@@ -9274,15 +9353,24 @@ def water_pass(out, log=print, mids=None):
             if stopped.not_the_maps(e):
                 raise
             log(f'field: FAILED, the step {step} over the whole run is left out: {type(e).__name__}: {e}')
-    bare('water level', lambda: one_level_per_body(out, manifest, maps_, log=log))
+    water_clock('level', lambda: bare('water level', lambda: one_level_per_body(out, manifest, maps_, log=log)), log)
     if any(m == 'pallet' or manifest[m].get('sevii') for m in todo):      # only a run that makes an island, or Pallet (its foam goes in this pass, and a later run may make an island alone)
         bare('sevii foam', lambda: wet_rules.freeze_sevii_donor(out, log=log))      # lawn-water-notches: Kanto's foam row frozen before any map's wet rules run, so a Sevii island never waits on Pallet's turn
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
     # each with a manifest file of its own holding its entry; the entries are put into scenery.json once, here, after the last map. A map's failure
     # stops the pass, as before (run_ordered raises it here and scenery.json is left as it was).
-    units = [(out, m, manifest[m]) for m in todo]
-    began = {}
+    # riser_skirt reads the height files of a map's neighbours: handed to each map as they are now, before any map's wet rules change one.
+    before = {}
+
+    def as_begun(nid):
+        if nid not in before:
+            path = os.path.join(out, nid + '_height.json')
+            h = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else None
+            before[nid] = h and dict(res=h['res'], grid=h['grid'], holes=h.get('holes'))
+        return before[nid]
+    units = [(out, m, manifest[m], {c['map']: as_begun(c['map']) for c in maps_[m].get('connections') or () if as_begun(c['map'])}) for m in todo]
+    began, clocks = {}, []
 
     def started(i, unit):
         began[i] = time.time()
@@ -9293,15 +9381,21 @@ def water_pass(out, log=print, mids=None):
             return
         for line in result[1]:
             log(line)
+        clocks.append(result[4])      # speed: which rule the map's time went to
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
+    wet_began = time.time()
+    log(step_clock.clock_line('water: wet rules', 'began', wet_began))
     with stopped.keeping(out):
         for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
-                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
+                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True, again_alone=True):      # speed review rec 2: each map's own peak, in a process of its own
             if stopped.note(got):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
-            mid, _, entry, _ = got
+            mid, entry = got[0], got[2]
             manifest[mid] = entry
+    log(step_clock.clock_line('water: wet rules', 'ended', time.time(), time.time() - wet_began))
+    for line in step_clock.rule_lines('water: wet', clocks, wet_began):
+        log(line)
     path = os.path.join(out, 'scenery.json')
 
     def save():
@@ -9375,8 +9469,10 @@ def wet_unit_made(unit):
     """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
     goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
     order the maps finish."""
-    out, mid, entry = unit
+    out, mid, entry = unit[:3]
+    beside = unit[3] if len(unit) > 3 else None      # the neighbours' heights as the pass began (water_pass)
     t0 = time.time()
+    laps = step_clock.Laps()
     maps_ = pool_maps()
     lines = []
     private = f'scenery-wet-{mid}.json'
@@ -9388,44 +9484,59 @@ def wet_unit_made(unit):
         fm_ = wet_map(mid, maps_[mid])
         sea_ = border_sea_cells(fm_, maps_, open_edge=True) if 'connections' in fm_ else None      # a map of the real world always has them
         ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g) if sea_ is not None else frozenset()      # BANK-RING: the waters inside the map (rule P's own gate)
-        wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)
+        wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_, lap=laps.lap)
+        laps.lap('banks, water drawn and trees')
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
+        laps.lap('water tops')
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
         if left[mid].get('cave') and glow_decals.apply(out, mid, left[mid], log=lines.append):      # BUG-2ade1ce1
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('glow_decals')
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and rock_tips.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d0f4ae90
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('rock_tips')
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('hung_layers')
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and low_over_walked.apply(out, mid, maps_[mid], left[mid], log=lines.append, maps=maps_):      # BUG-2601b098
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('low_over_walked')
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
         if not (MAPS.get(mid) or {}).get('released') and ledge_paving.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # h03: a ledge in a paved yard wears the paving on top
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('ledge_paving')
         if not left[mid].get('cave'):      # D-1352: a cave's floor is closed by its plan
-            riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
+            riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_, beside=beside)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
+            laps.lap('riser_skirt')
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
+        laps.lap('cave_mouth')
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
+        laps.lap('entrance_slab')
         decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)
+        laps.lap('decal_late')
         entry = json.load(open(path, encoding='utf-8'))[mid]
         hill_mound.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # hill-foot-lime: a grass mound over a hill's blocked cells
+        laps.lap('hill_mound')
         entry = json.load(open(path, encoding='utf-8'))[mid]
         one_sea_files.apply(out, entry, maps_[mid], maps_, log=lines.append, mid=mid)      # one-sea: the open sea is the game's one sheet
+        laps.lap('one_sea_files')
         if not (MAPS.get(mid) or {}).get('released') and not entry.get('cave'):      # the plan lays a cave's floor and no sky is seen there
             building_foot.apply(out, mid, maps_[mid], entry, log=lines.append)      # BUG-d6780992: no building's wing ends in the air
+            laps.lap('building_foot')
             lip_close.apply(out, mid, entry, log=lines.append)      # BUG-7c8994d1: no sky between a lip and the face under it
+            laps.lap('lip_close')
     finally:
         wet_rules.MANIFEST = 'scenery.json'
         if os.path.exists(path):
             os.remove(path)
-    return mid, lines, entry, time.time() - t0
+    return mid, lines, entry, time.time() - t0, laps.seconds
 
 
 def in_whole_order(out, order):
@@ -9721,7 +9832,7 @@ def released_cache_restore(cache, k, out, named):
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
-    timeline = step_clock.Timeline(lambda line: print(line, flush=True))      # `field clock:` lines: when each phase of the run began and ended
+    timeline = step_clock.run_timeline()      # `field clock:` lines: when each phase of the run began and ended (a part's process says none)
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
     timeline.to('door pictures')
     export_door_pictures(romfs, work, log, parent=only is None)
@@ -9745,6 +9856,18 @@ def main(romfs, out, work, only=None, log=print):
         whole = None
         cascade = None      # an update: the maps that read a named map, made only when what they read of it changed (Cascade)
         say = lambda line: print(line, flush=True)      # noqa: E731
+        standing = set()
+        if not named and goes_on.on():      # D-1426: the maps a stopped run finished are taken as they are
+            maps_ = world()
+            remade = keyed_plan(out, romfs, [], maps_)
+            carried, keys = map_keys.unpassed(out)['maps'], map_keys.load(out)
+            covered = [m for m in field_order(None)[0] if m in plan() and m in maps_]
+            if goes_on.stage_done(carried, covered, keys, remade):
+                named = sorted(m for m, v in MAPS.items() if v.get('released'))      # an update of the released maps only: every other map stays
+                say('field: every map was finished by the run that stopped: kept')
+            else:
+                standing = set(goes_on.standing_maps(carried, keys, remade))
+                say(f'field: {len(standing)} maps were finished by the run that stopped: kept')
         if named:
             # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
             # import makes them against its new files, when what they read of it changed (Cascade; all of them with parts of several maps).
@@ -9798,7 +9921,7 @@ def main(romfs, out, work, only=None, log=print):
                 stamps = mips.file_stamps(out) if os.path.isdir(out) else {}      # what this stage writes is what it hashes again
                 if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
                     path_ = os.path.join(out, 'scenery.json')
-                    held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
+                    held = json.load(open(path_, encoding='utf-8')) if (named or standing) and os.path.exists(path_) else {}
                     subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
@@ -9830,7 +9953,9 @@ def main(romfs, out, work, only=None, log=print):
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         timeline.to('clear the maps to be made')
         if not named:
-            map_keys.set_unpassed(out, [])      # a whole run makes every map
+            if goes_on.on():      # a map made again never keeps the key of its old files
+                map_keys.forget(out, [m for m in map_keys.load(out) if m not in standing])
+            map_keys.set_unpassed(out, standing)      # a whole run makes every map but those a stopped run finished
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
@@ -9848,13 +9973,14 @@ def main(romfs, out, work, only=None, log=print):
         timeline.to('door table')
         hand_over_doors(romfs, work, log=log)
         timeline.to('the parts')
+        keep = cascade.keep if cascade else goes_on.keeps(standing) if standing else None
         if count <= 1:
             done = 0
             made_now = set()
             if cascade:
                 cascade.hold()
             for part in parts:
-                why = cascade.keep(part, made_now) if cascade else None      # one after another: every map before it is done
+                why = keep(part, made_now) if keep else None      # one after another: every map before it is done
                 if why is not None:
                     done += len(part)
                     say(field_parts.kept_line(part, why, done, len(order)))
@@ -9902,7 +10028,7 @@ def main(romfs, out, work, only=None, log=print):
         # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
-                              keep=cascade.keep if cascade else None, first=FIRST_UNIT, finished=lambda: keep_made(out, romfs))
+                              keep=keep, first=FIRST_UNIT, finished=lambda: keep_made(out, romfs))
         if cascade:
             cascade.finish()
         field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3

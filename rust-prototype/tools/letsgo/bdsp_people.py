@@ -17,6 +17,7 @@ are what test_bdsp_people.py runs without the game.
 import hashlib
 import json
 import math
+import sys
 import os
 
 import bdsp_clips as bc
@@ -367,19 +368,37 @@ def make_person(romfs, models, cls, bu, own_height, measured):
     return e
 
 
+def _one_person(romfs, models, cls, reader):
+    import importlib
+    import bdsp_measure as bm
+    import bdsp_stages as st
+    bu = importlib.import_module(reader) if isinstance(reader, str) else reader
+    return make_person(romfs, models, cls, bu, bm.own_height, st.measured_fields)
+
+
 def make_people(romfs, out, bu, log=print):
     """Every class's person into <out>/models, and their entries merged into slice-models.json. A person that cannot be made is listed and the others go on
     (the game draws that class's Let's Go stand-in). Returns {key: why} of the failures."""
-    import bdsp_measure as bm
     import bdsp_stages as st
+    import model_records
     models = os.path.join(out, 'models')
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     entries, failed = [], {}
     for cls in CLASSES:
         try:
-            entries.append(make_person(romfs, models, cls, bu, bm.own_height, st.measured_fields))
+            of = st.stamp_of(list(cls))
+            stood = st.kept(models, cls[1], of)
+            if stood:
+                entries.append(stood['entry'])
+                continue
+            # (the reader by its name: a person short of memory is made again in a process of its own, which imports it; a test's stand-in stays here)
+            reader = bu.__name__ if sys.modules.get(getattr(bu, '__name__', None)) is bu and bu is not None else bu
+            entries.append(model_records.alone('Brilliant Diamond person %s' % cls[1], _one_person, romfs, models, cls, reader))
+            st.keep(models, cls[1], of, dict(entry=entries[-1]))
             log('bdsp: person %s made' % cls[1])
+        except MemoryError:
+            raise      # BUG-aa84dea0: twice short of memory ends the stage, named
         except Exception as ex:      # one person is listed, never fatal
             failed[cls[1]] = '%s: %s' % (type(ex).__name__, ex)
             log('bdsp: person %s failed: %s' % (cls[1], failed[cls[1]]))

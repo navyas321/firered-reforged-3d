@@ -1,0 +1,20 @@
+{
+  "id": "chairs-with-backs-and-the-copycats-computer",
+  "areas": [
+    "CinnabarIsland_PokemonLab_Entrance",
+    "CinnabarIsland_PokemonLab_ResearchRoom",
+    "PalletTown_PlayersHouse_1F",
+    "PalletTown_RivalsHouse",
+    "PewterCity_House1",
+    "PewterCity_House2",
+    "Route2_House",
+    "SaffronCity_CopycatsHouse_2F",
+    "SaffronCity_PokemonTrainerFanClub",
+    "ThreeIsland_House1",
+    "VermilionCity_PokemonFanClub",
+    "ViridianCity_House"
+  ],
+  "changes": "The chairs at the table in Red's, the Rival's, Viridian's, Route 2's and Pewter's houses have their backs and face the table; the computer and desk upstairs in the Copycat's house face the room, with no shelf over them; the cushion seats in the Cinnabar Lab's entrance are stools; the Fan Clubs' side armchairs seat both their sitters; a microscope stands in the Cinnabar Lab and a Three Island house",
+  "gains": "chairs with backs at the table",
+  "at": "1.4.1"
+}

@@ -55,7 +55,7 @@ impl Entry {
             Entry::New => "Start the story from the beginning. Your saves are kept.",
             Entry::Option => "Settings for the whole game.",
             Entry::Quit => "Close the game.",
-            Entry::ReportProblem => "The game closed unexpectedly last time. Copies what it kept to the clipboard and opens the report page, where you send it.",
+            Entry::ReportProblem => "The game closed unexpectedly last time. Opens the report page with what it kept filled in; you press Submit there.",
         }
     }
 }
@@ -197,7 +197,7 @@ fn key(k: KeyCode) -> Option<Press> {
 const PICKER_EXTRA: f32 = 110.;
 
 /// The one line the launcher says after a run that did not end by itself.
-pub(super) const CLOSED_LINE: &str = "The game closed unexpectedly last time. REPORT A PROBLEM copies what it kept.";
+pub(super) const CLOSED_LINE: &str = "The game closed unexpectedly last time. REPORT A PROBLEM opens a report of it.";
 
 /// The entries on show: those that apply, and REPORT A PROBLEM before OPTION after a run that did not end by itself.
 fn shown(l: &Launcher) -> Vec<Entry> {
@@ -574,10 +574,12 @@ pub(super) fn controls(
                     Some(Entry::Quit) => l.pending = Some(Act::Quit),
                     Some(Entry::ReportProblem) => {
                         if let Some(dir) = l.crash_dir.take() {
-                            if let Some(address) = super::report::send_crash(&dir) {
+                            let mut opened = true;
+                            if let Some((address, took)) = super::report::send_crash(&dir) {
+                                opened = took;
                                 l.sent.push(address);
                             }
-                            l.line = Some("IN YOUR BROWSER: PASTE THE REPORT, THEN SEND IT. NOTHING WAS SENT BY ITSELF.".to_string());
+                            l.line = Some(if opened { "IN YOUR BROWSER: PRESS SUBMIT. YOU NEED A GITHUB ACCOUNT." } else { "NO BROWSER OPENED. THE ADDRESS IS IN report-page.txt IN THE GAME'S FOLDER." }.to_string());
                         }
                     }
                     None => {}

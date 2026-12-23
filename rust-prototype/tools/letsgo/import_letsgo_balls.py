@@ -21,7 +21,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import anim_names, bntx, char2glb, gfbanm, gfpak
+import anim_names, bntx, char2glb, gfbanm, gfpak, model_records, par
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -204,6 +204,28 @@ def colour_name(pack):
     return pack[:pack.index('_00') + 3] + '_obj_col'
 
 
+def made_alone(make, unit):
+    """make(unit), unit[0] the ball: out of memory, it is made once more in a process of its own; again, a MemoryError that names it."""
+    return par.run_ordered(make, [unit], n=1, gate='balls', again_alone=True)[0]
+
+
+def _ball(unit):
+    """A ball with its own pack. A thing: it stands on its origin (stand), and plays the clips on its own skeleton."""
+    _, src, tmp, clips = unit
+    return char2glb.convert(src, tmp, clips=dict(clips), stand=True)
+
+
+def _own_ball(unit):
+    """A ball made from another's pack: once in its plain colour, for where each pixel sits on the ball; then with its marks."""
+    import numpy as np
+    from PIL import Image
+    _, kind, src, tmp, texdir, clips, png, pictures, source = unit
+    char2glb.convert(src, tmp, texdir=texdir, clips=dict(clips), stand=True)
+    directions = places(tmp, pictures[source].shape[:2])
+    Image.fromarray((own_picture(kind, pictures, directions) * 255 + 0.5).astype(np.uint8)).save(png)
+    return char2glb.convert(src, tmp, texdir=texdir, clips=dict(clips), stand=True)
+
+
 def own_balls(romfs, models, entries, clips, failed):
     """balls-own-colours: the seven balls with no pack are made from the nearest pack with FireRed's own colours (OWN_BALLS). Returns the keys made; `entries` is the manifest's."""
     import tempfile
@@ -221,6 +243,12 @@ def own_balls(romfs, models, entries, clips, failed):
         made = []
         for kind, (_, source, _, _) in sorted(OWN_BALLS.items()):
             key = 'ball_' + kind
+            held = model_records.kept(models, 'lg-' + key)
+            if held:
+                entries[key] = held
+                made.append(key)
+                print(key, 'in its own colours')
+                continue
             entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
             dst = os.path.join(models, entry['file'].split('/', 1)[1])
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -230,11 +258,9 @@ def own_balls(romfs, models, entries, clips, failed):
             png = os.path.join(texdir, colour_name(packs[source]) + '.png')
             Image.fromarray((own_picture(kind, pictures) * 255 + 0.5).astype(np.uint8)).save(png)
             try:
-                # once in its plain colour, for where each pixel sits on the ball; then with its marks
-                char2glb.convert(pack_path(romfs, packs[source]), tmp, texdir=texdir, clips=dict(clips), stand=True)
-                directions = places(tmp, pictures[source].shape[:2])
-                Image.fromarray((own_picture(kind, pictures, directions) * 255 + 0.5).astype(np.uint8)).save(png)
-                info = char2glb.convert(pack_path(romfs, packs[source]), tmp, texdir=texdir, clips=dict(clips), stand=True)
+                info = made_alone(_own_ball, (key, kind, pack_path(romfs, packs[source]), tmp, texdir, clips, png, pictures, source))
+            except MemoryError:
+                raise      # out of memory twice: the run ends naming the ball, never a ball left out
             except Exception as e:
                 failed.append((key, e))
                 if os.path.exists(tmp):
@@ -246,6 +272,7 @@ def own_balls(romfs, models, entries, clips, failed):
             entry.pop('height', None)
             entry.pop('scale', None)
             entries[key] = entry
+            model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
             made.append(key)
             print(key, 'in its own colours, clips', info['clips'])
         return made
@@ -270,13 +297,20 @@ def main(romfs):
         if not os.path.exists(src):
             failed.append((key, 'no pack %s' % pack))
             continue
+        held = model_records.kept(models, 'lg-' + key)
+        if held:
+            entries[key] = held
+            made.append(key)
+            print(key)
+            continue
         entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
         dst = os.path.join(models, entry['file'].split('/', 1)[1])
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
         try:
-            # A thing: it stands on its origin (stand), and plays the clips above on its own skeleton.
-            info = char2glb.convert(src, tmp, clips=dict(clips), stand=True)
+            info = made_alone(_ball, (key, src, tmp, clips))
+        except MemoryError:
+            raise
         except Exception as e:
             failed.append((key, e))
             if os.path.exists(tmp):
@@ -288,13 +322,16 @@ def main(romfs):
         entry.pop('height', None)
         entry.pop('scale', None)
         entries[key] = entry
+        model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
         made.append(key)
         print(key, 'clips', info['clips'])
     made_own = own_balls(romfs, models, entries, clips, failed)
     made += made_own
     # Keep the manifest's order: the entries already there first, the balls after.
     keys = [e['key'] for e in manifest] + [k for k in entries if k not in {e['key'] for e in manifest}]
-    json.dump([entries[k] for k in keys], open(manifest_path, 'w', encoding='utf8'), indent=2)
+    with open(manifest_path + '.tmp', 'w', encoding='utf8') as f:
+        json.dump([entries[k] for k in keys], f, indent=2)
+    os.replace(manifest_path + '.tmp', manifest_path)
     for key, why in failed:
         print(key, 'not imported (drawn as the POKE BALL):', why)
     print('balls: %d of %d ball models made' % (len(made), len(BALLS) + len(OWN_BALLS)))

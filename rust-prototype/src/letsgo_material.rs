@@ -452,15 +452,16 @@ pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
 /// tools/letsgo/gf2glb.py `blend5=`) on a ground card (FieldGrassShader02, KIND_BLEND2) or an object card (FieldObjectShader, KIND_PLAIN) that is
 /// drawn blended (glTF alphaMode BLEND, or KIND_BLEND2's own blend): a soft-edged rock, soil or mark laid on the surface under it, written with no
-/// depth. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
+/// depth; or cut out (alphaMode MASK: `rockmask01`, `roadstone01`, BUG-2f1a9c40), the same laid-on layer with a hard edge, at the ground's own height
+/// with triangles of its own. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
 /// test against that surface then flickered. Water (BlendMode 5 too) is no decal: it is a surface of its own.
-fn is_overlay_decal(kind: u32, blend5: bool, blended: bool) -> bool {
-    blend5 && blended && matches!(kind, 0 | KIND_BLEND2)
+fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
+    blend5 && matches!(mode, AlphaMode::Blend | AlphaMode::Mask(_)) && matches!(kind, 0 | KIND_BLEND2)
 }
 
 /// The depth bias an overlay decal's pipeline carries (a polygon offset, as the GPU's own coplanar-decal feature: `constant` in the depth
 /// format's smallest steps, `slope_scale` times the surface's depth slope): it is pulled toward the camera so it passes the depth test over
-/// the coplanar surface everywhere, and it still writes no depth.
+/// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
 impl MaterialExtension for LgExt {
@@ -513,6 +514,8 @@ pub(super) struct LgImages {
     /// found the first copy still in the main world. A chain `images` built on the CPU is never in it, so its `Modified` (the chain
     /// given back) is left to `images`.
     from_file: HashSet<AssetId<Image>>,
+    /// The key of each picture that has left memory for the card since `picture_share` last took them.
+    pub(super) noted: Vec<(AssetId<Image>, u128)>,
 }
 
 /// Logs the time of a system that took over 3 ms (`[SLOW]`, as `presentation::Slow`), when it ends.
@@ -1178,7 +1181,7 @@ pub(super) fn swap(
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
             std.alpha_mode = AlphaMode::Mask(discard);
         }
-        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
+        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), std.alpha_mode) {
             flags |= F_DECAL;
         }
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
@@ -1989,12 +1992,18 @@ pub(super) fn arrived_with_chain(
         }
         image.sampler = ImageSampler::Descriptor(chain_sampler(&image.sampler));
         image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+        note_picture(&mut lg_images, *id, image);
         // Done for `images`: never queued, its clamp (if it is a ramp) came with the file, already GPU-only.
         lg_images.done.insert(*id);
         lg_images.clamped.insert(*id);
         lg_images.gpu.insert(*id);
         lg_images.from_file.insert(*id);
     }
+}
+
+/// Notes a picture's key as its pixels leave for the card (`picture_share`: equal pictures draw from one texture).
+fn note_picture(lg_images: &mut LgImages, id: AssetId<Image>, image: &Image) {
+    lg_images.noted.extend(super::picture_share::hash_of(image).map(|key| (id, key)));
 }
 
 /// A picture `images` is to build a chain for: an 8-bit colour picture of one level and one layer, its pixels in memory, at least 4 by 4.
@@ -2027,8 +2036,15 @@ pub(super) fn images(
     mut queued: Local<std::collections::VecDeque<AssetId<Image>>>,
     mut jobs: Local<Vec<MipJob>>,
     work: Option<ResMut<MipWork>>,
+    mut standard: Option<ResMut<Assets<StandardMaterial>>>,
+    mut field: Option<ResMut<Assets<FieldMaterial>>>,
+    mut last: Local<HashSet<AssetId<Image>>>,
 ) {
     let _slow = Timed::new("letsgo_images");
+    // The pictures this frame gives the render world anew: the materials that hold them are marked changed in the next frame (`last`). Bevy
+    // does not order the materials' preparation after the pictures' (`ErasedRenderAssetPlugin`, AFTER = ()), so marked in this frame a
+    // material could be bound to the texture that is about to be replaced; a frame later the card holds the new one, or none yet and the material waits.
+    let mut anew: HashSet<AssetId<Image>> = HashSet::new();
     // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
     // image is given back with its clamp then).
     let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().filter(|id| !jobs.iter().any(|j| j.id == *id)).collect();
@@ -2048,13 +2064,17 @@ pub(super) fn images(
     for id in ready {
         if let Some(image) = images.get_mut(id) {
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
+            anew.insert(id);
         }
     }
     let mut ids: Vec<AssetId<Image>> = Vec::new();
     for e in events.read() {
         match e {
-            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => ids.push(*id),
+            // `Added` alone, never `LoadedWithDependencies`: that one is sent in PreUpdate of the frame the file lands, `Added` in its PostUpdate,
+            // so a chain started on it took the pixels before the render world had cloned them, and the card got an empty picture (BUG-b68869bf).
+            AssetEvent::Added { id } => ids.push(*id),
             // A picture the render world took out of the main world (its extraction, `Assets::remove`) is gone with what was done for it:
             // if its file is read again the fresh copy arrives as an `Added` of the same id, and when it has one level (a .glb written
             // before its pictures carried their chains) it is to be mipped, clamped and made GPU-only again, not skipped as done.
@@ -2119,16 +2139,40 @@ pub(super) fn images(
         }
         image.sampler = ImageSampler::Descriptor(d);
         lg_images.done.insert(id);
+        anew.insert(id);
         // Held by a material (or registered by its file) and its clamp settled: the pixels go in this same change, so the render world
         // is given the chain once (it was given it again the frame after, when `ready` made the image GPU-only).
         if lg_images.seen.contains(&id) && (!lg_images.clamp.contains(&id) || lg_images.clamped.contains(&id)) {
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
         }
     }
     if let Some(mut work) = work {
         work.0 = queued.len() + jobs.len();
     }
+    let anew = std::mem::replace(&mut *last, anew);
+    if !anew.is_empty() {
+        if let Some(materials) = standard.as_mut() {
+            rebind(materials, |m| standard_pictures(m).any(|h| anew.contains(&h.id())));
+        }
+        if let Some(materials) = field.as_mut() {
+            rebind(materials, |m| standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| anew.contains(&h.id())));
+        }
+    }
+}
+
+/// A material is bound to the texture its picture had on the card when the material was made, and Bevy makes it again only when the material
+/// itself changes: each one `holds` names is marked changed (share-black-rooms: a room's walls and floor, made at the door, keep the first binding).
+fn rebind<M: Asset>(materials: &mut Assets<M>, holds: impl Fn(&M) -> bool) {
+    let held: Vec<AssetId<M>> = materials.iter().filter(|(_, m)| holds(m)).map(|(id, _)| id).collect();
+    for id in held {
+        materials.get_mut(id);
+    }
+}
+
+fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+    [&m.base_color_texture, &m.emissive_texture, &m.metallic_roughness_texture, &m.normal_map_texture, &m.occlusion_texture].into_iter().flatten()
 }
 
 /// Box-filtered mip chain; alpha is rescaled per level to keep the >=0.5 coverage of level 0.
@@ -2995,23 +3039,38 @@ pub(super) fn fade_diag(
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
     line: Res<FadeLine>,
-    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility, Has<MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut others: Query<&mut Visibility, (With<Mesh3d>, Without<MeshMaterial3d<StandardMaterial>>)>,
+    moved: Query<
+        (),
+        (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>, Or<(Changed<GlobalTransform>, Added<bevy::camera::primitives::Aabb>, Added<MeshMaterial3d<StandardMaterial>>)>),
+    >,
     mut hidden: Local<HashSet<Entity>>,
+    mut last: Local<Option<FadeParams>>,
 ) {
     // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
     let on = line.0.a.w >= 0.5;
     if !on && hidden.is_empty() {
         return;
     }
-    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
-    for (e, g, aabb, mut vis, standard) in &mut pieces {
-        // A piece this system hid stays in the loop after `swap` gave it its field material (the field shader dithers it itself), so it is shown again
-        // when the line leaves it; a piece it never hid, and not standard, is not its business.
-        if !standard && !hidden.contains(&e) {
-            continue;
+    // A piece this system hid that `swap` has since given its field material (the field shader dithers it itself) is shown again. Only the standard
+    // pieces are walked each frame: the field-material meshes are most of a map's (a border's trees), and none of them is this system's business.
+    hidden.retain(|e| match others.get_mut(*e) {
+        Ok(mut vis) => {
+            *vis = Visibility::Inherited;
+            false
         }
+        Err(_) => true,
+    });
+    // The pieces are walked only when the line or one of them changed: standing still, nothing can have come into the way.
+    if last.is_some_and(|l| l.a == line.0.a && l.b == line.0.b) && moved.is_empty() {
+        return;
+    }
+    *last = Some(line.0);
+    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
+    for (e, g, aabb, mut vis) in &mut pieces {
         let mut hide = false;
-        if on && standard {
+        if on {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;
@@ -3032,6 +3091,111 @@ pub(super) fn clear_near_eye(
         }
     }
 }
+/// BUG-20df8f14: a piece costs the frame once for the camera and again for every shadow cascade that sees it. A small piece far off casts a shadow
+/// too thin to see there: beyond FAR_SHADOW from the eye it casts none, and casts it again as the camera comes near. Big pieces keep theirs.
+const FAR_SHADOW: f32 = 25.;
+const SMALL_PIECE: f32 = 1.5;
+/// How far the eye moves before the pieces are looked at again.
+const FAR_STEP: f32 = 2.;
+
+/// A piece `far_shadows` took the shadow of (one that never casts is not its business).
+#[derive(Component)]
+pub(super) struct FarNoShadow;
+
+pub(super) fn far_shadows(
+    mut c: Commands,
+    line: Res<FadeLine>,
+    pieces: Query<
+        (Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, Has<FarNoShadow>),
+        (With<Mesh3d>, With<MeshMaterial3d<FieldMaterial>>, Or<(With<FarNoShadow>, Without<bevy::light::NotShadowCaster>)>),
+    >,
+    new: Query<(), (With<Mesh3d>, With<MeshMaterial3d<FieldMaterial>>, Or<(Added<bevy::camera::primitives::Aabb>, Added<MeshMaterial3d<FieldMaterial>>)>)>,
+    mut last: Local<Option<Vec3>>,
+) {
+    // Outdoors in third person only (the fade line's own switch); anywhere else every piece has its shadow back.
+    let eye = (line.0.a.w >= 0.5).then(|| line.0.a.truncate());
+    match (eye, *last) {
+        (None, None) => return,
+        (Some(e), Some(l)) if e.distance(l) < FAR_STEP && new.is_empty() => return,
+        _ => {}
+    }
+    *last = eye;
+    for (e, g, aabb, taken) in &pieces {
+        let half = g.affine().matrix3.abs() * aabb.half_extents;
+        let centre = g.affine().transform_point3a(aabb.center);
+        let far = eye.is_some_and(|eye| half.max_element() < SMALL_PIECE && Vec3::from(centre).distance(eye) - half.length() > FAR_SHADOW);
+        if far && !taken {
+            c.entity(e).try_insert((bevy::light::NotShadowCaster, FarNoShadow));
+        } else if !far && taken {
+            c.entity(e).try_remove::<(bevy::light::NotShadowCaster, FarNoShadow)>();
+        }
+    }
+}
+
+#[cfg(test)]
+mod far_shadow_tests {
+    use super::*;
+
+    /// A small piece far from the eye casts no shadow and casts it again when the eye comes near; a big one, a near one and one that never cast
+    /// are left as they are; with the line off every shadow is back.
+    #[test]
+    fn a_small_piece_far_off_casts_no_shadow_until_the_eye_comes_near() {
+        let mut app = App::new();
+        let mut line = FadeLine::default();
+        line.0.a = Vec4::new(0., 8., 0., 1.);
+        app.insert_resource(line).add_systems(Update, super::far_shadows);
+        let mut piece = |at: f32, half: f32| {
+            app.world_mut()
+                .spawn((
+                    Mesh3d(Handle::default()),
+                    MeshMaterial3d::<FieldMaterial>(Handle::default()),
+                    bevy::camera::primitives::Aabb { center: Vec3A::ZERO, half_extents: Vec3A::splat(half) },
+                    GlobalTransform::from_xyz(at, 0., 0.),
+                ))
+                .id()
+        };
+        let (far, near, big, never) = (piece(60., 0.5), piece(10., 0.5), piece(60., 4.), piece(60., 0.5));
+        app.world_mut().entity_mut(never).insert(bevy::light::NotShadowCaster);
+        app.update();
+        let casts = |app: &App, e: Entity| app.world().get::<bevy::light::NotShadowCaster>(e).is_none();
+        assert_eq!([far, near, big, never].map(|e| casts(&app, e)), [false, true, true, false]);
+        app.world_mut().resource_mut::<FadeLine>().0.a = Vec4::new(55., 8., 0., 1.);
+        app.update();
+        assert_eq!([far, never].map(|e| casts(&app, e)), [true, false]);
+        app.world_mut().resource_mut::<FadeLine>().0.a = Vec4::new(0., 8., 0., 1.);
+        app.update();
+        assert!(!casts(&app, far));
+        app.world_mut().resource_mut::<FadeLine>().0.a.w = 0.;
+        app.update();
+        assert_eq!([far, never].map(|e| casts(&app, e)), [true, false]);
+    }
+}
+
+#[cfg(test)]
+mod near_eye_tests {
+    use super::*;
+
+    /// BUG-20df8f14: the walk is over standard pieces alone; what it does is unchanged: a standard piece at the eye is hidden, a field piece there
+    /// is never touched, and a hidden piece that got its field material is shown again while the line still holds it.
+    #[test]
+    fn the_piece_at_the_eye_is_hidden_and_shown_again_once_the_shader_has_it() {
+        let mut app = App::new();
+        let mut line = FadeLine::default();
+        line.0.a = Vec4::new(0., 2., 5., 1.);
+        line.0.b = Vec4::new(0., 1., 0., 0.);
+        app.insert_resource(line).add_systems(Update, super::clear_near_eye);
+        let at_eye = || (Mesh3d(Handle::default()), bevy::camera::primitives::Aabb { center: Vec3A::ZERO, half_extents: Vec3A::ONE }, GlobalTransform::from_xyz(0., 2., 5.), Visibility::Inherited);
+        let plain = app.world_mut().spawn((at_eye(), MeshMaterial3d::<StandardMaterial>(Handle::default()))).id();
+        let field = app.world_mut().spawn((at_eye(), MeshMaterial3d::<FieldMaterial>(Handle::default()))).id();
+        app.update();
+        let seen = |app: &App, e: Entity| *app.world().get::<Visibility>(e).unwrap();
+        assert_eq!((seen(&app, plain), seen(&app, field)), (Visibility::Hidden, Visibility::Inherited));
+        app.world_mut().entity_mut(plain).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d::<FieldMaterial>(Handle::default()));
+        app.update();
+        assert_eq!(seen(&app, plain), Visibility::Inherited);
+    }
+}
+
 #[cfg(test)]
 mod card_tests {
     use super::*;
@@ -3095,14 +3259,16 @@ mod decal_tests {
     /// A BlendMode 5 ground or object card drawn blended is the decal; water, cut-out cards and cards without BlendMode 5 are not (the census
     /// of the 562 imported files: 23 FieldGrassShader02 and 52 blended FieldObjectShader materials carry BlendMode 5).
     #[test]
-    fn a_blend_mode_5_blended_card_is_the_decal_and_nothing_else() {
-        assert!(is_overlay_decal(KIND_BLEND2, true, true));
-        assert!(is_overlay_decal(0, true, true));
-        assert!(!is_overlay_decal(0, true, false), "a cut-out card is no overlay");
-        assert!(!is_overlay_decal(KIND_BLEND2, false, true), "no BlendMode 5");
-        for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
-            assert!(!is_overlay_decal(kind, true, true), "kind {kind} is not an overlay decal");
+    fn a_blend_mode_5_card_laid_on_is_the_decal_blended_or_cut_out_and_nothing_else() {
+        for mode in [AlphaMode::Blend, AlphaMode::Mask(0.35)] {
+            assert!(is_overlay_decal(KIND_BLEND2, true, mode), "rockmask01: {mode:?}");
+            assert!(is_overlay_decal(0, true, mode), "roadstone01: {mode:?}");
+            assert!(!is_overlay_decal(KIND_BLEND2, false, mode), "no BlendMode 5");
+            for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
+                assert!(!is_overlay_decal(kind, true, mode), "kind {kind} is not an overlay decal");
+            }
         }
+        assert!(!is_overlay_decal(0, true, AlphaMode::Opaque), "a solid surface is no laid-on layer");
     }
 
     /// The pipeline key reads the decal bit the material was given.
@@ -3128,8 +3294,18 @@ mod chain_tests {
     /// Whether `images` runs (a test that must see a picture as its file wrote it, before any chain is built, starts it itself).
     #[derive(Resource)]
     struct ImagesOn(bool);
-    fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
-        sent.0.extend(events.read().cloned());
+    /// Pictures announced as new whose pixels were already gone at the end of that frame.
+    #[derive(Resource, Default)]
+    struct Bare(Vec<AssetId<Image>>);
+    fn record(mut events: MessageReader<AssetEvent<Image>>, images: Res<Assets<Image>>, mut sent: ResMut<Sent>, mut bare: ResMut<Bare>) {
+        for e in events.read() {
+            if let AssetEvent::Added { id } = e {
+                if images.get(*id).is_some_and(|i| i.data.is_none()) {
+                    bare.0.push(*id);
+                }
+            }
+            sent.0.push(e.clone());
+        }
     }
 
     /// The file's two pictures (leaf, ramp), each held from inside the read that makes it.
@@ -3210,6 +3386,7 @@ mod chain_tests {
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
+            .init_resource::<Bare>()
             .insert_resource(ImagesOn(images_on))
             .add_systems(Update, images.run_if(|on: Res<ImagesOn>| on.0))
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
@@ -3228,6 +3405,50 @@ mod chain_tests {
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
+    }
+
+    #[test]
+    fn a_picture_the_chain_is_built_for_has_its_pixels_when_the_render_world_first_takes_it() {
+        // BUG-b68869bf: the render world clones a picture at the end of the frame its `Added` is sent. `images` took the pixels of one
+        // without a chain on `LoadedWithDependencies`, sent earlier in that same frame: the card got an empty picture, drawn black.
+        let (mut app, _dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id } if *id == leaf.id())), "the leaf was announced");
+        assert!(app.world().resource::<Bare>().0.is_empty(), "pictures announced with no pixels: {:?}", app.world().resource::<Bare>().0);
+    }
+
+    /// share-black-rooms: a material made before its picture's chain is built is marked changed in the frame after the chain is given back, so that
+    /// it is bound to the picture the card then holds. One that holds no such picture is left alone.
+    #[test]
+    fn a_material_is_marked_changed_when_its_picture_gets_its_chain() {
+        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        let (held, other) = {
+            let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+            (materials.add(StandardMaterial { base_color_texture: Some(leaf.clone()), ..default() }), materials.add(StandardMaterial::default()))
+        };
+        app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
+        app.update();
+        let (mut for_held, mut for_other, mut chained) = (false, false, false);
+        for _ in 0..600 {
+            app.update();
+            let first_with_chain = !chained && app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
+            chained |= first_with_chain;
+            let seen: Vec<AssetEvent<StandardMaterial>> = app.world_mut().resource_mut::<bevy::ecs::message::Messages<AssetEvent<StandardMaterial>>>().drain().collect();
+            for_held |= seen.iter().any(|e| *e == AssetEvent::Modified { id: held.id() });
+            for_other |= seen.iter().any(|e| *e == AssetEvent::Modified { id: other.id() });
+            assert!(!(first_with_chain && for_held), "not in the frame the chain is given back: the card may not hold it yet");
+            if for_held {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(for_held, "the material that holds the leaf is marked changed once the leaf has its chain");
+        assert!(chained, "it was marked for the chain, which the leaf has");
+        assert!(!for_other, "a material with no picture is not");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&*dir);
     }
 
     /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is

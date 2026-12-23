@@ -119,9 +119,7 @@ def lay(path, j, b, start, got, name):
             idx += [n, n + 1, n + 2, n, n + 2, n + 3, n, n + 2, n + 1, n, n + 3, n + 2]
         attrs = {}
         for name, data, kind in (('POSITION', pos, 'VEC3'), ('NORMAL', [(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), ('TEXCOORD_0', uv, 'VEC2')):
-            j['accessors'].append(dict(type=kind, componentType=5126))
-            like = len(j['accessors']) - 1
-            attrs[name] = wet_rules._append(j, b, start, data, like)
+            attrs[name] = wet_rules._append(j, b, start, data, dict(type=kind, componentType=5126))
         j['accessors'][attrs['POSITION']].update(min=[min(c) for c in zip(*pos)], max=[max(c) for c in zip(*pos)])
         prim = dict(attributes=attrs, indices=wet_rules._append(j, b, start, [(v,) for v in idx], None, indices=True), mode=4)
         if mat is not None:

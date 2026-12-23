@@ -46,15 +46,15 @@ def _named(held, own, grass=True):
     return (held[names[0]], names[0]) if names else None
 
 
-def material_of(cls, land, cells, files, held, level, island):
+def material_of(cls, land, cells, files, held, level, island, tris=None):
     """The picture of a made run (rule e): what the LAND over it is decides, never the map's commonest steep material."""
     own = (land or '').split('|')[0]
     if cls == 'sand':
         got = _named(held, own)
         if got:
             return got
-    near = wet_rules.bank_material(files, level, island=island, near=sorted(cells), no_props=True)
-    whole = wet_rules.bank_material(files, level, island=island, no_props=True)
+    near = wet_rules.bank_material(files, level, island=island, near=sorted(cells), no_props=True, tris=tris)
+    whole = wet_rules.bank_material(files, level, island=island, no_props=True, tris=tris)
     if cls == 'lawn':
         earth = lambda p: p is not None and not p[1].split('|')[-1].startswith('grass') and p[1].split('|')[0] not in wet_rules.ISLAND_FLOORS
         for pick in (near, _named(held, own, grass=False) if earth(near) is False else None, whole):
@@ -190,33 +190,69 @@ def _side_pieces(e, tri, top):
 def _walls(files):
     """The steep triangles of the files that are no water and no standing piece."""
     for f in files:
-        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False):
             own = (m or '').split('|')[0]
             if scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None:
                 yield t
 
 
+def _wall_cells(walls):
+    """{cell: [steep triangle]} by the whole part of each triangle's middle."""
+    out = {}
+    for t in walls:
+        out.setdefault((math.floor((t[0][0] + t[1][0] + t[2][0]) / 3), math.floor((t[0][2] + t[1][2] + t[2][2]) / 3)), []).append(t)
+    return out
+
+
+def _walls_beside(index, e):
+    """Every wall of `index` (`_wall_cells`) that `_side_pieces` could call 'rises' for `e`: all its corners stand between 0.1 on the water side and SIDE_REACH on
+    the land side of the edge's line, and its middle lies along the edge, so its middle is in that rectangle."""
+    (ax, az), (bx, bz), (dx, dz) = e['a'], e['b'], e['d']
+    if dx and dz:
+        return []
+    xs = (ax - 0.1 * dx, ax + wet_rules.SIDE_REACH * dx) if dx else (ax, bx)
+    zs = (az - 0.1 * dz, az + wet_rules.SIDE_REACH * dz) if dz else (az, bz)
+    return [t for x in range(math.floor(min(xs) - 0.01), math.floor(max(xs) + 0.01) + 1)
+            for z in range(math.floor(min(zs) - 0.01), math.floor(max(zs) + 0.01) + 1) for t in index.get((x, z), ())]
+
+
 def _grounds(files):
     """(material, triangle) of the files' flat ground."""
     for f in files:
-        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False):
             if wet_rules.GROUND((m or '').split('|')[0]) and max(p[1] for p in t) - min(p[1] for p in t) < 0.3:
                 yield m, t
 
 
-def _ground_at(grounds, x, z):
-    """The material of the highest of `grounds` over (x, z), else None."""
+def _ground_cells(grounds):
+    """{cell (the whole parts of x and z): [(material, triangle)]} of every cell a triangle's box touches, in the list's own order."""
+    out = {}
+    for m, t in grounds:
+        for x in range(math.floor(min(v[0] for v in t) - 0.01), math.floor(max(v[0] for v in t) + 0.01) + 1):
+            for z in range(math.floor(min(v[2] for v in t) - 0.01), math.floor(max(v[2] for v in t) + 0.01) + 1):
+                out.setdefault((x, z), []).append((m, t))
+    return out
+
+
+def _height_on(t, x, z):
+    """The height of the triangle over (x, z), else None."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        return None
+    u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
+        return None
+    return u * ay + v * by + (1 - u - v) * cy
+
+
+def _ground_at(index, x, z):
+    """The material of the highest ground of `index` (`_ground_cells`) over (x, z), else None."""
     best = None
-    for m, ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) in grounds:
-        d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-        if abs(d) < 1e-9:
-            continue
-        u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
-        v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
-        if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
-            continue
-        y = u * ay + v * by + (1 - u - v) * cy
-        if best is None or y > best[0]:
+    for m, t in index.get((math.floor(x), math.floor(z)), ()):
+        y = _height_on(t, x, z)
+        if y is not None and (best is None or y > best[0]):
             best = (y, m)
     return best and best[1]
 
@@ -230,9 +266,9 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         y = round(min(levels[c] for c in body) - wet_rules.SHORE_DOWN, 3)
         beds.update((c, y) for c in body)
     drawn = wet_rules.GroundAt(files).at
-    own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True)])
+    own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True, standing=False)])
     edges = _edges(fm, levels, eased)
-    grounds = list(_grounds(files))
+    grounds = _ground_cells(_grounds(files))
     for e in edges:
         dx, dz = e['d']
         e['bottom'] = beds[e['water']]
@@ -257,10 +293,10 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
                     e['tops'] = [round(s[1], 3)] * 2
     _one_quay(edges)
     made = [e for e in edges if e['source'] == 'made']
-    walls = list(_walls(files))
+    walls = _wall_cells(_walls(files)) if made else {}
     for e in made:
         top = max(e['tops'])
-        feet = [min(p[1] for p in t) for t in walls if _side_pieces(e, t, top) == 'rises']
+        feet = [min(p[1] for p in t) for t in _walls_beside(walls, e) if _side_pieces(e, t, top) == 'rises']
         if feet and min(feet) > levels[e['water']] + 0.02:      # the face ends at the foot of the cliff or wall that stands over it
             e['tops'] = [min(v, round(min(feet), 3)) for v in e['tops']]
     meet = {}
@@ -290,11 +326,12 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
     for e in edges:
         if e['source'] == 'foot':
             groups.setdefault(('foot', e['d'], e['class']), []).append(e)
+    tris = wet_rules.bank_triangles(files) if groups else None      # once: every run asks of the same files, which the plan only reads
     for group in groups.values():
         cells = {e['water'] for e in group}
         lands = [e['ground'] for e in group if e['ground']]
         mat = max(sorted(set(lands)), key=lands.count) if lands else None
-        runs.append(dict(source='made', edges=group, material=material_of(group[0]['class'], mat, cells, files, held, max(levels[c] for c in cells), island)))
+        runs.append(dict(source='made', edges=group, material=material_of(group[0]['class'], mat, cells, files, held, max(levels[c] for c in cells), island, tris)))
     return dict(edges=edges, runs=runs, beds=beds)
 
 
@@ -372,6 +409,17 @@ def drop_behind(path, edges):
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     taken = 0
+    # (only an edge whose band holds a triangle's first corner can hold the triangle: `_side_pieces` asks every corner to be in it)
+    near = {}
+    for e in edges:
+        (ax, az), (bx, bz), (dx, dz) = e['a'], e['b'], e['d']
+        if dx and dz:
+            continue
+        xs = (ax - 0.1 * dx, ax + wet_rules.SIDE_REACH * dx) if dx else (min(ax, bx) - 0.05, max(ax, bx) + 0.05)
+        zs = (az - 0.1 * dz, az + wet_rules.SIDE_REACH * dz) if dz else (min(az, bz) - 0.05, max(az, bz) + 0.05)
+        for x in range(math.floor(min(xs) - 0.01), math.floor(max(xs) + 0.01) + 1):
+            for z in range(math.floor(min(zs) - 0.01), math.floor(max(zs) + 0.01) + 1):
+                near.setdefault((x, z), []).append(e)
     for i, m in list(low_over_walked._nodes(j)):
         for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
             name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
@@ -384,7 +432,7 @@ def drop_behind(path, edges):
             keep = []
             for k in range(0, len(idx) - 2, 3):
                 tri = [pos[idx[k + n]] for n in range(3)]
-                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' and _covered(e, tri) for e in edges):
+                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' and _covered(e, tri) for e in near.get((math.floor(tri[0][0]), math.floor(tri[0][2])), ())):
                     taken += 1
                 else:
                     keep += idx[k:k + 3]
@@ -393,6 +441,70 @@ def drop_behind(path, edges):
     if taken:
         _put(path, j, b, start)
     return taken
+
+
+END_REACH = 0.3     # a cliff face that runs into a made face's end and stops this near its line is brought to it
+END_GOES_ON = 0.5   # ... when it goes on this far into the land
+
+
+def square_ends(path, edges):
+    """Route 12's boardwalk (maps-read): the model's cliff faces stand a quarter of a tile off the cells the made faces stand on. A steep face that runs across a
+    made face's line at one of its ends and on into the land, ending within END_REACH of the line, ends ON it: past it, it lay as a flap over the water; short of
+    it, a slit led into the underside. The number of points moved (a point two triangles share counts once). The file's nodes each have their own mesh (`unshare`)."""
+    import low_over_walked
+    ends = [(e['a'], e['b'], e['d'], max(e['tops']), e['bottom']) for e in edges if not (e['d'][0] and e['d'][1])]
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    moved = 0
+    for i, m in list(low_over_walked._nodes(j)):
+        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
+            name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+            own = name.split('|')[0]
+            if 'indices' not in p or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+                continue
+            local = harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])
+            pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3)) for v in local]
+            idx = [r[0] for r in harbour_rules._accessor(j, b, start, p['indices'])]
+            to = {}
+            for k in range(0, len(idx) - 2, 3):
+                tri = [pos[idx[k + n]] for n in range(3)]
+                for a, c, (dx, dz), top, bottom in ends:
+                    across = [(v[0] - a[0]) * dx + (v[2] - a[1]) * dz for v in tri]
+                    if not (min(abs(x) for x in across) <= END_REACH and max(across) >= END_GOES_ON and min(across) >= -END_REACH):
+                        continue
+                    along = [v[2] if dx else v[0] for v in tri]
+                    if max(along) - min(along) > 0.1 or min(abs(along[0] - (a[1] if dx else a[0])), abs(along[0] - (c[1] if dx else c[0]))) > END_REACH:
+                        continue
+                    if max(v[1] for v in tri) > top + 0.1 or min(v[1] for v in tri) < bottom - 1.0:
+                        continue
+                    for n, x in enumerate(across):
+                        if 1e-4 < abs(x) <= END_REACH:
+                            to[idx[k + n]] = (pos[idx[k + n]][0] - x * dx, pos[idx[k + n]][1], pos[idx[k + n]][2] - x * dz)
+            if not to:
+                continue
+            rows = [tuple(v) for v in local]
+            for n, w in to.items():      # back into the node's own frame
+                rows[n] = _unplaced(m, w)
+            p['attributes']['POSITION'] = wet_rules._append(j, b, start, rows, p['attributes']['POSITION'])
+            moved += len(set(to.values()))
+    if moved:
+        _put(path, j, b, start)
+    return moved
+
+
+def _unplaced(m, w):
+    """The point of a node's own frame that its matrix `m` (rows of 4) puts at `w`."""
+    r = [[m[i][k] for k in range(3)] for i in range(3)]
+    d = [w[i] - m[i][3] for i in range(3)]
+    det = (r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0]) + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]))
+    out = []
+    for k in range(3):
+        s = [row[:] for row in r]
+        for i in range(3):
+            s[i][k] = d[i]
+        out.append((s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) - s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0])
+                    + s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0])) / det)
+    return tuple(out)
 
 
 def cut(got, files, levels):
@@ -404,6 +516,7 @@ def cut(got, files, levels):
         n = unshare(f) if levels else False
         n = bool(wet_rules.cut_ground(f, dict(levels))) or n if levels else n
         n = bool(drop_behind(f, made)) or n
+        n = bool(square_ends(f, made)) or n
         if n:
             changed.append(f)
     return changed

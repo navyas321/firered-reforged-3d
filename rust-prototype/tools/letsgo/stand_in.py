@@ -316,7 +316,7 @@ MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02
 CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
                   ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'),
                   ('plank', r'^roadbrige01_(com|area\d+)$'))
-GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')      # the land's own classes; a pier's 'plank' (PIER_GROUND) is beside them
+GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')      # the land's own classes; a pier's 'plank' (PIER_TILESETS) is beside them
 PIER_CLASSES = ('plank',)
 PLANK_RATE = 0.5       # plank_picture lies over two tiles
 # SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
@@ -337,14 +337,9 @@ CLASS_DONORS = {
     'plank': ('area09', 'town006_00'),
 }
 
-# BUG-fa7eb05c: the metatiles FireRed draws its plank piers and bridges with, by tileset (numbers as in world.json's cells), read by eye from
-# FireRed's own tiles (pokefirered data/tilesets/*/metatiles.bin): no behaviour of theirs says a plank, so they wore the lawn.
-PIER_GROUND = {
-    'primary/general': frozenset((445, 446, 447, 453, 454, 455)),
-    'secondary/sevii_islands_123': frozenset((692, 693, 694)),
-    'secondary/sevii_islands_45': frozenset((760, 761, 762)),
-    'secondary/sevii_islands_67': frozenset((739, 740, 741)),
-}
+# BUG-fa7eb05c: the tilesets whose piers and bridges are planks here (no behaviour of theirs says a plank, so they wore the lawn). Which of their
+# metatiles those are is deck.DECK_TILES' word, the one table of what a pier cell is (design i).
+PIER_TILESETS = ('primary/general', 'secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67')
 
 
 def spring_rim_picture(dst):
@@ -442,6 +437,7 @@ def cell_class(fm, x, z, yellow=None):
     and MB_SHALLOW_WATER, the wet sand of a beach), 'rock' (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS: a mountain's bare rock), 'path'
     (any other cell FireRed draws in its yellow ground: a metatile of `yellow`, yellow_ground(fm) when not given), else 'grass'
     (FireRed's plain ground, its flowers and its tall grass)."""
+    import deck      # here, not at the top: deck reads wet_rules, and wet_rules' own imports are heavy
     ch = fm['tiles'][z][x]
     if ch == 'W':
         return 'water'
@@ -453,7 +449,7 @@ def cell_class(fm, x, z, yellow=None):
         raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its ground cannot be classed")
     b = behaviours[z * w + x]
     cells = fm.get('cells') or []
-    if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in PIER_GROUND.get(t, ()) for t in fm.get('tilesets') or []):
+    if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in deck.DECK_TILES[t] for t in fm.get('tilesets') or [] if t in PIER_TILESETS):
         return 'plank'
     if b in (MB_SAND, MB_SHALLOW_WATER) or len(cells) == len(behaviours) and cells[z * w + x] & 0x3ff in SAND_TILES and 'primary/general' in (fm.get('tilesets') or []):
         return 'sand'
@@ -782,10 +778,10 @@ def wall_runs(fm, is_wall):
     return out
 
 
-def glb_faces(path, detail=False):
+def glb_faces(path, detail=False, only=None):
     """[(material, [(x, y, z) * 3], [(u, v) * 3])] of every textured triangle of a glb, in its world (the donor as the
     importer converts it): the faces donor_looks and picture_rate read. `detail`: (the material's whole name, triangle, uvs, the node's name) instead,
-    for the cliff pieces' own pictures and nodes (cliff_mesh)."""
+    for the cliff pieces' own pictures and nodes (cliff_mesh). `only`: the faces of the materials of that name alone; no other primitive is decoded."""
     import json as _json
     import struct
     import world_fit
@@ -813,6 +809,8 @@ def glb_faces(path, detail=False):
         m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
         for prim in (j['meshes'][nd['mesh']]['primitives'] if 'mesh' in nd else []):
             if 'TEXCOORD_0' not in prim['attributes']:
+                continue
+            if only is not None and (j['materials'][prim['material']].get('name', '') if 'material' in prim else '').split('|')[0] != only:
                 continue
             pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(prim['attributes']['POSITION'])]
             uv = acc(prim['attributes']['TEXCOORD_0'])

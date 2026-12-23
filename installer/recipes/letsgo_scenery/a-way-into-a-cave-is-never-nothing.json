@@ -1,0 +1,9 @@
+{
+  "id": "a-way-into-a-cave-is-never-nothing",
+  "areas": [
+    "mt_ember_exterior"
+  ],
+  "changes": "A cave's way in that no stone gate fits is a black doorway in its rock",
+  "gains": "Every cave entrance can be seen",
+  "at": "1.4.1"
+}

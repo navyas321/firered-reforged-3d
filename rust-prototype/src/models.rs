@@ -1379,7 +1379,17 @@ pub(super) struct RoomArt {
     pub anims: HashMap<String, std::sync::Arc<super::scene_anim::SceneAnimData>>,
     /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
     pub deck_pieces: HashMap<String, Vec<DeckPiece>>,
+    /// rooms.json and the assets folder it lies in. The maps above are filled from it when a room is first needed (`hold`).
+    manifest: std::sync::Arc<serde_json::Value>,
+    assets: std::path::PathBuf,
+    /// For every room of the manifest the builder can make: its kinds with the height one stands at on each, read without loading a
+    /// file (`fill_bases` asks it of every room at once).
+    stands: HashMap<String, HashMap<String, Option<f32>>>,
+    /// Rooms held that are no longer wanted, the one left last first (at most `ROOMS_KEPT`).
+    recent: Vec<String>,
 }
+/// How many rooms no door leads to any more stay loaded, the last left.
+const ROOMS_KEPT: usize = 4;
 /// One piece of the deck cut from the scene (`rooms::DeckPieceEntry`) with its model loaded.
 pub(super) struct DeckPiece {
     pub scene: Handle<Scene>,
@@ -1663,6 +1673,83 @@ impl RoomArt {
         // One missing or unbound piece never drops the room to blocks: the rest is drawn and `missing` names the pieces left out (the caller logs them).
         plan.complete().then_some((look, plan))
     }
+    /// The art of no room yet: the manifest `v`, its files under `assets`.
+    pub fn of(assets: std::path::PathBuf, v: serde_json::Value) -> Self {
+        let stands = v["rooms"].as_object().into_iter().flatten().filter_map(|(map, r)| Some((map.clone(), room_kinds(r)?))).collect();
+        Self { manifest: std::sync::Arc::new(v), assets, stands, ..Default::default() }
+    }
+    /// The places one stands on in the built room of `map`, as `look` would give them, with no file loaded; None: not a room the builder makes.
+    pub fn stands_of(&self, map: &firered_native_prototype::Map) -> Option<Vec<([f32; 4], f32)>> {
+        use firered_native_prototype::rooms;
+        let kinds = self.stands.get(&map.source)?;
+        if !map.indoor || rooms::room(map).is_none() {
+            return None;
+        }
+        let mut plan = rooms::plan(map);
+        plan.close_undrawn_stairwells(|kind| kinds.contains_key(kind));
+        plan.complete().then(|| plan.pieces.iter().filter(|p| p.stand).filter_map(|p| Some(([p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]], (*kinds.get(&p.kind)?)?))).collect())
+    }
+    /// A room's art is loaded when it is first needed and let go when it is not: after this exactly the rooms of `wanted` the manifest
+    /// names are held. Before this every room's models and pictures (1.6 GB) stayed loaded for the whole game.
+    pub fn hold(&mut self, server: &AssetServer, materials: &mut Assets<StandardMaterial>, wanted: &std::collections::HashSet<String>) {
+        let left: Vec<String> = self.rooms.keys().chain(self.scenes.keys()).filter(|m| !wanted.contains(*m) && !self.recent.contains(m)).cloned().collect();
+        self.recent.retain(|m| !wanted.contains(m));
+        self.recent.splice(0..0, left);
+        self.recent.truncate(ROOMS_KEPT);
+        let recent = &self.recent;
+        let kept = |map: &String| wanted.contains(map) || recent.contains(map);
+        self.rooms.retain(|map, _| kept(map));
+        self.scenes.retain(|map, _| kept(map));
+        self.anims.retain(|map, _| kept(map));
+        self.deck_pieces.retain(|map, _| kept(map));
+        load_rooms(server, materials, self, wanted);
+    }
+    /// Whether the room of `source` still waits for a file of its own: a scene, or a picture of its walls and floor. A way from afar (Fly,
+    /// a script, Escape Rope, a lift, a loaded save) holds the black of the change on this (`fade::update`, the title's cover).
+    pub fn waiting(&self, source: &str, server: &AssetServer, materials: &Assets<StandardMaterial>) -> bool {
+        let pictured = |m: &Handle<StandardMaterial>| {
+            materials.get(m).and_then(|m| m.base_color_texture.as_ref()).is_some_and(|t| matches!(server.get_load_state(t), Some(bevy::asset::LoadState::Loading)))
+        };
+        let coming = |h: &Handle<Scene>| !load_over(server, h);
+        if let Some((scene, ..)) = self.scenes.get(source) {
+            return coming(scene) || self.deck_pieces.get(source).is_some_and(|p| p.iter().any(|p| coming(&p.scene)));
+        }
+        let Some(look) = self.rooms.get(source) else { return false };
+        let pieces = look.pieces.values().flat_map(|p| p.scene.iter().chain(&p.mirror).chain(p.door.iter().map(|d| &d.scene)).chain(p.run.iter().map(|r| &r.0)).chain(p.fitted.iter().map(|f| &f.1)));
+        let shell = look.shell_floor.iter().chain(look.shell_sides.iter().flatten()).chain(&look.extras).chain(&look.shut_door);
+        pieces.chain(shell).chain(look.left_out_bars.values().map(|b| &b.0)).any(coming)
+            || [&look.floor.0, &look.wall.0].into_iter().chain(look.wall_sides.iter().flatten().map(|s| &s.0)).chain(look.trim.iter().map(|t| &t.material)).chain(look.panels.values()).any(pictured)
+    }
+}
+/// The kinds of a room record's pieces with the height one stands at on each, for a room `load_rooms` builds from that record (no
+/// whole scene; a floor picture, a wall picture, a water record that reads).
+fn room_kinds(r: &serde_json::Value) -> Option<HashMap<String, Option<f32>>> {
+    let whole = r["scene"]["path"].is_string() && r["scene"]["at"].as_array().is_some_and(|a| a.len() == 3);
+    if whole || r["floor"]["texture"].as_str().is_none() || r["wall"]["texture"].as_str().is_none() || r.get("water").is_some_and(|w| water_record(w).is_err()) {
+        return None;
+    }
+    Some(r["pieces"].as_object().into_iter().flatten()
+        .filter(|(_, p)| p["joined_into"].is_string() || (p["size"].is_array() && p["path"].is_string()))
+        .map(|(kind, p)| (kind.clone(), p["stand"].as_f64().map(|s| s as f32)))
+        .collect())
+}
+/// The rooms to hold while the player is on `map`: the map itself, and every room a door of it, or of a map drawn with it, leads to.
+pub(super) fn rooms_wanted(world: &firered_native_prototype::World, map: &str) -> std::collections::HashSet<String> {
+    let find = |id: &str| world.maps.iter().find(|m| m.id == id);
+    let Some(here) = find(map) else { return Default::default() };
+    let mut near = vec![here];
+    if !here.indoor {
+        near.extend(super::presentation::in_view(world, map).0.iter().filter_map(|(id, _)| find(id)));
+    }
+    near.iter().copied().chain(near.iter().flat_map(|m| &m.warps).filter_map(|w| find(&w.map))).map(|m| m.source.clone()).collect()
+}
+/// Holds the art of the rooms around the player (`rooms_wanted`), asked again when the map changes; before `rebuild`.
+pub(super) fn hold_rooms(s: Res<super::Simulation>, server: Res<AssetServer>, mut materials: ResMut<Assets<StandardMaterial>>, mut art: ResMut<RoomArt>, mut at: Local<String>) {
+    if *at == s.game.map {
+        return;
+    }
+    at.clone_from(&s.game.map);
+    art.hold(&server, &mut materials, &rooms_wanted(&s.world, &s.game.map));
 }
 /// A box written by the room import: `lo` and `hi`, in cells, in the piece's own frame.
 fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
@@ -1758,13 +1845,20 @@ fn tread_material(glb: &[u8]) -> Option<(usize, Option<[[f32; 2]; 2]>)> {
     Some((material, first_tread(&faces)))
 }
 
-fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
+fn read_rooms() -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
     let path = assets.join("letsgo/rooms/rooms.json");
     let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
         return RoomArt::default();
     };
+    RoomArt::of(assets, v)
+}
+
+/// Loads each room of `wanted` the manifest names and `out` does not hold.
+fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>, out: &mut RoomArt, wanted: &std::collections::HashSet<String>) {
+    let (v, assets) = (out.manifest.clone(), out.assets.clone());
+    let path = assets.join("letsgo/rooms/rooms.json");
     let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
         s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
             address_mode_u: bevy::image::ImageAddressMode::Repeat,
@@ -1772,8 +1866,11 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             ..bevy::image::ImageSamplerDescriptor::linear()
         })
     };
-    let mut out = RoomArt::default();
-    for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+    for map in wanted {
+        if out.rooms.contains_key(map) || out.scenes.contains_key(map) {
+            continue;
+        }
+        let Some(r) = v["rooms"].get(map) else { continue };
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
@@ -1970,7 +2067,6 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         });
         out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, wall_sides, wall_once: r["wall"]["once"].as_bool().unwrap_or(false), trim, pieces, panels, water, fill, step_skins, left_out_bars, shell, shell_floor, shell_sides, extras, shut_door });
     }
-    out
 }
 
 /// How steep a map's ramp may be (0.17.1): rise per tile, about 2.3 degrees. The ring's misfit (below) is spread over the maps that may
@@ -2265,14 +2361,8 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
     for m in s.world.maps.iter().filter(|m| m.indoor) {
-        let Some((look, plan)) = rooms.look(m) else { continue };
+        let Some(stands) = rooms.stands_of(m) else { continue };
         built += 1;
-        let stands: Vec<([f32; 4], f32)> = plan
-            .pieces
-            .iter()
-            .filter(|p| p.stand)
-            .filter_map(|p| Some(([p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]], look.pieces.get(&p.kind)?.stand?)))
-            .collect();
         if !stands.is_empty() {
             scenery.stands.insert(m.id.clone(), stands);
         }
@@ -3006,7 +3096,7 @@ pub(super) fn setup(
     c.insert_resource(catalog);
     c.insert_resource(load_scenery());
     c.insert_resource(SceneResidency::default());
-    c.insert_resource(load_rooms(&server, &mut materials));
+    c.insert_resource(read_rooms());
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
@@ -5043,6 +5133,50 @@ mod tests {
         let missing = art.missing(map);
         assert!(!missing.is_empty(), "the kinds left out are named");
         assert!(firered_native_prototype::rooms::plan(map).pieces.iter().all(|p| missing.contains(&p.kind)));
+    }
+
+    /// reports/game-memory-140.md 1: a room's art is loaded when first needed and let go afterwards, not every room at the start.
+    #[test]
+    fn a_rooms_art_is_held_only_while_it_is_wanted() {
+        use super::{rooms_wanted, RoomArt};
+        use bevy::prelude::*;
+        use std::collections::HashSet;
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let room = serde_json::json!({"floor": {"texture": "f.png"}, "wall": {"texture": "w.png"}, "pieces": {"bed": {"path": "bed.glb", "size": [1, 1, 2], "stand": 0.4}}});
+        let names = ["A", "B", "C", "D", "E", "F"];
+        let manifest: serde_json::Map<String, serde_json::Value> = names.iter().map(|n| (n.to_string(), room.clone())).collect();
+        let mut art = RoomArt::of("assets".into(), serde_json::json!({"rooms": manifest}));
+        assert!(art.rooms.is_empty(), "no room is loaded before it is needed");
+        let want = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let held = |art: &RoomArt| { let mut h: Vec<String> = art.rooms.keys().cloned().collect(); h.sort(); h };
+        art.hold(&server, &mut materials, &want(&["A"]));
+        assert_eq!(held(&art), ["A"]);
+        assert!(art.rooms["A"].pieces.contains_key("bed"));
+        assert!(art.waiting("A", &server, &materials), "its files are on the way");
+        assert!(!art.waiting("B", &server, &materials), "a room not asked for is not waited on");
+        art.hold(&server, &mut materials, &want(&["B", "not a room"]));
+        assert_eq!(held(&art), ["A", "B"], "the last rooms left stay");
+        for n in &names[2..] {
+            art.hold(&server, &mut materials, &want(&[n]));
+        }
+        assert_eq!(held(&art), ["B", "C", "D", "E", "F"], "an older one is let go");
+        // Every door, stair and warp of the game leads to a room that is asked for on the side it starts from.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
+        let ids: std::collections::HashMap<&str, &firered_native_prototype::Map> = world.maps.iter().map(|m| (m.id.as_str(), m)).collect();
+        let indoor = world.maps.iter().filter(|m| m.indoor).count();
+        for map in &world.maps {
+            let wanted = rooms_wanted(&world, &map.id);
+            for w in &map.warps {
+                if let Some(to) = ids.get(w.map.as_str()) {
+                    assert!(wanted.contains(&to.source), "{}: the room behind its way to {}", map.id, w.map);
+                }
+            }
+            assert!(wanted.len() < indoor / 3, "{}: {} of {indoor} rooms", map.id, wanted.len());
+        }
     }
 
     /// Silph Co. 2F/4F black hole: a way-down stairs piece the room does not draw (left out by RC-19) leaves no hole: its stairwell cells

@@ -314,7 +314,7 @@ pub fn dress(row: &Row, fx: &Effects) -> Option<Row> {
         let t1 = clock.at(m.end.max(m.start + 1)).max(t0 + 0.06).min(1.0);
         let before = m.start < part.hit.as_ref().map_or(u32::MAX, |h| h.frame);
         let (place, on) = if before { (Place::Start, Side::User) } else { (Place::End, Side::Target) };
-        out.models.push(ModelPart { file: format!("letsgo_effects/{}", model.file), t0, t1, from: place, to: place, on, r: 0.5 });
+        out.models.push(ModelPart { file: format!("letsgo_effects/{}", model.file), t0, t1, from: place, to: place, on, r: 0.5, tint: row.own_colour() });
     }
     // Cameras the timeline names: the look cuts there.
     let mut cuts: Vec<f32> = part.cameras.iter().map(|c| clock.at(c.frame).clamp(0.02, 0.95)).collect();
@@ -332,8 +332,17 @@ pub fn dress_all(looks: &Looks, fx: &Effects) -> HashMap<String, Row> {
 /// The pictures (worn names, `SlotFx::worn`: a file stem, with its cells for a sheet) and models (paths under the assets folder) the dressed
 /// rows ask for: what the game loads at its start (a picture from its stem's file, `sheet`).
 pub fn needed(rows: &HashMap<String, Row>) -> (BTreeSet<String>, BTreeSet<String>) {
+    files_of(rows.values())
+}
+
+/// `needed` for the rows of `moves` alone: what a battle asks for is the moves of those who stand in it.
+pub fn needed_of<'a>(rows: &'a HashMap<String, Row>, moves: impl IntoIterator<Item = &'a str>) -> (BTreeSet<String>, BTreeSet<String>) {
+    files_of(moves.into_iter().filter_map(|id| rows.get(id)))
+}
+
+fn files_of<'a>(rows: impl Iterator<Item = &'a Row>) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut pictures, mut models) = (BTreeSet::new(), BTreeSet::new());
-    for r in rows.values() {
+    for r in rows {
         for p in &r.parts {
             if let Piece::Emitter(e) = p {
                 if let Some(stem) = e.picture.strip_prefix(PICTURE_PREFIX) {
@@ -372,6 +381,24 @@ mod tests {
         let mut r = looks().row("MOVE_EMBER").unwrap().clone();
         r.num = 52;
         r
+    }
+
+    /// reports/game-memory-140.md 4: a battle asks for the files of the moves of those who stand in it, not of every dressed move.
+    #[test]
+    fn a_battle_asks_only_for_the_files_of_its_moves() {
+        let ember = dress(&a_row(), &manifest(52, true)).expect("dressed");
+        let mut other = ember.clone();
+        for p in &mut other.parts {
+            if let Piece::Emitter(e) = p {
+                e.picture = format!("{PICTURE_PREFIX}p_other");
+            }
+        }
+        other.models.clear();
+        let rows: HashMap<String, Row> = [("MOVE_EMBER".to_string(), ember), ("MOVE_OTHER".to_string(), other)].into();
+        let (pictures, models) = needed_of(&rows, ["MOVE_OTHER", "MOVE_NOT_DRESSED"]);
+        assert_eq!(pictures.into_iter().collect::<Vec<_>>(), ["p_other"]);
+        assert!(models.is_empty(), "the model of a move nobody has is not asked for");
+        assert_eq!(needed_of(&rows, ["MOVE_EMBER", "MOVE_OTHER"]), needed(&rows));
     }
 
     #[test]

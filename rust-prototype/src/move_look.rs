@@ -23,6 +23,7 @@
 //! Nothing here outlives the look: every piece is despawned the frame the look ends, is cut, or the battle does.
 use super::move_kit::{self, Kit, Materials};
 use super::*;
+use super::letsgo_material::FieldMaterial;
 use super::{battle_director, battle_screen, battle_stage, models};
 use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
@@ -57,6 +58,35 @@ const SKIN_PER_HEIGHT: f32 = 0.35;
 /// size and opacity, so it reads on sand and snow where added light vanishes.
 const CORE_SCALE: f32 = 0.8;
 const CORE_ALPHA: f32 = 0.6;
+/// What lands on the target is on the screen at least this long (seconds): a cut of 0.15 of a one-second look was nine frames.
+const MIN_HIT_SECS: f32 = 0.3;
+/// How far the middle of the crescent's stroke stands from the mesh's own origin, as a part of its scale (`move_kit`'s slash).
+const SLASH_MIDDLE: f32 = 0.261;
+
+/// The colour of a mesh part's core: its own colour where it has one (a move drawn in its own colour), else the type's.
+fn core_colour(part: &Part, tint: [f32; 3]) -> [f32; 3] {
+    part.rgb.map_or(tint, |c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.])
+}
+
+/// From when to when (parts of the look) one copy of a mesh part shows: a part that lands on the target stays `MIN_HIT_SECS` at least.
+fn life_of(part: &Part, copy: u32, look_secs: f32) -> (f32, f32) {
+    let delay = copy as f32 * part.lag;
+    let (mut s, mut e) = (part.t0 + delay, part.t1 + delay);
+    if part.on == Side::Target && part.from == Place::End && part.to == Place::End && part.plane != Plane::Ground {
+        let least = MIN_HIT_SECS / look_secs.max(0.01);
+        e = e.max(s + least).min(1.);
+        // A short look (one strike of several) has too little left after its hit: the piece comes a few frames sooner.
+        s = s.min(e - least).max(0.);
+    }
+    (s, e.min(1.))
+}
+
+/// THE CROSS RULE: cuts born together at one place with different rolls cross each other, so each stroke goes through the point
+/// (the crescent's own middle stands off its origin: turned about it, two cuts made a bent line and no cross).
+fn crosses(part: &Part, parts: &[Piece]) -> bool {
+    part.shape == Shape::Slash
+        && parts.iter().any(|p| matches!(p, Piece::Mesh(o) if o.shape == Shape::Slash && o.to == part.to && o.t0 == part.t0 && (o.roll - part.roll).abs() > 0.01))
+}
 
 /// The least height (metres) a piece is measured on in this battle: from where the two Pokemon stand and where the battle's own
 /// camera stands (the layout's, so it holds still while the director's shots swing the real camera). Horizontal distance only;
@@ -70,33 +100,47 @@ pub(super) fn stage_unit(eye: Vec3, user: Vec3, target: Vec3) -> f32 {
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
-/// Makes the kit and the shared materials once, at the game's start: nothing is built when a look begins.
-pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>, server: Res<AssetServer>) {
-    let mut kit = Kit::new(&mut meshes, &mut images);
-    // O4 (MO-37): for a player with Let's Go, the pictures and effect models its dressed rows ask for are started loading now, from the files
-    // Setup made on this PC (nothing is loaded while a look plays); without Let's Go there are none.
-    let mut scenes = LookScenes::default();
-    if let Some(rows) = move_looks::dress() {
-        let (pictures, models) = firered_native_prototype::letsgo_dress::needed(rows);
-        for worn in pictures {
-            // A sheet's worn name carries its cells (letsgo_dress::sheet); its picture is its stem's file.
-            let stem = firered_native_prototype::letsgo_dress::sheet(&worn).0;
-            kit.external.insert(format!("{}{worn}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX), server.load(format!("letsgo_effects/pictures/{stem}.png")));
-        }
-        for file in models {
-            let scene = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
-            scenes.0.insert(file, scene);
-        }
-    }
-    c.insert_resource(scenes);
+/// Makes the kit and the shared materials once, at the game's start. Let's Go's pictures and models are not asked for here
+/// (`hold_look_files`: at a battle, for the moves of those who stand in it).
+pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
+    let kit = Kit::new(&mut meshes, &mut images);
+    c.insert_resource(LookScenes::default());
     c.insert_resource(Materials::new(&mut assets));
     c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
 }
 
+/// O4 (MO-37): for a player with Let's Go, asks for the pictures and effect models of the dressed rows of the moves of those in the
+/// battle (and of the look playing: a move called by another), from the files Setup made; lets them go when the battle's screen goes.
+/// Before this every move's were loaded at the game's start (378 MB, held twice). Without Let's Go there are none.
+pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<battle_director::Director>, mut kit: ResMut<Kit>, mut mats: ResMut<Materials>, mut scenes: ResMut<LookScenes>, server: Res<AssetServer>) {
+    if !screen.active {
+        if !kit.external.is_empty() || !scenes.0.is_empty() {
+            kit.external.clear();
+            scenes.0.clear();
+            mats.forget_external();
+        }
+        return;
+    }
+    let Some(rows) = move_looks::dress() else { return };
+    let playing = director.player.look.as_ref().map(|l| l.move_id.as_str());
+    let moves = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
+    let (pictures, models) = firered_native_prototype::letsgo_dress::needed_of(rows, moves);
+    for worn in pictures {
+        // A sheet's worn name carries its cells (letsgo_dress::sheet); its picture is its stem's file.
+        let stem = firered_native_prototype::letsgo_dress::sheet(&worn).0;
+        kit.external.entry(format!("{}{worn}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX)).or_insert_with(|| server.load(format!("letsgo_effects/pictures/{stem}.png")));
+    }
+    for file in models {
+        scenes.0.entry(file).or_insert_with_key(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file.clone())));
+    }
+}
+
 /// Makes every grey Let's Go picture an RGBA one once it has loaded (move_kit::widen_grey): a one-channel picture is sampled as red only.
 pub(super) fn widen_grey_pictures(kit: Option<Res<Kit>>, mut images: ResMut<Assets<Image>>, mut done: Local<std::collections::HashSet<AssetId<Image>>>) {
     let Some(kit) = kit else { return };
+    // (A picture let go with its battle is widened again when it is read again.)
+    done.retain(|id| kit.external.values().any(|h| h.id() == *id));
     if done.len() >= kit.external.len() {
         return;
     }
@@ -187,6 +231,57 @@ pub(super) fn models_on_look(
     }
 }
 
+/// What an effect model's material wears on a look in its own colour `tint`: the colour, where the model has no picture; one with a
+/// picture keeps its colours (None).
+fn painted(base: &StandardMaterial, tint: [f32; 3]) -> Option<StandardMaterial> {
+    if base.base_color_texture.is_some() {
+        return None;
+    }
+    let mut out = base.clone();
+    out.base_color = Color::srgba(tint[0], tint[1], tint[2], base.base_color.alpha());
+    Some(out)
+}
+
+/// A mesh of an effect model that has been given its look's colour.
+#[derive(Component)]
+pub(super) struct LookTinted;
+
+/// Gives the meshes of the look's effect models the look's colour, once the Let's Go materials are on them (`letsgo_material::swap`).
+pub(super) fn tint_look_models(
+    mut c: Commands,
+    director: Res<battle_director::Director>,
+    models: Query<(Entity, &LookModel)>,
+    children: Query<&Children>,
+    meshes: Query<&MeshMaterial3d<FieldMaterial>, Without<LookTinted>>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    mut made: Local<HashMap<(AssetId<FieldMaterial>, [u32; 3]), Handle<FieldMaterial>>>,
+) {
+    if models.is_empty() {
+        return;
+    }
+    let row = director.player.look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
+    let Some(row) = row else { return };
+    for (root, model) in &models {
+        let Some(tint) = row.models.get(model.index).and_then(|m| m.tint) else { continue };
+        for entity in children.iter_descendants(root) {
+            let Ok(material) = meshes.get(entity) else { continue };
+            let key = (material.0.id(), tint.map(f32::to_bits));
+            let handle = match made.get(&key) {
+                Some(h) => h.clone(),
+                None => {
+                    let Some(mut m) = field.get(&material.0).cloned() else { continue };
+                    let Some(base) = painted(&m.base, tint) else { continue };
+                    m.base = base;
+                    let h = field.add(m);
+                    made.insert(key, h.clone());
+                    h
+                }
+            };
+            c.entity(entity).try_insert((MeshMaterial3d(handle), LookTinted));
+        }
+    }
+}
+
 /// A tiny piece drawn once at a battle's start for each pipeline variant (shape, picture, blend) the rows can ask for.
 #[derive(Component)]
 pub(super) struct Warm;
@@ -233,9 +328,9 @@ pub(super) fn warm_set() -> &'static WarmSet {
                         for i in 0..=move_kit::AGE_STEPS {
                             let alpha = mesh_alpha(m, i as f32 / move_kit::AGE_STEPS as f32);
                             keys.extend(move_kit::key_of(picture, 0, m.additive(), rgb, alpha));
-                            // THE CORE RULE: the piece's alpha-blended core, in the type's own colour.
+                            // THE CORE RULE: the piece's alpha-blended core, in its own colour, else the type's.
                             if m.additive() {
-                                keys.extend(move_kit::key_of(move_kit::core_picture(picture), 0, false, ramp[1], alpha * CORE_ALPHA));
+                                keys.extend(move_kit::key_of(move_kit::core_picture(picture), 0, false, core_colour(m, ramp[1]), alpha * CORE_ALPHA));
                             }
                         }
                         if m.additive() {
@@ -288,20 +383,22 @@ pub(super) fn warm(
     mut mats: ResMut<Materials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
     warm: Query<Entity, With<Warm>>,
-    mut state: Local<(bool, u32)>,
+    mut state: Local<(bool, u32, usize)>,
 ) {
     if !screen.active {
         for e in &warm {
             c.entity(e).despawn();
         }
-        *state = (false, 0);
+        *state = (false, 0, 0);
         return;
     }
-    if !state.0 {
+    // Again when a Pokemon that came in brought a move whose pictures were not held.
+    if !state.0 || state.2 != kit.external.len() {
         state.0 = true;
         state.1 = 0;
+        state.2 = kit.external.len();
         let set = warm_set();
-        for key in &set.keys {
+        for key in set.keys.iter().filter(|k| !move_kit::wears_unheld(k, &kit)) {
             mats.ensure(&mut assets, &kit, *key);
         }
         let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
@@ -315,6 +412,9 @@ pub(super) fn warm(
                 Some(Shape::Glow) | None => kit.quad.clone(),
             };
             // A step of opacity that is drawn (not clear), so the pipeline is made.
+            if move_kit::key_of(picture.as_deref(), 0, *add, [1., 1., 1.], 0.5).is_some_and(|k| move_kit::wears_unheld(&k, &kit)) {
+                continue;
+            }
             let Some(material) = mats.get(&mut assets, &kit, picture.as_deref(), 0, *add, [1., 1., 1.], 0.5) else { continue };
             c.spawn((Warm, Mesh3d(mesh), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
@@ -773,8 +873,7 @@ pub(super) fn draw(
                 move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos, e.min_screen), lp.core, (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
             }
             Piece::Mesh(part) => {
-                let delay = lp.copy as f32 * part.lag;
-                let (s, e) = (part.t0 + delay, (part.t1 + delay).min(1.));
+                let (s, e) = life_of(part, lp.copy, secs);
                 if u < s || u > e || e - s < 0.02 {
                     None
                 } else {
@@ -914,7 +1013,7 @@ fn draw_mesh(
         return None;
     }
     let picture = part.picture_name();
-    let material = if lp.core { mats.get(assets, kit, move_kit::core_picture(picture), 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
+    let material = if lp.core { mats.get(assets, kit, move_kit::core_picture(picture), 0, false, core_colour(part, tint), alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
@@ -929,7 +1028,11 @@ fn draw_mesh(
     let transform = match part.shape {
         Shape::Sphere => Transform::from_translation(p).with_scale(Vec3::splat(r)),
         Shape::Glow => Transform::from_translation(p).with_rotation(facing).with_scale(Vec3::splat(2. * r)),
-        Shape::Slash => Transform::from_translation(p).with_rotation(facing * Quat::from_rotation_z(0.6 + part.roll)).with_scale(Vec3::splat(2. * r)),
+        Shape::Slash => {
+            let turn = facing * Quat::from_rotation_z(0.6 + part.roll);
+            let off = if crosses(part, &row.parts) { turn * (Vec3::Y * SLASH_MIDDLE * 2. * r) } else { Vec3::ZERO };
+            Transform::from_translation(p - off).with_rotation(turn).with_scale(Vec3::splat(2. * r))
+        }
         Shape::Ring => {
             let rot = match part.plane {
                 Plane::Ground => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
@@ -1058,6 +1161,94 @@ pub(super) fn marks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_drawn_part_of_a_look_in_its_own_colour_wears_that_colour() {
+        let borrow: serde_json::Value = serde_json::from_str(include_str!("../tools/move_borrow.json")).unwrap();
+        let mut checked = 0;
+        for (id, entry) in borrow["moves"].as_object().unwrap() {
+            let want: Vec<u8> = entry["rgb"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u8).collect();
+            let want = [want[0], want[1], want[2]];
+            let own = want.map(|v| f32::from(v) / 255.);
+            let Some(row) = super::move_looks::looks().moves.get(id) else { continue };
+            assert_eq!(row.own_colour(), Some(own), "{id}: what its effect models take");
+            for piece in &row.parts {
+                match piece {
+                    super::Piece::Mesh(m) => {
+                        assert_eq!(m.rgb, Some(want), "{id}: a mesh in another colour");
+                        assert_eq!(super::core_colour(m, [0., 1., 0.]), own, "{id}: the core in the type's colour");
+                    }
+                    super::Piece::Emitter(e) => assert_eq!(e.ramp.map(|r| r[1]), Some(want), "{id}: an emitter in another colour"),
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked > 100, "{checked} moves");
+    }
+
+    #[test]
+    fn every_moves_look_draws_something_readable() {
+        let looks = super::move_looks::looks();
+        let mut wrong = Vec::new();
+        for (id, row) in &looks.moves {
+            let (secs, known) = (row.length_secs(), looks.types.contains_key(&row.kind));
+            if row.parts.is_empty() {
+                wrong.push(format!("{id}: an empty look"));
+            }
+            let mut cuts: Vec<&super::Part> = Vec::new();
+            for piece in &row.parts {
+                match piece {
+                    super::Piece::Mesh(m) => {
+                        if !known && m.rgb.is_none() {
+                            wrong.push(format!("{id}: a mesh with no colour"));
+                        }
+                        if m.on == super::Side::Target && m.from == super::Place::End && m.to == super::Place::End && m.plane != super::Plane::Ground {
+                            let (s, e) = super::life_of(m, 0, secs);
+                            if (e - s) * secs < super::MIN_HIT_SECS - 0.001 {
+                                wrong.push(format!("{id}: a hit of {} s", (e - s) * secs));
+                            }
+                        }
+                        if m.shape == super::Shape::Slash {
+                            // Cuts born together are one hit: at one point.
+                            if cuts.iter().any(|o| o.to == m.to && o.t0 == m.t0 && (o.from != m.from || o.offy != m.offy || o.lift != m.lift)) {
+                                wrong.push(format!("{id}: cuts that start together at two points"));
+                            }
+                            cuts.push(m);
+                        }
+                    }
+                    super::Piece::Emitter(e) => {
+                        if e.picture.is_empty() || (!known && e.ramp.is_none()) {
+                            wrong.push(format!("{id}: particles with no picture or colour"));
+                        }
+                    }
+                }
+            }
+        }
+        wrong.sort();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn the_cuts_of_a_hit_cross_each_other() {
+        let looks = super::move_looks::looks();
+        let row = &looks.moves["MOVE_CROSS_POISON"];
+        let cuts: Vec<_> = row.parts.iter().filter_map(|p| match p {
+            super::Piece::Mesh(m) if m.shape == super::Shape::Slash => Some(m),
+            _ => None,
+        }).collect();
+        assert!(cuts.len() >= 2 && cuts.iter().all(|c| super::crosses(c, &row.parts)), "{} cuts", cuts.len());
+    }
+
+    #[test]
+    fn an_effect_model_takes_a_looks_own_colour_and_a_pictured_one_keeps_its_own() {
+        use bevy::color::ColorToPacked;
+        use bevy::prelude::{Color, StandardMaterial};
+        let green = [96., 214., 84.].map(|v: f32| v / 255.);
+        let white = StandardMaterial::default();
+        assert_eq!(super::painted(&white, green).unwrap().base_color.to_srgba().to_u8_array(), [96, 214, 84, 255]);
+        let pictured = StandardMaterial { base_color_texture: Some(Default::default()), base_color: Color::WHITE, ..Default::default() };
+        assert!(super::painted(&pictured, green).is_none());
+    }
+
     use super::*;
 
     fn row(body: &str, fast: bool) -> move_looks::Row {

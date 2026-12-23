@@ -90,6 +90,8 @@ def make_variant(unit):
                     raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
                 data, report = br.write_model(sk, meshes, materials, chosen, tracks_of=tracks_of)
                 br.parse_glb(data)
+            except MemoryError:
+                raise      # BUG-aa84dea0: not a look that cannot be read: the variant is made again alone
             except Exception as ex:
                 raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
             made[look] = data
@@ -122,10 +124,15 @@ def make_variant(unit):
         st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
         e['missing_roles'] = missing
         entry = e
+    except MemoryError:
+        raise
     except Exception as ex:      # BD-10: one bad kind is listed, never fatal
         error = '%s: %s' % (type(ex).__name__, ex)
         traceback.print_exc(limit=2)
-    return dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+    result = dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+    if error is None:
+        st.keep(models, v['key'], unit['of'], result)
+    return result
 
 
 # The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
@@ -153,7 +160,8 @@ def refresh_numbers(assets):
     manifest = json.load(open(path, encoding='utf-8'))
     todo = [e for e in manifest if e.get('source') == 'bdsp' and e.get('bd_key') and e.get('file') and e.get('clip_speed')]
     units = [(os.path.join(assets, *e['file'].split('/')), list(e['clip_speed'])) for e in todo]
-    for e, made in zip(todo, par.run_ordered(numbers_of, units, memory=True)):
+    for e, made in zip(todo, par.run_ordered(numbers_of, units, memory=True, again_alone=True,
+                                             again_name=lambda u: 'Brilliant Diamond %s' % os.path.basename(u[0]))):
         if not (made['own'] > 0 and made['drawn'] and made['drawn'] > 0):
             raise ValueError('%s: a height of %r drawn at %r is no size' % (e['bd_key'], made['own'], made['drawn']))
         e['height'] = made['drawn']
@@ -198,7 +206,11 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
         units.append(dict(romfs=romfs, models=models, v=v, origin_hash=origin_hash, reader=reader, number=numbers.get(key_n), hit=hits.get(key_h),
                           female_hit=hits.get(key_f) if key_f else None))
-    done = [0]
+    for u in units:
+        u['of'] = st.stamp_of([u['v'], u['number'], u['hit'], u['female_hit']])
+    stood = {u['v']['key']: st.kept(models, u['v']['key'], u['of']) for u in units}
+    todo = [u for u in units if stood[u['v']['key']] is None]
+    done = [len(units) - len(todo)]
 
     def progress(i, unit, made):
         """One line as each variant comes back (the order they finish in is no matter), so a log shows the loop moving and its pace."""
@@ -206,7 +218,13 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], ('failed: ' + made['error']) if made['error'] else 'made', time.time() - t0), flush=True)
 
     print('bdsp: %d variants to make' % len(units), flush=True)
-    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress):
+    if done[0]:
+        print('bdsp: %d of them made whole by the run that stopped' % done[0], flush=True)
+    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress, again_alone=True,
+                               again_name=lambda u: 'Brilliant Diamond %s' % u['v']['key'],
+                               peak_line=lambda u: 'bdsp:%s_%s_%s' % (u['v']['kind'], u['v']['form'], u['v']['normal']['Sex'])))
+    for u in units:      # in the variants' own order, made now or before
+        made = stood[u['v']['key']] or next(new)
         per_kind[made['key']] = made['looks']
         blends += made['blends']
         if made['error'] is None:
@@ -235,6 +253,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     if report:      # a 2 MB file nothing reads: written only when asked for (--report); the failures are in the log lines above and in the last line
         with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
             json.dump(summary, f, indent=1)
+    if not failed:
+        st.forget(models)
     print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
 

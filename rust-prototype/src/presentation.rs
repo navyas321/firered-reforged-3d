@@ -1676,7 +1676,7 @@ pub(crate) const FACE_SLOPE: f32 = 0.8;
 pub(crate) fn edge_face(on_edge: bool, rise: f32, step: f32) -> bool {
     on_edge && rise > FACE_SLOPE * step
 }
-/// ledge-ends-torn: the quads of a ledge cell's last column at a run's end (`world_fill::ledge_end_side`) are the run's end wall, a face wherever they rise at all above this (tiles):
+/// ledge-ends-torn: the quads of a ledge cell's last column at a run's end (`world_fill::ledge_end_dir`) are the run's end wall, a face wherever they rise at all above this (tiles):
 /// 0.8 of a quad's width cut the wall in steps along its sloping top, and left squares of grass in it.
 pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
 pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
@@ -1748,7 +1748,7 @@ pub(crate) fn ground_corners(m: &firered_native_prototype::Map, g: &models::Heig
     let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
     // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
     // side (one quad inward), not of the ramp that eases down in the gap beside it.
-    let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+    let end_dir = super::world_fill::ledge_end_dir_drawn(m, &g.cover, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
     let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
     let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
         Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
@@ -1955,7 +1955,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
             let edge_quad = edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
-                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise);
+                || ledge_end_wall(super::world_fill::ledge_end_dir_drawn(m, &g.cover, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()).is_some(), rise);
             let face = if edge_quad {
                 true
             } else if let Some(ledge_face) = ledge_quad {
@@ -3234,10 +3234,30 @@ struct FillJob {
     next: usize,
     fill: FillMesh,
     trees: Vec<TreeSpec>,
-    /// Every cell is made.
+    /// Every cell is made and every part of the ground (`finish_step`).
     done: bool,
+    /// How many of the ground's parts are built once the cells are all made (`finish_step`).
+    parts: u8,
     /// The ground, once whole (none when no cell has ground): hidden, at `via`'s place in the current frame.
     ground: Option<Entity>,
+}
+/// What one frame does for a fill made ahead. Its cells are made in slices; its meshes were then all built in the frame the last cell was
+/// (up to 30 ms in the tour's logs, "[AHEAD] ... (whole)", BUG-24511ded), on top of that frame's slice. Now the frame the cells end builds
+/// nothing, and each frame after it one part. A crossing before the last part takes nothing and makes its fill itself, as for unmade cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Finish {
+    Rows,
+    Lawns,
+    Ground,
+    Sea,
+}
+fn finish_step(rows_left: bool, parts: u8) -> Finish {
+    match (rows_left, parts) {
+        (true, _) => Finish::Rows,
+        (false, 0) => Finish::Lawns,
+        (false, 1) => Finish::Ground,
+        _ => Finish::Sea,
+    }
 }
 /// The fill's ground made ahead, hidden until a crossing takes it.
 #[derive(Component)]
@@ -3301,46 +3321,46 @@ pub(super) fn build_ahead_border(
     let pending = ahead.jobs.iter().position(|j| !j.done);
     let (label, whole) = if let Some(n) = pending {
         let j = &mut ahead.jobs[n];
-        // (no stand-in trees: the kit's trees are on)
-        let mut none = |_: f32, _: f32, _: f32| {};
-        j.next = fill_rows(&mut j.fill, &j.cells, j.next, Some(until), world, &j.around, &scenery, &preferences, Some((&a.kit_tree, &a.kit_trees_more[..])), &mut j.trees, &mut none);
-        j.done = j.next >= j.cells.len();
-        if j.done {
-            let place = place_of(world, &cur, &j.via);
-            let mut fill = std::mem::take(&mut j.fill);
-            let sea = view_sea(world, &j.around, &scenery, &preferences);
-            let faces = [(fill.face_mesh(false), LOOK_STRIP), (fill.face_mesh(true), LOOK_STONE)];
-            let lawns = fill.lawn_meshes();
-            let grass = fill.mesh();
-            j.ground = if grass.is_none() && sea.is_none() && lawns.is_empty() {
-                None
-            } else {
+        match finish_step(j.next < j.cells.len(), j.parts) {
+            Finish::Rows => {
+                // (no stand-in trees: the kit's trees are on)
+                let mut none = |_: f32, _: f32, _: f32| {};
+                j.next = fill_rows(&mut j.fill, &j.cells, j.next, Some(until), world, &j.around, &scenery, &preferences, Some((&a.kit_tree, &a.kit_trees_more[..])), &mut j.trees, &mut none);
+            }
+            Finish::Lawns => {
                 // One entity holds the view's fill (it is shown or let go as one): the grass is its own mesh, the sea (BUG-5d7e1a40) a child in the water material.
-                let mut e = c.spawn((Geometry, MapPiece(0), FillAhead, Transform::from_translation(place), Visibility::Hidden));
-                if let Some(mesh) = grass {
-                    e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
-                }
-                let parent = e.id();
-                for (label, mesh) in lawns {
+                let parent = c.spawn((Geometry, MapPiece(0), FillAhead, Transform::from_translation(place_of(world, &cur, &j.via)), Visibility::Hidden)).id();
+                for (label, mesh) in j.fill.lawn_meshes() {
                     c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label), ChildOf(parent)));
                 }
-                for (mesh, look) in faces {
+                j.ground = Some(parent);
+                j.parts = 1;
+            }
+            Finish::Ground => {
+                let parent = j.ground.expect("the ground's entity is made with its first part");
+                for (mesh, look) in [(j.fill.face_mesh(false), LOOK_STRIP), (j.fill.face_mesh(true), LOOK_STONE)] {
                     if let Some(mesh) = mesh {
                         c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, look)), Transform::default(), ChildOf(parent)));
                     }
                 }
-                if let Some((owner, pair)) = sea {
-                    spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
+                if let Some(mesh) = std::mem::take(&mut j.fill).mesh() {
+                    c.entity(parent).try_insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
-                Some(parent)
-            };
+                j.parts = 2;
+            }
+            Finish::Sea => {
+                if let Some((owner, pair)) = view_sea(world, &j.around, &scenery, &preferences) {
+                    spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), j.ground);
+                }
+                j.done = true;
+            }
         }
         (j.via.clone(), j.done)
     } else if let Some(via) = vias.iter().find(|v| !ahead.jobs.iter().any(|j| j.via == **v)) {
         // A slice of its own: the cells of the view (`world_fill::border_cells`).
         let (maps, around) = in_view(world, via);
         let cells = fill_cells(world, &maps, &around, &scenery, &preferences, a.kit_trees_more.len());
-        ahead.jobs.push(FillJob { via: via.clone(), around, cells, next: 0, fill: FillMesh::default(), trees: Vec::new(), done: false, ground: None });
+        ahead.jobs.push(FillJob { via: via.clone(), around, cells, next: 0, fill: FillMesh::default(), trees: Vec::new(), done: false, parts: 0, ground: None });
         (via.clone(), false)
     } else {
         return;
@@ -9224,7 +9244,7 @@ mod tests {
         let pallet = world.map("pallet");
         let vias = borders_near(&world, "pallet", (pallet.width() as i32 / 2, 0), AHEAD_NEAR);
         assert_eq!(vias, vec!["route1".to_string()], "at Pallet Town's north edge the border near is Route 1's");
-        let job = FillJob { via: "route1".into(), around: Vec::new(), cells: Vec::new(), next: 0, fill: FillMesh::default(), trees: fill("route1", &mut none), done: true, ground: None };
+        let job = FillJob { via: "route1".into(), around: Vec::new(), cells: Vec::new(), next: 0, fill: FillMesh::default(), trees: fill("route1", &mut none), done: true, parts: 3, ground: None };
         let ahead = ahead_trees(&world, "pallet", std::slice::from_ref(&job));
         assert_eq!(ahead.len(), job.trees.len());
         let mut shared = 0;
@@ -10678,6 +10698,14 @@ mod exit_light_tests {
 #[cfg(test)]
 mod piece_budget_tests {
     use super::*;
+
+    /// What a frame may do for a fill made ahead: the frame the cells end builds no mesh, then one part a frame, the sea last.
+    #[test]
+    fn a_frame_builds_at_most_one_part_of_the_fill_made_ahead() {
+        assert_eq!(finish_step(true, 0), Finish::Rows);
+        let after: Vec<Finish> = (0..3).map(|parts| finish_step(false, parts)).collect();
+        assert_eq!(after, [Finish::Lawns, Finish::Ground, Finish::Sea]);
+    }
 
     /// The crossing's scenes are released by their nodes, not by their count (frame-stutter-cause): two scenes of 3000 nodes and two of 100
     /// are not one frame's work (Route 1's crossing spawned 8446 nodes in one frame, 38 ms). The first goes alone, then the next, then the two small.

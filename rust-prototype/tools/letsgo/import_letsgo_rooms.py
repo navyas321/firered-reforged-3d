@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
 import glb_stage
 import gf2glb  # noqa: E402
+import goes_on
 import material_anim  # noqa: E402
 import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
@@ -485,6 +486,16 @@ def repeat_squeeze(e, quarter, want, shelf=False):
 RUN_SLACK = 0.02      # K5: how far short of a whole piece a run may be and still take it (cells); rooms.rs RUN_SLACK
 
 
+def cells_under(a, b, lo, hi, cells, held):
+    """The cells of `cells` (a list; `held` the same as a set) that a box a..b by lo..hi reaches: each whole cell is its middle and half a cell to each side.
+    Asked by the box's own cells where those are fewer than the cells: a triangle of a big group was held against every cell of it."""
+    x0, x1 = math.ceil(a - 0.5 - 1e-6), math.floor(b + 0.5 + 1e-6)
+    z0, z1 = math.ceil(lo - 0.5 - 1e-6), math.floor(hi + 0.5 + 1e-6)
+    if (x1 - x0 + 1) * (z1 - z0 + 1) < len(cells):
+        return [(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1) if (x, z) in held]
+    return [c for c in cells if x0 <= c[0] <= x1 and z0 <= c[1] <= z1]
+
+
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     """RC-11k: how much of each cell a part's own solid footprint covers, laid centred on (cx, cz) in cells and
     scaled (sx, sz): its triangles' floor projections sampled n x n per cell."""
@@ -503,11 +514,9 @@ def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     uniq = list(dict.fromkeys(cells))
     samples = {c: ([c[0] - 0.5 + (i + 0.5) / n for i in range(n)], [c[1] - 0.5 + (j + 0.5) / n for j in range(n)]) for c in uniq}
     hits = {c: set() for c in uniq}
+    held = set(uniq)
     for pts, a, b, lo, hi in flat:
-        for c in uniq:
-            # the cell's own span first (a sliver of float noise allowed), then the exact tests on its samples
-            if c[0] + 0.5 < a - 1e-6 or c[0] - 0.5 > b + 1e-6 or c[1] + 0.5 < lo - 1e-6 or c[1] - 0.5 > hi + 1e-6:
-                continue
+        for c in cells_under(a, b, lo, hi, uniq, held):      # (the cells the triangle's own span reaches, a sliver of float noise allowed), then the exact tests
             xs, zs = samples[c]
             got = hits[c]
             for i in range(n):
@@ -664,6 +673,27 @@ def write_piece(mdl, texdir, tris, out, centre):
     piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT, blend_rule=True)      # see-through-solid: a BlendMode 5 material is drawn as its picture is
 
 
+_PART_NAMES = {}      # (romfs, model key) -> the names of the model's parts; kept for the process (names alone, no mesh)
+
+
+def may_hold(romfs, key, words, names):
+    """False only for a model of which no part has a candidate's name: `find_candidates` takes a part by its name alone (one of `names`, or one of `words`
+    among the name's words; `hit_tokens` only drops words from `tokens`), so such a model gives no candidate to any room. The names are read off the file
+    without its materials and meshes. A kit model, and a file that cannot be read this way, is read whole as before."""
+    known = _PART_NAMES.get((romfs, key))
+    if known is None:
+        folder, name = key.split("/")
+        if folder != KIT:
+            try:
+                with open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb") as f:
+                    known = _PART_NAMES[(romfs, key)] = gfbmdl.bone_names(f.read())
+            except MemoryError:
+                raise
+            except Exception:
+                pass
+    return known is None or any(n in names or not tokens(n).isdisjoint(words) for n in known)
+
+
 def kit_model_names(romfs):
     """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
     return set(kit_pack(romfs))
@@ -789,6 +819,8 @@ class Model:
                     _SHARED_BYTES += size
                     while _SHARED_BYTES > SHARE_CAP:
                         _SHARED_BYTES -= _SHARED.popitem(last=False)[1][1]
+        if data is None:
+            _PART_NAMES[(romfs, key)] = [b["name"] for b in self.m["bones"]]
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
@@ -2182,6 +2214,8 @@ def pane_of_animation(romfs, mdl, bone):
     try:
         with open(path, "rb") as fh:
             moving = material_anim.decode(fh.read())["materials"]
+    except MemoryError:
+        raise
     except Exception:      # a file that does not decode is the importer's own business elsewhere; here it gives no reason to pass the part over
         return False
     name = mdl.m["materials"][tris[0][0]]["name"]
@@ -2922,8 +2956,12 @@ def fitting_flight(kind, cells, words, places, model, side, group):
     for place, keys in places:
         best = None
         for key in keys:
+            if not getattr(model, "may_hold", lambda key, words: True)(key, words):
+                continue      # no part of it can be a flight's candidate: not read
             try:
                 mdl = model(key)
+            except MemoryError:
+                raise
             except Exception:
                 continue
             for _, bone, e in mdl.candidates(words, True):
@@ -2972,16 +3010,23 @@ SEE_THROUGH_SKIPPED = True   # lorelei-glass-walls: the rule can be read off (th
 GREY = 12   # the widest spread between a picture's red, green and blue (0..255) that still reads as grey
 
 
+_GREY = {}      # (path, its time and size) -> is_grey's answer: `see_through` asks it for every triangle of a blended material (28,900 in the Saffron Gym)
+
+
 def is_grey(path):
     """Whether the picture at `path` is a grey pane: grey (a reflection map, no colour) and covering its surface (no fully clear pixel: a decal such as
     a Center's bubble panel has clear pixels around its drawing), judged on a 32 by 32 sample. A missing picture is not."""
     try:
         from PIL import Image
-        with Image.open(path) as im:
-            px = list(im.convert("RGBA").resize((32, 32)).getdata())
+        now = os.stat(path)
+        key = (path, now.st_mtime_ns, now.st_size)
+        if key not in _GREY:
+            with Image.open(path) as im:
+                px = list(im.convert("RGBA").resize((32, 32)).getdata())
+            _GREY[key] = max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
     except (OSError, ImportError):
         return False
-    return max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
+    return _GREY[key]
 
 
 def see_through(mat, model=None, texdir=None):
@@ -4188,6 +4233,21 @@ def game_box_piece(out, w, d, colour=None):
                              ("cord", (0.25, 0.25, 0.30, 1.0), cord)])
 
 
+def microscope_piece(out, w, d):
+    """rooms-read-c: FireRed's microscope on its small stand (Let's Go has none): a wooden stand with four legs, and on it in Let's Go's lab greys a foot, an arm
+    at the back, a tube over the stage and an eyepiece. Floor at y = 0, one cell."""
+    top = [((-0.4, 0.5, -0.36), (0.4, 0.58, 0.36))]
+    legs = [((x - 0.04, 0.0, z - 0.04), (x + 0.04, 0.5, z + 0.04)) for x in (-0.34, 0.34) for z in (-0.3, 0.3)]
+    foot = [((-0.18, 0.58, -0.2), (0.18, 0.65, 0.18))]
+    arm = [((-0.06, 0.65, -0.2), (0.06, 1.0, -0.1)), ((-0.06, 0.94, -0.1), (0.06, 1.0, 0.0))]
+    stage = [((-0.13, 0.76, -0.1), (0.13, 0.79, 0.14))]
+    tube = [((-0.07, 0.86, -0.02), (0.07, 1.1, 0.12))]
+    eyepiece = [((-0.05, 1.1, 0.0), (0.05, 1.18, 0.1))]
+    return _made_parts(out, [("top", (0.78, 0.55, 0.32, 1.0), top), ("legs", (0.55, 0.38, 0.22, 1.0), legs), ("foot", (0.38, 0.40, 0.45, 1.0), foot),
+                             ("arm", (0.70, 0.72, 0.76, 1.0), arm), ("stage", (0.25, 0.26, 0.30, 1.0), stage), ("tube", (0.55, 0.57, 0.62, 1.0), tube),
+                             ("eyepiece", (0.25, 0.26, 0.30, 1.0), eyepiece)])
+
+
 def rack_piece(out, w, d, colour=None):
     """pieces-another-thing: FireRed's metal shelving (the Pokemon Mansion, the Bike Shop's racks): posts, four boards and a back, as wide as its run."""
     hx, hz = max(w - 0.08, 0.6) / 2, max(min(d, 1.0) - 0.3, 0.3) / 2
@@ -4301,7 +4361,7 @@ def tone(colour, default, k=1.0):
     part of the piece; with no tile colour (None) the maker's own default."""
     if colour is None:
         return default
-    return tuple(min(1.0, c * k) for c in colour) + (1.0,)
+    return tuple(min(1.0, c * k) for c in colour[:3]) + (1.0,)      # red, green, blue of a colour that may carry its alpha already
 
 
 def cell_tone(proto, fr, cells):
@@ -5013,6 +5073,8 @@ def maker_for(info, kind):
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k == "microscope":      # rooms-read-c: Let's Go has none
+        return "microscope"
     if k == "diary":
         return "diary"
     if k == "stair panel":
@@ -7069,6 +7131,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             cache[key] = Model(romfs, key)
         return cache[key]
 
+    model.may_hold = lambda key, words: may_hold(romfs, key, words, ())
+
     def models_of(folder):
         base = os.path.join(romfs, "bin", "field", "model", folder)
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
@@ -7094,6 +7158,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         while WAY_NOTES:
             log(WAY_NOTES.pop(0))
         cache.clear()
+        clock = RoomClock()
+        clock.step("the model, its floor and walls")
         ROOM[0] = name
         if announce:
             announce(name)
@@ -7260,6 +7326,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         fr_box = ((min(x for x, _ in floor_cells), max(x for x, _ in floor_cells) + 1), (min(z for _, z in floor_cells), max(z for _, z in floor_cells) + 1)) if walked else None
         twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box and own_room_named(name) else {}
         for kind, want in sorted(kinds.items()):
+            clock.step("find " + kind)
             TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             TRIM[0] = kind == "counter"
@@ -7327,6 +7394,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 part_names = names_.split("+")
                 try:
                     mdl = model(key)
+                except MemoryError:
+                    raise
                 except Exception:
                     mdl = None
                 bone = under = None
@@ -7485,13 +7554,16 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for place, keys in zip(("own room", "field kit", "named piece", "same kind of building", "anywhere"), places):
                         for key in keys:
                             key = kit_piece(key)[0] if place in ("field kit", "named piece") else key
+                            if not may_hold(romfs, key, words, names):
+                                continue      # read before and no part of it can be a candidate: not read again for this room
                             try:
                                 mdl = model(key)
+                            except MemoryError:
+                                raise
                             except Exception as ex:
                                 if place == "field kit":
                                     raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                                 continue
-                            box = room_box(mdl)
                             for rank, bone, e in mdl.candidates(words, stairs, names):
                                 if e[1][0] > 150:
                                     continue
@@ -7538,14 +7610,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                         pick = None
                         if place == "named piece":
                             key, pick = kit_piece(key)      # K7: the named part is the only candidate; it counts as any other piece (it must fit)
+                        if not may_hold(romfs, key, words, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else [])):
+                            continue      # read before and no part of it can be a candidate: not read again for this room
                         try:
                             mdl = model(key)
+                        except MemoryError:
+                            raise
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
                             if place == "field kit":
                                 raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                             log(f"rooms: {key} skipped ({ex})")
                             continue
-                        box = room_box(mdl)
                         cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else []), info.get("device", False))
                         if kit_part:
                             cands = [c for c in cands if mdl.name(c[1]) == kit_part]
@@ -7579,6 +7654,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
                                     cands += [(rank0, g, mdl.extent([g])) for g in mdl.figure_copies(part)]
+                        box = room_box(mdl) if cands else None      # asked of a model that offers something: on one with no floor part it walks every triangle
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -7943,6 +8019,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         chosen[k]["counted"] = squeeze(e_a, q_a, chosen[k]["want"])[:2]
                     log(f"rooms: {name}: {k} stands on the floor; its base goes with {keep} (RC-13a)")
         for kind, ch in sorted(chosen.items()):
+            clock.step("write " + kind)
             mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]
             if kind in joins.values():
                 into = next(k for k, b in joins.items() if b == kind)
@@ -8243,22 +8320,25 @@ def make_rooms(run, rooms, log=print, announce=None):
                         os.remove(file_of(e["path"]))
                     log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
             sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
-            stood, under, drawn = [], [], []
+            stood, bodies, drawn = [], [], []
             for e in extras:
                 if e["source"].startswith("made:"):
                     continue
                 path = os.path.join(dest, os.path.basename(e["path"]))
                 (ax, az), s = e["at"], e.get("scale", 1.0)
                 laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
+                xs, ys, zs = ([p[i] for _, t in laid for p in t] for i in (0, 1, 2))
+                outline, foot = (min(xs), max(xs), min(zs), max(zs)), min(ys)
                 if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
                     stood.append(e)
-                    xs, zs = ([p[i] for _, t in laid for p in t] for i in (0, 2))
-                    under.append(((min(xs), max(xs)), (min(zs), max(zs))))
+                    bodies.append((outline, foot, None))
                     os.remove(path)
                 else:
                     drawn.append((e, path, laid))
+                    if max(ys) - foot > own_room.FLAT_HIGH:
+                        bodies.append((outline, foot, (0, 0)))
             for e, path, laid in drawn:      # its top does not stay in the air without it
-                if own_room.lay_on(laid, under):
+                if own_room.lay_on(laid, bodies):
                     stood.append(e)
                     os.remove(path)
             if stood:
@@ -8283,6 +8363,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["extras"] = entry.get("extras", []) + ways
             log(f"rooms: {name}: {len(ways)} doorway(s) with their dark opening")
         manifest["rooms"][name] = entry
+        for line in clock.lines(name):
+            log(line)
 
     while WAY_NOTES:
         log(WAY_NOTES.pop(0))
@@ -8316,6 +8398,27 @@ def make_one_room(run, room, lines):
             raise
         WAY_NOTES.clear()
         return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}", why=f"{type(stop).__name__}: {stop}")
+
+
+LONG_ROOM = 120      # seconds: a room that took longer says what each of its steps took
+
+
+class RoomClock:
+    """The step clock of one room: `step(name)` says that from now on it is that step; `lines(room)` is one line for each step, only for a room over
+    LONG_ROOM. The lines begin "rooms slowest: " so that they reach the setup log as they come, with the slowest rooms' table."""
+
+    def __init__(self, now=time.monotonic):
+        self.now, self.marks = now, []
+
+    def step(self, name):
+        self.marks.append((name, self.now()))
+
+    def lines(self, room):
+        end = self.now()
+        if not self.marks or end - self.marks[0][1] <= LONG_ROOM:
+            return []
+        ends = [t for _, t in self.marks[1:]] + [end]
+        return [f"rooms slowest: step {room}: {name}: {e - t:.1f} s" for (name, t), e in zip(self.marks, ends)]
 
 
 def time_line(name, seconds, peak, pieces):
@@ -8383,6 +8486,13 @@ def room_names(world):
     return {m["id"]: m["source"] for m in world["maps"]}
 
 
+def longest_rooms_first(maps_):
+    """par.run_ordered's `longest_first` for the rooms (maps_: world.json's maps): the cells of FireRed's plan times the things that stand in
+    it (its cells that are not open floor), so a gym or a store floor does not start last and end the stage alone. No file depends on the order."""
+    size = {m["source"]: len(m["tiles"]) * len(m["tiles"][0]) * (1 + sum(c != "." for row in m["tiles"] for c in row)) for m in maps_}
+    return lambda row: size.get(row["map"], 0)
+
+
 def rooms_to_update(named, known, old, room_of=None):
     """D-1108: the rooms Setup's update names (FR3D_LETSGO_ROOMS) are made over the rooms the game has, every other room kept as it is.
     Returns the set of rooms to make, or None for a whole run: no room named, a room this importer does not know (a row written before
@@ -8428,6 +8538,13 @@ def merged_update(old, made_rooms, left, unbound, order, remade):
     return rooms, left_all, unbound_all
 
 
+def copy_picture(source, target, how):
+    if how == ["wall"]:
+        plain_wall(source, target)
+    else:
+        shutil.copy2(source, target)
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
@@ -8457,12 +8574,28 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 path = os.path.join(dest, entry)
                 shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
         else:
+            # D-1426: a file a finished room of a stopped run wrote is not cleared: it is that room's new one
+            kept_files = set().union(*[got[1] for got in (goes_on.read(dest, name) for name in remade) if got]) if goes_on.on() else set()
             for f in files_to_clear(old["rooms"], remade):
-                if os.path.isfile(os.path.join(dest, f)):
+                if f not in kept_files and os.path.isfile(os.path.join(dest, f)):
                     os.remove(os.path.join(dest, f))
             rows = [r for r in rows if r["map"] in remade]
             log(f"rooms: making {len(rows)} of {len(rooms_data['rooms'])} rooms (FR3D_LETSGO_ROOMS: {sorted(remade)}); every other room is kept as the game has it")
+    # D-1426: the rooms a stopped run finished are taken as they are.
+    taken = {r["map"]: got[0] for r in rows for got in [goes_on.read(dest, r["map"]) if goes_on.on() else None] if got}
+    if taken:
+        log(f"rooms: {len(taken)} rooms were finished by the run that stopped: kept")
+    every, rows = rows, [r for r in rows if r["map"] not in taken]
     count = [0]
+
+    def whole(name, made):
+        """The room's pictures copied and its record written, as soon as it is made."""
+        if not goes_on.on() or made.get("stop") or made.get("short"):
+            return
+        for source, target, *how in made["copies"]:
+            copy_picture(source, target, how)
+        files = files_of(made["rooms"]) | {os.path.relpath(target, dest).replace(os.sep, "/") for _, target, *_ in made["copies"]}
+        goes_on.record(dest, name, made, files)
 
     def said(name):
         count[0] += 1
@@ -8479,6 +8612,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for line in lines:
                 log(line)
             made["name"] = row["map"]
+            whole(row["map"], made)
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
@@ -8491,11 +8625,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 return
             for line in made["log"]:
                 log(line)
+            whole(row["map"], made)
             said(row["map"])
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms')
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms',
+                                  longest_first=longest_rooms_first(load_json(game_data.data_file("world.json", proto))["maps"]))
 
         def make(row):
             with par.pool(1, _start_worker, (romfs, out, proto, work)) as ex:
@@ -8503,6 +8639,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             finished(None, row, made)
             return made
         results = again_alone(rows, results, make, log)
+    if taken:      # back in rooms.json's order, the rooms kept among those made
+        made_now = {made.get("name"): made for made in results}
+        if None in made_now:      # one process made the rest as one (a developer's run)
+            results = list(taken.values()) + results
+        else:
+            results = [taken.get(r["map"]) or made_now[r["map"]] for r in every]
+        rows = every
     for line in slowest_table([t for t in (timing_of(made, made["name"]) for made in results if "seconds" in made) if t]):
         log(line)
     stops = [made["stop"] for made in results if made.get("stop")]
@@ -8521,10 +8664,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         unbound.update(made["unbound"])
         copies += made["copies"]
     for source, target, *how in copies:
-        if how == ["wall"]:
-            plain_wall(source, target)
-        else:
-            shutil.copy2(source, target)
+        copy_picture(source, target, how)
     for stale in glob.glob(os.path.join(work, "rooms-*")):
         shutil.rmtree(stale, ignore_errors=True)
     if old is not None:
@@ -8601,7 +8741,7 @@ def quay_rail_piece(out, w, d, colour=None):
     return _made_parts(out, [("rail", tone(colour, (0.22, 0.61, 0.45, 1.0)), [((-w / 2, 0.6, -0.1), (w / 2, 0.72, 0.1))])])
 
 
-MAKERS.update({"rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
+MAKERS.update({"microscope": microscope_piece, "rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "papers": papers_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "drum": drum_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "diary": diary_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})

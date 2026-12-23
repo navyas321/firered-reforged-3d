@@ -53,6 +53,13 @@ fn fill(sentence: &str, vars: &Vars) -> Option<String> {
 pub fn sentence(id: u16, words: &[u16], counter: u16, names: &dyn Names) -> Option<String> {
     let mut v = Vars { player: names.player(), ..Vars::default() };
     match id {
+        // LoadEvent_SwitchedPartyOrder: the two species, in the order they were picked
+        ev::SWITCHED_PARTY_ORDER => {
+            let (first, second) = (*words.first()?, *words.get(1)?);
+            v.str_var[0] = species_name(names, first);
+            v.str_var[1] = species_name(names, second);
+            fill("SwitchMon1WithMon2", &v)
+        }
         ev::GAVE_HELD_ITEM | ev::GAVE_HELD_ITEM_BAG | ev::TOOK_HELD_ITEM => {
             let (item, mon) = (*words.first()?, *words.get(1)?);
             v.str_var[0] = species_name(names, mon);

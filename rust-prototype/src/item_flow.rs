@@ -235,6 +235,10 @@ fn softboiled(team: &mut Team, state: &mut State, data: &Data, user: usize, slot
         say(team, vec![line]);
         return;
     }
+    // the quest log: whichever of the two the user knows (party_menu.c tells it as the move is carried out)
+    let knows = |name: &str| data.ids.get(name).is_some_and(|id| state.party[user].moves.contains(id));
+    let k = if knows("MOVE_SOFT_BOILED") { firered_native_prototype::field_move::SOFT_BOILED } else { firered_native_prototype::field_move::MILK_DRINK };
+    state.quest_events.push(firered_native_prototype::quest_log_uses::field_move(state.party[user].species, k, None));
     let amount = state.party[user].stats[0] / 5;
     let (user_before, target_before) = (state.party[user].hp, state.party[slot].hp);
     team.soft_run = Some((team.soft_run.map_or(1, |r| r.0 + 1), user, slot, user_before, target_before));

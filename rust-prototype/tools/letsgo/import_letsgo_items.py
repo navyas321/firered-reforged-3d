@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import model_records  # noqa: E402
 
 SIZE = 128   # the picture's side, in pixels: four times Let's Go's 32
 # Let's Go's camera on a ball lying on the ground: the catch's first shake (bin/archive/capture/capture_game.gfpak).
@@ -114,6 +115,12 @@ def ball_view(romfs, textures):
                 % (SHAKE_CAMERA, ', '.join(str(numbers[k]) for k in sorted(numbers))))
 
 
+def _icon(texture, path):
+    from PIL import Image
+    import bntx
+    bntx.to_image(texture).convert('RGBA').resize((SIZE, SIZE), Image.LANCZOS).save(path)
+
+
 def run(romfs, assets):
     from PIL import Image
     import bntx
@@ -127,8 +134,9 @@ def run(romfs, assets):
     os.makedirs(out, exist_ok=True)
     listing = {}
     for key, (row, tex) in sorted(chosen.items()):
-        im = bntx.to_image(textures[tex]).convert('RGBA').resize((SIZE, SIZE), Image.LANCZOS)
-        im.save(os.path.join(out, key + '.png'))
+        if not model_records.kept(out, 'lg-' + key):
+            model_records.alone('item ' + key, _icon, textures[tex], os.path.join(out, key + '.png'))
+            model_records.keep(out, 'lg-' + key, True, [key + '.png'])
         listing[key] = dict(file='letsgo_items/%s.png' % key, item=row['firered'], lg_id=row['letsgo'], lg_name=row['letsgo_name'])
     with open(os.path.join(out, 'items.json'), 'w', encoding='utf-8') as f:
         json.dump(dict(items=listing, size=SIZE, ball_view=ball_view(romfs, textures)), f, indent=1, sort_keys=True)

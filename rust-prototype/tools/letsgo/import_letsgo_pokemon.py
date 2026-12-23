@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names, stride_speed, ride_rule, par, game_data
+import gfpak, char2glb, anim_names, stride_speed, ride_rule, par, game_data, model_records
 
 LAST_DEX = 151
 
@@ -231,11 +231,17 @@ def make_kind(job):
         dst = os.path.join(models, key, key + '.glb')
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
+        sdst = os.path.join(models, key, key + '_shiny.glb')
+        stmp = sdst + '.new'
+        # SH-3: one conversion writes the model and the shiny one (the pack's _rare textures) beside it.
         info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files)
+                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files,
+                                shiny_out=stmp)
         height = info['height']
         if 'Idle' not in info['clips']:
             os.remove(tmp)
+            if os.path.exists(stmp):
+                os.remove(stmp)
             raise ValueError('no idle animation')
         moves = 'walk' if 'Walk' in info['clips'] and key not in HOP else 'hop'
         os.replace(tmp, dst)
@@ -274,10 +280,8 @@ def make_kind(job):
         # SH-3: every kind's shiny model (the pack's _rare textures on the same mesh and clips), a file beside the model: a
         # Pokemon whose personality passes FireRed's shiny test is drawn with it. A pack with no _rare textures makes a file
         # equal to the normal one: it is dropped, and that kind has no shiny look to draw.
-        sdst = os.path.join(models, key, key + '_shiny.glb')
-        stmp = sdst + '.new'
-        char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
-                      max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files)
+        if info.get('shiny_error'):
+            raise info['shiny_error']
         sha = hashlib.sha256(open(stmp, 'rb').read()).hexdigest()
         if sha == sha256:
             os.remove(stmp)
@@ -307,7 +311,11 @@ def make_kind(job):
                                        ride_low_m=info['ride_low_m'], ride_top_m=info['ride_top_m'])))
             ops.append(('update', dict(ride_s={c: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for c, a in clips.items() if c.startswith('Ride') and a is not None})))
         sizes += os.path.getsize(dst)
-        return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
+        got = dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
+        model_records.keep(models, 'lg-' + key, got, ['%s/%s.glb' % (key, key)] + (['%s/%s_shiny.glb' % (key, key)] if os.path.exists(sdst) else []))
+        return got
+    except MemoryError:
+        raise
     except Exception as e:  # one bad pack must not stop the other 150
         return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=str(e)[:120] or type(e).__name__)
 
@@ -358,7 +366,9 @@ def main(romfs, only=None):
     os.makedirs(models, exist_ok=True)
     # A missing or unreadable file only leaves the sleep Z out; it never stops the Pokemon import.
     try:
-        made_z = sleep_z(romfs, models)
+        made_z = model_records.alone('sleep-z', sleep_z, romfs, models)
+    except MemoryError:
+        raise
     except Exception as e:
         print('pokemon: sleep Z failed (%s: %s)' % (type(e).__name__, e), flush=True)
         made_z = False
@@ -386,7 +396,8 @@ def main(romfs, only=None):
     # The kinds are made by every core but one (FR3D_IMPORT_WORKERS=1: by this one, in order). What each does to the manifest is applied
     # after, in the kinds' own order, so the list and each entry's keys come out as they did one after another: the manifest is the one a
     # single core makes.
-    results = par.run_ordered(make_kind, [(romfs, models, k) for k in todo], finished=progress, memory=True)
+    # A kind a stopped Setup finished (one record for the model and its shiny one) is taken as it is.
+    results = model_records.run(make_kind, [(romfs, models, k) for k in todo], ['lg-' + k['key'] for k in todo], models, progress, memory=True)
     for made in results:
         apply_made(manifest, by_key, made)
         sizes += made['size']

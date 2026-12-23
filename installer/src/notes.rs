@@ -669,6 +669,10 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             }
             said
         });
+    // A version that changes many things is not listed: the card holds two lines, and 1.4.0 has 187 gains.
+    if gains.iter().map(|g| g.chars().count() + 2).sum::<usize>() > 200 {
+        return Some("Added by an older version. Choose your files again to get everything this version changes.".to_string());
+    }
     let joined = match gains.as_slice() {
         [] => return None,
         [one] => one.clone(),
@@ -722,6 +726,18 @@ mod tests {
                 assert!(row.changes.is_none() || row.gains.is_some(), "{} row {} has no gain", r.group, row.id);
             }
         }
+    }
+
+    /// A version that changes many things is said in one short line, not the list: 1.3.3 to 1.4.0 is 187 gains, 7,600 letters on one card.
+    #[test]
+    fn a_long_list_of_gains_is_said_short() {
+        let row = |i: usize| Row { id: format!("r{i}"), was: None, areas: vec!["all".into()], changes: Some(format!("change {i}")), gains: Some(format!("the thing number {i} drawn as FireRed draws it")), keyed: false };
+        let rows: Vec<Row> = (0..187).map(row).collect();
+        let scenery = Recipe { rows: rows.clone(), ..recipes().iter().find(|r| r.group == "letsgo_scenery").unwrap().clone() };
+        assert_eq!(
+            stale_line(&[(scenery, State::CanBeImproved(rows), 1)], "Let's Go").as_deref(),
+            Some("Added by an older version. Choose your files again to get everything this version changes.")
+        );
     }
 
     #[test]

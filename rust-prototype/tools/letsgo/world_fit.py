@@ -992,24 +992,27 @@ def forget():
         _kept.cache.clear()
 
 
-def glb_triangles(path, materials=False, pictures=False):
+def glb_triangles(path, materials=False, pictures=False, standing=True, only=None):
     """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin).
 
     Inside `kept_parses()` a file that has not changed for CACHE_AGE seconds is parsed once (key: path, size, mtime_ns, the two flags): a changed size or file time
     parses it again, a file written moments ago is never kept. What is handed out is the caller's own: a new list and new triangle lists."""
+    # `standing=False`: without the primitives of a standing piece (scenery_kinds.standing_piece: a tree, hedge or boulder), which are never made (Berry Forest's
+    # fills: 2,090,201 triangles of trees, more than is kept, parsed again by every read of the water step only to be skipped).
+    # `only(material's own name)`, a module's own function: the primitives it refuses are never made either.
     cache = getattr(_kept, 'cache', None)
     if cache is None or glb_stage.staged(path):
-        return _read_triangles(path, materials, pictures)
+        return _read_triangles(path, materials, pictures, standing, only)
     try:
         st = os.stat(path)
     except OSError:
-        return _read_triangles(path, materials, pictures)
-    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns, bool(materials), bool(pictures))
+        return _read_triangles(path, materials, pictures, standing, only)
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns, bool(materials), bool(pictures), bool(standing), only)
     got = cache.get(key)
     if got is None:
         for k in [k for k in cache if k[0] == key[0] and k[1:3] != key[1:3]]:
             del cache[k]                      # the file was written since: its older entry is let go
-        got = _read_triangles(path, materials, pictures)
+        got = _read_triangles(path, materials, pictures, standing, only)
         if time.time_ns() - st.st_mtime_ns <= CACHE_AGE * 1e9:
             return got
         # What does not fit beside what is kept is not kept (a map's fills: 758,000 triangles): the steps read the files in the same order round after round, so
@@ -1023,7 +1026,7 @@ def glb_triangles(path, materials=False, pictures=False):
 
 
 @step_clock.tally('glb read')
-def _read_triangles(path, materials=False, pictures=False):
+def _read_triangles(path, materials=False, pictures=False, standing=True, only=None):
     """The parse itself (see glb_triangles)."""
     global PARSES
     PARSES += 1
@@ -1054,6 +1057,10 @@ def _read_triangles(path, materials=False, pictures=False):
         names = names + '/' + nd.get('name', '')
         if 'mesh' in nd:
             for p in j['meshes'][nd['mesh']]['primitives']:
+                if not standing and 'material' in p and scenery_kinds.standing_piece(j['materials'][p['material']].get('name', '').split('|')[0]) is not None:
+                    continue
+                if only is not None and not only(j['materials'][p['material']].get('name', '').split('|')[0] if 'material' in p else ''):
+                    continue
                 v = acc(p['attributes']['POSITION']).astype(np.float64)
                 x, y, z = v[:, 0], v[:, 1], v[:, 2]
                 cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
