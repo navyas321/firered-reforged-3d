@@ -332,7 +332,9 @@ mod tests {
         assert!(keeps(&still(0., 1.), &both, safe));
         assert!(!keeps(&still(20., 1.), &both, safe), "it slides off them");
         assert!(!keeps(&still(0., 3.), &both, safe), "the camera so high that the near one is behind the text box");
-        assert!(!keeps(&still(0., 1.), &[([-3.5, 1.5, 0.], 0.9)], safe), "one under the left column of cards");
+        // (The cards end a fifth down the picture: one has to stand this high to be under one. It stood at 1.5 m, a third down, and was not.)
+        assert!(!keeps(&still(0., 1.), &[([-3.5, 2.4, 0.], 0.9)], safe), "one under the left column of cards");
+        assert!(keeps(&still(0., 1.), &[([0., 2.4, 0.], 0.9)], safe), "as high between the cards it is in view");
         assert!(!keeps(&still(0., 1.), &[([0., 0., 20.], 0.9)], safe), "one behind the camera");
     }
 
