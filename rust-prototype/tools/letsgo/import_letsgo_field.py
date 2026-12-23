@@ -133,8 +133,8 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
-    'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
-    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs)
+    'cerulean': dict(bridge_shift=(0.75, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge (0.75 west with it)
+    'route24': dict(north=True, bridge_frame='road024_00', bridge_shift=(-0.75, 0.0)),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs). Nugget Bridge stands over FireRed's walk: its arch stood on the cells one walks on east of it (maps-read, 12-22)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -602,6 +602,13 @@ def hole_never(md, fm, w, h, res, cut_mark, walk_holes, lay=False):
             if on and (wet[j][i] or ((i // res, j // res) in ledges and (i, j) not in paved)):
                 never.add((i, j))
     return never
+
+
+def bridge_follows(lead, root, shift):
+    """The second model of one bridge takes the first's root, and the map's shift of the bridge with it: (the move of its bridge pieces in model units, the root its
+    bridge is read at)."""
+    dx, dz = shift or (0.0, 0.0)
+    return ((lead[0] + dx - root[0]) / SCALE, (lead[1] + dz - root[1]) / SCALE), (lead[0] + dx, lead[1] + dz, SCALE)
 
 
 def bridge_offset(md):
@@ -5445,8 +5452,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
-            md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
-            md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            md['bridge_move'], root = bridge_follows(lead['root'], md['root'], shift)
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], root)
             md['bridge_lead'] = lead
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
