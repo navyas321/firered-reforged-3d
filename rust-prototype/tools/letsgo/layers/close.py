@@ -198,7 +198,7 @@ def widen_one(case):
     # one side: the ways FireRed gets between, either way round (a ledge, a door cell no walk starts from) or by way of a third
     members = [{way} for way in sorted(ways)]
     for way in sorted(ways):
-        linked = set(case["connected"][way]) | {way}
+        linked = set(case["connected"][way]) | {way} | set(case.get("round", {}).get(way, ()))
         joined = [g for g in members if g & linked]
         members = [g for g in members if not g & linked] + [set().union(*joined)]
     members = sorted(sorted(g) for g in members)

@@ -32,6 +32,15 @@ LIFTS = {"rocket_hideout_elevator": "liftkey", "silph_co_elevator": None, "celad
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
 
+def round_ways(place, maps):
+    """The doors of `place` that FireRed joins through a gate house, outside the place: {warp: {the others of that house}}. -> {}"""
+    houses = {}
+    for w in place.get("warps", []):
+        if "_gate" in w["map"] and w["map"] in maps:
+            houses.setdefault(w["map"], set()).add("warp:%d,%d" % tuple(w["at"]))
+    return {a: doors - {a} for doors in houses.values() if len(doors) > 1 for a in doors}
+
+
 def needs(npc):
     """What moves this person or thing out of the way, or None: it does not stand in one."""
     got = THINGS.get(npc.get("graphics")) or FLAGS.get(npc.get("flag")) or PEOPLE.get(npc.get("script"))
@@ -531,6 +540,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 rows = zones[zone]["cells"]
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
+                    "round": round_ways(place, maps),
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
