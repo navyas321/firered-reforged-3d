@@ -1550,3 +1550,20 @@ def test_a_thing_whose_kind_the_room_holds_is_not_made_again(tmp_path):
     (tmp_path / "layers").mkdir()
     (tmp_path / "layers" / "z.json").write_text(json.dumps({"doors_made": [{"cell": [1, 1]}, {"cell": [2, 1], "mark": False}]}))
     assert make_zone.asked_of(str(tmp_path), "z") == [("door", [1, 1])]
+
+
+def test_a_hung_thing_over_furniture_hangs_on_the_wall_behind_it():
+    """Cerulean's houses: the wall map stood in front of the television."""
+    from world import made_furniture
+    zone = {"cells": ["####", "####", "...."], "furniture": [{"name": "made/tv01", "cells": [[1, 1]]}]}
+    assert made_furniture.face(0x85, (1, 1), zone) == ((0, -1), 0), "the cell's north side: the wall behind"
+    assert made_furniture.face(0x85, (2, 1), zone) == made_furniture.open_side(zone["cells"], 2, 1)
+    assert made_furniture.face(0x9A, (1, 1), zone) == made_furniture.open_side(zone["cells"], 1, 1)
+
+
+def test_a_hung_thing_over_furniture_hangs_on_the_wall_behind_it():
+    """Cerulean's houses: the wall map stood in front of the television; Saffron's in the sofa."""
+    from world import made_furniture
+    zone = {"cells": ["####", "####", "####", "...."], "furniture": [{"name": "made/tv01", "cells": [[1, 2]]}]}
+    assert made_furniture.face(0x85, (1, 2), zone) == ((0, -1), 0, 1), "behind the television, on the face below the wall's own row"
+    assert made_furniture.face(0x85, (2, 2), zone)[2] == 2 and made_furniture.face(0x9A, (1, 2), zone) == (*made_furniture.open_side(zone["cells"], 1, 2), 2)

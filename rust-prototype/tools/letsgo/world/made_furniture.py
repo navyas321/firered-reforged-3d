@@ -55,6 +55,30 @@ def open_side(cells, x, z):
     return SIDES[0]
 
 
+def face(behavior, cell, zone):
+    """((dx, dz), turn) of a made piece: what hangs over furniture that stands against the wall hangs on the wall behind it, facing south; anything else
+    faces its open side."""
+    x, z = cell
+    rows = zone.get('cells', [])
+    under = any([x, z] in f['cells'] for f in zone.get('furniture', ()))
+    if behavior in acts.HUNG and under and (z == 0 or rows[z - 1][x] != '.'):
+        return (0, -1), 0
+    return open_side(rows, x, z)
+
+
+def face(behavior, cell, zone):
+    """((dx, dz), turn, z) of a made piece on `cell`: what would hang over furniture hangs on the wall behind it instead, facing south (below the wall's
+    own row); anything else stands on its cell, facing its open side."""
+    x, z = cell
+    rows = zone.get('cells', [])
+    if behavior in acts.HUNG and any([x, z] in f['cells'] for f in zone.get('furniture', ())):
+        top = z
+        while top and rows[top - 1][x] == '#':
+            top -= 1
+        return (0, -1), 0, min(top + 1, z)
+    return (*open_side(rows, x, z), z)
+
+
 def part_of(model, word):
     """The model's groups whose part is named so (the hashes left out)."""
     return dict(model, groups=[g for g in model['groups'] if word in furniture.name_of(model['bones'], g['bone'])])
