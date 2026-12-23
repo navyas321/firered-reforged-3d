@@ -251,7 +251,7 @@ fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);
         if made {
-            let laid = firered_native_prototype::made_grids::laid(&app.world().resource::<Simulation>().world, &[&id], Cell(0, 0));
+            let laid = firered_native_prototype::made_grids::laid(world(), &[&id], Cell(0, 0));
             made_world(&mut app, laid);
             enter_again(&mut app);
         }
