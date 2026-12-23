@@ -1,5 +1,5 @@
 """The plan checks of design 2.0.0, section 4 (test 2), for one FireRed place laid on its zone: what is wrong, one line each, or nothing.
-Not checked here: the ends of scripted walks (they come with the walk lists) and a door's two ends across zones (with the zone's form)."""
+Not checked here: the ends of scripted walks (walks.lay checks them) and a door's two ends across zones (with the zone's form)."""
 import anchors
 
 BLOCKS = ("cut_tree", "boulder")
@@ -26,7 +26,7 @@ def _reaches(walked, ledges, shut, start, cell):
     return anchors._met(anchors.distances(walked - shut, start, ledges), cell) < anchors.FAR
 
 
-def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
+def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=()):
     found = anchors.events(place)
     walked, there, here = zone["walked"], tuple(zone_entrance), tuple(fr_entrance)
     ledges = zone.get("ledges")
@@ -38,7 +38,8 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
         if not all(e["id"] in plan.cells for e in line):
             continue
         fr_shut = {e["at"] for e in line}
-        shut = set().union(*(_covers(e, zone, plan) for e in line))
+        laid = next((t["cells"] for t in triggers if line[0]["id"] in t["events"]), None)
+        shut = set(laid) if laid else set().union(*(_covers(e, zone, plan) for e in line))
         for other in reached:
             if other["kind"] in BLOCKS + ("trigger",) or other["at"] in fr_shut:
                 continue

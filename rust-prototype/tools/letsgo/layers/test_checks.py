@@ -48,3 +48,11 @@ def test_a_trainer_with_a_blocked_cell_before_him_sees_nobody():
     fr = place(npcs=[dict(npc(1, (2, 2), trainer=True), movement="MOVEMENT_TYPE_FACE_UP", trainer_sight="3")])
     assert run(fr, zone([]), made({"npc:1": (2, 5)})) == []
     assert run(fr, zone([], walked=room() - {(2, 4)}), made({"npc:1": (2, 5)})) == ["npc:1 sees no walked cell"]
+
+
+def test_a_laid_lines_cells_are_what_shuts_the_way():
+    fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [3, 3], "type": "trigger"}])
+    z = zone([], walked={c for c in room() if c[1] != 3 or c[0] in (3, 4)})
+    plan = made({"npc:1": (6, 1), "trigger:3,3": (3, 3)})
+    laid = [{"events": ["trigger:3,3"], "cells": [(3, 3), (4, 3)]}]
+    assert checks.check(fr, z, plan, wall(3), (0, 7), (0, 7), triggers=laid) == []

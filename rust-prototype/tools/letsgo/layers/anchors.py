@@ -76,12 +76,14 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> zone. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
     spots = {s["id"]: dict(s, cell=tuple(s["cell"])) for s in zone["spots"]}
-    cells, spot_of = {}, {}
-    for row in rows:
+    cells, spot_of, beside = {}, {}, []
+    for row in (r for r in rows if "event" in r):  # a walk's row is walks.lay's
         ident = row["event"]
         if ident not in {e["id"] for e in all_events}:
             raise ValueError("%s: a row names %s, which this place does not have" % (place["id"], ident))
-        if "spot" in row:
+        if "by" in row:
+            beside.append(row)
+        elif "spot" in row:
             spot_of[ident] = row["spot"]
             cells[ident] = spots[row["spot"]]["cell"]
         else:
@@ -94,7 +96,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         return (_met(here, e["at"]), e["at"][1], e["at"][0])
 
     free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
-    open_events = sorted((e for e in all_events if e["id"] not in cells), key=met)
+    open_events = sorted((e for e in all_events if e["id"] not in cells and e["id"] not in {r["event"] for r in beside}), key=met)
     for door in sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d))):
         want = (alias or {}).get(door[0]["to"])
         spot = next((s for s in free if s["kind"] == "warp" and s["id"] not in used and s.get("to") == want and want), None)
@@ -124,4 +126,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         else:
             cells[e["id"]] = cell
             taken.add(cell)
+    for row in beside:
+        if row["by"] in cells:
+            cells[row["event"]] = (cells[row["by"]][0] + row["offset"][0], cells[row["by"]][1] + row["offset"][1])
+        else:
+            unplaced.append(row["event"])
     return Anchored(cells, spot_of, unplaced)

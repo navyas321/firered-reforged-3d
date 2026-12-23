@@ -36,3 +36,11 @@ def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
     assert sorted(table.zone_of) == ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert all(f["from"] in table.zone_of for f in table.files.values())
+
+
+def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
+    table = alias.read(alias.ROWS)
+    lab = table.files["t001r0301"]["rows"]
+    assert [r["event"] for r in lab if "event" in r] == ["npc:5", "npc:6", "npc:7"], "the three balls, on Oak's table"
+    assert [r["walk"] for r in lab if "walk" in r] == ["PalletTown_ProfessorOaksLab_Movement_OakEnter"]
+    assert alias.hand_rows(table) == 4 <= 10

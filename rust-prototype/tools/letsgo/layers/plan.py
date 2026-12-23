@@ -1,5 +1,5 @@
 """The layers' step over the aliased places: read each zone and its FireRed place, anchor, check, count. Run:
-python plan.py <the made world's folder (assets/letsgo/world)> <world.json>"""
+python plan.py <the made world's folder (assets/letsgo/world)> <world.json> <field.json>"""
 import json
 import os
 import sys
@@ -8,6 +8,8 @@ from typing import NamedTuple
 import alias
 import anchors
 import checks
+import lines
+import walks
 import zone_form
 
 
@@ -16,6 +18,9 @@ class Place(NamedTuple):
     events: list
     anchored: anchors.Anchored
     faults: list
+    triggers: list
+    walks: list
+    named: list
 
 
 class Plan(NamedTuple):
@@ -40,8 +45,8 @@ def _door_faults(zones):
     return faults
 
 
-def run(folder, firered, rows=alias.ROWS):
-    """`firered`: FireRed place id -> its map of world.json."""
+def run(folder, firered, rows=alias.ROWS, field=None):
+    """`firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
     table = alias.read(rows)
     data = {}
     for zone in table.files:
@@ -56,8 +61,10 @@ def run(folder, firered, rows=alias.ROWS):
         if fr_from is None or zone_from is None:
             raise ValueError("%s: no way from %s on %s" % (name, file["from"], "FireRed's side" if fr_from is None else zone_id))
         made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zone_of, ledges)
-        faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges)
-        places[name] = Place(zone_id, anchors.events(place), made, faults)
+        triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
+        faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
+        laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
+        places[name] = Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named)
     return Plan(places, _door_faults(data), alias.hand_rows(table))
 
 
@@ -66,26 +73,31 @@ def write(got, folder):
     os.makedirs(os.path.join(folder, "layers"), exist_ok=True)
     for name, p in got.places.items():
         made = {"format": 1, "zone": p.zone, "firered": name, "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
-                "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced}
+                "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
+                "triggers": p.triggers, "walks": p.walks, "named": p.named}
         with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
 
 
 def report(got):
-    lines = []
+    out = []
     for name, p in got.places.items():
         on_spot = len(p.anchored.spot_of)
-        lines.append("%s (%s): %d events, %d on a spot, %d by rule, %d unplaced, %d faults" % (
+        out.append("%s (%s): %d events, %d on a spot, %d by rule, %d unplaced, %d faults" % (
             name, p.zone, len(p.events), on_spot, len(p.anchored.cells) - on_spot, len(p.anchored.unplaced), len(p.faults)))
-        lines += ["  " + fault for fault in p.faults]
-    lines += ["door: " + fault for fault in got.doors]
-    lines.append("hand rows: %d (over 10 is a stop point)" % got.hand_rows)
-    return "\n".join(lines)
+        if p.walks:
+            out.append("  walk lists: %d" % len(p.walks))
+        out += ["  " + fault for fault in p.faults]
+    out += ["door: " + fault for fault in got.doors]
+    out.append("hand rows: %d (over 10 is a stop point)" % got.hand_rows)
+    return "\n".join(out)
 
 
 if __name__ == "__main__":
     with open(sys.argv[2], encoding="utf-8") as f:
         maps = json.load(f)["maps"]
-    got = run(sys.argv[1], {m["id"]: m for m in maps})
+    with open(sys.argv[3], encoding="utf-8") as f:
+        script = json.load(f)
+    got = run(sys.argv[1], {m["id"]: m for m in maps}, field=script)
     write(got, sys.argv[1])
     print(report(got))

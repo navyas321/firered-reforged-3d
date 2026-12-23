@@ -18,13 +18,14 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0] * 20, "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2)):
+def world(tmp_path, arrive=(2, 2), field=None, coords=()):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
     put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": []})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
     put(tmp_path / "lg" / "zones" / "made002.json", made_zone("made002", "made001", [2, 2]))
     fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
-    return plan.run(str(tmp_path / "lg"), {m["id"]: m for m in fr}, str(tmp_path / "rows"))
+    fr[0]["coords"] = list(coords)
+    return plan.run(str(tmp_path / "lg"), {m["id"]: m for m in fr}, str(tmp_path / "rows"), field)
 
 
 def test_the_places_are_laid_and_counted(tmp_path):
@@ -46,4 +47,17 @@ def test_the_anchored_cells_are_written_a_file_a_zone(tmp_path):
     got = world(tmp_path)
     plan.write(got, str(tmp_path / "lg"))
     made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
-    assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": []}
+    assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": [],
+                    "triggers": [], "walks": [], "named": []}
+
+
+def test_the_walks_and_the_lines_are_laid_with_the_places(tmp_path):
+    from test_walks import FIELD
+    got = world(tmp_path, field=FIELD, coords=[{"at": [1, 2], "type": "trigger", "script": "Made_EventScript_Trigger"}])
+    town = got.places["made_town"]
+    assert [t["events"] for t in town.triggers] == [["trigger:1,2"]]
+    assert "walk Made_Movement_Turn (255) has no start: a hand row" in town.faults, "three north from (1, 2) is off a place four cells deep"
+    plan.write(got, str(tmp_path / "lg"))
+    made = json.loads((tmp_path / "lg" / "layers" / "made001.json").read_text(encoding="utf-8"))
+    assert made["triggers"] == [{"events": ["trigger:1,2"], "cells": [[1, 2]]}] and [w["kind"] for w in made["walks"]] == ["still", "short", "turn"]
+    assert "named" in made

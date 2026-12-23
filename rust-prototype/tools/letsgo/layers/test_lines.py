@@ -1,0 +1,36 @@
+"""Step triggers on made-up places: a line across a way takes the zone's step boxes there, or is laid across it."""
+import anchors
+import lines
+from test_anchors import npc, place, room, spot, zone
+
+
+def wall(gap, width=8):
+    return {c for c in room(width) if c[1] != 3 or c[0] in gap}
+
+
+FR = place(npcs=[npc(1, (6, 1))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3, 4)])
+
+
+def lay(z, plan):
+    return lines.lay(FR, z, plan, wall({2, 3, 4}), (0, 7), (0, 7))
+
+
+def test_three_firered_cells_take_the_two_step_boxes_at_the_way_out():
+    z = zone([spot("s:0", "trigger", (4, 3), cells=[(4, 3)]), spot("s:1", "trigger", (5, 3), cells=[(5, 3)]), spot("s:9", "trigger", (0, 6), cells=[(0, 6)])], walked=wall({4, 5}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (4, 3), "trigger:3,3": (5, 3), "trigger:4,3": (0, 6)}, {}, [])
+    got = lay(z, plan)
+    assert got == [{"events": ["trigger:2,3", "trigger:3,3", "trigger:4,3"], "cells": [(4, 3), (5, 3)]}]
+    assert [plan.cells["trigger:%d,3" % x] for x in (2, 3, 4)] == [(4, 3), (4, 3), (5, 3)]
+
+
+def test_with_no_step_box_the_shortest_run_that_parts_the_same_two_is_taken():
+    z = zone([], walked=wall({5, 6}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (1, 6), "trigger:3,3": (2, 6), "trigger:4,3": (3, 6)}, {}, [])
+    assert lay(z, plan)[0]["cells"] == [(5, 3), (6, 3)]
+    assert plan.cells["trigger:4,3"] == (6, 3)
+
+
+def test_a_line_that_parts_nothing_stays_where_it_was_anchored():
+    z = zone([])
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (2, 3), "trigger:3,3": (3, 3), "trigger:4,3": (4, 3)}, {}, [])
+    assert lines.lay(FR, z, plan, room(), (0, 7), (0, 7)) == [{"events": ["trigger:2,3", "trigger:3,3", "trigger:4,3"], "cells": [(2, 3), (3, 3), (4, 3)]}]

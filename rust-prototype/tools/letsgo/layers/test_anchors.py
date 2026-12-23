@@ -84,3 +84,12 @@ def test_a_ledge_is_walked_one_way():
     ledges = {(0, 1): (0, 1)}
     assert anchors.distances(walked, (0, 0), ledges)[(0, 3)] == 2
     assert (0, 0) not in anchors.distances(walked, (0, 3), ledges)
+
+
+def test_a_row_may_lay_an_event_beside_another_wherever_that_one_stands():
+    """A thing on a table (the lab's three balls): no spot, not walked; a row says how it stands to the person beside it."""
+    fr = place(npcs=[npc(1, (3, 3)), npc(2, (5, 1), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(3, (6, 1), graphics="OBJ_EVENT_GFX_ITEM_BALL")])
+    z = zone([spot("1:0", "person", (2, 5))])
+    rows = [{"event": "npc:2", "by": "npc:1", "offset": [2, -2]}, {"event": "npc:3", "by": "npc:1", "offset": [3, -2]}, {"walk": "Made_Movement", "actor": 1, "start": [1, 1]}]
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(2, 7), fr_walked=room(), rows=rows)
+    assert made.cells == {"npc:1": (2, 5), "npc:2": (4, 3), "npc:3": (5, 3)}
