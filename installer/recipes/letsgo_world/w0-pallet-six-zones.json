@@ -1,0 +1,14 @@
+{
+ "id": "w0-pallet-six-zones",
+ "areas": [
+  "road001",
+  "t001r0101",
+  "t001r0102",
+  "t001r0201",
+  "t001r0301",
+  "town001"
+ ],
+ "changes": "Pallet Town, its four rooms and Route 1 as Let's Go made them",
+ "gains": "Let's Go's own Pallet Town and Route 1",
+ "at": "2.0.0"
+}
