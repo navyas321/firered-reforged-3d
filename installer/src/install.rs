@@ -645,6 +645,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             cx.log(&format!("Brilliant Diamond sizes not refreshed: {e}"));
         }
     }
+    let ended_well = !cancel.load(Ordering::Relaxed) && cx.st.lock().unwrap().parts.iter().all(|p| !matches!(p.state, State::Failed));
+    drop_bd_leftovers(&plan.dir, bd_remade, ended_well);
     if needs_tools {
         cx.activity("Cleaning up", None);
         clear_work(&work);
@@ -674,6 +676,22 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
             cx.part_stopped(index, &e, &cause);
             false
         }
+    }
+}
+
+/// Hands the stopped run's work to this one.
+fn take_up(dir: &Path, stamp: &str, assets: &Path, went_on: bool, copy_installed: &mut dyn FnMut() -> Result<(), String>) -> Result<bool, String> {
+    let took = crate::goes_on::take(dir, stamp, assets);
+    if went_on && !assets.join("letsgo").is_dir() {
+        copy_installed()?;
+    }
+    Ok(took)
+}
+
+/// A stopped Brilliant Diamond import leaves its records in the game for the next one. A run that ends well without making its models takes them out.
+fn drop_bd_leftovers(dir: &Path, bd_made: bool, ended_well: bool) {
+    if ended_well && !bd_made {
+        crate::goes_on::bd_end(dir);
     }
 }
 
@@ -2157,27 +2175,34 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         let records = writes_letsgo || writes_models || made("letsgo_effects") || made("letsgo_items");
         let made_stamp = fingerprint.as_deref().filter(|_| records).map(|f| crate::goes_on::stamp(f, scripts, plan.field_maps.as_deref(), plan.rooms.as_deref()));
         let went_on = made_stamp.as_deref().is_some_and(|s| crate::goes_on::has_scenery(dir, s));
+        let clear_scenery = clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts);
+        let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
+        let bring = |folder: &str| -> Result<(), String> {
+            let have = dir.join("assets").join(folder);
+            if have.is_dir() {
+                // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
+                let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
+                let copied = if folder == "letsgo" && !writes_letsgo {
+                    copy_kit_alone(&have, &assets.join(folder))
+                } else if scenery || rooms {
+                    copy_what_stays(&have, &assets.join(folder), scenery, rooms)
+                } else {
+                    system::copy_dir(&have, &assets.join(folder)).map(|_| ())
+                };
+                copied.map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+            }
+            Ok(())
+        };
+        let clear = || clear_made(&assets.join("letsgo"), clear_scenery, clear_rooms).map_err(|e| cx_err("reading what the game already has", &e.to_string()));
         if !whole {
             // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder when
             // something in it is made or read (the people's script lists the trees and props in it); the models'
             // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
-            let clear_scenery = clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts);
-            let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
             for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
-                let have = dir.join("assets").join(folder);
-                if needed && have.is_dir() && !(went_on && folder == "letsgo") {
-                    // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
-                    let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
-                    let copied = if folder == "letsgo" && !writes_letsgo {
-                        copy_kit_alone(&have, &assets.join(folder))
-                    } else if scenery || rooms {
-                        copy_what_stays(&have, &assets.join(folder), scenery, rooms)
-                    } else {
-                        system::copy_dir(&have, &assets.join(folder)).map(|_| ())
-                    };
-                    copied.map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                if needed && !(went_on && folder == "letsgo") {
+                    bring(folder)?;
                 }
             }
             // What a group makes starts empty, as in a whole import: a piece its new recipe no longer makes must
@@ -2185,8 +2210,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
             if !went_on {
-                clear_made(&assets.join("letsgo"), clear_scenery, clear_rooms)
-                    .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                clear()?;
             }
         }
         // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
@@ -2201,7 +2225,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
         if let Some(s) = &made_stamp {
             // Over the copies of what the game has, so the pieces made since are the ones the scripts find.
-            if crate::goes_on::take(dir, s, &assets) {
+            let mut copy_scenery = || {
+                if !whole && (writes_letsgo || made("letsgo_people")) {
+                    bring("letsgo")?;
+                    clear()?;
+                }
+                Ok(())
+            };
+            if take_up(dir, s, &assets, went_on, &mut copy_scenery)? {
                 cx.mark("Let's Go: going on from what the stopped run made");
             }
             crate::goes_on::begin(work, dir, s);
@@ -4453,6 +4484,40 @@ mod tests {
         crate::goes_on::end(&work, &install);
         super::clear_work(&work);
         assert!(!work.exists() && !crate::goes_on::take(&install, &stamp, &t.path().join("after")));
+    }
+
+    /// The installed scenery was not copied because the stopped run's was to take its place: when that could not be moved, the copy is made after all,
+    /// else the game would be left with only the maps this run makes.
+    #[test]
+    fn a_kept_scenery_that_does_not_arrive_has_the_installed_one_copied_after_all() {
+        let t = crate::testdir::TestDir::new("take-up");
+        let (install, assets) = (t.path().join("install"), t.path().join("assets"));
+        std::fs::create_dir_all(install.join(crate::romfs_cache::FOLDER)).unwrap();
+        let mut copies = 0;
+        for (went_on, want) in [(true, 1), (false, 1)] {
+            let took = super::take_up(&install, "no stamp", &assets, went_on, &mut || {
+                copies += 1;
+                Ok(())
+            });
+            assert_eq!(took, Ok(false));
+            assert_eq!(copies, want, "went on {went_on}");
+        }
+        std::fs::create_dir_all(assets.join("letsgo")).unwrap();
+        assert_eq!(super::take_up(&install, "no stamp", &assets, true, &mut || Err("copied".into())), Ok(false), "it arrived: nothing to copy");
+    }
+
+    /// D-1454: a run that ends well and does not make Brilliant Diamond's models leaves no records of a stopped one in the game.
+    #[test]
+    fn a_good_run_that_never_makes_brilliant_diamond_leaves_no_records_of_it() {
+        let t = crate::testdir::TestDir::new("bd-leftovers");
+        let made = t.path().join("assets").join("models").join(".made");
+        for (bd_made, ended_well, stays) in [(false, false, true), (true, true, true), (false, true, false)] {
+            std::fs::create_dir_all(&made).unwrap();
+            std::fs::write(made.join("bd-bd0152.json"), b"{}").unwrap();
+            std::fs::write(made.join("bd.stamp"), b"files=x").unwrap();
+            super::drop_bd_leftovers(t.path(), bd_made, ended_well);
+            assert_eq!(made.exists(), stays, "made {bd_made}, ended well {ended_well}");
+        }
     }
 
     #[test]
