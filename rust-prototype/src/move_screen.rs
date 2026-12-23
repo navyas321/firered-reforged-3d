@@ -141,7 +141,7 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
 fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides: [usize; 2], heights: [f32; move_tasks::SIDES], spots: &[Vec3; 4]) -> move_tasks::Out {
     let stage = made.stage(frame, |who, node| {
         let b = sides[who.min(1)];
-        super::made_play::anchor_at(spots[b], b, heights[b], node)
+        super::made_play::anchor_at(spots[b], b, heights[b], node, None)
     });
     let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, ..move_tasks::Out::REST };
     if !stage.others {

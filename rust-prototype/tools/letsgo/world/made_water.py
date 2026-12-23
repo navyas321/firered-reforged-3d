@@ -1,0 +1,121 @@
+"""The water Let's Go has no sheet for, made in its form (the water design's W5): where no water of the place's own model or its area's packs
+lies over a water cell, a sheet of two triangles and, along every edge it shares with land, the white band, wearing Let's Go's own materials."""
+import struct
+
+import gf2glb
+
+UNITS = 100.0
+SHEET, BAND = 'FieldWaterShader01', 'FieldWaterShader02'
+# Let's Go's sheet: vertex alpha 229, 127 at its rim; one picture is 6 cells. Its band: three rows 0.20 wide, the first two lying 0.02 over the
+# sheet, the third up the bank by no more than 0.19; 0.7 of a picture a cell along the shore; alpha 153.
+ALPHA, RIM_ALPHA, BAND_ALPHA = 229, 127, 153
+PICTURE_CELLS = 6.0
+BAND_ROWS = ((0.20, 0.15), (0.03, 0.54), (0.0, 0.85))      # (how far into the water, the picture's v)
+BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
+SINK = 0.12      # a sheet level with its land lies this far under it (the game's own pond sink)
+# Where Let's Go keeps the water of each kind of place: {water_kind: a zone, or a pack of an area}
+FROM = {'sea': dict(pack='area02/sea_00'), 'poolice': 'r020d0104_1', 'poolhanada': 't004d0101'}
+
+
+def covered(model, placed, origin):
+    """The cells (x, z of the zone at `origin`) whose middle a water sheet of `model` (gfbmdl.load's) lies over. `placed(bones, bone, p)`."""
+    out = set()
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        cols = None
+        for poly in mesh['polys']:
+            if not (model['materials'][poly['material']]['shader'] or '').startswith(SHEET):
+                continue
+            cols = cols or gf2glb.decoded(mesh)[1]
+            for t in range(0, len(poly['faces']) - 2, 3):
+                a, b, c = ((p[0] / UNITS - origin[0], p[2] / UNITS - origin[1])
+                           for p in (placed(model['bones'], group['bone'], cols[0][v][:3]) for v in poly['faces'][t:t + 3]))
+                area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+                if abs(area) < 1e-9:
+                    continue
+                for x in range(int(min(a[0], b[0], c[0])), int(max(a[0], b[0], c[0])) + 1):
+                    for z in range(int(min(a[1], b[1], c[1])), int(max(a[1], b[1], c[1])) + 1):
+                        u = ((x + 0.5 - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (z + 0.5 - a[1])) / area
+                        v = ((b[0] - a[0]) * (z + 0.5 - a[1]) - (x + 0.5 - a[0]) * (b[1] - a[1])) / area
+                        if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                            out.add((x, z))
+    return out
+
+
+def levels(zone):
+    """{water cell: the height its body's surface lies at}: touching cells of one height are one body, level with its own height or, where the
+    land round it is no higher, SINK under the lowest of it."""
+    rows, heights = zone['cells'], zone.get('heights')
+    height = lambda c: heights[c[1]][c[0]] / 100 if heights else 0.0
+    wet = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '~'}
+    around = lambda c: ((c[0] + dx, c[1] + dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)))
+    out = {}
+    for first in sorted(wet):
+        if first in out:
+            continue
+        body, left, shore = {first}, [first], []
+        while left:
+            for n in around(left.pop()):
+                if n in wet and height(n) == height(first):
+                    if n not in body:
+                        body.add(n)
+                        left.append(n)
+                elif n not in wet and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]):
+                    shore.append(height(n) - SINK)
+        level = round(min([height(first)] + shore), 4)
+        out.update({c: level for c in body})
+    return out
+
+
+def shapes(zone, cells):
+    """(sheet, band) for the water cells `cells` of `zone`: each a list of corners (position in cells, picture coordinates, alpha), three a
+    triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are."""
+    rows, heights = zone['cells'], zone.get('heights')
+    ox, oz = zone.get('origin', (0, 0))
+    inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
+    land = lambda x, z: inside(x, z) and rows[z][x] != '~'
+    height = lambda x, z: heights[z][x] / 100 if heights else 0.0
+    sheet, band, lies = [], [], levels(zone)
+    for x, z in sorted(cells, key=lambda c: (c[1], c[0])):
+        shores = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
+        level = lies[x, z]
+
+        def corner(cx, cz):
+            rim = any(land(cx + i, cz + j) for i in (-1, 0) for j in (-1, 0))
+            return ((cx, level, cz), ((ox + cx) / PICTURE_CELLS, -(oz + cz) / PICTURE_CELLS), RIM_ALPHA if rim else ALPHA)
+        a, b, c, d = corner(x, z), corner(x, z + 1), corner(x + 1, z + 1), corner(x + 1, z)
+        sheet += [a, b, c, a, c, d]
+        for dx, dz in shores:
+            top = round(min(height(x + dx, z + dz), level + BAND_UP), 4)
+            along = (dz, -dx)      # the edge, walked so that the strip's face is up
+            start = (x + 0.5 + 0.5 * dx - 0.5 * along[0], z + 0.5 + 0.5 * dz - 0.5 * along[1])
+
+            def point(end, row):
+                into, v = BAND_ROWS[row]
+                px, pz = start[0] + end * along[0], start[1] + end * along[1]
+                u = BAND_U * ((ox + px) * along[0] + (oz + pz) * along[1])
+                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), BAND_ALPHA)
+            for row in (0, 1):
+                a, b, c, d = point(0, row), point(1, row), point(1, row + 1), point(0, row + 1)
+                band += [a, c, b, a, d, c]
+    return sheet, band
+
+
+def model_of(parts, source):
+    """(model, materials) in gfbmdl.load's form: one mesh of each of `parts` [(corners as shapes() gives them, a material's number in
+    `source`)], wearing that material of `source` = (model, settings)."""
+    theirs, settings = source
+    meshes = []
+    for i, (corners, _) in enumerate(parts):
+        data = b''.join(struct.pack('<3f3f2f4B', x * UNITS, y * UNITS, z * UNITS, 0.0, 1.0, 0.0, u, v, 255, 255, 255, alpha)
+                        for (x, y, z), (u, v), alpha in corners)
+        attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
+        meshes.append(dict(polys=[dict(material=i, faces=list(range(len(corners))))], attrs=attrs, data=data))
+    model = dict(textures=theirs['textures'], materials=[theirs['materials'][at] for _, at in parts], meshes=meshes,
+                 groups=[dict(bone=0, mesh=i) for i in range(len(parts))], bones=[dict(name='water', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))])
+    return model, [settings[at] for _, at in parts]
+
+
+def worn(model, shader):
+    """The number of the first material of `model` drawn by `shader`, or None."""
+    return next((i for i, m in enumerate(model['materials']) if (m['shader'] or '').startswith(shader)), None)

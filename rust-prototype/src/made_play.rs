@@ -15,10 +15,23 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
 use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
 
-/// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
-pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32) -> Anchor {
+/// The game's numbers for a Pokemon's points that Let's Go's models name. No file of either game says which number is which
+/// name: 2 is the mouth (every voice and breath starts there); 4 over the head (powders and stones fall from it), 5 the middle of
+/// the body (what a hit lands on), 6 the head (a headbutt, a slap) and 7 the eyes (every glare and glance) are read from the
+/// moves that name them.
+const POINTS: [(u32, &str); 5] = [(2, "EffMouth01"), (4, "EffOverHead01"), (5, "EffCenter01"), (6, "EffHeadCenter01"), (7, "EffEye01")];
+
+/// The number of the point a model's node is named for.
+fn point_of(name: &str) -> Option<usize> {
+    POINTS.iter().find(|p| p.1 == name).map(|p| p.0 as usize)
+}
+
+/// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
+/// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
+pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
     let ahead = battle_stage::facing(side) * Vec3::Z;
-    Anchor { pos: (spot + Vec3::Y * (height * node_height(node))).to_array(), yaw: ahead.x.atan2(ahead.z) }
+    let at = own.unwrap_or(spot + Vec3::Y * (height * node_height(node)));
+    Anchor { pos: at.to_array(), yaw: ahead.x.atan2(ahead.z) }
 }
 use std::collections::HashMap;
 
@@ -174,7 +187,8 @@ pub(super) fn draw(
     ),
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut pokemon: Query<&mut models::Character>,
+    // The Pokemon, and their models' own points by name.
+    (mut pokemon, parts, bones): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>),
 ) {
     if !screen.active {
         made.materials.clear();
@@ -185,7 +199,7 @@ pub(super) fn draw(
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
-        for mut ch in &mut pokemon {
+        for (_, mut ch) in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
             }
@@ -201,14 +215,30 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
     });
+    let points = sides.map(|b| {
+        let mut at = [None; 8];
+        if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
+            for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
+                if let Some(n) = point_of(name.as_str()) {
+                    at[n] = Some(place.translation());
+                }
+            }
+        }
+        at
+    });
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
-        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
+        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten())
+    };
+    // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
+    let still = |who: usize, node: u32| {
+        let who = who.min(1);
+        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, None)
     };
     let frame = m.frame(look.turn, look.t);
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
-    for mut ch in &mut pokemon {
+    for (_, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
         let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.is_trainer() && !stage.trainers);
         if (ch.pace, ch.lean, ch.veiled) != wanted {
@@ -225,7 +255,7 @@ pub(super) fn draw(
     };
     let pose = |shot: Option<Shot>| {
         shot.map_or((eye, eye + forward * AHEAD_M, lens), |s| {
-            let a = anchor(s.who, s.node);
+            let a = still(s.who, s.node);
             let fov = if s.fov > 0. { s.fov.to_radians() } else { lens };
             if s.own {
                 let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
@@ -427,5 +457,19 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
         bloom.intensity = was.intensity + share * (luminance / 50. * GLARE_AT_50 - was.intensity);
         bloom.prefilter.threshold = was.prefilter.threshold + share * (threshold - was.prefilter.threshold);
         bloom.composite_mode = BloomCompositeMode::Additive;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_stands_at_the_models_own_point_of_its_name() {
+        let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
+        assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
+        assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
+        let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
+        assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
     }
 }
