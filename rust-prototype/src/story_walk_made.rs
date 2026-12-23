@@ -1,0 +1,154 @@
+//! By hand: the story's steps walked over the world the game's loader makes, by the game's own movement (`route::step`). No window, no game.
+//! FR3D_STORY names the steps' file ({"reset": [flag], "moved": [[place, local id]], "steps": [{name, place, who, held, hide, show, edges}]}),
+//! FR3D_WORLD_ZONES the made world (without it FireRed's own maps are walked). A step that does not walk is printed and fails the test.
+use crate::{EAST, MB_WATERFALL, NORTH, SOUTH, WEST, World, route, world_zone};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+#[derive(Deserialize)]
+struct Story {
+    reset: Vec<String>,
+    moved: Vec<(String, u16)>,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+struct Step {
+    name: String,
+    place: String,
+    who: Option<String>,
+    held: Vec<String>,
+    hide: Vec<String>,
+    show: Vec<String>,
+    edges: Vec<(String, String)>,
+}
+
+/// The HM a thing in the way is taken with.
+fn taken_with(graphics: &str) -> Option<&'static str> {
+    match graphics {
+        "OBJ_EVENT_GFX_PUSHABLE_BOULDER" => Some("strength"),
+        "OBJ_EVENT_GFX_ROCK_SMASH_ROCK" => Some("smash"),
+        "OBJ_EVENT_GFX_CUT_TREE" => Some("cut"),
+        _ => None,
+    }
+}
+
+/// Every place the walk from `starts` reaches; `edges` are ways no step is (a ferry).
+fn reach(world: &World, starts: &[route::At], held: &HashSet<String>, edges: &[(String, String)]) -> HashSet<route::At> {
+    let mut seen: HashSet<route::At> = starts.iter().cloned().collect();
+    let mut todo: VecDeque<route::At> = starts.iter().cloned().collect();
+    let mut ferried = HashSet::new();
+    while let Some(at) = todo.pop_front() {
+        let mut next = Vec::new();
+        for (i, (from, to)) in edges.iter().enumerate() {
+            if *from == at.map && ferried.insert(i) {
+                next.extend(arrivals(world, to));
+            }
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let step = if held.contains("surf") { route::step_surfing(world, &at, d) } else { route::step(world, &at, d) };
+            next.extend(step);
+            // The waterfall climbed with its HM: up the fall to the first water above it.
+            if d == NORTH && held.contains("waterfall") {
+                let map = world.map(&at.map);
+                let mut c = at.cell.offset(NORTH);
+                if map.in_bounds(c) && map.behavior(c) == MB_WATERFALL {
+                    while map.in_bounds(c) && map.behavior(c) == MB_WATERFALL {
+                        c = c.offset(NORTH);
+                    }
+                    if map.in_bounds(c) {
+                        next.push(route::At { map: at.map.clone(), cell: c, elevation: at.elevation });
+                    }
+                }
+            }
+        }
+        for n in next {
+            if seen.insert(n.clone()) {
+                todo.push_back(n);
+            }
+        }
+    }
+    seen
+}
+
+/// Where a way into `place` sets one down: the cells of its own ways out.
+fn arrivals(world: &World, place: &str) -> Vec<route::At> {
+    let Some(map) = world.maps.iter().find(|m| m.id == place) else { return Vec::new() };
+    map.warps.iter().map(|w| route::At { map: place.to_owned(), cell: w.at, elevation: map.elevation(w.at) }).collect()
+}
+
+#[test]
+fn the_story_walks_over_the_loaded_world() {
+    let Ok(file) = std::env::var("FR3D_STORY") else { return };
+    let story: Story = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let data = crate::game_data("world.json");
+    let mut world = match world_zone::setting(std::env::var_os(world_zone::SETTING)) {
+        Some(folder) => world_zone::places(Some(&folder), &data, &|_, _| true).unwrap(),
+        None => World::load(&data).unwrap(),
+    };
+    // A gate a script opens in play is open here: the steps' switches and keys are not played.
+    if let Some(laid) = world.laid.clone() {
+        for map in &mut world.maps {
+            let width = map.width();
+            for cell in laid.gates(&map.id).flat_map(|g| g.cells.clone()).filter(|c| map.in_bounds(*c)).collect::<Vec<_>>() {
+                map.cells[cell.1 as usize * width + cell.0 as usize] &= !0x0C00;
+            }
+        }
+    }
+    let everyone: HashMap<String, Vec<crate::Npc>> = world.maps.iter().map(|m| (m.id.clone(), m.npcs.clone())).collect();
+    let moved: HashSet<(String, u16)> = story.moved.into_iter().collect();
+    let mut hidden: HashSet<String> = story.reset.into_iter().collect();
+    let mut held: HashSet<String> = HashSet::new();
+    let start = ["player_house_1f", "home", "pallet"].iter().find(|p| world.maps.iter().any(|m| m.id == **p)).unwrap();
+    let mut stood: Vec<route::At> = arrivals(&world, start);
+    let mut faults = Vec::new();
+    for (n, step) in story.steps.iter().enumerate() {
+        hidden.extend(step.hide.iter().cloned());
+        step.show.iter().for_each(|f| {
+            hidden.remove(f);
+        });
+        for map in &mut world.maps {
+            map.npcs = everyone[&map.id]
+                .iter()
+                .filter(|p| !hidden.contains(&p.flag))
+                .filter(|p| match taken_with(&p.graphics) {
+                    Some(hm) => !held.contains(hm),
+                    None => p.graphics != "OBJ_EVENT_GFX_ITEM_BALL" && !p.movement.contains("WANDER") && !p.movement.contains("WALK") && !moved.contains(&(map.id.clone(), p.local_id)),
+                })
+                .cloned()
+                .collect();
+        }
+        let seen = reach(&world, &stood, &held, &step.edges);
+        let inside: Vec<&route::At> = seen.iter().filter(|a| a.map == step.place).collect();
+        let person = step.who.as_ref().and_then(|who| everyone.get(&step.place)?.iter().find(|p| p.script.to_lowercase().contains(&who.to_lowercase())));
+        // Beside the person, or across a counter from them.
+        let goal = inside
+            .iter()
+            .filter(|a| person.is_none_or(|p| {
+                let (dx, dy) = ((a.cell.0 - p.at.0).abs(), (a.cell.1 - p.at.1).abs());
+                (dx == 0 && (1..=2).contains(&dy)) || (dy == 0 && (1..=2).contains(&dx))
+            }))
+            .min_by_key(|a| (a.cell.1, a.cell.0))
+            .map(|a| (*a).clone());
+        match goal {
+            Some(at) => {
+                stood.insert(0, at);
+                stood.truncate(12);
+            }
+            None => {
+                let places: HashSet<&str> = seen.iter().map(|a| a.map.as_str()).collect();
+                let why = match person {
+                    _ if !world.maps.iter().any(|m| m.id == step.place) => "no such place in this world".to_owned(),
+                    Some(p) if !inside.is_empty() => format!("in {}, {} cells walked, none beside {} at {:?}", step.place, inside.len(), p.script, p.at),
+                    _ => format!("{} not reached ({} places walked)", step.place, places.len()),
+                };
+                faults.push(format!("step {} {}: {why}; stood on {} {:?}", n + 1, step.name, stood[0].map, stood[0].cell));
+                // (go on as if there, so that one stop does not hide the next)
+                stood.extend(arrivals(&world, &step.place).into_iter().take(4));
+            }
+        }
+        held.extend(step.held.iter().cloned());
+    }
+    eprintln!("{} steps, {} did not walk", story.steps.len(), faults.len());
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
