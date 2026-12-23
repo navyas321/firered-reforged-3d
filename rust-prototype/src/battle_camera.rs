@@ -299,6 +299,12 @@ pub enum Cue {
     Acts { foe: bool },
     Falls,
     Caught,
+    /// A move's hit lands: `foe` is the one hit.
+    Hit { foe: bool },
+    /// A Pokemon goes back into its ball or comes out of one.
+    Switch { foe: bool },
+    /// The command menu opens: the view is the arc's own again.
+    Menu,
 }
 /// Degrees of lean: further along the arc (more side-on) for the foe, back toward home for the player's side.
 pub const LEAN: f32 = 4.;
@@ -326,6 +332,7 @@ impl Answer {
         (self.lean, self.near) = match cue {
             Cue::Acts { foe } => (if foe { LEAN } else { -LEAN }, 0.),
             Cue::Falls | Cue::Caught => (self.lean, CLOSER),
+            Cue::Hit { .. } | Cue::Switch { .. } | Cue::Menu => (self.lean, self.near),
         };
         self.held = CUE_SECS;
     }
@@ -383,6 +390,19 @@ mod answer_tests {
             let led = run(&mut a, CUE_SECS - 0.1, 7., 14.).0;
             assert!((led - 7.) * (want - 7.) > 0., "toward {want}: {led}");
             assert!((run(&mut a, 6., 7., 14.).0 - 7.).abs() < 1e-3, "and back");
+        }
+    }
+
+    #[test]
+    fn a_hit_leans_toward_the_one_hit_and_the_menu_lets_go() {
+        for (foe, want) in [(true, 11.), (false, 3.)] {
+            let mut a = Answer::default();
+            run(&mut a, 0.2, 7., 14.);
+            a.cue(Cue::Hit { foe });
+            let led = run(&mut a, CUE_SECS - 0.5, 7., 14.).0;
+            assert!((led - 7.) * (want - 7.) > 0., "toward {want}: {led}");
+            a.cue(Cue::Menu);
+            assert!((run(&mut a, 3., 7., 14.).0 - 7.).abs() < 1e-3, "and the menu lets go");
         }
     }
 

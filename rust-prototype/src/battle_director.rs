@@ -1312,6 +1312,8 @@ pub(super) struct Player {
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
     pub fading_in: bool,
+    /// What the battle has told the camera's answer so far, oldest first (battle_camera.rs `Answer`; the stage hears each once).
+    pub answered: Vec<firered_native_prototype::battle_camera::Cue>,
     /// The player has chosen at least once: the opening is over (`OPENING_LINE_SECS` no longer holds a line).
     turns_begun: bool,
     /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
@@ -5309,6 +5311,26 @@ RATTATA") } else { name.to_string() };
             p.acting = true;
         });
         assert!((ACT_MAX_SECS..ACT_MAX_SECS + 0.1).contains(&t), "{t}");
+    }
+
+    /// The battle sends the camera its cues as its beats come up: a move's start names the one who acts, the hit the one hit, then a
+    /// faint, and the command menu; a side is a foe by its number (a double's battlers 1 and 3).
+    #[test]
+    fn a_move_s_start_and_its_hit_send_the_camera_their_cues() {
+        use firered_native_prototype::battle_camera::Cue;
+        for (user, hit) in [(0, 1), (3, 2)] {
+            let mut p = Player::default();
+            p.begin(vec![
+                Beat::MoveLook { side: user, target: hit, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+                Beat::Act(Act::Hit { side: hit }),
+                Beat::Act(Act::Faint { side: hit }),
+                Beat::Choose,
+            ]);
+            for _ in 0..120 {
+                p.step(1. / 60., false, false);
+            }
+            assert_eq!(p.answered, [Cue::Acts { foe: user & 1 == 1 }, Cue::Hit { foe: hit & 1 == 1 }, Cue::Falls, Cue::Menu]);
+        }
     }
 
     /// A bar runs at FireRed's pace and the number follows it: 100 HP down to 40 is 60 frames, one HP a frame, and
