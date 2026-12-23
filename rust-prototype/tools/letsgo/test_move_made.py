@@ -216,7 +216,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
     def held():
         return sorted(p.name for p in (out / 'made').glob('*.json'))
 
-    assert made.SETUP_MOVES == 'three'
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')                  # the list of three, still there to fall back to
     left('99.json', 'letsgo')
     left('172.json', 'bdsp')
     assert made.make(str(waza), str(out), manifest) == [26]            # of the three, those there are
@@ -373,3 +373,8 @@ def test_an_emitter_with_a_combiner_that_has_no_drawing_holds_its_move():
 def test_a_cut_alpha_holds_no_move():
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
     assert made.lacks(move, {'a.ptcl': [{'alpha_cut': True}]}, {}) == []
+
+
+def test_setup_makes_every_move_the_gate_passes():
+    """A move plays as its own game made it, with that game's sounds, only where Setup made it: every move with nothing left out."""
+    assert made.SETUP_MOVES == 'gated'
