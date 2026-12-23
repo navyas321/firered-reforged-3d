@@ -13,6 +13,7 @@ import os
 
 import area_rules
 import harbour_rules
+import deck as deck_rule
 import scenery_kinds
 import terrain
 
@@ -22,7 +23,8 @@ DECK_SHARE = 1     # a walked cell is a deck cell when a deck piece covers at le
 
 
 def _deck(name):
-    return scenery_kinds.kind(name.split('|')[0]) == 'bridge'
+    own = name.split('|')[0]
+    return own == harbour_rules.MADE_DECK or scenery_kinds.kind(own) == 'bridge'
 
 
 GROUND_KINDS = ('ground', 'paving', 'bridge', 'walk', 'rock')
@@ -38,7 +40,7 @@ def is_ground(cls, name, cave=False):
 def never_ground(name, cave):
     """A material nothing here asks about: classes() would call it standing (no water) and no part of its name is a ground picture (`is_ground`)."""
     short = harbour_rules.picture_part(name, cave)
-    return not scenery_kinds.is_water(short) and scenery_kinds.kind(short, cave) in scenery_kinds.STANDING and not is_ground('standing', name, cave)
+    return short != harbour_rules.MADE_DECK and not scenery_kinds.is_water(short) and scenery_kinds.kind(short, cave) in scenery_kinds.STANDING and not is_ground('standing', name, cave)
 
 
 def plan(files, fm, holes, res, grid=None):
@@ -49,7 +51,11 @@ def plan(files, fm, holes, res, grid=None):
     cave = fm.get('map_type') == 'MAP_TYPE_UNDERGROUND'
     layers, _ = harbour_rules.classes(files, w, h, res, cave, skip=lambda name: never_ground(name, cave))
 
+    on = deck_rule.cells(fm) if fm.get('cells') else set()      # design 3i: a deck cell is what deck.py says, drawn or not: never a hole
+
     def deck_cell(x, z):
+        if (x, z) in on:
+            return True
         if not any(0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
             return False
         rows = [sum(1 for i in range(res) if any(cls == 'land' and _deck(n) for _, cls, n in layers.get((z * res + j, x * res + i), ()))) for j in range(res)]
