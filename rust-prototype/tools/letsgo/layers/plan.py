@@ -29,6 +29,7 @@ class Plan(NamedTuple):
     doors: list  # faults of the zones' doors
     hand_rows: int
     not_made: list  # aliased places whose zone (or the zone they are entered from) is not made yet
+    no_way: list  # made places that could not be laid: no way in to order their spots from
 
 
 def _door_faults(zones):
@@ -47,10 +48,11 @@ def _door_faults(zones):
     return faults
 
 
-def come_from(place, zone_of):
-    """Where a place's entrance is come from when its rows file does not say: its first door, else its first edge, to a place of the table."""
+def come_from(place, zone_of, made=None):
+    """Where a place's entrance is come from when its rows file does not say: its first door, else its first edge, to a place of the table (a place whose zone is made, when there is one)."""
     ways = [w["map"] for w in place.get("warps", [])] + [c["map"] for c in place.get("connections", [])]
-    return next((w for w in ways if w in zone_of), None)
+    listed = [w for w in ways if w in zone_of]
+    return next((w for w in listed if made is None or zone_of[w] in made), next(iter(listed), None))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -62,10 +64,10 @@ def run(folder, firered, rows=alias.ROWS, field=None):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data[zone] = json.load(f)
-    places, not_made = {}, []
+    places, not_made, no_way = {}, [], []
     for name, zone_id in table.zone_of.items():
         place, file = firered[name], table.files[zone_id]
-        source = file.get("from") or come_from(place, table.zone_of)
+        source = file.get("from") or come_from(place, table.zone_of, data)
         if zone_id not in data or (source and table.zone_of.get(source) not in data):
             not_made.append("%s (%s)" % (name, zone_id))
             continue
@@ -76,13 +78,15 @@ def run(folder, firered, rows=alias.ROWS, field=None):
         fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = zone_form.entrance(zone, table.zone_of.get(source))
         if fr_from is None or zone_from is None:
-            raise ValueError("%s: no way from %s on %s" % (name, source, "FireRed's side" if fr_from is None else zone_id))
+            why = "no way in from a place of the table" if source is None else "no way from %s on %s side" % (source, "FireRed's" if fr_from is None else "the zone's")
+            no_way.append("%s (%s): %s" % (name, zone_id, why))
+            continue
         made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zone_of, ledges)
         triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
         faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
         laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
         places[name] = Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands)
-    return Plan(places, _door_faults(data), alias.hand_rows(table), not_made)
+    return Plan(places, _door_faults(data), alias.hand_rows(table), not_made, no_way)
 
 
 def write(got, folder):
@@ -107,6 +111,7 @@ def report(got):
             out.append("  walk lists: %d" % len(p.walks))
         out += ["  " + fault for fault in p.faults]
     out += ["door: " + fault for fault in got.doors]
+    out += got.no_way
     if got.not_made:
         out.append("not made yet: %d places" % len(got.not_made))
     out.append("hand rows: %d (over 10 is a stop point)" % got.hand_rows)

@@ -18,13 +18,14 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0] * 20, "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=()):
+def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=()):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
     put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": list(rows)})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
     put(tmp_path / "lg" / "zones" / "made002.json", made_zone("made002", "made001", [2, 2]))
     fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
     fr[0]["coords"] = list(coords)
+    fr += list(extra)
     return plan.run(str(tmp_path / "lg"), {m["id"]: m for m in fr}, str(tmp_path / "rows"), field)
 
 
@@ -77,3 +78,21 @@ def test_a_made_stand_is_a_blocked_cell_the_maker_is_told_of(tmp_path):
     assert house.faults == []
     plan.write(got, str(tmp_path / "lg"))
     assert json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))["stands"] == [[3, 1]]
+
+
+def test_a_place_with_no_way_in_to_lay_from_is_named_and_the_rest_are_laid(tmp_path):
+    """Wave 2's real zones: a Cerulean house is entered from the town, whose zone holds two places and has no rows file."""
+    put(tmp_path / "rows" / "made003.json", {"zone": "made003", "firered": "made_lost", "rows": []})
+    put(tmp_path / "lg" / "zones" / "made003.json", made_zone("made003", "made009", [2, 2]))
+    got = world(tmp_path, extra=[firered("made_lost", "made_elsewhere")])
+    assert sorted(got.places) == ["made_house", "made_town"]
+    assert got.no_way == ["made_lost (made003): no way in from a place of the table"]
+    assert "made_lost (made003): no way in" in plan.report(got)
+
+
+def test_a_place_is_come_from_a_neighbour_whose_zone_is_made():
+    """Wave 2's real Pewter: its first door leads to the museum, whose zone the reader refused."""
+    town = {"warps": [{"map": "made_museum"}, {"map": "made_house"}], "connections": []}
+    table = {"made_museum": "made008", "made_house": "made002"}
+    assert plan.come_from(town, table, {"made002"}) == "made_house"
+    assert plan.come_from(town, table, set()) == "made_museum", "none made: named, and the place is listed as not made"

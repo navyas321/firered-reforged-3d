@@ -63,3 +63,13 @@ def test_two_things_firered_keeps_apart_do_not_share_a_cell():
     fr = place(npcs=[npc(1, (2, 2)), npc(2, (4, 2)), npc(3, (6, 6)), npc(4, (6, 6))])
     faults = run(fr, zone([]), made({"npc:1": (5, 5), "npc:2": (5, 5), "npc:3": (1, 1), "npc:4": (1, 1)}))
     assert faults == ["npc:1 and npc:2 stand on one cell (5, 5)"], "two that FireRed keeps on one cell (one at a time) may share one"
+
+
+def test_one_behind_a_counter_in_firered_is_met_across_it_on_the_zone():
+    """Wave 2's real marts: the clerk stands behind the counter, on both sides; no walked cell touches his."""
+    fr = place(npcs=[npc(1, (1, 3))])
+    shop = {c for c in room() if c[0] > 2}  # his own cell and the counter's are not walked
+    z = zone([], walked=shop)
+    assert run(fr, z, made({"npc:1": (1, 3)}), fr_walked=shop, entrance=(7, 7)) == []
+    assert run(fr, z, made({"npc:1": (0, 3)}), fr_walked=shop, entrance=(7, 7)) == ["npc:1 at (0, 3) cannot be reached from the entrance"]
+    assert run(fr, z, made({"npc:1": (1, 3)}), fr_walked=room(), entrance=(7, 7)) == ["npc:1 at (1, 3) cannot be reached from the entrance"], "FireRed walks up to him"
