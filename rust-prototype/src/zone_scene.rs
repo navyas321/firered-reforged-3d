@@ -836,6 +836,32 @@ mod tests {
         assert_eq!(standing(&mut app), first);
     }
 
+    /// What the game does at a script's event (a cell's tile changed, a person gone: it asks for a redraw) spawns nothing of the
+    /// zone's model or pieces anew.
+    #[test]
+    fn a_script_event_keeps_the_zone_and_spawns_nothing_of_its_model() {
+        use crate::Simulation;
+        #[derive(Resource, Default)]
+        struct Spawned(usize);
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+        });
+        app.init_resource::<Spawned>().add_observer(|_: On<Add, Stood>, mut spawned: ResMut<Spawned>| spawned.0 += 1);
+        let event = |app: &mut App, change: &dyn Fn(&mut firered_native_prototype::Map)| {
+            {
+                let mut s = app.world_mut().resource_mut::<Simulation>();
+                let here = s.game.map.clone();
+                change(s.world.maps.iter_mut().find(|m| m.id == here).unwrap());
+                s.dirty = true;
+            }
+            app.update();
+        };
+        event(&mut app, &|m| m.set_metatile(Cell(3, 3), 1, true));
+        event(&mut app, &|m| drop(m.npcs.pop()));
+        assert_eq!(app.world().resource::<Spawned>().0, 0);
+        assert_eq!(standing(&mut app).len(), 2, "and the model and its piece still stand");
+    }
+
     /// The step over a seam: what was standing for both sides stays, moved to the new origin; nothing of the two is spawned again.
     #[test]
     fn a_step_over_a_seam_keeps_both_zones_standing() {
