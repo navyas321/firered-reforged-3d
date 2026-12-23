@@ -673,6 +673,56 @@ mod tests {
         assert_eq!(game.map, "far");
     }
 
+    /// A made world's folder of `zones` (`index.json` lists them all, and starts in the first) and `layers`, each a file's name and text.
+    fn folder(name: &str, zones: &[(&str, String)], layers: &[(&str, String)]) -> crate::TestPath {
+        let dir = crate::TestPath::new(format!("world-{name}-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        let index = serde_json::json!({"format": 1, "zones": zones.iter().map(|z| z.0).collect::<Vec<_>>(), "start": {"zone": zones[0].0, "cell": [0, 0]}});
+        std::fs::write(dir.join("index.json"), index.to_string()).unwrap();
+        for (id, text) in zones.iter().filter(|z| !z.1.is_empty()) {
+            std::fs::write(dir.join("zones").join(format!("{id}.json")), text).unwrap();
+        }
+        for (id, text) in layers {
+            std::fs::create_dir_all(dir.join("layers")).unwrap();
+            std::fs::write(dir.join("layers").join(format!("{id}.json")), text).unwrap();
+        }
+        dir
+    }
+
+    /// D-1543: one zone the game cannot take never refuses the world: it is named with its cause and left out, and the rest loads.
+    /// Each way a zone's file can be refused, one zone each.
+    #[test]
+    fn a_zone_the_game_cannot_take_is_named_and_left_out() {
+        let file = |id: &str, kind: &str, cells: &str, rest: &str| format!(r#"{{"zone": "{id}", "kind": "{kind}", "cells": [{cells}], "heights": [[0, 0]]{rest}}}"#);
+        let room = |id: &str, rest: &str| file(id, "room", r#""..""#, rest);
+        let bad: Vec<(&str, String, &str)> = vec![
+            ("lost", String::new(), "lost.json"),
+            ("torn", "{".into(), "torn.json"),
+            ("misnamed", room("another", ""), "its file names"),
+            ("ragged", file("ragged", "room", r#"".", "..""#, ""), "rows of one width"),
+            ("flat", file("flat", "room", r#""..", "..""#, ""), "a height for every cell"),
+            ("odd", file("odd", "room", r#"".?""#, ""), "no cell is written"),
+            ("sunk", file("sunk", "room", r##""##""##, ""), "no cell of it is walked"),
+            ("weedy", room("weedy", r#", "grass": [[5, 0]]"#), "grass outside"),
+            ("walled", file("walled", "room", r##"".#""##, r#", "doors": [{"id": "walled:door:0", "cells": [[1, 0]], "to": "good", "arrive": [0, 0], "face": "north"}]"#), "neither walked nor water"),
+            ("thrown", room("thrown", r#", "doors": [{"id": "thrown:door:0", "cells": [[1, 0]], "to": "good", "arrive": [9, 9], "face": "north"}]"#), "arrives past"),
+            ("lonely", room("lonely", r#", "joins": [{"to": "good", "side": "east", "offset": [2, 0]}]"#), "both ways"),
+            ("strange", file("strange", "moon", r#""..""#, ""), "no kind of zone"),
+        ];
+        // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
+        let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
+        zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
+        let dir = folder("bad-zones", &zones, &[]);
+        let made = read(&dir).unwrap();
+        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good"]);
+        for (id, _, cause) in &bad {
+            assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
+        }
+        assert_eq!(made.start, ("good".to_string(), Cell(0, 0)), "the start moves to a zone that is there");
+        let world = places(Some(&dir), Path::new("never-opened/world.json"), &|_, _| true).unwrap();
+        assert!(world.map("good").warps.is_empty(), "a door to a zone left out is left out");
+    }
+
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.
     #[test]
     fn a_step_between_two_heights_is_walked_and_a_model_stands_half_a_cell_off() {

@@ -916,6 +916,17 @@ mod tests {
         assert_eq!((laid.file_at("town", Cell(3, 2)), laid.file_at("town", Cell(1, 6))), (("mt", Cell(3, 2)), ("mr", Cell(1, 0))));
     }
 
+    /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.
+    #[test]
+    fn a_layer_the_game_cannot_lay_is_named_and_left_out() {
+        let (zones, layers, present) = made();
+        let mut all = layers.clone();
+        all.push(serde_json::from_value(json!({"zone": "mt", "firered": "nowhere"})).unwrap());
+        let (world, left) = lay_what_holds(zones, all, &present, &HashMap::new(), &HashMap::new());
+        assert!(left.len() == 1 && left[0].contains("nowhere"), "{left:?}");
+        assert!(world.unwrap().laid.is_some_and(|l| layers.iter().all(|row| l.layers.iter().any(|x| x.firered == row.firered))));
+    }
+
     /// FORM.md's `gates` with no model: the maker stands what `make` names and says no `at`; the layer is read all the same.
     #[test]
     fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
