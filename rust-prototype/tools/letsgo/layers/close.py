@@ -236,6 +236,9 @@ def widen_one(case):
                 x, y = layer["cells"][ident]
                 beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
                 wider = cut(floor - more, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                if wider is None and take and not reaching:  # behind the gate from every way, and the gate's own cells are not between
+                    far = {c: 1000 + min(abs(c[0] - a) + abs(c[1] - b) for a, b in now) for c in floor - at_ways - stay - through if abs(c[0] - x) + abs(c[1] - y) > 1}
+                    wider = cut(floor - more, mine, beyond, far, pads)
                 if wider is not None:
                     others, got = beyond, wider
             more |= got
