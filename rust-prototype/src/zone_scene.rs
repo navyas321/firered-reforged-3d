@@ -332,7 +332,8 @@ mod tests {
         let (mut app, _dir) = five_frames_of_pallet_as_a_zone(scenery);
         let w = app.world_mut();
         let standing: Vec<String> = w.query::<&SceneRoot>().iter(w).filter_map(|r| r.0.path().map(|p| p.to_string())).collect();
-        assert_eq!(standing, ["world/models/pallet.glb"]);
+        // A scene's path carries the label it was loaded by (the first value here had none and no run could have passed it).
+        assert_eq!(standing, ["world/models/pallet.glb#Scene0"]);
     }
 
     /// The made models hold no water surface: the game lays one over a zone's water cells, at the height one surfs on there.
