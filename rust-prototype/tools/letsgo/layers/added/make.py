@@ -8,6 +8,7 @@ import os
 import anchors
 from added import copy
 import checks
+import gates
 import walks
 import zone_form
 
@@ -113,9 +114,12 @@ def _plan(place, made):
 
 
 def _scripted(place, made, field):
+    """(what the walks lay, the place's gates)"""
     if not field:
-        return walks.Laid([], [], [])
-    return walks.lay(walks.read(place, field), place, zone_form.zone(made), _plan(place, made))
+        return walks.Laid([], [], []), []
+    found = walks.read(place, field)
+    laid = walks.lay(found, place, zone_form.zone(made), _plan(place, made))
+    return laid, gates.lay(found.tiles, laid.named, made, zone_form.fr_grid(place)[0], place.get("tilesets"))
 
 
 HOLES = {"icefall_cave_b1f": "icefall_cave_1f"}  # a floor fallen to -> the floor above it (FireRed's hole warps)
@@ -139,13 +143,13 @@ def walked_ever(place):
 
 def layer(place, made, field=None):
     """The zone's layers file: nothing to match, the grid being FireRed's."""
-    plan, laid = _plan(place, made), _scripted(place, made, field)
+    plan, (laid, shut) = _plan(place, made), _scripted(place, made, field)
     seen = zone_form.zone(made)
     ground = seen["walked"] | seen["water"]
     for walk in laid.walks:  # no path leads there: the script's own steps are right as they stand, the grid being FireRed's
         if any(anchors._met(anchors.distances(ground, tuple(e["from"]), seen["ledges"]), tuple(e["to"])) >= anchors.FAR for e in walk["ends"]):
             walk["kind"] = "still"
-    return {"format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
+    return {**({"gates": shut} if shut else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
             "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": {}, "doors_made": [], "pc": None}
 
 
@@ -166,7 +170,7 @@ def faults(place, made, field=None, above=None):
     seen = dict(seen, walked=seen["walked"] | opened)
     found = [f for f in checks.check(place, seen, plan, walked | opened, start, start, ledges, beyond=fallen)
              if not (f.endswith("cannot be reached from the entrance") and anchors._met(far, events[f.split()[0]]) >= anchors.FAR)]
-    return found + [f for f in _scripted(place, made, field).faults if "cannot be reached" not in f]
+    return found + [f for f in _scripted(place, made, field)[0].faults if "cannot be reached" not in f]
 
 
 def write(folder, places, dress, field=None, rooms=()):
