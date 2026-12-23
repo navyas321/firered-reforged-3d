@@ -41,8 +41,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Game**
 
 - The game needs far less memory to start: rooms, pictures and move effects are loaded only when needed, and each file is read into no more than it needs.
-- Outdoor places run faster.
-- Walking onto a new map pauses less.
 - SEND IT opens the report page with everything already filled in: you only press Submit. If no browser opens, it says so, and says where the report is saved and where to find the page's address.
 - Outdoors, small things far from you cast no shadow until you come near.
 - PREVIOUSLY ON YOUR QUEST also tells of a new party order, Pokémon moved at a PC, story items, first arrivals and field moves.
@@ -73,6 +71,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: trees**
 
 - On Route 17, no bare tree trunk is left where a tree's top was taken away.
+- Trees planted to fill a gap stay in their own place and no longer reach into the row beside them.
+
+**Maps: piers and bridges**
+
+- Piers, quays and jetties are built by one rule: the deck is as wide as FireRed draws it, meets the land at its height, and has no lawn, paving or loose crates on its boards. Wooden ones stand on posts over the water.
+- Nugget Bridge stands where FireRed's bridge is, so no arch is in your way beside it.
 
 **Rooms**
 
@@ -178,7 +182,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 16, 19, 22 and 24. Some slopes end in torn edges.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat bright green slab at its foot.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
-- Game: A short pause can still show as you cross between maps.
+- Game: A short pause can show as you cross between maps, most of all when a town with many buildings comes into view.
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
