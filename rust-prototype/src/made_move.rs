@@ -2772,6 +2772,13 @@ mod tests {
     }
 
     /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
+    /// Let's Go's emitters with no depth test are laid over everything: the sprite says so.
+    #[test]
+    fn a_through_emitters_sprites_say_so() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].through;
+        assert_eq!((of(""), of(r#","through":true"#)), (false, true));
+    }
+
     #[test]
     fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
         let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].cut;

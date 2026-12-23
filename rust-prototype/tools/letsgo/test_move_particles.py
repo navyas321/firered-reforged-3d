@@ -673,3 +673,9 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert bd_particles.holds('fresnel')
     assert bd_particles.holds(*bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0})['unread'])
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
+
+
+def test_an_emitter_without_depth_test_says_so():
+    # Flash's glow (148) and Crunch's teeth (242) are laid over whatever stands before them; the byte at 0x899 is the depth test.
+    assert lg_particles.emitter('made', block())['through'] is True
+    assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
