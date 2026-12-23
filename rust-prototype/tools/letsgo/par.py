@@ -17,6 +17,7 @@ import multiprocessing
 import os
 import queue
 import sys
+import time
 
 
 class WorkerDied(RuntimeError):
@@ -464,7 +465,10 @@ def _died(seen, e):
 def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None, unit_key=None, fresh=False):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
+    name = gate or getattr(func, '__name__', 'units')
     gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
+    # D-1466: what held the pool back, for its `timing:` line: each unit's seconds from handed out to back, and the seconds a unit waited.
+    began, out_at, ran, held_worker, held_memory = time.monotonic(), {}, 0.0, 0.0, 0.0
     try:
         with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
@@ -484,13 +488,21 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         if started:
                             started(nxt, units[nxt])
                         futures[ex.submit(_measured, func, units[nxt])] = nxt
+                        out_at[nxt] = time.monotonic()
                         seen.update(ex._processes)
                         nxt += 1
                     # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
+                    waits_for = None if nxt >= len(units) else 'worker' if len(futures) >= n else 'memory'
+                    since = time.monotonic()
                     done, _ = concurrent.futures.wait(futures, timeout=1.0 if nxt < len(units) else None,
                                                       return_when=concurrent.futures.FIRST_COMPLETED)
+                    if waits_for == 'worker':
+                        held_worker += time.monotonic() - since
+                    elif waits_for == 'memory':
+                        held_memory += time.monotonic() - since
                     for fut in done:
                         i = futures.pop(fut)
+                        ran += time.monotonic() - out_at.pop(i)
                         results[i], peak = fut.result()
                         gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
                         if unit_key is not None:      # the log keeps each unit's own peak: what start figures are taken from (field_peaks.py)
@@ -506,6 +518,10 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                     fut.cancel()
                 raise
     finally:
+        wall, share = time.monotonic() - began, gate.current_share()
+        print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s'
+              % (name, len(units), ran / wall if wall else 0, held_worker, held_memory, max(gate.measured, gate.floor) / (1 << 30),
+                 '' if share is None else ', share %.1f GB' % (share / (1 << 30))), flush=True)
         for m in procs.values():
             m.close()
         pids.close()

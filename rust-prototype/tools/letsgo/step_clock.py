@@ -6,6 +6,7 @@ each step; every second of the map falls into exactly one step, because a step i
 since the last mark to `finish`). A test holds the marks in the code to STEPS (test_step_clock.py).
 """
 import functools
+import os
 import time
 
 # The steps of one map's import, in the order import_map runs them. Each name is used by exactly one `clock.mark` in import_map (the last, `entry`, is
@@ -111,6 +112,13 @@ class Timeline:
 
     def end(self):
         self.to(None)
+
+
+def run_timeline():
+    """The Timeline of the field importer's run. A process that makes one part of a run (field_parts sets FR3D_LETSGO_FIELD_BASE) says
+    nothing: it began phases it never ended, 158 lines of them in a run."""
+    part = os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None
+    return Timeline((lambda line: None) if part else (lambda line: print(line, flush=True)))
 
 
 def clock_line(name, event, t, seconds=None):
