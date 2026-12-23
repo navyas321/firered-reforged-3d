@@ -56,7 +56,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 53
+MADE = 54
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -264,7 +264,7 @@ NOT_WRITTEN = dict(
     **{name: _OWN_UV for name in 'Emission_UV ReflectionMap_UV Tex00_UV Tex02_UV Tex03_UV UV UVSet0 UVSet01 UV_tex0 UV_tex01 UV_tex02 UV_tex03 UVset'.split()},
     **{name: _BLEND for name in 'GroundBlend ParallaxTexBlendType PreMultiplieMode TexAlpha TexBlendType TextureBlendType'.split()},
     DepthWrite='on in every material, as the game draws', DepthTest='on in every material, as the game draws',
-    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights', MipMapBias='the made pictures are read at the game\'s level',
+    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights',
     AutoShadow='what it switches is not found out', ShadowMapPrevEnable='what it switches is not found out', ShaderType='what it chooses is not found out',
     CloudEnable='the cloud picture is drawn whenever named', VertexColor='vertex colours are always taken', FogEnable='the game has its own air',
     Overlay='what it switches is not found out', MayaPreviewEnable='the tool Let\'s Go was built in', Wireframe='the tool Let\'s Go was built in',
@@ -592,6 +592,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             if at >= 0:
                 lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
                 lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
+        if values.get('MipMapBias'):      # how much sharper the material's pictures are read (the game: `mip_bias`)
+            lg['mip_bias'] = values['MipMapBias']
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
         if base >= 0:
             pbr['baseColorTexture'] = dict(index=base)

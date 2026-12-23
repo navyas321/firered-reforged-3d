@@ -2961,3 +2961,17 @@ def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keep
     assert asked == [{'from': 't_shop', 'material': 'wall'}] and dress['room_wall'] == 'own'      # the kind's own row is not written over
     for name in ('y_elevator', 'z_elevator', 't_shop'):      # a donor with no such wall, no donor at all, no lift
         assert make_zone.lift_dress('', '', '', name, zones, dress) is dress
+
+
+def test_a_material_s_own_mip_bias_is_written(tmp_path):
+    """Let's Go's ground is read two mip levels sharper than the screen asks (MipMapBias -2); none said, none written."""
+    def said_of(values):
+        model = dict(textures=['wall'], materials=[dict(name='wall', shader='FieldGroundShader01', maps=[('GroundTex01', 0)], switches={},
+                     values=values, colors={})], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader='FieldGroundShader01', switches={}, values=values, colors={}, render={},
+                         maps=[dict(slot='GroundTex01', picture='wall', sampler={})])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j['materials'][0]['extras']['lg'].get('mip_bias')
+    assert said_of({'MipMapBias': -2}) == -2
+    assert said_of({'MipMapBias': 0}) is None and said_of({}) is None
