@@ -149,3 +149,20 @@ def test_firered_s_currents_and_waterfall_lie_on_the_zone_s_water_as_they_lie_in
     assert got[(1, 1)] == got[(2, 2)] == "north" and got[(3, 1)] == got[(4, 2)] == "east" and got[(1, 3)] == got[(2, 4)] == "waterfall"
     assert (4, 4) not in got and (4, 3) not in got, "still water has no way, and nothing lies on ground"
     assert acts.currents(dict(place, behaviors=[0] * width * height), rows) == []
+
+
+SHELVED = ["#######", "#.###.#", "#.....#", "#.....#", "###.###"]
+SHELF = [{"name": "made_obj/bm_table01", "cells": [[2, 1], [3, 1], [4, 1]]}]
+
+
+def test_what_firered_hangs_on_a_wall_goes_onto_a_wall_face_never_onto_furniture():
+    """BUG-893e1a13: a wall town map stood on a table. A wall face is a shut cell with floor south of it that no placed thing covers."""
+    got, left = acts.lay(room({(3, 0): 0x85}), SHELVED, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, SHELF)
+    assert got == [{"cell": [1, 0], "behavior": 0x85}] and left == []
+
+
+def test_where_the_room_has_its_own_behind_furniture_it_is_read_from_in_front_of_it():
+    furniture = [{"name": "made_obj/bm_picture01", "cells": [[2, 0]]}, {"name": "made_obj/bm_table01", "cells": [[2, 1]]}]
+    grid = ["#######", "#.#...#", "#.....#", "#.....#", "###.###"]
+    got, left = acts.lay(room({(5, 0): 0x94}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got == [{"cell": [2, 1], "behavior": 0x94}] and left == []

@@ -1195,3 +1195,13 @@ def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tm
     monkeypatch.setattr(make_zone, 'footprint', lambda tree: 1.0)
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
     assert dress['floor']['ground'] != dress['floor']['path'] and dress['floor']['path'] in files
+
+
+def test_a_hung_thing_is_made_once_and_not_at_all_where_the_room_has_its_own():
+    """BUG-893e1a13: FireRed's two-cell town map was made twice side by side, and beside the room's own picture of the map."""
+    from world import made_furniture
+    two = [{"cell": [1, 0], "behavior": 0x85}, {"cell": [2, 0], "behavior": 0x85}]
+    assert made_furniture.lacking(two, {}) == [((1, 0), 0x85)]
+    own = {"furniture": [{"name": "made_obj/bm_picture01", "cells": [[5, 0]]}]}
+    assert made_furniture.lacking([{"cell": [2, 1], "behavior": 0x94}], own) == []
+    assert made_furniture.lacking([{"cell": [1, 0], "behavior": 0x81}, {"cell": [2, 0], "behavior": 0x81}], {}) == [((1, 0), 0x81), ((2, 0), 0x81)]
