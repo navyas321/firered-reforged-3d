@@ -1231,3 +1231,16 @@ def test_firered_s_computer_is_let_s_go_s_computer_not_the_room_s_whole_object_s
     zone = {'zone': 'made', 'cells': ['###', '#.#', '...']}
     out, _ = make_zone.make_things([('act', {'cell': [1, 0], 'behavior': 0x83})], zone, None, None, None, Fake(), 'nowhere', print)
     assert [(p['model'], p['scale'][0], p['at'][2]) for p in out] == [('pieces/pc.glb', 0.5, 0.5)]
+
+
+def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
+    """BUG-2a3e0a32: a cabin's door stood by itself on the ship's pier and hid the player. The way is walked onto as before."""
+    class Fake:
+        wide, low = {make_zone.THINGS['door']: 1.0}, {}
+
+        def piece(self, name, parts=None):
+            return 'pieces/door.glb', [], 0
+
+    zone = {'zone': 'made', 'cells': ['#.#', '#..', '...']}
+    out, _ = make_zone.make_things([('door', [0, 1]), ('door', [1, 1])], zone, None, None, None, Fake(), 'nowhere', print)
+    assert [p['at'][0] for p in out] == [0.5]

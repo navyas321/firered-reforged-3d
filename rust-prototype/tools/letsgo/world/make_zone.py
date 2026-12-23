@@ -1380,6 +1380,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             write(os.path.join(world, uri), data)
             used = worn(data)
         else:
+            rows = zone.get('cells', [])
+            if what == 'door' and 0 < z <= len(rows) - 1 and rows[z - 1][x] in '.~':      # no wall to stand in: the way is walked onto, unmarked
+                continue
             name, parts = THINGS[what]
             made = pieces.piece(name, parts)
             if made is None:
