@@ -112,6 +112,9 @@ KINDS = [
     K('feedback', None, 'EffFeedbackEffectSet', [(n, 'f', None, v) for n, v in (('weight', 'weight'), ('zoom', 'Scale'), ('turn', 'Rotation'),
                                                 ('bright', 'Brightness'), ('contrast', 'Contrast'), ('saturation', 'Saturation'),
                                                 ('hue', 'Hue'))] + [('way', 'i', None, 'move')]),
+    # The picture smeared out from a point: how strongly, over how many takes (`move` of it is not known).
+    K('blur_on', None, 'PostEffectRadialBlurFlg', [('visible', 'i', None, 'isEnable')]),
+    K('blur', None, 'PostEffectRadialBlurSet', [('pos', '3', None, 'center'), ('weight', 'f', None, 'intensity'), ('samples', 'i', None, 'numSamples')]),
 ]
 BY_OP = {k.op: k for k in KINDS}
 BY_COMMAND = {k.command: k for k in KINDS}

@@ -135,8 +135,8 @@ def test_only_a_whole_move_goes_on_the_widened_list():
            ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
-    assert made.lacks(move(('turn_to', {}), ('background', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
-        'a model not made', 'step background', 'step motion', 'unread 0x37x']
+    assert made.lacks(move(('turn_to', {}), ('camera_twist', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A move's own sound counts only once its wave is made.
@@ -227,3 +227,8 @@ def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeyp
 
 def test_a_pokemon_let_off_the_ground_is_moved_in_height_and_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'float', 'at': 5, 'to': 5, 'who': 0, 'on': 1}], 'unread': []}, {}, {}) == []
+
+
+def test_the_radial_blur_and_the_backdrops_switch_leave_nothing_out():
+    steps = [{'do': 'blur_on', 'at': 1, 'to': 1, 'visible': 1}, {'do': 'blur', 'at': 2, 'to': 4}, {'do': 'background', 'at': 5, 'to': 5, 'visible': 0}]
+    assert made.lacks({'steps': steps, 'unread': []}, {}, {}) == []

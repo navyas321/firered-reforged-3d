@@ -59,6 +59,8 @@ pub struct Step {
     pub speed: f32,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
+    /// The radial blur's takes (`blur`).
+    pub samples: i32,
     /// A particle that goes with a model (`particle_follow_model`): whether it takes the model's place, facing and size.
     pub on_pos: i32,
     pub on_turn: i32,
@@ -596,6 +598,27 @@ impl Made {
         on.then_some(now)
     }
 
+    /// The radial blur at `frame`: (the point it spreads from, across and down the picture; how strongly; over how many takes).
+    /// None while it is off or does nothing. A setting glides from what stood before it over its frames (a reading, as is the
+    /// file's point being counted from the bottom).
+    pub fn blur(&self, frame: f32) -> Option<[f32; 4]> {
+        let (mut on, mut now) = (false, [0.5, 0.5, 0., 0.]);
+        for s in self.steps.iter().filter(|s| s.at <= frame) {
+            match s.what.as_str() {
+                "blur_on" => {
+                    on = s.visible != 0;
+                    now = [0.5, 0.5, 0., 0.];
+                }
+                "blur" if on => {
+                    let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+                    now = [s.pos[0], 1. - s.pos[1], now[2] + (s.weight - now[2]) * k, s.samples.max(1) as f32];
+                }
+                _ => {}
+            }
+        }
+        (on && now[2] > 0.).then_some(now)
+    }
+
     /// It has sound steps and not every one has its wave (made where Setup had no decoder or no bank): ours play for those looks.
     pub fn sounds_unmade(&self) -> bool {
         self.steps.iter().any(|s| s.what == "sound" && s.waves.is_empty())
@@ -649,6 +672,7 @@ impl Made {
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
         let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
+        let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
@@ -665,6 +689,7 @@ impl Made {
                     back = std::array::from_fn(|i| mix(from[i], to[i]));
                 }
                 "screen_colour_on" => back_on = s.visible != 0,
+                "background" => arena = s.visible != 0,
                 "fade_out" => {
                     let [r, g, b] = s.colour.map(share);
                     fade = [r, g, b, share(s.alpha) * k];
@@ -726,6 +751,11 @@ impl Made {
             let who = s.who.min(1);
             let side = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place([SHAKE_M / UNIT * side_of(s, frame), 0., 0.]);
             out.offset[who] = std::array::from_fn(|i| out.offset[who][i] + side[i]);
+        }
+        // The arena hidden: black behind the Pokemon, under the move's own screen colour.
+        if !arena {
+            let share = if back_on { back[3] } else { 0. };
+            (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
         }
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else if back_on && back[3] > 0. { (back, true) } else { ([0.; 4], false) };
         out
@@ -1588,6 +1618,27 @@ mod tests {
         assert_eq!(at(15.)[1], 0., "on the ground");
         assert!(at(45.)[1] > 0., "in the air: {:?}", at(45.));
         assert_eq!(at(55.)[1], 0.);
+    }
+
+    /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden
+    /// is black behind the Pokemon until it is shown again.
+    #[test]
+    fn a_move_blurs_the_picture_and_hides_the_arena_between_its_steps() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":2,"to":2,"do":"blur_on","visible":1},
+                {"at":4,"to":8,"do":"blur","pos":[0.5,0.25,0],"weight":0.1,"samples":3},
+                {"at":10,"to":10,"do":"background","visible":0},
+                {"at":20,"to":20,"do":"blur_on","visible":0},
+                {"at":30,"to":30,"do":"background","visible":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!((m.blur(1.), m.blur(3.), m.blur(25.)), (None, None, None));
+        let half = m.blur(6.).expect("on");
+        assert!((half[1] - 0.75).abs() < 1e-6 && (half[2] - 0.05).abs() < 1e-6 && half[3] == 3., "{half:?}");
+        let at = |f: f32| m.stage(f, anchor);
+        assert_eq!((at(12.).tint, at(12.).on_backdrop), ([0., 0., 0., 1.], true));
+        assert_eq!(at(35.).tint[3], 0.);
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.

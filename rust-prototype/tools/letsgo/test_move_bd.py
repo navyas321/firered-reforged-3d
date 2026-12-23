@@ -96,3 +96,14 @@ def test_the_voice_command_is_the_pokemons_cry_and_a_species_own_voice_event_is_
     move = bd.convert([command(16, 'Sound3DPlayVoice', trg='0', voiceType='00'), command(16, 'Sound3DPostEvent', event='Play_PV_Btl_999_00_00'),
                        command(19, 'SoundPostEvent', event='Play_made')], 7)
     assert [(s['do'], s.get('who'), s.get('cue')) for s in move['steps']] == [('cry', 0, None), ('sound', None, 'Play_made')]
+
+
+def test_the_radial_blurs_two_commands_are_read_at_their_frames():
+    move = bd.convert([command(27, 'PostEffectRadialBlurFlg', isEnable='1'),
+                       command(28, 'PostEffectRadialBlurSet', end=34, center='0.500000,0.250000,0.000000', intensity='0.080000', numSamples='3', move='0'),
+                       command(62, 'PostEffectRadialBlurFlg', isEnable='0')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'] == [
+        {'at': 27, 'to': 27, 'do': 'blur_on', 'visible': 1},
+        {'at': 28, 'to': 34, 'do': 'blur', 'pos': [0.5, 0.25, 0.0], 'weight': 0.08, 'samples': 3},
+        {'at': 62, 'to': 62, 'do': 'blur_on', 'visible': 0}]

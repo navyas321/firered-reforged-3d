@@ -58,7 +58,6 @@ A reader passes over keys and kinds it does not know.
 | `screen_colour`, `screen_colour_on` | colour, alpha; visible | a colour behind the Pokemon |
 | `feedback_on`, `feedback` | visible; weight, zoom, turn, bright, contrast, saturation, hue, way | the screen's feedback (Brilliant Diamond's alone): the last picture kept and laid over the new one, `weight` of it, at `zoom` of its size, turned by `turn`, its colour changed; `way` (the file's `move`, 0 to 9) is not understood. Drawn by `src/feedback.rs` (moves/FEEDBACK.md) |
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
-| `background` | visible | the battle's background hidden and shown |
 | `particle` | handle, file | a particle file starts and runs to `to` |
 | `particle_auto_turn` | handle, on | while on, the emitter faces the way it is travelling (a reading of "auto rotate"). Brilliant Diamond's `ParticleSetAutoRotate`. Let's Go's 0x47 is A READING: one word, 1, where Brilliant Diamond's same move has that command (ABSORB, FLASH) |
 | `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
@@ -72,6 +71,8 @@ A reader passes over keys and kinds it does not know.
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays |
 | `cry` | who | the Pokemon's voice, its cry (Let's Go's 0x74, likely) |
+| `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
+| `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
 ## What the form does not carry yet
