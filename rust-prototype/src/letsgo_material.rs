@@ -1646,8 +1646,7 @@ fn priority_bias(lg: &serde_json::Value) -> f32 {
 /// The bank's white band (Let's Go's wave kind) lies a few millimetres over the water's sheet; both are blended and placed at one point, so
 /// nothing said which is drawn after: where the sheet was, it covered the foam.
 fn band_bias(kind: u32) -> f32 {
-    let _ = kind;
-    0.
+    if kind == KIND_WAVE { 8. } else { 0. }
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
