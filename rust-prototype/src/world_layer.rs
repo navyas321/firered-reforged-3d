@@ -371,6 +371,35 @@ mod tests {
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
     }
 
+    /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
+    /// Route 1's north end. It runs where FR3D_WORLD_ZONES names a made world that holds layers, and says so where none is named.
+    #[test]
+    fn the_made_world_with_the_layer_on_is_walked_to_route_1() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let made = crate::world_zone::read(&folder).unwrap();
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let (room, bed) = (laid.place_of(&made.start.0).to_owned(), made.start.1);
+        let map = world.map("route1");
+        let north = (0..map.height() as i32).find(|y| (0..map.width() as i32).any(|x| map.terrain_walkable(Cell(x, *y)))).unwrap();
+        let at = route::At { map: room.clone(), cell: bed, elevation: world.map(&room).elevation(bed) };
+        assert!((0..map.width() as i32).any(|x| route::route(&world, &at, "route1", Some(Cell(x, north))).is_some()), "no way from {room} {bed:?} to route1");
+        let mut actors = actors::Data::source();
+        laid.lay_actors(&mut actors);
+        for place in ["pallet", "route1", "home", "bedroom", "rival_home", "lab"] {
+            let zone = world.map(place);
+            for object in &actors.maps[place].objects {
+                assert!(zone.in_bounds(object.at), "{place}: person {} stands past the zone, at {:?}", object.local_id, object.at);
+            }
+            for coord in &actors.maps[place].coords {
+                assert!(zone.terrain_walkable(coord.at), "{place}: the trigger of {} is on a cell nobody walks, {:?}", coord.script, coord.at);
+            }
+        }
+    }
+
     #[test]
     fn the_actor_data_moves_by_the_same_table() {
         let object = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 0, "graphics": "", "script": "", "trainer_type": 0, "trainer_sight": 0});
