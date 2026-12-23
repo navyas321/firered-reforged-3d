@@ -166,3 +166,9 @@ def test_two_doors_the_street_reaches_are_one_side_though_neither_is_walked_from
                {"the south join": (0, 0), "warp:1,0": (1, 0), "warp:4,1": (4, 1)}, {}, lines={"trigger:2,0"},
                connected={"the south join": {"the south join", "warp:1,0", "warp:4,1"}, "warp:1,0": {"warp:1,0"}, "warp:4,1": {"warp:4,1"}})
     assert close.widen([one]) == [] and one["layer"]["triggers"][0]["cells"] == [[2, 0]] and "blocked" not in one["layer"]
+
+
+def test_an_actor_whose_scripts_only_keep_him_still_moves_like_anyone():
+    one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier"}], "cells": {"npc:1": [1, 1]}, "walks": [{"actor": 1, "kind": "still"}]},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:1": ["warp:6,0"]}, gate="cardkey")
+    assert close.widen([one]) == [] and one["layer"]["cells"]["npc:1"] != [1, 1]

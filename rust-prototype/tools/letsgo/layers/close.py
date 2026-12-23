@@ -190,7 +190,7 @@ def widen_one(case):
     open_floor = floor - more
     regions = [_flood(open_floor, c) for c in cells]
     pocket = open_floor - set().union(*regions) if regions else open_floor
-    walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", [])}
+    walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
     for ident, reaching in sorted(case["things"].items()):
         if ident in case["people"] or ident.startswith(("trigger", "warp")):
