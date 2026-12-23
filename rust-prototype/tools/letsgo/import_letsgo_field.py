@@ -9257,10 +9257,20 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
     with stopped.keeping(out):      # one folder of kept copies for the three passes: none of them makes it while the last one's is being taken away
         step('water pass')
         water_pass(out, log=print, mids=mids)
-        late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
-        far_reach.run(out, mids, world(), log=log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
+        water_clock('late bare', lambda: late_bare.run(out, mids, world(), log=log), log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
+        water_clock('far reach', lambda: far_reach.run(out, mids, world(), log=log), log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
         step('walls')
         write_walls(out, mids, log=log)
+
+
+def water_clock(name, step, log=print):
+    """`field clock: water: <name> began|ended`, round one step of the water pass: the log of a whole run says which of them the pass's time went to."""
+    t0 = time.time()
+    log(step_clock.clock_line('water: ' + name, 'began', t0))
+    got = step()
+    t1 = time.time()
+    log(step_clock.clock_line('water: ' + name, 'ended', t1, t1 - t0))
+    return got
 
 
 def water_pass(out, log=print, mids=None):
@@ -9270,8 +9280,8 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
-    under_neighbour_buildings(out, manifest, maps_, mids, log=log)
-    over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
+    water_clock('neighbour buildings', lambda: under_neighbour_buildings(out, manifest, maps_, mids, log=log), log)
+    water_clock('borders', lambda: over_neighbour_pass(out, manifest, maps_, mids, log=log), log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     def bare(step, func):
         # A step over the whole run is no map's: never stopped.note'd (the updater would ask for a map of that name). It is said, and the run goes on.
         try:
@@ -9280,7 +9290,7 @@ def water_pass(out, log=print, mids=None):
             if stopped.not_the_maps(e):
                 raise
             log(f'field: FAILED, the step {step} over the whole run is left out: {type(e).__name__}: {e}')
-    bare('water level', lambda: one_level_per_body(out, manifest, maps_, log=log))
+    water_clock('level', lambda: bare('water level', lambda: one_level_per_body(out, manifest, maps_, log=log)), log)
     if any(m == 'pallet' or manifest[m].get('sevii') for m in todo):      # only a run that makes an island, or Pallet (its foam goes in this pass, and a later run may make an island alone)
         bare('sevii foam', lambda: wet_rules.freeze_sevii_donor(out, log=log))      # lawn-water-notches: Kanto's foam row frozen before any map's wet rules run, so a Sevii island never waits on Pallet's turn
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
@@ -9301,6 +9311,8 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
+    wet_began = time.time()
+    log(step_clock.clock_line('water: wet rules', 'began', wet_began))
     with stopped.keeping(out):
         for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
                                                   unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
@@ -9308,6 +9320,7 @@ def water_pass(out, log=print, mids=None):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
             mid, _, entry, _ = got
             manifest[mid] = entry
+    log(step_clock.clock_line('water: wet rules', 'ended', time.time(), time.time() - wet_began))
     path = os.path.join(out, 'scenery.json')
 
     def save():
