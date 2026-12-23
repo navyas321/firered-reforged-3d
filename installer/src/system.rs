@@ -79,6 +79,16 @@ pub fn free_space(path: &Path) -> Option<u64> {
     (ok != 0).then_some(free)
 }
 
+/// The memory the PC can still give a program (physical and page file together), in bytes: what the importer reads (par.py).
+pub fn free_memory() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: a zeroed MEMORYSTATUSEX with its length set is what the call asks for.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    (ok != 0).then_some(status.ullAvailPageFile)
+}
+
 pub fn shortcut(lnk: &Path, target: &Path, args: &str, icon: &Path, description: &str) -> Result<(), String> {
     if let Some(parent) = lnk.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

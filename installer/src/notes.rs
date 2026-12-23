@@ -363,7 +363,8 @@ impl State {
 /// install with those files and none of this group's has it at recipe 0, so an update makes it from the remembered files (as the
 /// rooms, in `inferred`). 0.19.0's item pictures (D-592): Let's Go's with its people (the five balls the game draws are the people's
 /// models), FireRed's with its music (FireRed's first group).
-const ADDED_LATER: [(&str, &str); 2] = [("letsgo_items", "letsgo_people"), ("firered_items", "firered_music")];
+/// 2.0.0's made world: Let's Go's with its scenery.
+const ADDED_LATER: [(&str, &str); 3] = [("letsgo_items", "letsgo_people"), ("firered_items", "firered_music"), ("letsgo_world", "letsgo_scenery")];
 
 fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     let folder = dir.join(&r.folder);
@@ -817,6 +818,23 @@ mod tests {
         }
     }
 
+    /// 2.0.0 on a 1.4.1 install, its other notes whole: the made world, which no note names and no file shows, is still found
+    /// missing, so an update makes it from the remembered files, also after a run that did not get to it.
+    #[test]
+    fn an_install_with_lets_go_and_no_world_is_behind_by_the_world() {
+        let dir = std::env::temp_dir().join(format!("fr3d-world-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let world = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_world").map(|(_, s, _)| s).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(world(&dir), State::NotAdded, "no Let's Go: nothing to add to");
+        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), "{}").unwrap();
+        // (every row of the group, however many the maker has added: each file of the folder is one row but the group's own)
+        let all = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes/letsgo_world")).unwrap().filter(|f| f.as_ref().unwrap().file_name() != "_group.json").count();
+        assert!(all > 1 && matches!(world(&dir), State::CanBeImproved(rows) if rows.len() == all));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// D-424: an import makes only the groups that are not current for the files it is handed.
     #[test]
     fn an_import_makes_only_what_is_not_current_for_its_files() {
@@ -827,7 +845,8 @@ mod tests {
         let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
         let both = vec![game.clone(), update.clone()];
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items"];
+        // (2.0.0 switched the made world's group on: it is one more of Let's Go's.)
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items", "letsgo_world"];
         // Nothing added yet: everything from that source, and nothing from the other.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
         assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music", "firered_items"]);
@@ -1301,7 +1320,7 @@ mod tests {
         std::fs::write(&rooms_manifest, br#"{"rooms": {}}"#).unwrap();
         assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(Some(vec!["route24".to_string()])), "the rooms its one missing row names (the importer makes every room for a name it does not know)");
         std::fs::remove_file(&rooms_manifest).unwrap();
-        assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &both, true).iter().map(|r| r.areas.clone()).collect::<Vec<_>>(), vec![None; 6], "the player asked for it all again: every group whole");
+        assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &both, true).iter().map(|r| r.areas.clone()).collect::<Vec<_>>(), vec![None; 7], "the player asked for it all again: every group whole (seven since the made world's)");
         let other = [Source { name: "game.nsp".into(), size: 8, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
         assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &other, false).iter().find(|r| r.group == "letsgo_scenery").unwrap().areas, None, "other game files: the whole group");
         // Two rows from two branches: the order they were merged in does not matter, and a note that holds one lacks the other.
@@ -1362,7 +1381,9 @@ mod tests {
         // The numbers as they stood when rows replaced them (0.18.1): a number raised or lowered here changes what every
         // note on a player's disk holds. A change to an import is a new row, never a number.
         let frozen: Vec<(String, u64)> = table["recipes"].as_array().unwrap().iter().map(|r| (r["group"].as_str().unwrap().to_string(), r["recipe"].as_u64().unwrap())).collect();
-        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("letsgo_items", 1), ("firered_items", 1), ("bdsp_pokemon", 1)];
+        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("letsgo_items", 1), ("firered_items", 1), ("bdsp_pokemon", 1),
+            // (born after the numbering stopped, switched on by 2.0.0: its number is 1 and stays 1; its changes are rows)
+            ("letsgo_world", 1)];
         assert_eq!(frozen, expected.map(|(g, n)| (g.to_string(), n)), "the recipe numbers are frozen");
         let mut seen = std::collections::BTreeSet::new();
         for r in table["recipes"].as_array().unwrap() {
@@ -1370,7 +1391,10 @@ mod tests {
             assert!(r.get("changes").is_none() && r.get("gains").is_none(), "{group}: what a change adds is said in its row");
             let rows = r["rows"].as_array().unwrap();
             let numbers: Vec<u64> = rows.iter().filter_map(|row| row["was"].as_u64()).collect();
-            assert_eq!(numbers, (1..=recipe).collect::<Vec<_>>(), "{group}: one row for every number up to the frozen one, in order");
+            // (a group born after the numbering stopped has no numbered row at all: the made world's)
+            if !(group == "letsgo_world" && numbers.is_empty()) {
+                assert_eq!(numbers, (1..=recipe).collect::<Vec<_>>(), "{group}: one row for every number up to the frozen one, in order");
+            }
             for row in rows {
                 let id = row["id"].as_str().unwrap();
                 assert!(seen.insert(id.to_string()), "row id {id} is in the table twice");

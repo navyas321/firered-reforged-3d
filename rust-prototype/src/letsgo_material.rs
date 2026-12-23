@@ -1718,12 +1718,14 @@ fn flat_says(lg: &serde_json::Value) -> f32 {
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
 /// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
-/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
+/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes. An object's second picture of light (`mix` 4, slot 2) is below
+/// zero, so none of the readers that ask above takes it.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
         Some(3) => 3.,
+        Some(4) => -1.,
         _ => 0.,
     }
 }
@@ -4538,13 +4540,27 @@ mod picture_turn_tests {
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
     }
 
-    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's) is laid over its first by its own alpha, on the second coordinates.
+    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's: TextureBlendType 2) is multiplied over its first, as strongly as
+    /// its own alpha, on the second coordinates. (Its pictures are white where they say nothing: dirt and shadow sheets, one all white; laid in the
+    /// first's place they painted Silph's marble floor white.)
     #[test]
-    fn an_objects_second_picture_is_laid_over_its_first() {
+    fn an_objects_second_picture_is_multiplied_over_its_first() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read");
         assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
-        assert!(rest.split("\n    }\n").next().unwrap().contains("mix(pbr_input.material.base_color.rgb, over.rgb, over.a)"), "by its alpha");
+        assert!(rest.split("\n    }\n").next().unwrap().contains("pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a)"), "multiplied, by its alpha");
+    }
+
+    /// floor-light-added: a second picture of TextureBlendType 1 is light on black (the gate houses' window light, the Mansion carpet's glow):
+    /// added to the first, so its black adds nothing.
+    #[test]
+    fn an_objects_second_picture_of_light_is_added_to_its_first() {
+        assert_eq!(super::ground_mix(&serde_json::json!({"mix": 4})), -1., "below zero: every other reader of white.w asks above");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let rest = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read").1;
+        let block = rest.split("\n    }\n").next().unwrap();
+        let added = block.split_once("if (lg.white.w < -0.5) {").expect("a way of its own").1;
+        assert!(added.contains("pbr_input.material.base_color.rgb + over.rgb * over.a"), "{block}");
     }
 
     /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is shaded by its material's own table, read by
