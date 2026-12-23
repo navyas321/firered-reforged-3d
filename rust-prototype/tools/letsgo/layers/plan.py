@@ -235,7 +235,11 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                  [tuple(d["arrive"]) for d in data[zone_id].get("doors", []) if d.get("arrive")] + [tuple(c) for j in data[zone_id].get("joins", []) for c in j.get("cells", [])])
     blocked += [(c, "fence") for c in sorted(drops)]  # seen as a low fence one hops: the maker has no ledge piece, and nothing shuts unseen
     zone["walked"] -= set(drops)
-    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field)
+    walls = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#" and (part is None or inside((x, z)))} - {c for c, _ in blocked} - set(stands) - set(made.trees)
+    pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
+    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed)
+    zone["walked"] |= set(pushed)
+    opened += pushed
     for ident, cell in set_on.items():
         if ident.startswith("trigger"):  # a floor switch: its event goes with it
             made.cells[ident] = cell
