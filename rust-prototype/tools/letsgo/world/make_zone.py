@@ -1670,7 +1670,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, up, 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
+            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
@@ -2693,6 +2694,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             out += [dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land]
             files.update(theirs)
     laid = [cell for what, cell in asked if what == 'grass']
+    if not zone.get('source'):      # a place Let's Go lacks: its own tall grass, where FireRed rolls land encounters
+        laid += [cell for cell in zone.get('grass', []) if cell not in laid]
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
         model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
         made = pieces.piece(model, opens=True)

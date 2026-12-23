@@ -2876,3 +2876,22 @@ def test_the_ground_kinds_are_read_from_their_donors_to_the_end(tmp_path, monkey
     roles = {role: donor for donor, wear in got for role in wear}
     assert set(roles) == {'sand', 'ice', 'thin_ice'} and roles['ice'] is roles['thin_ice']
     assert roles['ice'][0]['materials'][0]['name'] == 'ice_made' and roles['sand'][0]['materials'][0]['name'] == 'cliff_sand'
+
+
+def test_an_added_places_grass_cells_each_stand_a_clump(tmp_path):
+    """An added zone's own `grass` (FireRed's tall grass, where land encounters roll) is seen: Let's Go's clump on each cell, once."""
+    class Grass:
+        def piece(self, name, *a, **k):
+            return 'pieces/clump.glb', set(), []
+    zone = dict(zone='z', kind='route', width=3, height=2, cells=['...', '...'], heights=[[0] * 3, [50, 0, 0]], grass=[[0, 1], [1, 0]], spots=[])
+    made, _ = make_zone.make_things([('grass', [1, 0])], zone, None, None, None, Grass(), str(tmp_path), print)
+    assert sorted(row['at'] for row in made) == [[0.5, 0.5, 1.5], [1.5, 0.0, 0.5]]
+    made, _ = make_zone.make_things([], dict(zone, source=dict(pack='area01/town001')), None, None, None, Grass(), str(tmp_path), print)
+    assert made == []      # Let's Go's zones stand their own
+
+
+def test_a_tree_mass_stands_a_tree_on_every_cell():
+    zone = dict(cells=['.####'], walls=[' ttt?'])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    stood = sorted(p['at'][0] for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree')
+    assert stood == [1.5, 2.5, 3.5]      # deep in the wood as at its edge; a cell in no list that touches no way stays bare ground
