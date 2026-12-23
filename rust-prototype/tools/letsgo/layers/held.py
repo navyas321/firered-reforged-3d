@@ -137,6 +137,7 @@ def plan_world(maps, zones, layers, held):
         shut = set()
         for layer in by_zone.get(name, []):
             place = maps.get(layer["firered"])
+            walked = walked | {tuple(c) for c in layer.get("land", [])}  # FireRed's land, made in Let's Go's sea
             walked = walked | {tuple(c) for c in layer.get("open", []) if "surf" in held or tuple(c) not in z["water"]}
             shut |= {tuple(b["cell"]) for b in layer.get("blocked", [])}
             if "cut" not in held:

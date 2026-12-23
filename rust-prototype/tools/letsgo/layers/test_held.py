@@ -107,3 +107,12 @@ def test_a_rock_or_tree_reached_from_its_other_side_is_no_leak_in_itself():
     zones = {"z": zone("z", ["......", "......"])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [3, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_land_the_layer_makes_in_the_sea_is_reached_by_surf_and_walked():
+    """FireRed: a man on an islet. The plan's zone is all sea and the layer names the land."""
+    maps = {"a": place("a", ["~~.."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", [".~~~"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}, "land": [[2, 0], [3, 0]]}]
+    assert (2, 0) in held.plan_world(maps, zones, layers, {"surf"})[0]["z"][0]
+    assert (2, 0) in held.plan_world(maps, zones, layers, set())[0]["z"][0] and (1, 0) not in held.plan_world(maps, zones, layers, set())[0]["z"][0]
