@@ -1502,10 +1502,7 @@ mod tests {
 
     #[test]
     fn the_made_worlds_guides_walk_beside_the_player() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
         let Some(layer) = laid.layers.iter().find(|l| l.firered == "pewter") else {
@@ -1629,10 +1626,7 @@ mod tests {
     /// to the nurse across her counter, and on into Route 2 (one map though Let's Go cuts it in two, D-1535).
     #[test]
     fn the_made_world_is_walked_from_route_1_into_viridian_to_the_nurse_and_on_to_route_2() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let has = |id: &str| world.maps.iter().any(|m| m.id == id);
         if !["route1", "viridian", "viridian_center", "route2"].iter().all(|id| has(id)) {
@@ -1698,18 +1692,18 @@ mod tests {
         assert_eq!((laid.shown("lab", 6), laid.shown("mr", 7)), (None, None));
     }
 
-    /// The made world a test walks: the one FR3D_WORLD_ZONES names, else the small one kept with the tests (wave 0's six places on made-up
+    /// The made world a test walks: the one FR3D_WORLD_ZONES names, else the small one kept with the tests (twelve places on made-up
     /// floors, tools/letsgo/layers/small_world.py), so these are never skipped.
     fn made_folder() -> std::path::PathBuf {
         crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING))
             .unwrap_or_else(|| crate::game_data("world.json").parent().unwrap().parent().unwrap().join("tests").join("fixtures").join("made-world"))
     }
 
-    /// The checks that only a made world of the real files can hold: its Centers, clerks, trainers, items, Pewter, Viridian City and
-    /// Let's Go's own lab floor. Where none is named they return at once, and this one line says how many did.
+    /// The checks that only a made world of the real files can hold: its Centers' healing machines and Let's Go's own lab floor. Where none
+    /// is named they return at once, and this one line says how many did.
     #[test]
     fn the_made_world_checks_that_need_the_real_files_are_counted() {
-        const REAL_ONLY: [&str; 7] = ["centers", "clerks", "standing trainers", "items", "Pewter's guides", "the walk into Viridian City", "the lab's rival battle"];
+        const REAL_ONLY: [&str; 2] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle"];
         if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             // (written to the stream itself: a passing test's eprintln is not shown)
             use std::io::Write;
@@ -1718,16 +1712,13 @@ mod tests {
         }
     }
 
-    /// The made world FR3D_WORLD_ZONES names, laid as the game lays it: its folder, its places and FireRed's people moved onto them.
-    fn made_laid() -> Option<(std::path::PathBuf, World, actors::Data)> {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return None;
-        };
+    /// The made world a test walks (made_folder), laid as the game lays it: its folder, its places and FireRed's people moved onto them.
+    fn made_laid() -> (std::path::PathBuf, World, actors::Data) {
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let mut actors = actors::Data::source();
         world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut actors);
-        Some((folder, world, actors))
+        (folder, world, actors)
     }
 
     /// The laid places, in order.
@@ -1793,7 +1784,7 @@ mod tests {
     /// A standing trainer of a made map sees at least the cell before him: one who faces a shut cell never challenges. Names every one.
     #[test]
     fn the_made_worlds_standing_trainers_face_a_walked_cell() {
-        let Some((_, world, actors)) = made_laid() else { return };
+        let (_, world, actors) = made_laid();
         let mut faults = Vec::new();
         for place in laid_places(&world) {
             let (Some(map), Some(people)) = (world.maps.iter().find(|m| m.id == place), actors.maps.get(place)) else { continue };
@@ -1831,7 +1822,11 @@ mod tests {
     /// machine's piece with its three steps, `l`, `r`, `s`. Names every Center that lacks one.
     #[test]
     fn the_made_worlds_centers_have_their_nurse_their_pc_and_their_healing_machine() {
-        let Some((folder, world, _)) = made_laid() else { return };
+        // (a healing machine is a made model: only the real files hold one)
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
+        let (folder, world, _) = made_laid();
         let laid = world.laid.as_deref().unwrap();
         let (mut faults, mut centers) = (Vec::new(), 0);
         for place in laid_places(&world) {
@@ -1867,7 +1862,7 @@ mod tests {
     /// Every clerk of a made place is reached across a counter.
     #[test]
     fn the_made_worlds_clerks_serve_across_their_counters() {
-        let Some((_, world, _)) = made_laid() else { return };
+        let (_, world, _) = made_laid();
         let (mut faults, mut clerks) = (Vec::new(), 0);
         for place in laid_places(&world) {
             let Some(map) = world.maps.iter().find(|m| m.id == place) else { continue };
@@ -1886,7 +1881,7 @@ mod tests {
     /// hidden one may be walked onto) to take it from. Names every one that cannot be taken.
     #[test]
     fn the_made_worlds_items_can_be_taken_where_they_lie() {
-        let Some((_, world, actors)) = made_laid() else { return };
+        let (_, world, actors) = made_laid();
         let mut faults = Vec::new();
         for place in laid_places(&world) {
             let (Some(map), Some(data)) = (world.maps.iter().find(|m| m.id == place), actors.maps.get(place)) else { continue };
