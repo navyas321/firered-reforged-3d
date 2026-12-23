@@ -814,7 +814,7 @@ fn main() {
     // A door opens before the step into it (door_anim.rs) where the install has a panel for it: the importer's per-door records say which
     // (a map with none keeps its doors as they were); a game with Let's Go's scenery off draws no panel, so none opens.
     if prefs.letsgo_scenery {
-        game.door_cells = models::door_cells_of_install();
+        game.door_cells = models::door_cells_of_install(&world);
     }
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
@@ -2372,7 +2372,7 @@ fn input(
         if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
             // The doors that open are the ones the scenery draws a panel for: the list follows the setting (door_anim.rs).
-            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install() } else { Default::default() };
+            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install(&s.world) } else { Default::default() };
             s.dirty = true;
             p.save();
         }

@@ -342,6 +342,69 @@ fn the_variable_s_gates_of_lance_ember_and_the_tower_work_on_made_zones() {
     assert!(!shut && walked(&app, &id, 17, 10), "the counter's barrier opens at 17 (was open before: {shut})");
 }
 
+/// FORM.md's `gates`, each kind of them, on a zone that walks the gate's cells as Let's Go's ground does: shut and opened by FireRed's own
+/// layout, script and flag or variable.
+#[test]
+fn each_kind_of_gate_is_shut_and_opened_by_firered_s_own_condition_on_a_made_zone() {
+    let by = Cell(1, 1);
+    // (place, FireRed cell, what FireRed's script reads, its value in the second state, walked before, walked after)
+    let rows: [(&str, (i32, i32), u16, u16, bool, bool); 7] = [
+        ("VermilionCity_Gym", (5, 6), 0x264, 1, false, true),          // the electric beams, both switches found
+        ("CinnabarIsland_Gym", (17, 9), 0x267, 1, false, true),        // a quiz's barrier
+        ("PokemonLeague_LoreleisRoom", (6, 2), 0x4B8, 1, false, true), // a League door
+        ("ViridianCity_Mart", (1, 4), 0x829, 1, false, true),          // the counter the parcel's errand opens
+        ("SilphCo_3F", (20, 12), 0x27D, 1, false, true),               // a card key's door (open in the layout, shut by the script)
+        ("PokemonMansion_1F", (31, 18), 0x26C, 1, true, false),        // a switch's gate, shut by the switch
+        ("VictoryRoad_1F", (12, 14), 0x4064, 100, false, true),        // a rock barrier a boulder's switch lifts
+    ];
+    let mut wrong = Vec::new();
+    for (source, (x, y), id_, value, before, after) in rows {
+        let (mut app, id) = rig_on(source);
+        let cell = Cell(x + by.0, y + by.1);
+        let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
+            l.open.push(cell);
+            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![cell], model: None, at: [0.; 3], turn: 0. });
+        };
+        made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
+        let walked = |app: &App| app.world().resource::<Simulation>().world.map(&id).terrain_walkable(cell);
+        enter_again(&mut app);
+        let first = walked(&app);
+        if id_ >= 0x4000 {
+            app.world_mut().resource_mut::<Session>().state.events.var_set(id_, value).unwrap();
+        } else {
+            set_flag(&mut app, id_);
+        }
+        // (the room's own layout afresh, as FireRed loads it)
+        made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
+        enter_again(&mut app);
+        let then = walked(&app);
+        if (first, then) != (before, after) {
+            wrong.push(format!("{source}: walked {first} then {then}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A gate's cell no script names (the path check's wider cells, layers/close.py) shuts and opens with the gate.
+#[test]
+fn a_gate_s_unnamed_cell_shuts_and_opens_with_the_gate() {
+    let (mut app, id) = rig_on("RocketHideout_B1F");
+    let by = Cell(1, 1);
+    let (named, plain) = (Cell(20 + by.0, 19 + by.1), Cell(21 + by.0, 19 + by.1));
+    let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
+        l.named.retain(|n| (n[2], n[3]) != (plain.0, plain.1));
+        l.open.extend([named, plain]);
+        l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![named, plain], model: None, at: [0.; 3], turn: 0. });
+    };
+    made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
+    enter_again(&mut app);
+    let walked = |app: &App| [named, plain].map(|c| app.world().resource::<Simulation>().world.map(&id).terrain_walkable(c));
+    assert_eq!(walked(&app), [false; 2], "shut while the grunt stands");
+    set_flag(&mut app, 0x500 + 362);
+    enter_again(&mut app);
+    assert_eq!(walked(&app), [true; 2], "open once he is beaten");
+}
+
 /// A script's cell the layer does not name stays as the zone has it.
 #[test]
 fn a_script_s_cell_with_no_name_is_not_set() {

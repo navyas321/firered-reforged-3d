@@ -709,6 +709,9 @@ pub struct Map {
     /// The name of the second layout showing now (`set_layout_named`); None while the first one shows.
     #[serde(skip)]
     pub on_layout: Option<String>,
+    /// A made zone's gate cells no script names, each with the named cell of the gate it shuts and opens with (world_layer.rs).
+    #[serde(skip)]
+    pub followers: Vec<(Cell, Cell)>,
     /// The first layout, kept while a second one shows so it can come back (the Trainer Tower's floors change with each run).
     #[serde(skip)]
     pub first_layout: Option<Box<AltLayout>>,
@@ -1042,6 +1045,7 @@ impl Map {
             fence_metatiles: Vec::new(),
             stone_metatiles: Vec::new(),
             alt_layouts: Vec::new(),
+            followers: Vec::new(),
             on_layout: None,
             first_layout: None,
         }
@@ -1210,6 +1214,12 @@ impl Map {
         self.shipped.entry(i).or_insert((self.cells[i], self.behaviors.get(i).copied().unwrap_or(0)));
         let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
         self.cells[i] = word;
+        // A gate's cells no script names shut and open with the gate's own.
+        let followers: Vec<usize> = self.followers.iter().filter(|f| f.0 == p).map(|f| self.index(f.1)).collect();
+        for j in followers {
+            self.shipped.entry(j).or_insert((self.cells[j], self.behaviors.get(j).copied().unwrap_or(0)));
+            self.cells[j] = (self.cells[j] & !0x0c00) | (word & 0x0c00);
+        }
         // decode_layout's fields of the attribute word (tools/import_world.py): behaviour bits 0-8, terrain 9-13, encounter type 24-26.
         if let Some(a) = self.metatile_attribute(metatile) {
             if let Some(b) = self.behaviors.get_mut(i) {
@@ -1419,6 +1429,7 @@ impl Map {
             fence_metatiles: Vec::new(),
             stone_metatiles: Vec::new(),
             alt_layouts: vec![],
+            followers: Vec::new(),
             on_layout: None,
             first_layout: None,
             dynamic_warps: Vec::new(),

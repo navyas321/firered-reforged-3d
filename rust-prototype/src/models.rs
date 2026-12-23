@@ -2683,8 +2683,13 @@ pub(super) fn give_meshes(
 }
 
 /// `Game::door_cells` of the install in the assets folder (its scenery manifest's door records).
-pub(super) fn door_cells_of_install() -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
-    load_scenery().door_cells()
+pub(super) fn door_cells_of_install(world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+    door_cells_on(load_scenery(), world)
+}
+fn door_cells_on(mut scenery: Scenery, world: &firered_native_prototype::World) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+    // The import's records hold FireRed's cells: a zone of the made world has cells of its own, as the drawing does (`keep_to`).
+    scenery.keep_to(world);
+    scenery.door_cells()
 }
 fn load_scenery() -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -6743,6 +6748,20 @@ mod tests {
         assert_eq!(scenery.own_ground.iter().collect::<Vec<_>>(), ["route1"]);
         assert_eq!(scenery.heights.keys().collect::<Vec<_>>(), ["route1"]);
         assert_eq!(scenery.scenes.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The import's door records hold FireRed's cells: a zone of the made world has its own, so none is taken for it.
+    #[test]
+    fn a_made_zone_takes_no_door_cell_of_fireds_map() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1"] {
+            scenery.door_panels.insert(id.to_string(), super::DoorPanels { scene: 0, records: Vec::new() });
+        }
+        let doors = super::door_cells_on(scenery, &world);
+        assert_eq!(doors.keys().collect::<Vec<_>>(), ["route1"]);
     }
     /// The same scenery on a world with no zone is left as the import made it.
     #[test]
