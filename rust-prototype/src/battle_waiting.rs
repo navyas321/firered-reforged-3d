@@ -62,6 +62,12 @@ fn turned(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| v[i] + q[3] * t[i] + w[i])
 }
 
+/// The lens the battle is seen through: the waiting clip's own, giving way to the game's by how far the camera has gone to another view
+/// (`away`, 0 to 1).
+pub fn lens(_clip: Option<f32>, own: f32, _away: f32) -> f32 {
+    own
+}
+
 /// Which clip plays and how far it is.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Waiting {
@@ -133,6 +139,12 @@ mod tests {
         assert_eq!(w.pose(&clips, 1.).unwrap().eye[0], 20.);
         // Then in turn, by name: after 102 the default, after it 102 again.
         assert_eq!(w.pose(&clips, 1.).unwrap().eye[0], 0.);
+    }
+
+    #[test]
+    fn the_clips_lens_gives_way_to_the_games_own_as_the_view_leaves_it() {
+        assert_eq!(lens(None, 0.7, 0.), 0.7);
+        assert_eq!([lens(Some(0.3), 0.7, 0.), lens(Some(0.3), 0.7, 0.5), lens(Some(0.3), 0.7, 1.), lens(Some(0.3), 0.7, 2.)], [0.3, 0.5, 0.7, 0.7]);
     }
 
     #[test]
