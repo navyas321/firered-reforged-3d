@@ -113,6 +113,17 @@ pub(super) fn open_from_menu(mut screen: ResMut<HelpScreen>, mut menu: ResMut<su
     menu.help_showing = true;
 }
 
+/// The help's button over a screen: opens the help in that screen's context and takes the press. Returns whether it opened.
+pub(super) fn open_over(screen: &mut HelpScreen, keys: &mut ButtonInput<KeyCode>, up: &super::help_system::Screens) -> bool {
+    let _ = (screen, keys, up);
+    false
+}
+
+/// Over a screen the help holds every key: what it did not use reaches nothing under it.
+pub(super) fn hold(screen: &HelpScreen, keys: &mut ButtonInput<KeyCode>) {
+    let _ = (screen, keys);
+}
+
 /// Feeds the open help the keys pressed this frame.
 pub(super) fn input(mut screen: ResMut<HelpScreen>, mut keys: ResMut<ButtonInput<KeyCode>>, session: Res<persistence::Session>) {
     let know = SaveKnows(&session);
@@ -221,6 +232,28 @@ mod tests {
         keys.press(KeyCode::Space);
         assert!(!take_keys(&mut s.flow, &mut keys, &Nothing));
         assert!(keys.just_pressed(KeyCode::Space), "no help up: the script gets A");
+    }
+
+    #[test]
+    fn the_help_opens_over_a_screen_and_the_screen_sees_no_key_while_it_is_up() {
+        let bag = ctx::Screens { bag: true, ..Default::default() };
+        let mut s = HelpScreen::default();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(crate::team_screen::NICKNAME_KEY);
+        assert!(open_over(&mut s, &mut keys, &bag));
+        assert!(s.is_open() && !keys.just_pressed(crate::team_screen::NICKNAME_KEY));
+        // every key is the help's or nobody's: the bag under it moves nothing
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::ArrowRight);
+        keys.press(KeyCode::ArrowDown);
+        hold(&s, &mut keys);
+        assert!(!keys.just_pressed(KeyCode::ArrowRight) && !keys.pressed(KeyCode::ArrowDown));
+        // no screen up: nothing opens and the press is left for the field
+        let mut s = HelpScreen::default();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(crate::team_screen::NICKNAME_KEY);
+        assert!(!open_over(&mut s, &mut keys, &ctx::Screens::default()));
+        assert!(keys.just_pressed(crate::team_screen::NICKNAME_KEY));
     }
 
     #[test]

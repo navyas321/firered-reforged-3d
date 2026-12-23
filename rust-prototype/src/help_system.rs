@@ -30,6 +30,9 @@ pub const WILD_BATTLE: u8 = 23;
 pub const TRAINER_BATTLE_SINGLE: u8 = 24;
 pub const TRAINER_BATTLE_DOUBLE: u8 = 25;
 pub const SAFARI_BATTLE: u8 = 26;
+pub const BILLS_PC: u8 = 28;
+pub const PLAYERS_PC_ITEMS: u8 = 29;
+pub const BEDROOM_PC_ITEMS: u8 = 33;
 pub const COUNT: u8 = 36;
 
 /// SetHelpContext (help_system.c 1769-1788): the context becomes `new`, except that inside a battle the BAG, the party menu and the three
@@ -70,6 +73,37 @@ pub fn context_for_map(source: &str, indoor: bool, surfing: bool, tanoby: bool) 
     }
 }
 
+/// What is up over the field when the help's button is pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Screens {
+    /// The team card's Summary, by page (0 INFO, 1 SKILLS, 2 MOVES).
+    pub summary: Option<usize>,
+    /// The team screen at one of its menus (not its list, where the button is NICKNAME).
+    pub team_menu: bool,
+    pub bag: bool,
+    pub pokedex: bool,
+    /// The TRAINER CARD, by the face up: true its back.
+    pub card_back: Option<bool>,
+    /// SAVE's question.
+    pub save: bool,
+    /// BILL's PC (the boxes).
+    pub boxes: bool,
+    /// The player's PC at its item storage.
+    pub item_pc: bool,
+    /// The player stands in his own house (the bedroom's PC).
+    pub home: bool,
+    /// Oak's welcome of a new game.
+    pub new_game: bool,
+    /// A battle waiting for the player's choice, by its context.
+    pub battle: Option<u8>,
+}
+
+/// SetHelpContext's calls from the screens: the context of what is up, None where no screen is (the field's own context is `context_for_map`).
+pub fn screen_context(s: &Screens) -> Option<u8> {
+    let _ = s;
+    None
+}
+
 /// What the game is doing when L / R (here F) is pressed, as far as FireRed's HelpSystem_Disable / HelpSystem_Enable pairs tell: the help is off from the start of a battle's
 /// transition (battle_setup.c Task_BattleStart), through an egg's hatching (daycare.c) and an evolution (evolution_scene.c, back on at the move it learns), through the
 /// SEAGALLOP's crossing (seagallop.c) and on the title screen (title_screen.c); the link's pairs (cable_club.inc, trade_scene.c, union_room_chat.c) have no counterpart here.
@@ -98,6 +132,28 @@ pub fn enabled_at(m: Moment) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_screen_fire_red_sets_a_context_on_gives_the_help_that_context() {
+        let none = Screens::default();
+        assert_eq!(screen_context(&none), None);
+        let at = |s: Screens| screen_context(&s);
+        assert_eq!(at(Screens { bag: true, ..none }), Some(BAG));
+        assert_eq!(at(Screens { team_menu: true, ..none }), Some(PARTY_MENU));
+        for (page, want) in [(0, POKEMON_INFO), (1, POKEMON_SKILLS), (2, POKEMON_MOVES)] {
+            assert_eq!(at(Screens { summary: Some(page), team_menu: true, ..none }), Some(want));
+        }
+        assert_eq!(at(Screens { pokedex: true, ..none }), Some(POKEDEX));
+        assert_eq!(at(Screens { card_back: Some(false), ..none }), Some(TRAINER_CARD_FRONT));
+        assert_eq!(at(Screens { card_back: Some(true), ..none }), Some(TRAINER_CARD_BACK));
+        assert_eq!(at(Screens { save: true, ..none }), Some(SAVE));
+        assert_eq!(at(Screens { boxes: true, ..none }), Some(BILLS_PC));
+        assert_eq!(at(Screens { item_pc: true, ..none }), Some(PLAYERS_PC_ITEMS));
+        assert_eq!(at(Screens { item_pc: true, home: true, ..none }), Some(BEDROOM_PC_ITEMS));
+        assert_eq!(at(Screens { new_game: true, ..none }), Some(NEW_GAME));
+        // in a battle the BAG and the team's pages keep the battle's own help
+        assert_eq!(at(Screens { battle: Some(WILD_BATTLE), bag: true, ..none }), Some(WILD_BATTLE));
+    }
 
     #[test]
     fn a_battle_keeps_its_context_over_the_bag_and_the_party_pages() {
