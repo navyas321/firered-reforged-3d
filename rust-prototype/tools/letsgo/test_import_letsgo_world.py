@@ -107,3 +107,13 @@ def test_without_brilliant_diamond_s_files_the_second_dress_is_said_to_be_left_o
     said = []
     assert stage.dress(None, str(tmp_path), said.append) == []
     assert 'Brilliant Diamond' in said[0]
+
+
+def test_setup_s_screen_reads_one_plain_line_before_each_step(tmp_path):
+    ran, said = [], []
+    stage.make('romfs', game(tmp_path), say=lambda line: (said.append(line), ran.append(('said', line))), steps=fakes(ran))
+    lines = [line for line in said if line in stage.SCREEN]
+    assert lines == list(stage.SCREEN) and len(lines) == 5
+    # each stands before its step
+    order = [e[1] if e[0] == 'said' else e[0] for e in ran if e[0] != 'said' or e[1] in stage.SCREEN]
+    assert order == [x for pair in zip(stage.SCREEN, ('read', 'lay', 'added', 'make', 'dress')) for x in pair]
