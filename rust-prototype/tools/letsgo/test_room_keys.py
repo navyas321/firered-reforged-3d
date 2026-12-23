@@ -1,4 +1,4 @@
-"""Design 3.2: an update keeps a named room whose key stands."""
+"""Design 3.2: the rooms' keys, and that a row overrules them."""
 import os
 import shutil
 
@@ -49,3 +49,9 @@ def test_a_room_stands_only_with_the_same_key_its_entry_and_every_file(tmp_path)
 
 def test_no_keys_file_keeps_nothing(tmp_path):
     assert room_keys.stand(str(tmp_path), {'a'}, {'a': 'k'}, {'a': {}}, lambda rooms: set()) == set()
+
+
+def test_a_row_that_names_a_room_makes_it_again_though_its_key_stands():
+    said = []
+    assert room_keys.rooms_to_make({'a', 'b'}, {'a'}, said.append) == {'a', 'b'}
+    assert said == ['rooms: 1 named rooms have the key they were made from; a row names them, so they are made again']

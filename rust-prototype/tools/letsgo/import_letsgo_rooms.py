@@ -8567,10 +8567,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 path = os.path.join(dest, entry)
                 shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
         else:
-            stood = room_keys.stand(dest, remade, keys, old["rooms"], files_of)
-            if stood:      # design 3.2: its inputs are the ones it was made from, so it is the same room
-                remade = remade - stood
-                log(f"rooms: {len(stood)} rooms kept by their keys")
+            remade = room_keys.rooms_to_make(remade, room_keys.stand(dest, remade, keys, old["rooms"], files_of), log)
             # D-1426: a file a finished room of a stopped run wrote is not cleared: it is that room's new one
             kept_files = set().union(*[got[1] for got in (goes_on.read(dest, name) for name in remade) if got]) if goes_on.on() else set()
             for f in files_to_clear(old["rooms"], remade):

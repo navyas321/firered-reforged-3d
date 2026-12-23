@@ -3,7 +3,7 @@
 The key is coarse on purpose: the text of EVERY function `make_one_room` can reach (not only what ran: a worker makes many rooms and keeps what it
 read, so a trace of one room would miss functions), the constants of their modules, the data files the code names, the room's own rows, the game's
 files and the Python. A change in any of them makes every room again; a change outside the rooms (the maps, the water, the walls) makes none.
-An equal key means the same inputs and so the same files, which is why it may overrule a row that names the room."""
+An equal key never overrules a row that names the room (rooms_to_make)."""
 import hashlib
 import json
 import os
@@ -68,6 +68,14 @@ def save(dest, keys):
     with open(path + '.part', 'w', encoding='utf-8') as f:
         json.dump({'version': VERSION, 'rooms': keys}, f, indent=1, sort_keys=True)
     os.replace(path + '.part', path)
+
+
+def rooms_to_make(named, stood, log):
+    """A row that names a room ALWAYS makes it again: it is the release's own word that the room changed, and a room kept wrongly costs more than one
+    made again. A key that stands is only said, never acted on."""
+    if stood:
+        log(f'rooms: {len(stood)} named rooms have the key they were made from; a row names them, so they are made again')
+    return set(named)
 
 
 def stand(dest, names, now, old_entries, files_of):
