@@ -11,6 +11,7 @@ Diamond's into this one form; `example/move.json` is a made-up one. Nothing here
 | `rate` | frames a second of every `at` and `to`: 60 (Let's Go), 30 (Brilliant Diamond) |
 | `end` | the last frame |
 | `steps` | in time order (of one frame, the file's order) |
+| `solid`, `premultiplied` | Brilliant Diamond: the alpha is taken for 1 (lying over, it is drawn as a solid thing); the picture's colour already carries its alpha |
 | `unread` | `{"code", "count", "frames"}`: what the game has there and the reader does not know, by its opcode or command name |
 | `counts` | `{"read", "likely", "unread"}`: `likely` = read under a name that is the best one, not a sure one |
 

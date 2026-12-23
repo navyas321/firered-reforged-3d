@@ -135,7 +135,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
@@ -397,17 +397,23 @@ pub(super) fn draw(
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
             let second = second.unwrap_or_default();
+            // How it is laid on (`made_material`): added, solid where it lies over with its alpha taken for 1, premultiplied.
+            let lay: u8 = match s.blend {
+                Blend::Over if emitter.premultiplied => 3,
+                Blend::Over if emitter.solid => 2,
+                Blend::Over => 0,
+                _ => 1,
+            };
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay))
                 .or_insert_with(|| {
                     let image = image_of(&mut kit, &server, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
-                    let added = if s.blend == Blend::Over { 0. } else { 1. };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(added, f32::from(combine as u8), f32::from(u8::from(s.screen)), 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), 0.) };
                     twos.add(TwoColour { particle, picture: image })
                 })
                 .clone();
@@ -430,7 +436,10 @@ pub(super) fn draw(
             .or_insert_with(|| {
                 let image = image_of(&mut kit, &server, picture);
                 let (size, corner) = cell_of(picture, s.cell);
-                let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                let [mut r, mut g, mut b, a] = step.map(|v| f32::from(v) / 16.);
+                if s.screen {
+                    (r, g, b) = (r.powf(2.2), g.powf(2.2), b.powf(2.2));
+                }
                 // The material cannot take light away: a subtracting picture darkens by its shape instead.
                 let ([r, g, b], alpha_mode) = match s.blend {
                     Blend::Over => ([r, g, b], AlphaMode::Blend),

@@ -122,8 +122,11 @@ def colours(e, t):
 # the first times the picture, that plus the second times one less the picture, that plus the second (1 and 3 are a reading)
 COMBINES = {0: 'colour', 1: 'picture', 2: 'mix', 3: 'add'}
 DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 'none'}
-# (`_SrcColor`, `_DestColor`): source alpha with one adds, with one less the source alpha lies over
-BLENDS = {(5.0, 1.0): 'add', (5.0, 10.0): 'over'}
+# (`_SrcColor`, `_DestColor`, `_BlendOpColor`), Unity's numbers (0 zero, 1 one, 3 source colour, 4 one less what is behind, 5 source
+# alpha, 10 one less source alpha; op 0 add, 2 what is behind less the picture): the word, and what else the player is to do. (1, 0)
+# is drawn solid, its picture not cut by its alpha (a reading); (1, 1) adds with the alpha taken for 1 (a reading).
+BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
+          (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sub-emitter', 'trail')
 MODULES = (('SubModule', 'sub-emitter'), ('TrailModule', 'trail'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
@@ -246,8 +249,12 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['fall'] = fall
     if material:
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
-        pair = (material.get('_SrcColor', 5.0), material.get('_DestColor', 10.0))
-        if pair not in BLENDS:
+        pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
+        if pair in BLENDS:
+            e['blend'], also = BLENDS[pair]
+            if also:
+                e[also] = True
+        else:
             unread.add('blend pair')
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):

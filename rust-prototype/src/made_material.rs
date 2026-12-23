@@ -34,6 +34,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
     }
     let alpha = clamp(t.a * p.first.a, 0.0, 1.0);
+    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
+    if (p.added.x > 2.5) {
+        return vec4<f32>(colour * p.first.a, alpha);
+    }
+    if (p.added.x > 1.5) {
+        return vec4<f32>(colour, 1.0);
+    }
     // An added picture is given multiplied by its own alpha, with none to cover what is behind.
     if (p.added.x > 0.5) {
         return vec4<f32>(colour * alpha, 0.0);
@@ -48,7 +55,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x above a half: added; y: the combine; z above a half: screen values.
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values.
     pub added: Vec4,
 }
 
@@ -67,7 +74,12 @@ impl Material for TwoColour {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        if self.particle.added.x > 0.5 { AlphaMode::Add } else { AlphaMode::Blend }
+        match self.particle.added.x as u8 {
+            1 => AlphaMode::Add,
+            2 => AlphaMode::Opaque,
+            3 => AlphaMode::Premultiplied,
+            _ => AlphaMode::Blend,
+        }
     }
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {

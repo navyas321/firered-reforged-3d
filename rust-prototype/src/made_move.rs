@@ -229,6 +229,10 @@ pub struct Emitter {
     pub tint_low: Vec<[f32; 4]>,
     pub tint_alpha: Vec<[f32; 2]>,
     pub tint_alpha_low: Vec<[f32; 2]>,
+    /// Brilliant Diamond's blend pairs beyond the five words: the alpha taken for 1 (lying over, a solid thing), and a picture
+    /// whose colour already carries its alpha.
+    pub solid: bool,
+    pub premultiplied: bool,
     /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
     pub combine: String,
     /// Brilliant Diamond, when not a billboard: `stretched`, `flat`, `upright`, `mesh`, `none`; the quad moved by these shares of
@@ -1270,7 +1274,7 @@ impl Made {
             };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
-            let rgba = [own[0], own[1], own[2], alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low)];
+            let rgba = [own[0], own[1], own[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) }];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 let any = (r(8) * cells as f32) as u32 % cells;
