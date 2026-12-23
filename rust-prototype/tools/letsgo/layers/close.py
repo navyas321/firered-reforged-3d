@@ -168,6 +168,23 @@ def _rewalk(layer, actor, was, to, floor):
     return bool(new)
 
 
+DOORWAY = 3  # the widest straight run of floor between walls a door is made for
+LOOSE = 4000  # a door's cell with no wall near beside it weighs as much as four in a doorway
+
+
+def in_a_gap(cell, floor):
+    """Whether walls stand at both ends of the floor's straight run through `cell`, one way or the other, a door's width apart."""
+    for dx, dy in ((1, 0), (0, 1)):
+        run = 1
+        for way in (1, -1):
+            x, y = cell[0] + way * dx, cell[1] + way * dy
+            while (x, y) in floor and run <= DOORWAY:
+                run, x, y = run + 1, x + way * dx, y + way * dy
+        if run <= DOORWAY:
+            return True
+    return False
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
@@ -202,6 +219,8 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
+        weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
     pads = case.get("pads", ())
     through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
     for _ in range(4):
