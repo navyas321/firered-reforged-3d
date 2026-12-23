@@ -48,6 +48,12 @@ def models_of(move, held):
     return out
 
 
+def animated_of(models, held):
+    """The .glb files of `models` (models_of's) that carry an animation of their own."""
+    moving = {m['file'] for m in held.values() if m.get('animation')}
+    return sorted(set(models.values()) & moving)
+
+
 def mapped(img, channels):
     """The picture as the game samples it: each of red, green, blue and alpha from where the picture's header says (0 nothing,
     1 full, 2 to 5 the stored red, green, blue, alpha)."""
@@ -159,6 +165,7 @@ def make(waza, out_dir, manifest):
                     infos[step['file']] = lg_particle.read(data)['pictures']
             made = merge(move, records, manifest['particles'])
             made['models'] = models_of(move, manifest.get('models', {}))
+            made['animated'] = animated_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)

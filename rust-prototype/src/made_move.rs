@@ -151,6 +151,9 @@ struct File {
     /// The effect model Setup made whole for each name a `model` step gives.
     #[serde(default)]
     models: HashMap<String, String>,
+    /// Those of them that have an animation of their own.
+    #[serde(default)]
+    animated: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -160,6 +163,7 @@ pub struct Made {
     steps: Vec<Step>,
     pub files: HashMap<String, Vec<Emitter>>,
     pub models: HashMap<String, String>,
+    animated: Vec<String>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -171,6 +175,8 @@ pub struct Model {
     /// Radians about x, y and z, turned y first, then x, then z (guessed: the order is not read).
     pub rot: [f32; 3],
     pub scale: [f32; 3],
+    /// Where its own animation stands, in seconds since its step began; `None`: it has none.
+    pub secs: Option<f32>,
 }
 
 /// Where a Pokemon's point stands and which way its owner faces (radians about the up axis; 0 looks along +z).
@@ -423,7 +429,7 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, files: file.files, models: file.models })
+        Ok(Made { rate, end, steps, files: file.files, models: file.models, animated: file.animated })
     }
 
     pub fn secs(&self) -> f32 {
@@ -571,6 +577,7 @@ impl Made {
                 pos,
                 rot: [x, yaw + y, z],
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
+                secs: self.animated.contains(file).then(|| (frame - s.at) / self.rate),
             });
         }
         out
@@ -949,7 +956,7 @@ mod tests {
                 {"at":20,"to":40,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,0,0]},
                 {"at":20,"to":20,"do":"model_turn","handle":3,"rot":[0,90,0],"relative":1},
                 {"at":50,"to":50,"do":"model_visible","handle":3,"visible":0}]},
-              "files":{},"models":{"made.gfbmdl":"models/made.glb"}}"#,
+              "files":{},"models":{"made.gfbmdl":"models/made.glb"},"animated":["models/made.glb"]}"#,
         )
         .expect("the made-up move reads");
         assert!(m.models(9., anchor).is_empty());
@@ -958,6 +965,7 @@ mod tests {
         assert_eq!(at(10.).len(), 1);
         let one = &at(10.)[0];
         assert_eq!((one.handle, one.file.as_str(), one.scale), (3, "models/made.glb", [0.5; 3]));
+        assert_eq!((one.secs, at(40.)[0].secs), (Some(0.), Some(0.5)));
         assert!((one.pos[1] - 5.).abs() < 1e-4 && (one.rot[1] - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{one:?}");
         assert!((at(30.)[0].pos[1] - 3.).abs() < 1e-4);
         assert!((at(45.)[0].rot[1] - std::f32::consts::PI).abs() < 1e-4);

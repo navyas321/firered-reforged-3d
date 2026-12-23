@@ -33,6 +33,31 @@ pub(super) struct MadeTwo;
 pub(super) struct MadeModel {
     handle: u32,
     file: String,
+    /// Its own animation, where it has one, and where that stands (seconds).
+    clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
+    secs: f32,
+}
+
+/// Holds each effect model's own animation at its step's moment: the players come with the scene, a few frames after it.
+pub(super) fn pose(
+    mut c: Commands,
+    models_up: Query<(Entity, &MadeModel)>,
+    children: Query<&Children>,
+    mut players: Query<(&mut AnimationPlayer, Has<AnimationGraphHandle>)>,
+) {
+    for (root, model) in &models_up {
+        let Some((graph, node)) = &model.clip else { continue };
+        for part in children.iter_descendants(root) {
+            let Ok((mut player, worn)) = players.get_mut(part) else { continue };
+            if !worn {
+                c.entity(part).insert(AnimationGraphHandle(graph.clone()));
+            }
+            // Past its end it holds its last pose.
+            let active = player.play(*node);
+            active.set_speed(0.);
+            active.seek_to(model.secs);
+        }
+    }
 }
 
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
@@ -85,7 +110,8 @@ pub(super) fn draw(
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<MadeSprite>, Without<MadeTwo>)>,
     mut twos: ResMut<Assets<TwoColour>>,
     mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility), With<MadeTwo>>,
-    mut models_up: Query<(Entity, &MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
+    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
     mut pokemon: Query<&mut models::Character>,
 ) {
     if !screen.active {
@@ -153,7 +179,7 @@ pub(super) fn draw(
         }
     }
 
-    // The effect models: one entity each while its step holds it. Their own animations are not played yet.
+    // The effect models: one entity each while its step holds it, its own animation held by `pose`.
     let standing = m.models(frame, anchor);
     for (e, was, _) in &models_up {
         if !standing.iter().any(|s| s.handle == was.handle && s.file == was.file) {
@@ -163,10 +189,18 @@ pub(super) fn draw(
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
-            Some((_, _, mut transform)) => *transform = place,
+            Some((_, mut was, mut transform)) => {
+                was.secs = s.secs.unwrap_or(0.);
+                *transform = place;
+            }
             None => {
-                let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{}", s.file)));
-                c.spawn((MadeModel { handle: s.handle, file: s.file }, SceneRoot(scene), place));
+                let path = format!("letsgo_effects/{}", s.file);
+                let clip = s.secs.map(|_| {
+                    let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(0).from_asset(path.clone())));
+                    (graphs.add(graph), node)
+                });
+                let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
+                c.spawn((MadeModel { handle: s.handle, file: s.file, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place));
             }
         }
     }

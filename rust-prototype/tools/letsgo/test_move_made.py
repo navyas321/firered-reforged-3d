@@ -23,6 +23,9 @@ def test_a_move_holds_the_whole_effect_models_its_steps_name():
                       {'do': 'model', 'file': 'none.gfbmdl'}, {'do': 'model_place', 'handle': 1}]}
     held = {'made': {'file': 'models/made.glb', 'complete': True}, 'lacking': {'file': 'models/lacking.glb', 'complete': False}}
     assert made.models_of(move, held) == {'made.gfbmdl': 'models/made.glb'}
+    assert made.animated_of({'made.gfbmdl': 'models/made.glb'}, held) == []
+    held['made']['animation'] = 'made/made.gfbanmcfg'
+    assert made.animated_of({'made.gfbmdl': 'models/made.glb'}, held) == ['models/made.glb']
 
 
 def test_an_emitter_the_manifest_names_otherwise_gets_no_picture():
