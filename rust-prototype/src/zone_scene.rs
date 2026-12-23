@@ -23,9 +23,6 @@ impl ZoneScenes {
 
 /// `folder` as a path under the asset folder, with forward slashes; None for a folder elsewhere.
 pub(super) fn asset_path(folder: &Path, asset_root: &Path) -> Option<String> {
-    if folder.exists() {
-        return None;
-    }
     let (folder, root) = (folder.canonicalize().ok()?, asset_root.canonicalize().ok()?);
     let rest = folder.strip_prefix(&root).ok()?;
     Some(rest.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))

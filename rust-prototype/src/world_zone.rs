@@ -291,8 +291,41 @@ pub struct Placed {
     pub scale: [f32; 3],
 }
 
-pub fn drawing(_folder: &Path, _zone: &str, _offset: Cell) -> Result<Vec<Placed>, String> {
-    Ok(Vec::new())
+#[derive(Deserialize)]
+struct Piece {
+    model: String,
+    at: [f32; 3],
+    #[serde(default)]
+    turn: f32,
+    #[serde(default = "whole")]
+    scale: [f32; 3],
+}
+
+fn whole() -> [f32; 3] {
+    [1.; 3]
+}
+
+#[derive(Deserialize)]
+struct Pieces {
+    pieces: Vec<Piece>,
+}
+
+/// What draws the zone `zone`, lying `offset` cells from the one that is drawn: its model and its pieces (either may be missing), each
+/// half a cell off its own zero (`placed`).
+pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, String> {
+    let stand = |at: [f32; 3]| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32]);
+    let mut out = Vec::new();
+    let model = format!("models/{zone}.glb");
+    if folder.join(&model).is_file() {
+        out.push(Placed { file: model, at: stand([0.; 3]), turn: 0., scale: whole() });
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if list.is_file() {
+        let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+        let pieces: Pieces = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", list.display()))?;
+        out.extend(pieces.pieces.into_iter().map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
+    }
+    Ok(out)
 }
 
 /// The zone and cell of the spot `id`: what a walk to a target is given.

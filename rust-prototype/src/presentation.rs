@@ -3295,7 +3295,7 @@ pub(super) fn build_ahead_border(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead_border");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -4913,7 +4913,7 @@ pub(super) fn build_ahead(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -5225,7 +5225,7 @@ pub(super) fn build_ahead_scenery(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead_scenery");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();

@@ -1245,6 +1245,10 @@ impl Scenery {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
+        // A made zone's floor is its own, whatever the scenery setting says.
+        if let Some(h) = self.zones.get(map).and_then(|m| firered_native_prototype::world_zone::height_at(m, x, z)) {
+            return h;
+        }
         if !enabled { return 0. }
         self.stood_at(map, x, z) + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
     }
