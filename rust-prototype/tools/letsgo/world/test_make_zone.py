@@ -1147,6 +1147,17 @@ def test_an_added_room_s_back_and_side_walls_are_let_s_go_s_and_what_stands_free
     assert (2.5, 2.5) in blocks and (2.5, 4.5) in blocks, 'the free cell and the near side keep the block'
 
 
+def test_an_added_room_s_low_wall_wears_the_wall_s_skirting_and_top_on_the_sides_one_sees():
+    """The low block of a shut cell standing free was bare: it wears the same cut of the wall, as low as the block, just outside its open faces."""
+    zone = dict(zone='house', width=5, height=4, cells=['#####', '#...#', '#.#.#', '#...#'], heights=[[0] * 5] * 4)
+    edge = dict(model='pieces/long.glb', length=2, top=0, faces=[0, 90, 270], lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', -0.5)]},
+                corner=None, low=0.5)
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
+    low = [p for p in make_zone.dressed(zone, dress) if p['scale'] == [1, 0.5, 1]]
+    assert sorted((p['turn'], p['at']) for p in low) == [(0, [2.5, -0.25, 3.04]), (90, [3.04, -0.25, 2.5]), (270, [1.96, -0.25, 2.5])]
+    assert {p['model'] for p in low} == {'pieces/one.glb'}
+
+
 def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     """A Center, a Mart, a gym, a cave room and a home all wore one house's wall: FireRed's second tileset says which room it is."""
     of = lambda tileset, kind='room', name='x': make_zone.dress_kind(dict(zone=name, kind=kind, **({'tileset': tileset} if tileset else {})))

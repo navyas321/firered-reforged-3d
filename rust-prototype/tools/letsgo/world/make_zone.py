@@ -970,6 +970,13 @@ def dressed(zone, dress, taken=()):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
+                # a room's low block wears the wall cut's skirting and top, as low as the block, a hair outside the faces one can see
+                cut = edges.get('r', {})
+                for (dx, dz), turn in made_edges.SIDES if 'low' in cut else ():
+                    if turn in cut['faces'] and (x + dx, z + dz) in open_:
+                        uri, lift = cut['lengths'][min(cut['lengths'])][0]
+                        out.append(dict(model=uri, at=[round(x + 0.5 + 0.54 * dx, 4), round(height(x, z) + lift * cut['low'], 4), round(z + 0.5 + 0.54 * dz, 4)],
+                                        turn=turn, scale=[1, cut['low'], 1], dress=True))
     return out
 
 
@@ -1233,7 +1240,8 @@ def kind_dress(romfs, world, work, kind):
     if 'rock' in entry:      # a cave's own rock along its shut cells, by the run's shape; the block stays where none is cut
         made, theirs = edge_shapes(romfs, world, work, entry['rock'])
         if made:
-            extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}))}, rock=True)
+            extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}),
+                                               **({'low': entry['rock']['low']} if 'low' in entry['rock'] else {}))}, rock=True)
             files |= theirs
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
 
