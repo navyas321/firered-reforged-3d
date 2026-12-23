@@ -107,12 +107,106 @@ impl Laid {
     }
 }
 
-/// One place of the actor data.
-fn lay_actors(_map: &mut actors::Map, _layer: &Layer, _events: &[(Cell, Cell)]) {}
+/// One place of the actor data; `events` are the known pairs of the place's warps, signs, hidden items and `named` cells.
+fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
+    let person = |id: u16| layer.cells.get(&format!("npc:{id}")).copied();
+    let mut known: Vec<(Cell, Cell)> = map.objects.iter().filter_map(|o| person(o.local_id).map(|to| (o.at, to))).collect();
+    known.extend(map.coords.iter().filter_map(|c| layer.cells.get(&event("trigger", c.at)).map(|to| (c.at, *to))));
+    known.extend_from_slice(events);
+    for object in &mut map.objects {
+        if let Some(to) = person(object.local_id).or_else(|| plan_cell(&known, object.at)) {
+            object.at = to;
+        }
+    }
+    for hidden in &mut map.hidden {
+        if let Some(to) = layer.cells.get(&event("hidden", hidden.at)).copied().or_else(|| plan_cell(&known, hidden.at)) {
+            hidden.at = to;
+        }
+    }
+    let mut lines = Vec::new();
+    for coord in &mut map.coords {
+        let id = event("trigger", coord.at);
+        if let Some(to) = layer.cells.get(&id).copied().or_else(|| plan_cell(&known, coord.at)) {
+            coord.at = to;
+        }
+        // A line of trigger cells fires on any cell of the zone's line: the same coord, once on each of them.
+        for line in layer.triggers.iter().filter(|t| t.events.contains(&id)) {
+            lines.extend(line.cells.iter().map(|&at| actors::Coord { at, ..coord.clone() }));
+        }
+    }
+    for extra in lines {
+        if !map.coords.iter().any(|c| c.at == extra.at && c.variable == extra.variable && c.value == extra.value) {
+            map.coords.push(extra);
+        }
+    }
+}
 
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
-pub fn lay(zones: World, _layers: Vec<Layer>, _present: &World, _heal: &HashMap<String, Cell>) -> Result<World, String> {
-    Ok(zones)
+pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>) -> Result<World, String> {
+    let mut laid = Laid { layers, known: HashMap::new() };
+    for (i, layer) in laid.layers.iter().enumerate() {
+        if laid.layers[..i].iter().any(|other| other.firered == layer.firered) {
+            return Err(format!("{}: two zones for one FireRed place are not laid yet", layer.firered));
+        }
+    }
+    let mut world = zones;
+    for map in &mut world.maps {
+        let zone = map.id.clone();
+        for warp in &mut map.warps {
+            warp.map = laid.place_of(&warp.map).to_owned();
+        }
+        for connection in &mut map.connections {
+            connection.map = laid.place_of(&connection.map).to_owned();
+        }
+        for (to, _) in &mut map.joined {
+            *to = laid.place_of(to).to_owned();
+        }
+        let Some(layer) = laid.layers.iter().find(|l| l.zone == zone) else { continue };
+        let place = present.maps.iter().find(|m| m.id == layer.firered).ok_or_else(|| format!("Layer {zone}: the game has no place {}", layer.firered))?;
+        // The layer's own cells: people by their local id, the rest by the cell their id names.
+        let mut known: Vec<(Cell, Cell)> = place.npcs.iter().filter_map(|n| layer.cells.get(&format!("npc:{}", n.local_id)).map(|to| (n.at, *to))).collect();
+        let mut ids: Vec<(&String, &Cell)> = layer.cells.iter().collect();
+        ids.sort_by_key(|(id, _)| id.as_str());
+        known.extend(ids.into_iter().filter_map(|(id, to)| cell_of(id).map(|from| (from, *to))));
+        known.extend(layer.named.iter().map(|n| (Cell(n[0], n[1]), Cell(n[2], n[3]))));
+        let mut new = place.clone();
+        new.npcs = place.npcs.iter().filter_map(|n| {
+            let at = layer.cells.get(&format!("npc:{}", n.local_id)).copied().or_else(|| plan_cell(&known, n.at))?;
+            map.in_bounds(at).then(|| crate::Npc { at, ..n.clone() })
+        }).collect();
+        new.signs = place.signs.iter().filter_map(|s| {
+            let at = layer.cells.get(&event("sign", s.at)).copied().or_else(|| plan_cell(&known, s.at))?;
+            map.in_bounds(at).then(|| crate::Sign { at, ..s.clone() })
+        }).collect();
+        // The grid, the ways and the heights are the zone's; nothing of FireRed's cells stays.
+        (new.spawn, new.tiles, new.cells, new.behaviors, new.encounter_types) =
+            (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
+        (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
+            (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
+        (new.terrains, new.alt_layouts, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
+        (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
+        (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
+        laid.known.insert(new.id.clone(), known);
+        *map = new;
+    }
+    // Where one wakes after a heal: the laid zone's heal spot. A heal place that is not laid has none.
+    world.respawns = present.respawns.iter().map(|r| {
+        let mut r = r.clone();
+        let zone = r.map.as_deref().and_then(|m| laid.zone_of(m));
+        match zone.and_then(|z| heal.get(z)) {
+            Some(cell) => (r.x, r.y) = (cell.0, cell.1),
+            None => r.map = None,
+        }
+        (r.fly_map, r.fly_x, r.fly_y) = (None, 0, 0);
+        r
+    }).collect();
+    let indoor: HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
+    for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
+        warp.to_indoor = indoor.get(&warp.map).copied();
+    }
+    world.laid = Some(Arc::new(laid));
+    world.validate()?;
+    Ok(world)
 }
 
 #[cfg(test)]
