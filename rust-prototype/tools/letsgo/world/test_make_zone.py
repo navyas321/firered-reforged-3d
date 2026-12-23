@@ -923,3 +923,24 @@ def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_pa
     assert [out.get((x, z)) for _, x, z in rows] == ['fence'] * 3 + ['rocks'] * 2 + ['hedge'] * 3 + ['tree']
     inside = stood('cave')
     assert [inside.get((x, z)) for _, x, z in rows] == ['fence'] * 3 + ['cavewall'] * 6
+
+
+def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
+    """The Sevii harbours are walked into going south: FireRed's red roof over the water is a building. It was left out as a way through."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~', '~~~~#####~~~~', '~~~~#####~~~~', '~~~~~~~~~~~~~']
+    zone = dict(zone='isle', kind='town', width=13, height=8, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+    asked = []
+
+    class Halls:
+        def building(self, source, to, *cut):
+            asked.append(to)
+            return 'pieces/hall.glb', set(), (-2.0, -2.5, 3.0, 0.5), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        assert asked == [json.load(f)['buildings']['hall']['door']]
+    assert [row['house'] for row in rows] == ['isle:door:0'] and rows[0]['at'][0] == 6.5 and rows[0]['at'][2] > 4.5
+    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    assert taken and not taken & walked, 'the hall stands on the blocked cells and on no walked one'

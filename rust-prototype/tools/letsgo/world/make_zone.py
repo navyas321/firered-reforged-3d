@@ -743,6 +743,18 @@ def built_gates(model, origin):
     return rest, gates
 
 
+def block_from(cells, start):
+    """The blocked cells ('#') joined to `start`, or nothing where it is not blocked."""
+    shut = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] == '#'
+    found, todo = set(), [start] if shut(start) else []
+    while todo:
+        c = todo.pop()
+        if c not in found:
+            found.add(c)
+            todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if shut((c[0] + dx, c[1] + dz))]
+    return found
+
+
 def buildings(zone, zones, pieces, log=print):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`)."""
@@ -758,6 +770,14 @@ def buildings(zone, zones, pieces, log=print):
         # FireRed's cave door has no arrow (an arrow warp is a way through: nothing stands there)
         cave = door.get('dir') is None and door.get('cells') and dest and dest.get('kind') == 'cave'
         kind = 'cave' if cave else kind
+        x, z = door['cells'][0] if door.get('cells') else (0, 0)
+        # a harbour is walked into going south: its hall (FireRed's red roof over the water) fills the blocked cells below the door
+        if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
+            foot = block_from(zone.get('cells', []), (x, z + 1))
+            if foot:
+                kind = 'hall'
+                xs = sorted(c[0] for c in foot)
+                x, z = (xs[0] + xs[-1]) // 2, max(c[1] for c in foot)
         if not kind or kind not in table:
             continue
         found = pieces.building(table[kind]['from'], table[kind]['door'], *([made_buildings.gate] if cave else []))
@@ -765,7 +785,8 @@ def buildings(zone, zones, pieces, log=print):
             log('world: %s: no %s is cut from %s: the door %s stands in the trees' % (zone['zone'], kind, table[kind]['from'], door['id']))
             continue
         uri, pictures, covers, lift, leaf = found
-        x, z = door['cells'][0]
+        if door.get('dir') == 'south':
+            leaf = None      # FireRed draws the hall from behind: no door leaf faces the one who looks
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
         size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
