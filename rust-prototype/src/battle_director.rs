@@ -1444,6 +1444,8 @@ pub(super) struct Player {
     /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
     /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
+    /// The health boxes a made move has put out of sight, set by move_screen.rs like `mon_pose`.
+    pub boxes_hidden: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.

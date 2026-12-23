@@ -221,6 +221,9 @@ pub struct Stage {
     pub turn: [[f32; 3]; 2],
     /// Whether the trainers are seen.
     pub trainers: bool,
+    /// Whether the user's and the target's health boxes are seen, and the other Pokemon's.
+    pub boxes: [bool; 2],
+    pub other_boxes: bool,
     /// How many times as fast each Pokemon's clip runs (1: its own pace; 0: it stands frozen).
     pub speed: [f32; 2],
     /// Whether the Pokemon that are neither are seen.
@@ -485,7 +488,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, others: true };
+        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
@@ -510,6 +513,8 @@ impl Made {
                 "visible_others" => out.others = s.visible != 0,
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
                 "trainers" => out.trainers = s.visible != 0,
+                "gauge" => out.boxes[who] = s.visible != 0,
+                "gauges" => (out.boxes, out.other_boxes) = ([s.visible != 0; 2], s.visible != 0),
                 // Degrees in the file; a relative turn goes on from where it stands. Which way each angle goes is not read.
                 "turn" => {
                     let to = s.rot.map(f32::to_radians);
