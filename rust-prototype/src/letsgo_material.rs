@@ -4313,6 +4313,17 @@ mod picture_turn_tests {
         assert!(body.contains("pbr_input.material.emissive.rgb"), "{body}");
     }
 
+    /// A plant's rim colour (green) and a grass card's (teal) were added alone, as the firs' was.
+    #[test]
+    fn a_plant_s_and_a_grass_card_s_rim_is_their_own_colour_times_the_materials() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        let plant = block.split("let plant =").nth(1).expect("what a plant is").split(';').next().unwrap();
+        assert!(plant.contains("F_LEAVES") && plant.contains("lg.rim.w > 1.5"), "the made world's leaves, not every object: {plant}");
+        assert!(plant.contains("F_CARD"), "the grass cards: {plant}");
+        assert!(block.contains("|| plant)"), "takes the crown's way: {block}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
