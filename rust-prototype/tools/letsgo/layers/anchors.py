@@ -355,6 +355,41 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
     return out
 
 
+BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
+
+
+def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), scenes=None):
+    """One whose scene a step box starts stands by that box, the offset FireRed gives him, on a walked cell (BUG-4496652c: Pewter's gym
+    guide spoke from 50 cells away); Let's Go's own person spots are for the others. Moves `cells`; -> the events moved."""
+    boxes = [tuple(c["at"]) for c in place.get("coords", []) if "trigger:%d,%d" % tuple(c["at"]) in cells]
+    under = furnished(furniture)
+    floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
+    steps = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here, at = cells.get(ident), tuple(n["at"])
+        if here is None or ident in keep or not boxes or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+            continue
+        mine = [b for b in boxes if n["local_id"] in (scenes or {}).get(b, ())]  # the boxes whose script walks him, else those beside him
+        mine = mine or [b for b in boxes if steps(b, at) <= BOX]
+        if not mine:
+            continue
+        box = min(mine, key=lambda b: (steps(b, at), b))
+        ours = tuple(cells["trigger:%d,%d" % box])
+        if steps(ours, here) <= steps(box, at) + SLACK:
+            continue
+        want = (ours[0] + at[0] - box[0], ours[1] + at[1] - box[1])
+        taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
+        reached = set(distances(floor - taken, entrance))
+        free = sorted(floor - under - taken, key=lambda c: (steps(c, want), steps(c, ours), c[1], c[0]))
+        cell = next((c for c in free if len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1), None)
+        if cell is not None and steps(ours, cell) < steps(ours, here):
+            cells[ident] = cell
+            out.append(ident)
+    return out
+
+
 # words of Let's Go's part names that are furniture one cannot stand in; a room's floor, carpet, walls and hung things are not
 FURNITURE = frozenset("counter showcase acecase table desk bed chair sofa stool bench shelf bookshelf woodshelf kitchen kitchenset cupboard icebox machine planter plant dustbox".split())
 
