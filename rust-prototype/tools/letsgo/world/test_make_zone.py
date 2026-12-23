@@ -2102,3 +2102,17 @@ def test_a_room_that_is_not_made_again_still_has_its_black_cells_shut(tmp_path, 
         path.write_text(raw)      # the reader, at the next run
         assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == [] and len(reads) == 1
         assert json.loads(path.read_text())['cells'] == shut
+
+
+def test_only_the_pictures_a_model_names_are_decoded_and_written_for_it(tmp_path, monkeypatch):
+    """An area's shared sheet holds every place's pictures (212 in one, a route wearing 39): all were decoded and copied for each place."""
+    drawn = []
+    monkeypatch.setattr(make_zone.bntx, 'textures', lambda sheet: [dict(name=n, fmt=next(iter(make_zone.bntx.FMTS)) << 8) for n in sheet.decode().split()])
+    monkeypatch.setattr(make_zone.bntx, 'to_image', lambda t: drawn.append(t['name']) or Image.new('RGBA', (1, 1)))
+    work, one, two = tmp_path / 'work', tmp_path / 'one', tmp_path / 'two'
+    for folder_ in (work, one, two):
+        folder_.mkdir()
+    make_zone.sheets_into([b'grass rock sign'], str(one), str(work), wanted=['grass'])
+    make_zone.sheets_into([b'grass rock sign'], str(two), str(work), wanted=['grass', 'rock', 'elsewhere'])
+    assert drawn == ['grass', 'rock']
+    assert sorted(os.listdir(one)) == ['grass.png'] and sorted(os.listdir(two)) == ['grass.png', 'rock.png']
