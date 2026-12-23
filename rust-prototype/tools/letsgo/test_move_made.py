@@ -559,3 +559,17 @@ def test_a_black_part_with_no_picture_holds_its_move():
     move = {'unread': [], 'steps': []}
     assert made.lacks(move, {}, {}, black=True) == ['a black part with no picture']
     assert made.lacks(move, {}, {}) == []
+
+
+def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
+    # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
+    # lost in the white light behind it. A plain effect model (a light table only) is not held.
+    def part(*slots):
+        return {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {'Tex01Enable': True}, 'values': {}, 'maps': [(s, 0) for s in slots]}
+    held = {'box': {'source': 'box/box.gfbmdl'}}
+    models = {'box.gfbmdl': 'models/box.glb'}
+    shaded = lambda materials: made.unshaded_part(models, held, lambda source: materials)
+    assert shaded([part('Tex01WRAP', 'LightTableTex', 'ShadowToonTable')])
+    assert not shaded([part('Tex01WRAP', 'LightTableTex')])
+    move = {'unread': [], 'steps': []}
+    assert made.lacks(move, {}, {}, unshaded=True) == ['a lit part whose shade table is not read']

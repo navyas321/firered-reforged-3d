@@ -687,3 +687,11 @@ def test_a_half_turn_at_birth_holds_its_move():
     assert half['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
     for floats in ([], [(0x708, 0.7854)], [(0x700, 1.5708), (0x708, 3.14159)]):
         assert 'unread' not in lg_particles.emitter('made', block(floats=floats))
+
+
+def test_brilliant_diamonds_material_with_its_depth_test_off_says_so():
+    # Imprison (286), Block (335) and Psycho Boost (354): _ZTest 0 is Unity's "no depth test"; 4 is the usual "less or equal".
+    of = lambda numbers: bd_particles.emitter('made', system(), numbers).get('through', False)
+    assert of({'_ZTest': 0.0}) is True
+    assert of({'_ZTest': 4.0}) is False
+    assert of({}) is False
