@@ -33,6 +33,7 @@ import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_land  # noqa: E402
+import made_water  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
@@ -547,6 +548,38 @@ def with_water(model, materials, texdir, waters, box):
             groups=list(model['groups']) + [dict(bone=bone + joints, mesh=mats + i) for i, (bone, _) in enumerate(kept)])
         materials = list(materials) + list(settings)
     return model, materials
+
+
+def water_source(romfs, work, kind, lakes):
+    """(model, settings, pictures' folder) of Let's Go's water of a place of `kind` (a zone's `water_kind`; made_water.FROM)."""
+    if kind not in lakes:
+        where = made_water.FROM[kind]
+        source = where if isinstance(where, dict) else source_.locate(romfs, where)[1]
+        lakes[kind] = read_source(romfs, source, work)
+    return lakes[kind]
+
+
+def water_piece(romfs, world, work, zone, cells, lakes, log):
+    """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
+    kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
+    kind = zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea'
+    try:
+        model, settings, texdir = water_source(romfs, work, kind, lakes)
+        sheet, band = made_water.worn(model, made_water.SHEET), made_water.worn(model, made_water.BAND)
+        if sheet is None:
+            raise ValueError('its model has no water sheet')
+        parts = list(zip(made_water.shapes(zone, cells), (sheet, band)))
+        parts = [(corners, at) for corners, at in parts if corners and at is not None]
+        shaped, wears = made_water.model_of(parts, (model, settings))
+        data, _ = zone_glb(shaped, wears, Pictures(world, texdir), 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
+    except Exception as e:
+        if stopped.not_the_maps(e):
+            raise
+        log('world: the water of %s is not made: %s: %s' % (zone.get('zone'), type(e).__name__, e))
+        return None
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    return uri, {uri, *worn(data)}
 
 
 def moving(romfs, source, glb, log, carried=False):
@@ -1699,7 +1732,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
     unknown = sorted(set(only or ()) - set(zones))
     if unknown:
         raise ValueError('no such zone: %s' % ', '.join(unknown))
-    made, pieces, dresses, waters = [], Pieces(romfs, world, work), {}, {}
+    made, pieces, dresses, waters, lakes = [], Pieces(romfs, world, work), {}, {}, {}
     total, passed = len(only) if only is not None else len(zones), []
 
     def count():      # `tick(places passed, of how many)`: Setup's bar
@@ -1782,6 +1815,14 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
                     placed_, used = dressed(zone, dress, taken) + placed_, used | worn_dress
+                water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
+                wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
+                if wet:
+                    missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
+                    piece = water_piece(romfs, world, work, zone, missing, lakes, log) if missing else None
+                    if piece:
+                        placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
+                    water = 1 if piece or not missing else None
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
                 sea = []
                 if zone.get('kind') in skirt.OUTDOOR and zone.get('cells'):      # D-1557: a side nothing lies past is carried on
@@ -1794,9 +1835,9 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         out_there, sea = carried(zone, under, tile)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
-                if placed_ or tops or sea or solid:
+                if placed_ or tops or sea or solid or water:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
-                                                                                        **({'solid': solid} if solid else {}))).encode())
+                                                                                        **({'solid': solid} if solid else {}), **({'water': water} if water else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))
