@@ -48,8 +48,9 @@ def maker(romfs, world, work, log):
     make_zone.make_world(romfs, world, work, log=log)
 
 
-# FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it) and the map that only
-# holds Saffron's edges (no warp, nobody on it)
+# FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
+# the city's edge as routes 5, 7 and 8 show it past their gate houses: no warp, nobody on it, and no walk reaches it (the gates stand between,
+# and their far doors open into Saffron itself, which Let's Go has)
 NO_PLACE = ('saffron_connection',)
 
 
