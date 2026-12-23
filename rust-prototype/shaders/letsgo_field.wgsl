@@ -786,6 +786,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else {
             second = textureSample(t1_tex, t1_smp, in.uv).rgb;
         }
+        // The first ground is already times the vertex colours; a cliff's top and a battle floor darken by them, so the second is too.
+#ifdef VERTEX_COLORS
+        if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {
+            second = second * in.color.rgb;
+        }
+#endif
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, second, n), pbr_input.material.base_color.a);
     }
 #endif
