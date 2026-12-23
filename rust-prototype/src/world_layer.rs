@@ -104,6 +104,8 @@ pub struct Laid {
     turned: HashMap<String, HashMap<u16, (Side, bool)>>,
     /// A place Let's Go cuts in two: its zones and where each grid lies in the place's map (`join_cut`).
     parts: HashMap<String, Vec<(String, Cell)>>,
+    /// A zone that holds two places: the id each place's cells go by while they are laid, with those cells (`split_shared`).
+    shared: HashMap<String, Vec<(String, [i32; 4])>>,
 }
 
 /// `layers/*.json` under the made world's folder, in the files' name order; none where there is no such folder.
@@ -157,7 +159,8 @@ impl Laid {
     pub fn drawn(&self, place: &str, offset: Cell) -> Vec<(String, Cell)> {
         match self.parts.get(place) {
             Some(parts) => parts.iter().map(|(z, by)| (z.clone(), Cell(offset.0 + by.0, offset.1 + by.1))).collect(),
-            None => vec![(self.zone_of(place).unwrap_or(place).to_owned(), offset)],
+            // (a shared zone's two places are drawn by the zone's one model)
+            None => vec![(self.zone_of(place).unwrap_or(place).split('/').next().unwrap_or(place).to_owned(), offset)],
         }
     }
 
@@ -167,8 +170,9 @@ impl Laid {
     }
 
     /// The place the zone's cell `at` belongs to: a wake, a save or a walk to a cell of a zone that holds two goes there.
-    pub fn place_at<'a>(&'a self, zone: &'a str, _at: Cell) -> &'a str {
-        self.place_of(zone)
+    pub fn place_at<'a>(&'a self, zone: &'a str, at: Cell) -> &'a str {
+        let shared = self.shared.get(zone).and_then(|places| places.iter().find(|(_, part)| inside(*part, at)));
+        self.place_of(shared.map_or(zone, |(id, _)| id))
     }
 
     /// FireRed's cell `at` of `place` on its zone as it is, walked or not (a floor change, a door); `at` for a place that is not laid.
@@ -425,6 +429,119 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
 
 /// A FireRed place Let's Go cuts in two (two layers name it) is one map holding both zones' grids, set apart by blank rows (D-1535): its
 /// scripts, local ids, wild lists and saves stay FireRed's. Gives back each such place's zones and where each grid lies in it.
+fn inside(part: [i32; 4], c: Cell) -> bool {
+    c.0 >= part[0] && c.1 >= part[1] && c.0 < part[2] && c.1 < part[3]
+}
+
+/// A zone's map with only the cells of `part`: the rest blank, the coordinates unchanged, and the doors of its own cells.
+fn cut_to(whole: &Map, id: &str, part: [i32; 4]) -> Map {
+    let mut map = whole.clone();
+    map.id = id.to_owned();
+    let width = map.width();
+    for (y, row) in map.tiles.iter_mut().enumerate() {
+        *row = row.chars().enumerate().map(|(x, c)| if inside(part, Cell(x as i32, y as i32)) { c } else { ' ' }).collect();
+    }
+    for i in 0..map.cells.len() {
+        if !inside(part, Cell((i % width) as i32, (i / width) as i32)) {
+            (map.cells[i], map.behaviors[i], map.encounter_types[i]) = (BLANK, 0, 0);
+        }
+    }
+    if let Some(i) = map.cells.iter().position(|c| *c & BLOCKED == 0) {
+        map.spawn = Cell((i % width) as i32, (i / width) as i32);
+    }
+    (map.warps, map.door_faces) = whole.warps.iter().zip(&whole.door_faces).filter(|(w, _)| inside(part, w.at)).map(|(w, f)| (w.clone(), *f)).unzip();
+    for (i, warp) in map.warps.iter_mut().enumerate() {
+        warp.source_index = i;
+    }
+    map
+}
+
+/// The way from a place's cells to another's beside them, as a connection names it.
+fn direction_of(from: [i32; 4], to: [i32; 4]) -> &'static str {
+    if to[1] >= from[3] {
+        "down"
+    } else if to[3] <= from[1] {
+        "up"
+    } else if to[0] >= from[2] {
+        "right"
+    } else {
+        "left"
+    }
+}
+
+/// A zone that holds two FireRed places (FORM.md's `also`, D-1537): each place is a map of its own (both have a person numbered 1),
+/// joined to the other where their cells meet; a join or a door of the zone is the map's whose cells it belongs to.
+fn split_shared(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>) -> Result<HashMap<String, Vec<(String, [i32; 4])>>, String> {
+    let mut shared = HashMap::new();
+    while let Some(i) = layers.iter().position(|l| !l.also.is_empty()) {
+        let mut first = layers.remove(i);
+        let zone = first.zone.clone();
+        let mut each = std::mem::take(&mut first.also);
+        each.insert(0, first);
+        let Some(at) = world.maps.iter().position(|m| m.id == zone) else { continue };
+        let whole = world.maps.remove(at);
+        let mut places = Vec::new();
+        for layer in &mut each {
+            let part = layer.part.ok_or_else(|| format!("Layer {zone}: {} has no part of the zone", layer.firered))?;
+            layer.zone = format!("{zone}/{}", layer.firered);
+            places.push((layer.zone.clone(), part));
+        }
+        let place_of = |c: Cell| places.iter().find(|(_, part)| inside(*part, c)).unwrap_or(&places[0]).0.clone();
+        let mut maps: Vec<Map> = places.iter().map(|(id, part)| cut_to(&whole, id, *part)).collect();
+        for (k, map) in maps.iter_mut().enumerate() {
+            // A join of the zone is this place's where one of its cells steps onto the neighbour's.
+            let (mut connections, mut joined) = (Vec::new(), Vec::new());
+            for (connection, (to, offset)) in whole.connections.iter().zip(&whole.joined) {
+                let step = match connection.direction.as_str() {
+                    "up" => NORTH,
+                    "down" => SOUTH,
+                    "left" => WEST,
+                    _ => EAST,
+                };
+                let Some(other) = world.maps.iter().find(|m| m.id == *to) else { continue };
+                let meets = (0..map.height()).any(|y| (0..map.width()).any(|x| {
+                    let next = Cell(x, y).offset(step);
+                    map.holds(Cell(x, y)) && other.holds(Cell(next.0 - offset.0, next.1 - offset.1))
+                }));
+                if meets {
+                    connections.push(connection.clone());
+                    joined.push((to.clone(), *offset));
+                }
+            }
+            for (other, part) in places.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, p)| p) {
+                connections.push(crate::Connection { direction: direction_of(places[k].1, *part).into(), offset: 0, map: other.clone() });
+                joined.push((other.clone(), Cell(0, 0)));
+            }
+            (map.connections, map.joined) = (connections, joined);
+        }
+        for map in &mut world.maps {
+            let (mut connections, mut joined) = (Vec::new(), Vec::new());
+            for (connection, (to, offset)) in map.connections.drain(..).zip(map.joined.drain(..)) {
+                if to != zone {
+                    connections.push(connection);
+                    joined.push((to, offset));
+                    continue;
+                }
+                for part in maps.iter().filter(|p| p.joined.iter().any(|(back, _)| *back == map.id)) {
+                    connections.push(crate::Connection { map: part.id.clone(), ..connection.clone() });
+                    joined.push((part.id.clone(), offset));
+                }
+            }
+            (map.connections, map.joined) = (connections, joined);
+        }
+        for warp in world.maps.iter_mut().chain(&mut maps).flat_map(|m| m.warps.iter_mut()).filter(|w| w.map == zone) {
+            warp.map = place_of(warp.to);
+        }
+        if let Some(cell) = heal.remove(&zone) {
+            heal.insert(place_of(cell), cell);
+        }
+        world.maps.extend(maps);
+        layers.extend(each);
+        shared.insert(zone, places);
+    }
+    Ok(shared)
+}
+
 fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>) -> HashMap<String, Vec<(String, Cell)>> {
     let mut parts: HashMap<String, Vec<(String, Cell)>> = HashMap::new();
     layers.retain(|l| world.maps.iter().any(|m| m.id == l.zone));
@@ -466,8 +583,9 @@ fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<Strin
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
+    let shared = split_shared(&mut world, &mut layers, &mut heal)?;
     let parts = join_cut(&mut world, &mut layers, &mut heal);
-    let mut laid = Laid { layers, parts, ..Default::default() };
+    let mut laid = Laid { layers, parts, shared, ..Default::default() };
     for map in &mut world.maps {
         let zone = map.id.clone();
         for warp in &mut map.warps {

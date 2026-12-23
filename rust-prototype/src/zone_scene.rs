@@ -61,7 +61,9 @@ pub(super) fn draw(
         Some(laid) => shown.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
         None => shown,
     };
-    for (zone, offset) in shown {
+    // Two places of one zone are drawn by the same model: once.
+    let mut seen = std::collections::HashSet::new();
+    for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
         match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
