@@ -41,7 +41,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 20
+MADE = 21
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -521,6 +521,18 @@ class Pieces:
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
 
+    def by_rule(self, kind):
+        """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
+        key = ('by rule', kind)
+        if key not in self.made:
+            shape, settings, folder = made_gates.own(kind, 1)
+            data, _ = zone_glb(shape, settings, Pictures(self.world, folder), 'piece', {'piece': (0, 0, 1, 1)})
+            shutil.rmtree(folder, ignore_errors=True)
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(self.world, uri), data)
+            self.made[key] = uri, worn(data), 0, True
+        return self.made[key]
+
     def part(self, zone, word):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
@@ -950,7 +962,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
-        made = behavior in made_furniture.FROM and pieces.part(*made_furniture.FROM[behavior])
+        if behavior in made_furniture.MADE_BY_RULE:
+            made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
+        else:
+            made = behavior in made_furniture.FROM and pieces.part(*made_furniture.FROM[behavior])
         if not made:
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
