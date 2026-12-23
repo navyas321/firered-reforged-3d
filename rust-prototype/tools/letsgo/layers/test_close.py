@@ -319,3 +319,10 @@ def test_a_guard_s_own_line_is_not_a_thing_the_widening_shuts():
                {"warp:0,0": (0, 0)}, {"trigger:1,0": ["warp:0,0"]})
     one["lines"] = {"trigger:1,0"}
     assert close._lost(one, one["layer"]) == set()
+
+
+def test_a_kept_walk_goes_through_the_zone_s_own_doors():
+    """Cerulean Cave: two ways joined only by the cave's own stairs."""
+    open_ = floor("..#..")
+    assert close._walk(open_, {(0, 0)}, {(4, 0)}, ()) == set()
+    assert close._walk(open_, {(0, 0)}, {(4, 0)}, (), [((1, 0), (3, 0))]) == {(0, 0), (1, 0), (3, 0), (4, 0)}

@@ -128,7 +128,7 @@ def _touches(cell, region):
     return cell in region or any((cell[0] + dx, cell[1] + dy) in region for dx, dy in STEPS)
 
 
-def _walk(floor, sources, sinks, shun):
+def _walk(floor, sources, sinks, shun, pads=()):
     """The cells of a shortest walk from `sources` to `sinks` over `floor` that touches no `shun` cell; empty where there is none."""
     beside = {(x + dx, y + dy) for x, y in shun for dx, dy in STEPS} | set(shun)
     back = {c: None for c in sorted(sources)}
@@ -140,8 +140,7 @@ def _walk(floor, sources, sinks, shun):
                 out.add(c)
                 c = back[c]
             return out
-        for dx, dy in STEPS:
-            to = (c[0] + dx, c[1] + dy)
+        for to in [(c[0] + dx, c[1] + dy) for dx, dy in STEPS] + [b for a, b in pads if a == c]:
             if to in floor and to not in back and (to not in beside or to in sinks):
                 back[to] = c
                 queue.append(to)
@@ -241,11 +240,11 @@ def widen_one(case):
                     others, got = beyond, wider
             more |= got
         lost = [(a, b) for g in members for a, b in itertools.permutations(g, 2) if b in case["connected"][a]
-                and _walk(floor, stood[a], stood[b], ()) - through and not _walk(floor - more, stood[a], stood[b], ())]
+                and _walk(floor, stood[a], stood[b], (), pads) - through and not _walk(floor - more, stood[a], stood[b], (), pads)]
         if not lost:
             break
         for a, b in lost:
-            through |= _walk(floor, stood[a], stood[b], set().union(set(), *(stood[w] for w in ways if w not in (a, b) and b not in case["connected"][w]))) or _walk(floor, stood[a], stood[b], ())
+            through |= _walk(floor, stood[a], stood[b], set().union(set(), *(stood[w] for w in ways if w not in (a, b) and b not in case["connected"][w])), pads) or _walk(floor, stood[a], stood[b], (), pads)
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
         if not more or not walled and any(not shut_for_good(c) for c in more):
