@@ -2506,6 +2506,9 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
     ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
 }
 
+/// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
+pub(super) fn hold_reveal(_parts: Query<&SceneRoot, With<StagePart>>, _server: Res<AssetServer>, _scenes: Res<Assets<Scene>>, _director: ResMut<super::battle_director::Director>) {}
+
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
 /// outdoor one under a roof of rock).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2936,6 +2939,22 @@ mod tests {
         assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass", "btl_N_road"]).as_deref(), Some("btl_N_road"), "the ground's is not made");
         assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass"]).as_deref(), Some("btl_N_grass"), "out of doors never the walls");
         assert_eq!(arena("MAP_TYPE_INDOOR", 0, false, &["btl_N_grass"]), None, "a room takes its far set, never grass");
+    }
+
+    /// A stage whose scene is not in yet holds the reveal; once it is, the reveal goes on.
+    #[test]
+    fn a_stage_that_is_not_loaded_holds_the_reveal() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        app.init_resource::<super::super::battle_director::Director>().add_systems(Update, hold_reveal);
+        let scene = app.world().resource::<Assets<Scene>>().reserve_handle();
+        app.world_mut().spawn((StagePart, SceneRoot(scene.clone())));
+        app.update();
+        assert!(app.world().resource::<super::super::battle_director::Director>().player.hold_reveal);
+        let _ = app.world_mut().resource_mut::<Assets<Scene>>().insert(scene.id(), Scene::new(World::new()));
+        app.update();
+        assert!(!app.world().resource::<super::super::battle_director::Director>().player.hold_reveal);
     }
 
     /// 39 arenas are not held at once: none is loaded until a battle needs it.

@@ -1353,6 +1353,8 @@ pub(super) struct Player {
     pub fx: Option<(Fx, f32)>,
     /// The camera still shows the field (the rings, the smear and the white's first half): the stage's camera waits.
     pub over_field: bool,
+    /// The arena's files are not in yet (battle_stage.rs `hold_reveal`): the beat that reveals the stage waits on its covered frame.
+    pub hold_reveal: bool,
     /// The foe's trainer stands in its pose (the wipe and the versus shot, until its throw begins).
     pub pose: bool,
     /// A trainer's opening with its shots: the send-out's line cuts from the close shot to the mid shot to the main view.
@@ -3243,6 +3245,26 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The wipe and the white's fade reveal the arena: neither begins while its files are not in.
+    #[test]
+    fn a_reveal_waits_for_the_arena() {
+        for fx in [Fx::Wipe, Fx::WhiteFade] {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Fx(fx)]);
+            p.hold_reveal = true;
+            for _ in 0..600 {
+                p.step(1. / 60., false, false);
+            }
+            assert_eq!(p.fx, Some((fx, 0.)), "it stands on its covered frame");
+            assert_eq!(p.white, 1.);
+            p.hold_reveal = false;
+            for _ in 0..600 {
+                p.step(1. / 60., false, false);
+            }
+            assert_eq!(p.fx, None);
+        }
+    }
 
     /// WS-7: a fill asks SE_EXP as it starts and stops it as it ends; a level gained ends at the full bar with
     /// SE_EXP_MAX; the bar the box shows ends where the fill goes.
