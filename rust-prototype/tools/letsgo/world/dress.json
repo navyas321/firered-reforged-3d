@@ -15,7 +15,7 @@
     "room_hideout": {"from": "t007r0801", "floor": "floor01_t007r08", "wall": "wall01_t007r08", "rock": {"from": "t007r0801", "material": ["wall01_t007r08"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
-  "places": {"mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "rocket_warehouse": "room_hideout"},
+  "places": {"mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "icefall_cave_entrance": "cave_seafoam", "icefall_cave_1f": "cave_seafoam", "icefall_cave_b1f": "cave_seafoam", "rocket_warehouse": "room_hideout"},
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
