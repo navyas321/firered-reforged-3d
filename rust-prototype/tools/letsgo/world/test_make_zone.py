@@ -265,3 +265,10 @@ def test_the_switches_and_values_of_the_common_block_count_as_the_material_s_own
         assert made(blended, {}, dict(BlendMode=5))['alphaMode'] == 'BLEND', blended
     plain = made('wall', dict(CastShadow=True), dict(BlendMode=0))
     assert 'alphaMode' not in plain and 'no_cast' not in plain['extras']['lg']
+
+
+def test_a_material_s_draw_priority_is_told_to_the_game(tmp_path):
+    j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'Priority': 2})
+    assert j['materials'][0]['extras']['lg']['priority'] == 2
+    j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'Priority': 0})
+    assert 'priority' not in j['materials'][0]['extras']['lg']
