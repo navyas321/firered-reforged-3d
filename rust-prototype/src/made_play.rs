@@ -191,6 +191,8 @@ pub(super) struct Made {
 /// How a made move's picture is read from its file (`linear`: its stored values as they are).
 pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
     s.is_srgb = !linear;
+    // The game's loader reads a picture without a sampler of its own as nearest (its pixel art): these are smooth pictures.
+    s.sampler = bevy::image::ImageSampler::linear();
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
