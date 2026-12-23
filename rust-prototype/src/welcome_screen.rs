@@ -202,23 +202,12 @@ pub(super) fn controls(
     welcome_sounds(warp, cry, &mut sound.sounds);
     if welcome.done() {
         if !welcome.guide_only {
-            keep(&mut session.state, welcome);
+            session.state.player_name = Some(welcome.player.clone());
+            session.state.rival_name = Some(welcome.rival.clone());
         }
         screen.welcome = None;
         screen.just_changed = true;
     }
-}
-
-/// 2.0.0: BOY or GIRL is asked where both players' models are installed.
-pub(super) fn two_models(installed: impl Fn(&str) -> bool) -> bool {
-    installed("red") && installed("green")
-}
-
-/// What the welcome learned, into the game it began.
-fn keep(state: &mut firered_native_prototype::core::State, welcome: &Welcome) {
-    state.player_name = Some(welcome.player.clone());
-    state.rival_name = Some(welcome.rival.clone());
-    state.girl = welcome.gender == firered_native_prototype::intro::Who::Girl;
 }
 
 /// What the welcome asked for this frame: the shrink's sound and the cry of OAK's POKéMON.
@@ -464,23 +453,6 @@ fn name_entry(root: &mut ChildSpawnerCommands, kit: &Kit, title: &str, entry: &E
 mod tests {
     use super::*;
     use bevy::math::Vec2;
-
-    #[test]
-    fn the_question_is_asked_with_both_models_and_its_answer_is_kept() {
-        use firered_native_prototype::intro::Who;
-        assert!(two_models(|k| k == "red" || k == "green"));
-        assert!(!two_models(|k| k == "red"), "one model: no question");
-        let intro = Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
-        let mut welcome = Welcome::new(intro, true, 2);
-        (welcome.gender, welcome.player, welcome.rival) = (Who::Girl, "OMI".into(), "GARY".into());
-        let core = firered_native_prototype::core::Data::source();
-        let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
-        keep(&mut state, &welcome);
-        assert_eq!((state.girl, state.player_name(), state.rival_name()), (true, "OMI", "GARY"));
-        welcome.gender = Who::Boy;
-        keep(&mut state, &welcome);
-        assert!(!state.girl);
-    }
 
     /// BUG-11adf03a: OAK's welcome plays the shrink's sound and NIDORAN F's cry when the welcome asks for them, and nothing else.
     #[test]
