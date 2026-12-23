@@ -1,4 +1,5 @@
 """passes-own-key: a change in the passes after the maps runs the passes again over the maps kept from before them, and makes no map again."""
+import ast
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import shutil
 import goes_on
 import import_letsgo_field as field
 import map_keys
+import step_reach
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAPS = ['one', 'one_two']      # one's name heads the other's: each file has one owner
@@ -129,6 +131,30 @@ def test_a_pass_change_runs_the_passes_again_and_a_make_change_makes_the_maps_ag
 
     edit(copy, 'import_letsgo_field', 'def import_map(', '_the_make_changed = 1')
     assert sorted(field.keyed_plan(out, 'romfs', [], ON_THE_GAME)) == MAPS
+
+
+def test_every_function_the_passes_hand_to_the_pool_is_a_pass_root():
+    """The pool is handed a function by its name, which the walk over the calls does not follow: each such function is a root of the pass key itself."""
+    handed = set()
+    for module, name in step_reach.call_path(list(map_keys.PASS_ROOTS), HERE):
+        tree = ast.parse(read(os.path.join(HERE, module + '.py')))
+        top = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for call in ast.walk(top[name]) if name in top else ():
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
+                continue
+            at = {'run_ordered': 0, 'Guard': 1}.get(call.func.attr)
+            if at is not None and isinstance(call.args[at], ast.Name) and call.args[at].id in top:
+                handed.add((module, call.args[at].id))
+    assert {('import_letsgo_field', 'wet_unit'), ('late_bare', 'unit'), ('far_reach', 'unit')} <= handed
+    assert handed - set(map_keys.PASS_ROOTS) == set()
+
+
+def test_an_edit_in_a_wet_rule_moves_the_pass_key(tmp_path):
+    copy = str(tmp_path / 'letsgo')
+    shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc'))
+    was = map_keys.pass_digest(copy)
+    edit(copy, 'wet_rules', 'def apply(', '_a_rule_changed = 1')
+    assert map_keys.pass_digest(copy) != was
 
 
 def importer(tmp_path, monkeypatch):

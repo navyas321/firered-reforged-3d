@@ -29,7 +29,10 @@ PER_MAP_DATA = ('world.json',)
 # again; a changed PASS digest runs the passes again over the files kept from before them (goes_on.put_before).
 OUTSIDE_ROOTS = (('import_letsgo_field', 'export_door_pictures'), ('import_letsgo_field', 'hand_over_doors'), ('gf2glb', '_search_and_keep'))
 PASS_ROOTS = (('import_letsgo_field', 'water_then_walls'), ('import_letsgo_field', 'write_walls'), ('import_letsgo_field', 'in_whole_order'),
-              ('import_letsgo_field', 'over_neighbour_pass'))
+              ('import_letsgo_field', 'over_neighbour_pass'),
+              # handed to the pool by name, which the walk over calls does not follow
+              ('import_letsgo_field', 'wet_unit'), ('import_letsgo_field', 'walls_unit'), ('import_letsgo_field', 'border_unit'),
+              ('import_letsgo_field', 'under_neighbour_unit'), ('late_bare', 'unit'), ('far_reach', 'unit'), ('wet_rules', 'apply'))
 MAP_ROOT = ('import_letsgo_field', 'import_map')
 RECORDED = {}      # map -> the refs of the functions that ran for it, in this process (`traced` with no sink)
 
