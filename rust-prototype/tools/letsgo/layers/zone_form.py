@@ -33,7 +33,7 @@ def zone(data):
             if "facing" in s:
                 spot["facing"] = SIDES[s["facing"]]
             spots.append(spot)
-    spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"]} for d in data["doors"]]
+    spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"], "arrive": tuple(d.get("arrive") or d["cells"][0])} for d in data["doors"]]
     return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"]}
 
 

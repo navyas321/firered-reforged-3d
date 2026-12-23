@@ -21,3 +21,8 @@ def test_held_cells_are_never_taken():
 def test_a_way_wider_than_the_limit_and_things_that_touch_give_none():
     assert cut.narrowest(room(), near=BOTTOM, far=TOP, limit=6) is None
     assert cut.narrowest(WALL, near=[(4, 3)], far=[(4, 3)]) is None
+
+
+def test_a_way_a_dozen_wide_is_still_cut():
+    wide = {(x, y) for x in range(12) for y in range(5)}
+    assert len(cut.narrowest(wide, near=[(x, 4) for x in range(12)], far=[(x, 0) for x in range(12)])) == 12

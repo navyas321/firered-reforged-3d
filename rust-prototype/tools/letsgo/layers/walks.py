@@ -6,7 +6,7 @@ import anchors
 import zone_form
 
 PLAYER, LAST_TALKED = 0xFF, 0x800F
-NEAR = 6  # an end further than this from every anchor is a hand row
+NEAR = 14  # an end further than this from every anchor is a hand row
 STEPS = {"down": (0, 1), "up": (0, -1), "left": (-1, 0), "right": (1, 0)}
 # Movement action codes (event_object_movement.h): runs of four in the order down, up, left, right; cells moved by the code at the run's start.
 MOVES = {first + i: (way, cells) for first, cells in ((0x08, 1), (0x0C, 1), (0x10, 1), (0x14, 2), (0x1D, 1), (0x31, 1), (0x35, 1), (0x39, 1), (0x3D, 1), (0x41, 1),
