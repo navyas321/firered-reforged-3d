@@ -184,17 +184,34 @@ pub const CAMERA_PITCH_OUT: f32 = 32. * std::f32::consts::PI / 180.;
 pub const CAMERA_PITCH_ROOM: f32 = 26. * std::f32::consts::PI / 180.;
 pub const CAMERA_BOOM_OUT: f32 = 10.5;
 pub const CAMERA_BOOM_ROOM: f32 = 6.;
-/// The angle the camera looks down at, the player's own being `pitch`; `made`: None on the old maps, else whether the zone is a room.
-pub fn camera_pitch(pitch: f32, made: Option<bool>) -> f32 {
-    made.map_or(pitch, |room| pitch + (if room { CAMERA_PITCH_ROOM } else { CAMERA_PITCH_OUT } - CAMERA_PITCH))
+/// How Let's Go's camera looks at a kind of place: how far down (radians), from how far (cells) and through what lens (radians).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub pitch: f32,
+    pub boom: f32,
+    pub fov: f32,
+}
+const OUT_OF_DOORS: View = View { pitch: CAMERA_PITCH_OUT, boom: CAMERA_BOOM_OUT, fov: CAMERA_FOV_MADE };
+const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM, fov: CAMERA_FOV_MADE };
+/// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (gyms and
+/// the forest measure as out of doors; the caves' reading is weak and has no row yet).
+const PLACES: &[(&str, View)] = &[];
+/// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
+pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
+    let kind = if made? { IN_A_ROOM } else { OUT_OF_DOORS };
+    Some(PLACES.iter().find(|(id, _)| *id == place).map_or(kind, |(_, view)| *view))
+}
+/// The angle the camera looks down at, the player's own being `pitch`; `view`: None on the old maps.
+pub fn camera_pitch(pitch: f32, view: Option<View>) -> f32 {
+    view.map_or(pitch, |view| pitch + (view.pitch - CAMERA_PITCH))
 }
 /// The longest boom, ours being `boom` (a tall mount's is longer).
-pub fn camera_boom(boom: f32, made: Option<bool>) -> f32 {
-    made.map_or(boom, |room| boom + (if room { CAMERA_BOOM_ROOM } else { CAMERA_BOOM_OUT } - CAMERA_BOOM))
+pub fn camera_boom(boom: f32, view: Option<View>) -> f32 {
+    view.map_or(boom, |view| boom + (view.boom - CAMERA_BOOM))
 }
 /// The lens.
-pub fn camera_fov(made: Option<bool>) -> f32 {
-    if made.is_some() { CAMERA_FOV_MADE } else { CAMERA_FOV }
+pub fn camera_fov(view: Option<View>) -> f32 {
+    view.map_or(CAMERA_FOV, |view| view.fov)
 }
 pub const CAMERA_BOOM: f32 = 4.6;
 /// How far the player may turn the camera to either side of Let's Go's own direction on a made zone (D-1557): past it the world's end

@@ -6370,14 +6370,15 @@ fn the_cameras_own_angle_is_written_once() {
 #[cfg(test)]
 #[test]
 fn a_made_zone_s_camera_is_let_s_go_s() {
-    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_FOV, CAMERA_PITCH, camera_boom, camera_fov, camera_pitch};
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_FOV, CAMERA_PITCH, camera_boom, camera_fov, camera_pitch, view_of};
     let degrees = std::f32::consts::PI / 180.;
     for (made, down, boom, lens) in [(Some(false), 32. * degrees, 10.5, 34.5 * degrees), (Some(true), 26. * degrees, 6., 34.5 * degrees), (None, CAMERA_PITCH, CAMERA_BOOM, CAMERA_FOV)] {
-        assert_eq!((camera_boom(CAMERA_BOOM, made), camera_fov(made)), (boom, lens), "{made:?}");
+        let made_view = view_of("route1", made);
+        assert_eq!((camera_boom(CAMERA_BOOM, made_view), camera_fov(made_view)), (boom, lens), "{made:?}");
         for turn in [0., 0.1] {
-            assert!((camera_pitch(CAMERA_PITCH + turn, made) - (down + turn)).abs() < 1e-5, "{made:?}");
+            assert!((camera_pitch(CAMERA_PITCH + turn, made_view) - (down + turn)).abs() < 1e-5, "{made:?}");
         }
-        assert!((camera_boom(CAMERA_BOOM + 2., made) - (boom + 2.)).abs() < 1e-5, "a tall mount's longer boom is as much longer");
+        assert!((camera_boom(CAMERA_BOOM + 2., made_view) - (boom + 2.)).abs() < 1e-5, "a tall mount's longer boom is as much longer");
     }
 }
 
@@ -7214,8 +7215,10 @@ pub(super) fn animate(
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
     // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
-    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, made) + sky_pitch;
-    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, made);
+    // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
+    let row = firered_native_prototype::riding::view_of(&s.game.map, made);
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch;
+    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -7383,7 +7386,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: firered_native_prototype::riding::camera_fov(made),
+            fov: firered_native_prototype::riding::camera_fov(row),
             near: 0.05,
             ..default()
         });
@@ -7391,7 +7394,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            firered_native_prototype::riding::camera_fov(made),
+            firered_native_prototype::riding::camera_fov(row),
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));
@@ -11504,6 +11507,15 @@ mod sway_seen_tests {
 #[cfg(test)]
 mod solid_camera_tests {
     use super::*;
+
+    #[test]
+    fn a_place_measured_otherwise_than_its_kind_has_its_own_view() {
+        use firered_native_prototype::riding::view_of;
+        let deck = view_of("ssanne_deck", Some(true)).unwrap();
+        assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
+        assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
+        assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
 
     /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
     #[test]
