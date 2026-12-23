@@ -15,6 +15,17 @@ pub(super) enum Want {
     Press(Cell),
     /// Any boulder has fallen through a hole (Seafoam's boulders, which fill the floors below).
     Fall,
+    /// The boulder standing on the cell now has fallen through a hole: the walker chooses which one goes down, the others may only be moved.
+    FallOf(Cell),
+}
+
+/// Where the chosen boulder of `Want::FallOf` is once it has fallen: a cell beside no floor, so no step meets it.
+const GONE: Cell = Cell(-9, -9);
+
+/// The states a search over a room of `cells` open cells with `boulders` of them may look at: no fixed number, the room's own size. With one boulder that is every
+/// state there is (his cell times the boulder's), so a way that exists is found; several moved together get the same again for each.
+pub(super) fn room_bound(cells: usize, boulders: usize) -> usize {
+    cells.saturating_mul(cells).saturating_mul(boulders.max(1))
 }
 
 /// The map as the search asks about it.
@@ -51,11 +62,22 @@ pub(super) fn solve_one_first(floor: &Floor, start: Cell, boulders: &[Cell], wan
 pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, bound: usize) -> Option<Vec<Cell>> {
     let mut bs: Vec<Cell> = boulders.to_vec();
     bs.sort_by_key(|c| (c.0, c.1));
+    // The chosen boulder of `FallOf` stands first and stays first; only the others are kept in order.
+    let kept = match want {
+        Want::FallOf(c) => {
+            let Some(i) = bs.iter().position(|b| *b == c) else { return None };
+            bs.remove(i);
+            bs.insert(0, c);
+            1
+        }
+        _ => 0,
+    };
     let n0 = bs.len();
     let done = |p: Cell, b: &[Cell]| match want {
         Want::Stand(c) => p == c,
         Want::Press(c) => b.contains(&c),
         Want::Fall => b.len() < n0,
+        Want::FallOf(_) => b.first() == Some(&GONE),
     };
     if done(start, &bs) {
         return Some(Vec::new());
@@ -80,10 +102,14 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
                 }
                 let mut nb = b.clone();
                 if (floor.hole)(to) {
-                    nb.remove(i);
+                    if i < kept {
+                        nb[i] = GONE;
+                    } else {
+                        nb.remove(i);
+                    }
                 } else {
                     nb[i] = to;
-                    nb.sort_by_key(|c| (c.0, c.1));
+                    nb[kept..].sort_by_key(|c| (c.0, c.1));
                 }
                 (*p, nb, ice.clone())
             } else if (floor.open)(n) && (floor.step)(*p, n) {
@@ -255,6 +281,37 @@ mod tests {
         let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false, step: &|_: Cell, _: Cell| true };
         let keys = solve(&floor, r.find('@')[0], &r.find('o'), Want::Fall, 1000).expect("the boulder falls");
         assert_eq!(keys, vec![Cell(1, 0)], "one push east");
+    }
+
+    /// Of two boulders each beside a hole, the one asked for falls, though the other is nearer.
+    #[test]
+    fn the_boulder_asked_for_is_the_one_that_falls() {
+        let r = Room::new(&["@oH...oH", "........"]);
+        let far = Cell(6, 0);
+        let keys = r.solve(Want::FallOf(far)).expect("the far one can fall");
+        let open = |c: Cell| r.at(c) != '#';
+        let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false, step: &|_: Cell, _: Cell| true };
+        let after = replay(&floor, r.find('@')[0], &r.find('o'), &keys);
+        assert!(!after.last().unwrap().1.contains(&far), "the far boulder is gone: {after:?}");
+        assert_eq!(after.last().unwrap().1.len(), 1, "and it alone");
+        assert!(r.solve(Want::FallOf(Cell(3, 1))).is_none(), "no boulder stands there");
+    }
+
+    /// A long push across a big room takes more states than any small fixed number; the room's own size is enough for one boulder, by construction.
+    #[test]
+    fn the_search_is_bounded_by_the_rooms_size_not_by_a_fixed_number() {
+        let mut rows = vec![".".repeat(40); 30];
+        rows[0].replace_range(0..1, "@");
+        rows[2].replace_range(2..3, "o");
+        rows[29].replace_range(39..40, "S");
+        let r = Room::new(&rows.iter().map(String::as_str).collect::<Vec<_>>());
+        let open = |c: Cell| r.at(c) != '#';
+        let no = |_: Cell| false;
+        let floor = Floor { open: &open, hole: &no, door: &no, thin: &no, step: &|_: Cell, _: Cell| true };
+        let want = Want::Press(r.find('S')[0]);
+        assert!(solve(&floor, r.find('@')[0], &r.find('o'), want, 300_000).is_none(), "more states than the old fixed number");
+        assert!(solve(&floor, r.find('@')[0], &r.find('o'), want, room_bound(40 * 30, 1)).is_some());
     }
 
     /// A floor switch is pressed by a boulder resting on it, found by pushing it round the room (a turn needs the other side: here down, then along).

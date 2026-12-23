@@ -293,38 +293,74 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<(Cell, Cell)>, String> {
 /// The most cells a way through other maps looks at: two or three maps' worth.
 const THROUGH_BOUND: usize = 30_000;
 
+/// Whether a water current has hold of him: surfing on a current tile with the way it points open, so the next tick moves him whatever key is held.
+fn carried(world: &firered_native_prototype::World, g: &firered_native_prototype::Game) -> bool {
+    if g.surf.is_none() || g.motion.is_some() || firered_native_prototype::surf::current_direction(world.map(&g.map).behavior(g.position)).is_none() {
+        return false;
+    }
+    let mut next = g.clone();
+    next.tick(world, Input::default());
+    next.motion.is_some()
+}
+
+/// Where one press of `d` puts a copy of the game once everything it starts is over: the step, a spinner floor's or ice's slide, a water current's ride.
+fn settle_one_step(world: &firered_native_prototype::World, from_map: &str, g: &firered_native_prototype::Game, d: Cell) -> firered_native_prototype::Game {
+    let mut g = g.clone();
+    let mut moved = false;
+    for n in 0..4000 {
+        let before = g.position;
+        g.tick(world, Input { direction: Some(d), run: false, interact: false });
+        moved |= g.position != before || g.map != from_map;
+        // (A door's way out waits on the screen, which only the field lifts: a copy of the game has none.)
+        if g.map != from_map {
+            (g.screen_held, g.fade_done) = (false, true);
+        }
+        if (moved || n > 12) && !g.busy() && !g.spinning() && !g.slipping() && !carried(world, &g) {
+            break;
+        }
+    }
+    // Water ahead and nothing moved him: he jumps onto it on the Pokemon that carries him (the HM is the Safari Zone's own stretch).
+    if !moved && g.surf.is_none() && g.start_surf(world, surfer()) {
+        for _ in 0..200 {
+            g.tick(world, Input::default());
+            if !g.busy() && !g.spinning() && !g.slipping() && !carried(world, &g) {
+                break;
+            }
+        }
+    }
+    g
+}
+
+/// A current in Pallet's pond (no made-up world has one): one press onto it rides to where the land ends it, so the walker's plan lands him there and not on the first current cell.
+#[test]
+fn a_plans_step_onto_a_current_ends_where_the_current_leaves_him() {
+    let (app, dir) = story("pallet", Cell(8, 16), &BADGES);
+    let mut world = app.world().resource::<Simulation>().world.clone();
+    let m = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+    let width = m.width();
+    for x in 7..=10 {
+        m.behaviors[18 * width + x] = 0x50;
+    }
+    let mut g = firered_native_prototype::Game::new(&world, "pallet");
+    g.position = Cell(8, 16);
+    g.facing = firered_native_prototype::SOUTH;
+    assert!(g.start_surf(&world, surfer()), "onto the pond");
+    for _ in 0..firered_native_prototype::surf::JUMP_FRAMES {
+        g.tick(&world, Input::default());
+    }
+    assert_eq!(g.position, Cell(8, 17));
+    let after = settle_one_step(&world, "pallet", &g, firered_native_prototype::SOUTH);
+    assert_eq!((after.position, after.surf.is_some()), (Cell(10, 18), true), "carried east to the land ahead");
+    drop(dir);
+}
+
 /// `plan`, or with `through` the way to a cell of this map that leaves it and comes in again: through a building (Route 12's gatehouse) or a neighbour map (Route 24's water
 /// to Cerulean Cave's side of Cerulean). The path returned is only its steps on this map, the last being the key that takes him off it: the walk goes on from where he lands.
 fn plan_over(app: &App, goal: &Goal, through: bool) -> Result<Vec<(Cell, Cell)>, String> {
     let sim = app.world().resource::<Simulation>();
     let (world, start) = (&sim.world, sim.game.clone());
     let map = start.map.clone();
-    let settle_step = |g: &firered_native_prototype::Game, d: Cell| {
-        let mut g = g.clone();
-        let mut moved = false;
-        for n in 0..4000 {
-            let before = g.position;
-            g.tick(world, Input { direction: Some(d), run: false, interact: false });
-            moved |= g.position != before || g.map != start.map;
-            // (A door's way out waits on the screen, which only the field lifts: a copy of the game has none.)
-            if g.map != start.map {
-                (g.screen_held, g.fade_done) = (false, true);
-            }
-            if (moved || n > 12) && !g.busy() && !g.spinning() && !g.slipping() {
-                break;
-            }
-        }
-        // Water ahead and nothing moved him: he jumps onto it on the Pokemon that carries him (the HM is the Safari Zone's own stretch).
-        if !moved && g.surf.is_none() && g.start_surf(world, surfer()) {
-            for _ in 0..200 {
-                g.tick(world, Input::default());
-                if !g.busy() && !g.spinning() && !g.slipping() {
-                    break;
-                }
-            }
-        }
-        g
-    };
+    let settle_step = |g: &firered_native_prototype::Game, d: Cell| settle_one_step(world, &start.map, g, d);
     let mut came: HashMap<(String, i32, i32, u8), ((String, i32, i32, u8), Cell, Cell)> = HashMap::new();
     let key = |g: &firered_native_prototype::Game| (g.map.clone(), g.position.0, g.position.1, g.elevation);
     let here_map = world.map(&map);
@@ -826,12 +862,12 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
 
 /// `push_the_way`, or (no target) one boulder let fall through a hole (`Want::Fall`); the boulders on the cells of `keep` stand as walls and are not pushed.
 fn push_with(app: &mut App, target: Option<Cell>, keep: &[Cell]) -> Result<bool, String> {
-    push_goal(app, target, keep, None)
+    push_goal(app, target, keep, None, None)
 }
 
 /// `push_with` for one floor switch: a boulder pushed onto `switch` (MB_STRENGTH_BUTTON), the boulders on `keep` standing as walls.
 fn push_onto(app: &mut App, switch: Cell, keep: &[Cell]) -> Result<bool, String> {
-    push_goal(app, None, keep, Some(switch))
+    push_goal(app, None, keep, Some(switch), None)
 }
 
 /// The thin ice of the map he stands on: the Icefall Cave's 1F cells that crack when stepped on (field_tasks.c 51), less those already cracked (a second step breaks them).
@@ -843,9 +879,8 @@ fn thin_ice_cells(app: &App, map: &str) -> Vec<Cell> {
     firered_native_prototype::specials_rest::ICE_COORDS.iter().map(|(x, z)| Cell(*x, *z)).filter(|c| !cracked.contains(c)).collect()
 }
 
-fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<Cell>) -> Result<bool, String> {
-    use super::story_boulders::{replay, solve, solve_one_first, Floor, Want};
-    const BOUND: usize = 300_000;
+fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<Cell>, fall: Option<Cell>) -> Result<bool, String> {
+    use super::story_boulders::{replay, room_bound, solve, solve_one_first, Floor, Want};
     let (map, pos) = here(app);
     let world = app.world().resource::<Simulation>().world.clone();
     let m = world.map(&map);
@@ -872,23 +907,25 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
         let (a, b) = (m.elevation(a), m.elevation(b));
         a == 0 || a == 15 || b == 0 || b == 15 || a == b
     };
+    let cells = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c)).count();
+    let bound = room_bound(cells, boulders.len());
     let mut plans: Vec<(Vec<Cell>, Cell)> = Vec::new();
     {
         let open = open_to(target);
         let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &step };
         if let Some(sw) = switch {
-            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Press(sw), BOUND) {
+            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Press(sw), bound) {
                 plans.push((keys, sw));
             }
         } else if let Some(t) = target {
-            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Stand(t), BOUND) {
+            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Stand(t), bound) {
                 plans.push((keys, t));
             } else {
                 'switches: for y in 0..m.height() as i32 {
                     for x in 0..m.width() as i32 {
                         let c = Cell(x, y);
                         if m.behavior(c) == firered_native_prototype::MB_STRENGTH_BUTTON {
-                            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Press(c), BOUND) {
+                            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Press(c), bound) {
                                 plans.push((keys, c));
                                 break 'switches;
                             }
@@ -896,7 +933,7 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
                     }
                 }
             }
-        } else if let Some(keys) = solve(&floor, pos, &boulders, Want::Fall, BOUND) {
+        } else if let Some(keys) = solve(&floor, pos, &boulders, fall.map_or(Want::Fall, Want::FallOf), bound) {
             plans.push((keys, pos));
         }
     }
@@ -973,14 +1010,20 @@ fn drop_boulders(app: &mut App, keep: &[Cell], said: &mut Vec<String>) -> Result
     }
     let mut fell = 0;
     for _ in 0..16 {
-        match push_with(app, None, keep) {
-            Ok(true) => {
-                fell += 1;
-                settle_all(app, said);
+        // Which one goes down is the walker's choice: each standing boulder that is not kept is asked for in turn, the first that can fall does.
+        let mut down = false;
+        for boulder in boulder_cells(app).into_iter().filter(|c| !keep.contains(c)) {
+            if push_goal(app, None, keep, None, Some(boulder))? {
+                eprintln!("BOULDERS the one that stood at {boulder:?} fell");
+                down = true;
+                break;
             }
-            Ok(false) => break,
-            Err(e) => return Err(e),
         }
+        if !down {
+            break;
+        }
+        fell += 1;
+        settle_all(app, said);
     }
     Ok(fell)
 }
