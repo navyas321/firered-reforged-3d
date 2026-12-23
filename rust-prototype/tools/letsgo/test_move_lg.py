@@ -58,3 +58,14 @@ def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
                             record(2, 2, 11, 0x55, (f(-60), f(180), f(0), 1, 0))), 1)
     assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'sound', 'cue': 'Play_SE_made'},
                              {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
+
+
+def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
+    name = struct.unpack('<III', b'made_node'.ljust(12, b'\0'))
+    follow = (50,) + name + (0, 0, 0, 0, 0, 1, 0, 1, f(1), f(2), f(3), 0, 0, 0)
+    move = lg.read(timeline(record(4, 4, 1, 0x3c, (19, 0, 0, 0, 0, 0, 0, 0, 0, 0)), record(9, 9, 1, 0x44, follow),
+                            record(11, 11, 2, 0x62, (0, f(-0.25), f(-0.5), f(-0.2), 0, 0))), 7)
+    assert [s['do'] for s in move['steps']] == ['particle_to_model', 'particle_follow_model', 'model_light']
+    to, bound, light = move['steps']
+    assert to['model'] == 19 and (bound['on_pos'], bound['on_turn'], bound['on_scale'], bound['offset']) == (1, 0, 1, [1.0, 2.0, 3.0])
+    assert light['dir'] == [-0.25, -0.5, -0.2] and move['counts']['likely'] == 3

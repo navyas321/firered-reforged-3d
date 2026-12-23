@@ -160,3 +160,50 @@ def test_upstairs_of_a_center_is_no_way_and_a_warp_on_a_plain_tile_is_only_arriv
     assert got == {"warp:1,1": False, "warp:1,2": False, "warp:6,6": True}, "the mat's second cell is the door's; the far plain one is arrived at"
     laid = anchors.anchor(dict(fr, npcs=[npc(1, (5, 6))]), zone([spot("p", "person", (5, 6))]), (0, 7), (0, 7), room())
     assert laid.cells["warp:6,6"] != laid.cells["npc:1"] and "warp:6,6" not in laid.unplaced
+
+
+def _moved(walked, movers):
+    ledges = anchors.Ledges()
+    ledges.movers = movers
+    return anchors.distances(walked, (0, 0), ledges)
+
+
+def test_an_arrow_tile_carries_one_to_the_stop_tile_over_plain_floor():
+    corridor = {(x, 0) for x in range(6)} | {(2, 1)}
+    movers = {(1, 0): ((1, 0), "arrow"), (3, 0): ((1, 0), "arrow"), (4, 0): (None, "arrow")}
+    far = _moved(corridor, movers)
+    assert far[(4, 0)] == 1 and (5, 0) in far, "one step on the arrow carries to the stop tile, and one walks on from it"
+    assert (2, 1) not in far, "a cell slid over is not stood on; from the far side the next arrow carries one back"
+    assert (2, 1) in _moved(corridor, {}), "with no arrow it is walked"
+
+
+def test_an_arrow_run_ends_at_a_wall_and_a_second_arrow_turns_it():
+    floor = {(x, y) for x in range(4) for y in range(4)}
+    movers = {(1, 0): ((1, 0), "arrow"), (3, 0): ((0, 1), "arrow")}
+    far = _moved(floor - {(0, 1), (0, 2), (0, 3)}, movers)
+    assert far[(3, 3)] == 1, "east to the second arrow, then south to the wall, in one step"
+
+
+def test_a_current_carries_along_its_own_cells_and_lets_go_after_them():
+    sea = {(x, 0) for x in range(6)} | {(4, 1)}
+    movers = {(x, 0): ((1, 0), "current") for x in (1, 2, 3)}
+    far = _moved(sea, movers)
+    assert (4, 0) in far and (4, 1) in far and (5, 0) in far, "let go on the first cell past the current"
+    assert (2, 0) not in far
+    back = anchors.distances(sea, (5, 0), _ledges(movers))
+    assert (0, 0) not in back, "one does not go back against a current"
+
+
+def _ledges(movers):
+    out = anchors.Ledges()
+    out.movers = movers
+    return out
+
+
+def test_a_thing_placed_by_its_offset_stays_on_the_side_firered_reaches_it_from():
+    """Rocket Hideout B1F: two parts of one floor, each with its own stairs; the elevator's side is not the other stairs' side."""
+    two = {c for c in room(10, 4) if c[0] != 5}
+    fr = place(npcs=[npc(1, (6, 1))], warps=[{"at": [9, 0], "map": "made_up"}, {"at": [0, 0], "map": "made_down"}])
+    z = zone([spot("d0", "warp", (6, 3), to="up"), spot("d1", "warp", (4, 3), to="down")], walked=two)
+    made = anchors.anchor(fr, z, (9, 0), (6, 3), {c for c in room(10, 4) if c[0] != 5}, alias={"made_up": "up", "made_down": "down"})
+    assert made.cells["npc:1"][0] > 5, made.cells

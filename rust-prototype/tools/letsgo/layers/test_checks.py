@@ -1,6 +1,7 @@
 """The plan checks on made-up places and zones: each finds its own fault and a sound plan has none."""
 import anchors
 import checks
+import zone_form
 from test_anchors import npc, place, room, spot, zone
 
 
@@ -117,3 +118,28 @@ def test_a_part_reached_by_the_zones_own_pad_is_reached():
     pad = spot("z:door:0", "warp", (1, 1), cells=[(1, 1)], to="made001", arrive=(5, 5))
     assert run(fr, zone([pad], walked=two), made({"npc:1": (6, 1)})) == []
     assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)})) == ["npc:1 at (6, 1) cannot be reached from the entrance"]
+
+
+def test_an_arrow_run_is_ridden_and_a_cell_it_slides_past_is_not_reached():
+    corridor = {(x, 0) for x in range(8)}
+    z = zone([spot("26:0", "mover", (1, 0), way=3, type=0), spot("26:1", "mover", (5, 0), way=3, type=0)], walked=corridor)
+    z["ledges"] = zone_form.movers(z["spots"])
+    fr = place(npcs=[npc(1, (7, 0))])
+    fr_walked = corridor
+    assert checks.check(fr, z, made({"npc:1": (7, 0)}), fr_walked, (0, 0), (0, 0)) == []
+    assert checks.check(fr, z, made({"npc:1": (3, 0)}), fr_walked, (0, 0), (0, 0)) == ["npc:1 at (3, 0) cannot be reached from the entrance"]
+
+
+def test_a_current_is_ridden_over_water():
+    z = zone([spot("26:0", "mover", (1, 0), way=3, type=1), spot("26:1", "mover", (2, 0), way=3, type=1)], walked={(0, 0), (4, 0)}, water={(1, 0), (2, 0), (3, 0)})
+    z["ledges"] = zone_form.movers(z["spots"])
+    fr = place(npcs=[npc(1, (4, 0))])
+    assert checks.check(fr, z, made({"npc:1": (4, 0)}), {(x, 0) for x in range(5)}, (0, 0), (0, 0)) == []
+
+
+def test_a_part_walked_to_only_through_another_floor_is_reached():
+    """Seafoam B2F: Let's Go splits what FireRed keeps whole; up one ladder and down another is how one gets there."""
+    two = {c for c in room() if c[0] != 3}
+    fr = place(npcs=[npc(1, (6, 1))])
+    assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)}), fr_walked=room()) != []
+    assert checks.check(fr, zone([], walked=two), made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7), beyond={c for c in two if c[0] > 3}) == []

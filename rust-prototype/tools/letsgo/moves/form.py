@@ -88,6 +88,10 @@ KINDS = [
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
+    K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
+    K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
+                                                                ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    K('model_light', 0x62, 'ModelLightDir', [('dir', '3', 1, 'dir')], True),
     K('model', 0x4d, 'ModelCreate', []),
     K('model_place', 0x51, 'ModelMoveRelativePoke', placed(), True),
     K('model_move', 0x50, 'ModelMovePosition', moved('pos')),
@@ -129,7 +133,7 @@ def check(made):
         do = s['do']
         if do not in OTHER and do not in {k.do for k in KINDS}:
             out.append('step %d: no such kind: %s' % (n, do))
-        elif handle_of(do) and (do.split('_')[0], s.get('handle')) not in holds:
+        elif handle_of(do) and do != 'model_light' and (do.split('_')[0], s.get('handle')) not in holds:
             out.append('step %d: %s of handle %s, which no %s of this move holds' % (n, do, s.get('handle'), do.split('_')[0]))
         elif not 0 <= s['at'] <= s['to']:
             out.append('step %d: %s runs from %s to %s' % (n, do, s['at'], s['to']))

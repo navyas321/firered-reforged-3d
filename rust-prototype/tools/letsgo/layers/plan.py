@@ -9,6 +9,7 @@ import alias
 import anchors
 import centre
 import doors
+import floors
 import checks
 import lines
 import split
@@ -112,12 +113,14 @@ def _lay(key, place, table, zone_id, data, firered, field):
         there = [data[z] for z in table.zones_of.get(w["map"], ()) if z in data]
         if not any(s["kind"] == "warp" and s["to"] in table.zones_of.get(w["map"], ()) for s in zone["spots"]):
             arrivals["warp:%d,%d" % tuple(w["at"])] = [tuple(d["arrive"]) for other in there for d in other["doors"] if d["to"] == zone_id]
-    doors_made = doors.lay(place, zone, made, arrivals, {e["id"]: e["at"] for e in anchors.events(place)})
+    found = anchors.events(place)
+    side = anchors.sides(found, made.cells, walked, ledges, zone["walked"] | zone["water"], zone["ledges"])
+    doors_made = doors.lay(place, zone, made, arrivals, {e["id"]: e["at"] for e in found}, side)
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
-    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
+    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
     return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()})
 

@@ -194,6 +194,14 @@ def _after(start, moved):
 CAMERA = 127  # the actor that is the screen itself: it pans from where it is, no start to lay
 
 
+def _crosses(start, steps, cells):
+    for way in steps:
+        start = _after(start, [way])
+        if start in cells:
+            return True
+    return False
+
+
 def _walks(start, steps, walked):
     for way in steps:
         start = _after(start, [way])
@@ -205,7 +213,8 @@ def _walks(start, steps, walked):
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
     events, walked, faults = anchors.events(place), zone["walked"], []
-    fr_walked = zone_form.fr_grid(place)[0]
+    fr_walked, fr_ledges = zone_form.fr_grid(place)
+    currents = {c for c, m in fr_ledges.movers.items() if m[1] == "current"}
     out = []
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
@@ -214,6 +223,9 @@ def lay(found, place, zone, plan, rows=()):
             pairs = [(s, e) for s, e in pairs if _walks(s, walk["steps"], fr_walked)] or pairs
         if walk["steps"] and not pairs and walk["actor"] != CAMERA:
             faults.append(label + " has no start: a hand row")
+        ground = walked
+        if any(_crosses(s, walk["steps"], currents) for s, _ in pairs):  # a ride on a current: over the water
+            ground = walked | zone.get("water", set())
         for start, end in pairs:
             a = _laid(start, events, plan, walked)
             if walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
@@ -222,12 +234,12 @@ def lay(found, place, zone, plan, rows=()):
                 b = _laid(end, events, plan, walked)
             if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
-            if b is not None and b not in walked:
-                b = anchors._free(walked, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
+            if b is not None and b not in ground:
+                b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
                 faults.append(label + " ends near no anchor: a hand row")
                 continue
-            if anchors._met(anchors.distances(walked, a, zone.get("ledges")), b) >= anchors.FAR:
+            if anchors._met(anchors.distances(ground, a, zone.get("ledges")), b) >= anchors.FAR:
                 faults.append("%s: %s cannot be reached from %s" % (label, b, a))
             if {"from": list(a), "to": list(b)} not in ends:
                 ends.append({"from": list(a), "to": list(b)})

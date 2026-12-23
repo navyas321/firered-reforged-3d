@@ -57,6 +57,13 @@ def _reaches(floor, frame):
                for _, t in floor)
 
 
+def shut(name, g, walked):
+    """A gym's cells that are free in the collision and are not come to: behind walls its story may open."""
+    if not re.match(r'[a-z]\d{3}gym', name):
+        return []
+    return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
+
+
 def make(romfs, out, zones_wanted=None, say=print, start=START):
     """Reads `zones_wanted` (wave 0's six when None) from `romfs` and writes them into `out`. Returns the index. Raises
     zones.WorldError naming the zone."""
@@ -136,7 +143,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
-            'doors': doors[name], 'joins': joined[name],
+            'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height']),
             'light': light_of(kind), 'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
