@@ -400,7 +400,12 @@ def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
         here = cells.get(ident)
-        if here is None or ident in keep or tuple(here) not in under or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+        if here is None or ident in keep or str(n.get("graphics", "")).endswith(THINGS + OBSTACLES):
+            continue
+        x, y = n["at"]  # one FireRed has on walked ground never stands on a shut cell, whatever stands there
+        theirs = place.get("cells")
+        shut = bool(theirs) and not (theirs[y * len(place["tiles"][0]) + x] >> 10) & 3 and grid[here[1]][here[0]] == "#" and tuple(here) not in walked
+        if tuple(here) not in under and not shut:
             continue
         side = [n["at"][i] - fr_middle[i] for i in (0, 1)]
         taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held} | {tuple(entrance)}

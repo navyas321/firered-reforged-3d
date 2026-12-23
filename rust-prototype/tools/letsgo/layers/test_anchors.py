@@ -401,3 +401,14 @@ def test_fire_red_s_old_amber_goes_onto_let_s_go_s_amber_piece():
     cells = {"npc:3": (7, 3), "npc:4": (0, 7)}
     assert anchors.fossils(fr, cells, spots, walked) == ["npc:4"]
     assert cells == {"npc:3": (7, 3), "npc:4": (7, 2)}
+
+
+def test_one_firered_has_on_walked_ground_never_stands_on_a_shut_cell():
+    """Eight people stood in Let's Go's parts no word names (a calendar, a glass table, a row of glasses)."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = dict(place(npcs=[npc(1, (7, 3)), npc(2, (1, 0))], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    fr["cells"][1] = 0x400  # FireRed has him on a shut cell too (a clerk in his counter): he stays
+    cells = {"npc:1": (3, 3), "npc:2": (0, 1)}
+    assert anchors.off_furniture(fr, cells, walked, grid, [], (2, 4)) == ["npc:1"]
+    assert cells["npc:1"] in walked and cells["npc:2"] == (0, 1)
