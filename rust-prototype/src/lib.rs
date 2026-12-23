@@ -1045,6 +1045,7 @@ impl Map {
             fence_metatiles: Vec::new(),
             stone_metatiles: Vec::new(),
             alt_layouts: Vec::new(),
+            followers: Vec::new(),
             on_layout: None,
             first_layout: None,
         }
@@ -1428,6 +1429,7 @@ impl Map {
             fence_metatiles: Vec::new(),
             stone_metatiles: Vec::new(),
             alt_layouts: vec![],
+            followers: Vec::new(),
             on_layout: None,
             first_layout: None,
             dynamic_warps: Vec::new(),
