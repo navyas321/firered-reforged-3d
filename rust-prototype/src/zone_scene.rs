@@ -139,6 +139,10 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
     mine.filter(|(_, instance, given_up)| !given_up && !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
 }
 
+/// The made harbour's own ship, and where she stands along x at her berth: the departure slides her from there (ss_anne_screen).
+#[derive(Component)]
+pub(super) struct ZoneShip(pub f32);
+
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
@@ -183,6 +187,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
+                let ship = laid.is_some_and(|l| l.place_of(&zone) == "ssanne_exterior")
+                    .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 for p in placed {
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
@@ -192,6 +198,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if ship.as_ref() == Some(&p.file) {
+                            root.insert(ZoneShip(p.at[0]));
+                        }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
                             root.insert(ZoneGate(cells.clone()));
@@ -205,6 +214,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if ship.as_ref() == Some(&p.file) {
+                        root.insert((ZoneShip(p.at[0]), Visibility::default()));
+                    }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
