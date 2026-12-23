@@ -665,13 +665,22 @@ def write_piece(mdl, texdir, tris, out, centre):
     piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT, blend_rule=True)      # see-through-solid: a BlendMode 5 material is drawn as its picture is
 
 
-_PART_NAMES = {}      # (romfs, model key) -> the names of the model's parts, noted as the model is read; kept for the process (names alone, no mesh)
+_PART_NAMES = {}      # (romfs, model key) -> the names of the model's parts; kept for the process (names alone, no mesh)
 
 
 def may_hold(romfs, key, words, names):
-    """False only for a model read before in this process of which no part has a candidate's name: `find_candidates` takes a part by its name alone (one of
-    `names`, or one of `words` among the name's words; `hit_tokens` only drops words from `tokens`), so such a model gives no candidate to any room."""
+    """False only for a model of which no part has a candidate's name: `find_candidates` takes a part by its name alone (one of `names`, or one of `words`
+    among the name's words; `hit_tokens` only drops words from `tokens`), so such a model gives no candidate to any room. The names are read off the file
+    without its materials and meshes. A kit model, and a file that cannot be read this way, is read whole as before."""
     known = _PART_NAMES.get((romfs, key))
+    if known is None:
+        folder, name = key.split("/")
+        if folder != KIT:
+            try:
+                with open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb") as f:
+                    known = _PART_NAMES[(romfs, key)] = gfbmdl.bone_names(f.read())
+            except Exception:
+                pass
     return known is None or any(n in names or not tokens(n).isdisjoint(words) for n in known)
 
 
@@ -2985,16 +2994,23 @@ SEE_THROUGH_SKIPPED = True   # lorelei-glass-walls: the rule can be read off (th
 GREY = 12   # the widest spread between a picture's red, green and blue (0..255) that still reads as grey
 
 
+_GREY = {}      # (path, its time and size) -> is_grey's answer: `see_through` asks it for every triangle of a blended material (28,900 in the Saffron Gym)
+
+
 def is_grey(path):
     """Whether the picture at `path` is a grey pane: grey (a reflection map, no colour) and covering its surface (no fully clear pixel: a decal such as
     a Center's bubble panel has clear pixels around its drawing), judged on a 32 by 32 sample. A missing picture is not."""
     try:
         from PIL import Image
-        with Image.open(path) as im:
-            px = list(im.convert("RGBA").resize((32, 32)).getdata())
+        now = os.stat(path)
+        key = (path, now.st_mtime_ns, now.st_size)
+        if key not in _GREY:
+            with Image.open(path) as im:
+                px = list(im.convert("RGBA").resize((32, 32)).getdata())
+            _GREY[key] = max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
     except (OSError, ImportError):
         return False
-    return max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
+    return _GREY[key]
 
 
 def see_through(mat, model=None, texdir=None):
@@ -7523,7 +7539,6 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 if place == "field kit":
                                     raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                                 continue
-                            box = room_box(mdl)
                             for rank, bone, e in mdl.candidates(words, stairs, names):
                                 if e[1][0] > 150:
                                     continue
@@ -7579,7 +7594,6 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                             log(f"rooms: {key} skipped ({ex})")
                             continue
-                        box = room_box(mdl)
                         cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else []), info.get("device", False))
                         if kit_part:
                             cands = [c for c in cands if mdl.name(c[1]) == kit_part]
@@ -7613,6 +7627,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
                                     cands += [(rank0, g, mdl.extent([g])) for g in mdl.figure_copies(part)]
+                        box = room_box(mdl) if cands else None      # asked of a model that offers something: on one with no floor part it walks every triangle
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
