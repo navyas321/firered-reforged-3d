@@ -329,13 +329,24 @@ pub struct MeshData {
 /// The normals of a particle mesh's points, each the mean of the triangles that hold it (the made file holds none; a point of no
 /// triangle is given one toward the eye's usual side).
 pub fn mesh_normals(data: &MeshData) -> Vec<[f32; 3]> {
-    let mut sums = vec![Vec3::ZERO; data.pos.len()];
+    // (The library has no vector type of its own: plain triples.)
+    let mut sums = vec![[0.0f32; 3]; data.pos.len()];
     for tri in data.tris.chunks_exact(3) {
-        let Some([a, b, c]) = tri.iter().map(|&i| data.pos.get(i as usize).map(|p| Vec3::from(*p))).collect::<Option<Vec<_>>>().and_then(|v| v.try_into().ok()) else { continue };
-        let face = (b - a).cross(c - a);
-        tri.iter().for_each(|&i| sums[i as usize] += face);
+        let at = |k: usize| data.pos.get(tri[k] as usize).copied();
+        let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) else { continue };
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for &i in tri {
+            (0..3).for_each(|k| sums[i as usize][k] += face[k]);
+        }
     }
-    sums.into_iter().map(|n| n.try_normalize().unwrap_or(Vec3::Z).to_array()).collect()
+    sums.into_iter()
+        .map(|n| {
+            let long = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if long > 0.0 && long.is_finite() { [n[0] / long, n[1] / long, n[2] / long] } else { [0.0, 0.0, 1.0] }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Deserialize)]
