@@ -1,0 +1,65 @@
+"""Where a place Let's Go lacks has rock in FireRed, a straight length of Let's Go's cliff stands along the run; no tree stands there."""
+import json
+import os
+import struct
+
+import make_zone
+import wall_kinds
+from world import made_edges
+from test_make_zone import box_of, folder, part
+
+
+def test_a_blocked_cell_says_what_fire_red_draws_there():
+    """FireRed's own lists of its metatiles by kind; a rocky shore is in none and stands at the water."""
+    place = dict(cells=[0x400 | 0x1e, 0x72, 0x99, 0x1cb, 0, 0x2f4, 0x3400 | 0xe6, 7], tree_metatiles=[0x1e], stone_metatiles=[0x72], bush_metatiles=[0x2f4],
+                 fence_metatiles=[0xe6], sign_metatiles=[])
+    assert wall_kinds.of(place, ['####~###']) == ['tr?w bf?']
+
+
+def test_a_run_of_cells_is_covered_by_as_few_lengths_as_hold_it():
+    row = [(x, 2) for x in range(1, 7)]      # six cells, open to the south
+    got = made_edges.along(row, {(x, 3) for x in range(8)}, 4)
+    assert got == [((2.5, 3), 0, 0.75), ((5.5, 3), 0, 0.75)]
+    assert made_edges.along([(3, 0), (3, 1)], {(4, 0), (4, 1)}, 4) == [((4, 1.0), 90, 0.5)]
+
+
+def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_on_top(tmp_path, monkeypatch):
+    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree001_newsha1', 'cliff01_com_grass01_com')
+    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+
+    def shape(material, corners):
+        data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
+        return dict(polys=[dict(material=material, faces=list(range(len(corners))))], attrs=attrs, data=data)
+
+    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 1, 5))]      # six cells of straight cliff
+    meshes = [shape(0, [(1, 0, 8), (2, 0, 8), (1, 0, 9)]), shape(1, [(9, 0, 9), (9.4, 0, 9), (9, 2, 9)]), shape(2, [(9, 2, 9), (9.4, 2, 9), (9, 3, 9)]),
+              shape(3, face)]
+    model = dict(textures=['leaf'], materials=materials, bones=[part()], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(4)])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
+    (tmp_path / 'zones').mkdir()
+    for name in ('road001', 'road003'):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], width=10, height=10, source=dict(pack='made/up'))))
+    (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(dict(zone='isle', kind='route', origin=[0, 0], width=5, height=3,
+                                                                  cells=['#####', '.....', '#####'], walls=['rrrrt', '     ', 'ttttt'])))
+    assert 'isle' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
+    worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
+    cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
+    assert ([2.0, 0.0, 1], 0, [1.0, 1, 1]) in cliffs      # one length under the four rock cells, facing the floor
+    tops = sorted(p['at'][0] for p in pieces if worn_by[p['model']] == ('grass01_com_soil01_com',) and p['at'][1] == 1.0)
+    assert tops == [0.5, 1.5, 2.5, 3.5]
+    trees = [p for p in pieces if 'tree001_newsha1' in worn_by[p['model']]]
+    assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
+
+
+def test_a_fence_or_a_hedge_runs_through_the_middle_of_its_cells_along_the_way_they_touch():
+    row, column = [(1, 2), (2, 2), (3, 2)], [(6, 0), (6, 1)]
+    got = made_edges.through(row + column + [(9, 9)], 2)
+    assert got == [((1.75, 2.5), 0, 0.75), ((3.25, 2.5), 0, 0.75), ((9.5, 9.5), 0, 0.5), ((6.5, 1.0), 90, 1.0)]
+
+
+def test_the_table_has_a_length_of_let_s_go_s_own_for_each_kind_that_is_no_tree():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        assert sorted(json.load(f)['edges']) == ['b', 'f', 'r', 'w']

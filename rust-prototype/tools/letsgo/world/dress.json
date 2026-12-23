@@ -8,6 +8,12 @@
     "town": {"from": "road001", "floor": "grass01_com_soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}}
   },
+  "edges": {
+    "r": {"from": "road003", "material": "cliff0", "length": 4, "top": 1.0},
+    "w": {"from": "road001", "material": "rock", "length": 2, "top": 0},
+    "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true},
+    "f": {"from": "town001", "material": "fence01", "length": 2, "top": 0, "line": true}
+  },
   "buildings": {
     "cave": {"from": "road010_1", "door": "r010d0101"},
     "house": {"from": "town001", "door": "t001r0101"},
