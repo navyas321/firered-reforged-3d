@@ -283,32 +283,40 @@ def leaks(maps, zones, layers, gates, cases=None):
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
                     ways["the %s join" % side] = (sorted(theirs), sorted(ours))
-            targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place)}
+            # a tree, rock or boulder reached from its other side opens nothing by itself: what lies behind it is the leak
+            rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if kind in ("cut", "smash", "strength") and needs(n) == kind}
+            targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
+            connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
+
+            def got(far, cells):
+                return any(x in far for x in cells) if isinstance(cells, list) else anchors._met(far, cells) < anchors.FAR
+
             for a, (theirs, ours) in sorted(ways.items()):
                 fr_far, far = {}, {}
                 for cell in theirs:
                     fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
                 for cell in ours:
                     far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
+                connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
+                for ident in reaching:
+                    if got(fr_far, targets[ident][0]):
+                        reaching[ident].add(a)
                 found = {b: v for b, v in targets.items() if b != a}
                 for b, (t, o) in ways.items():
                     if b != a and b.startswith("the "):
                         found[b] = (t, o)
-                over, kept = set(), set()  # for close.py: the plan's cells to part from the way, and those to leave with it
                 for b, (t, o) in sorted(found.items()):
-                    def got(far, cells):
-                        return any(x in far for x in cells) if isinstance(cells, list) else anchors._met(far, cells) < anchors.FAR
                     if not got(fr_far, t) and got(far, o):
                         out.setdefault((name, kind), []).append("%s reaches %s" % (a, b))
-                        for x in o if isinstance(o, list) else [o]:
-                            over |= {c for c in [tuple(x)] + [(x[0] + dx, x[1] + dy) for dx, dy in STEPS] if c in ground}
-                    elif got(far, o):
-                        near = [c for x in (o if isinstance(o, list) else [o]) for c in [tuple(x)] + [(x[0] + dx, x[1] + dy) for dx, dy in STEPS] if c in far]
-                        kept |= set(near[:1])
-                if cases is not None and over:
-                    lines = {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind}
-                    people = sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"])
-                    cases.append({"people": people, "place": name, "kind": kind, "layer": layer, "floor": set(ground), "sources": {c for c in ours if c in ground} | {
-                        (x + dx, y + dy) for x, y in ours for dx, dy in STEPS if (x + dx, y + dy) in ground}, "sinks": over, "kept": kept - over,
-                        "lines": lines, "gate": gate_needs(name)})
+                        found_any = True
+            if cases is not None and found_any:
+                rows = zones[zone]["cells"]
+                cases.append({
+                    "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected,
+                    "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
+                    "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"]},
+                    "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
+                    "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
+                    "people": sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"]),
+                    "gate": gate_needs(name)})
     return out

@@ -72,3 +72,21 @@ def test_a_placed_thing_of_the_zone_s_rows_is_a_piece_too():
     got, _ = acts.lay(room({(5, 0): 0x97}), GRID, spots, {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None)
     assert got == [{"cell": [1, 0], "behavior": 0x97}]
     assert acts.of_kind(0x97, spots, ()) == {(1, 0)} and acts.of_kind(0x9a, spots, ()) == set()
+
+
+def test_a_hole_firered_drops_through_is_a_hole_on_the_cell_its_warp_is_laid_on():
+    """Pokemon Mansion 3F: three holes share one way down; a door's warp is no hole."""
+    place = room({(1, 1): 0x66, (2, 1): 0x66, (4, 1): 0x66})
+    place["warps"] = [{"at": [x, y], "map": "made_below"} for x, y in ((1, 1), (2, 1), (4, 1), (3, 4))]
+    cells = {"warp:1,1": (5, 2), "warp:2,1": (5, 2), "warp:4,1": (2, 3), "warp:3,4": (3, 4)}
+    assert acts.falls(place, cells) == [{"cell": [5, 2], "behavior": 0x66}, {"cell": [2, 3], "behavior": 0x66}]
+
+
+def test_tall_grass_is_laid_by_cell_where_let_s_go_s_zone_has_none():
+    """Route 21 north: every one of FireRed's grass cells gets a walked cell beside where it lay from the nearest anchored thing."""
+    place = room({(1, 1): 0x02, (2, 1): 0x02})
+    walked = {(x, y) for x in range(2, 7) for y in range(2, 5)}
+    pairs = [((3, 4), (4, 4))]
+    assert acts.grass(place, {"grass": []}, walked, pairs) == [[2, 2], [3, 2]]
+    assert acts.grass(place, {"grass": [[5, 5]]}, walked, pairs) == []
+    assert len(acts.grass(place, {}, {(2, 2), (6, 4)}, pairs)) == 2, "none is dropped while a walked cell is left"

@@ -682,8 +682,8 @@ THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cu
 
 
 def asked_of(world, zone):
-    """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}) and `pc` ({cell, from}
-    or null)."""
+    """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
+    or null), `gates`, and of the zone's every place (`also`) its `acts` and `blocked` ({cell, what}) rows."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
         return []
@@ -693,7 +693,10 @@ def asked_of(world, zone):
     doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
-    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers
+    shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
+    lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
+    shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
+    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers + lain + shut
 
 
 # Let's Go's own gates built into an area's model (the hideout's, the Mansion's, Silph's shutters, the League's gate): their floor strips are floor.
@@ -740,6 +743,43 @@ def built_gates(model, origin):
     return rest, gates
 
 
+def block_from(cells, start):
+    """The blocked cells ('#') joined to `start`, or nothing where it is not blocked."""
+    shut = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] == '#'
+    found, todo = set(), [start] if shut(start) else []
+    while todo:
+        c = todo.pop()
+        if c not in found:
+            found.add(c)
+            todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if shut((c[0] + dx, c[1] + dz))]
+    return found
+
+
+def stood_on(group, uri, covers, lift, heights):
+    """(the row, its size, the cells under it) of the building `uri` set in the box of `group`'s cells that holds it largest (every cell of the
+    box one of the group's), shrunk to lie within it. `covers`: what it covers about its door cell's corner (made_buildings.cut)."""
+    wide, deep = covers[2] - covers[0], covers[3] - covers[1]
+    boxes = []
+    for a, b in group:
+        right = max(c[0] for c in group) + 1
+        for c in range(b, max(c[1] for c in group) + 1):
+            run = 0
+            while (a + run, c) in group:
+                run += 1
+            right = min(right, a + run)
+            if right == a:
+                break
+            boxes.append((min(1.0, (right - a) / wide, (c + 1 - b) / deep), (right - a) * (c + 1 - b), c + 1, a, b, right))
+    size, _, z1, x0, z0, x1 = max(boxes)
+    size = round(size, 4)
+    # the piece's own middle is its door cell's middle and `covers` counts from that cell's corner: set what it covers in the box's middle
+    x = (x0 + x1) / 2 - size * ((covers[0] + covers[2]) / 2 - 0.5)
+    z = (z0 + z1) / 2 - size * ((covers[1] + covers[3]) / 2 - 0.5)
+    height = heights[z1 - 1][x0] / UNITS if heights else 0.0
+    row = dict(model=uri, at=[round(x, 4), round(height + lift * size, 4), round(z, 4)], turn=0, scale=[size, size, size])
+    return row, size, made_buildings.covered((x - size / 2, z - size / 2), [v * size for v in covers])
+
+
 def buildings(zone, zones, pieces, log=print):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`)."""
@@ -755,6 +795,13 @@ def buildings(zone, zones, pieces, log=print):
         # FireRed's cave door has no arrow (an arrow warp is a way through: nothing stands there)
         cave = door.get('dir') is None and door.get('cells') and dest and dest.get('kind') == 'cave'
         kind = 'cave' if cave else kind
+        x, z = door['cells'][0] if door.get('cells') else (0, 0)
+        foot = set()
+        # a harbour is walked into going south: its hall (FireRed's red roof over the water) fills the blocked cells below the door
+        if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
+            foot = block_from(zone.get('cells', []), (x, z + 1))
+            if foot:
+                kind = 'hall'
         if not kind or kind not in table:
             continue
         found = pieces.building(table[kind]['from'], table[kind]['door'], *([made_buildings.gate] if cave else []))
@@ -762,7 +809,12 @@ def buildings(zone, zones, pieces, log=print):
             log('world: %s: no %s is cut from %s: the door %s stands in the trees' % (zone['zone'], kind, table[kind]['from'], door['id']))
             continue
         uri, pictures, covers, lift, leaf = found
-        x, z = door['cells'][0]
+        if foot:      # FireRed draws the hall from behind: no door leaf, and it stands within its blocked cells
+            row, size, under = stood_on(foot, uri, covers, lift, heights)
+            rows.append(dict(row, house=door['id']))
+            files |= {uri, *pictures}
+            cells |= under
+            continue
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
         size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
@@ -774,6 +826,31 @@ def buildings(zone, zones, pieces, log=print):
             at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
             rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
+    # FireRed's roof and house-wall cells no door's building covers are a building too, one with no door: scenery
+    walls = zone.get('walls') or []
+    roof = {(x, z) for z, row in enumerate(walls) for x, c in enumerate(row) if c == 'h'}
+    while roof:
+        group, todo = set(), [min(roof)]
+        while todo:
+            c = todo.pop()
+            if c in roof:
+                roof.discard(c)
+                group.add(c)
+                todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        xs, zs = sorted(c[0] for c in group), sorted(c[1] for c in group)
+        wide, deep = xs[-1] - xs[0] + 1, zs[-1] - zs[0] + 1
+        if group & cells or wide < 2:      # a door's building holds it, or it is too narrow for one: dressed() hedges what stays bare
+            continue
+        kind = 'hall' if wide >= 5 else 'house'
+        found = kind in table and pieces.building(table[kind]['from'], table[kind]['door'])
+        if not found:
+            continue
+        uri, pictures, covers, lift, _ = found
+        row, size, under = stood_on(group, uri, covers, lift, heights)
+        rows.append(row)
+        files |= {uri, *pictures}
+        walked = {(a, b) for b, line in enumerate(zone.get('cells', [])) for a, c in enumerate(line) if c not in '# '}
+        cells |= under - walked
     return rows, files, cells
 
 
@@ -789,8 +866,10 @@ def dressed(zone, dress, taken=()):
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
         out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     edges, walls = dress.get('edges', {}), zone.get('walls')
-    worn_as = {(x, z): walls[z][x] for z, row in enumerate(cells) for x, c in enumerate(row)
-               if walls and c == '#' and walls[z][x] in edges and (x, z) not in taken}
+    # a roof cell no building stands on (buildings()) wears a hedge: nothing blocks unseen
+    letter_of = lambda x, z: 'b' if walls[z][x] == 'h' and edges.get('b', {}).get('model') else walls[z][x]
+    worn_as = {(x, z): letter_of(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
+               if walls and c == '#' and letter_of(x, z) in edges and (x, z) not in taken}
     floor = next(iter(dress['floor'].values()))
     every = {(x, z) for z, row in enumerate(cells) for x in range(len(row))}
     for letter, edge in edges.items():
@@ -1040,6 +1119,52 @@ def gate_pieces(gate, zone, pieces, log):
     return out, {uri, *used}
 
 
+LIES_ON = 'what the thing lies on'      # layers/plan.py's word for it
+# The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
+SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
+
+
+def made_blocked(rows, zone, pieces, log):
+    """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
+    bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
+    Another `what` is that model; what cannot be had is a wall block, never nothing."""
+    dresses = {}
+
+    def dress(kind):
+        if kind not in dresses:
+            key = ('dress', kind)
+            if key not in pieces.made:
+                pieces.made[key] = kind_dress(pieces.romfs, pieces.world, pieces.work, kind) or plain_dress(pieces.world)
+            dresses[kind], theirs = pieces.made[key]
+            files.update(theirs)
+        return dresses[kind]
+
+    out, files, lines = [], set(), {}
+    outdoor = zone.get('kind') in ('town', 'route')
+    height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    for row in rows:
+        (x, z), what = row['cell'], row['what']
+        letter = SHUT_EDGES.get(what)
+        if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
+            lines.setdefault(letter, []).append((x, z))
+            continue
+        made = None if letter or what in ('tree', 'wall') else pieces.piece(what)
+        if made:
+            out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
+            continue
+        # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
+        worn_dress = dress('town' if outdoor and what == 'tree' else 'cave' if outdoor or zone.get('kind') == 'cave' else 'room')
+        size = worn_dress.get('wall_scale', 1)
+        out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
+    for letter, cells in sorted(lines.items()):
+        edge = dress('town')['edges'][letter]
+        for (x, z), turn, scale in made_edges.through(cells, edge['length']):
+            h = height(min(int(x), len(zone['cells'][0]) - 1) if 'heights' in zone else 0, min(int(z), len(zone['cells']) - 1) if 'heights' in zone else 0)
+            out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1]))
+    return out, files
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
@@ -1058,8 +1183,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, z + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
+    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
+    out += blocked
+    files.update(theirs)
     for what, cell in asked:
-        if what == 'act':
+        if what in ('act', 'blocked'):
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
@@ -1221,6 +1349,8 @@ def make_world(romfs, world, work, log=print):
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)
+                # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
+                gf2glb.clear_caches()
                 if goes_on.on():
                     goes_on.record_model(world, name, held[name], files)
                 if files:
@@ -1229,6 +1359,7 @@ def make_world(romfs, world, work, log=print):
             except Exception as e:
                 if stopped.not_the_maps(e):
                     raise
+                gf2glb.clear_caches()
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
     return made
 
