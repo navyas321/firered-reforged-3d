@@ -619,7 +619,7 @@ mod tests {
     /// who steps on it its way until a stop tile, ice carries him on the way he stepped, and a current's numbers are not yet known.
     #[test]
     fn a_zone_s_moving_floors_carry_the_player() {
-        let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, way, floor };
+        let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, facing: None, way, floor };
         let after = |spots: Vec<Spot>, from: Cell, step: Cell| {
             let mut floor = zone("floor", &["......."; 7]);
             floor.spots = spots;
