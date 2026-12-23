@@ -331,12 +331,25 @@ def laid_on(model):
     return out
 
 
+# The shaders whose picture the game itself reads from the bottom (letsgo_material::turned_family, on kinds 0, TREE and BLEND2).
+GAME_TURNED = ('FieldObjectShader', 'FieldDefaultShader', 'FieldWindowShader', 'FieldTreeShader', 'FieldGrassShader', 'FieldEncGrassShader')
+
+
+def game_turns(made):
+    """Whether the made material `made` has its picture's V turned by the game (letsgo_material::picture_turn): then the maker writes the
+    file's V as it is. A baked card (`__cards`, `__tufts`) is turned by nobody: its picture was turned as it was baked."""
+    lg = made.get('extras', {}).get('lg', {})
+    baked = made['name'].partition('|')[2].endswith(('__cards', '__tufts'))
+    return baked or ((lg.get('shader') or '').startswith(GAME_TURNED) and lg.get('kind', 0) in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2))
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
     each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
-    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first two sets is written as 1 - V, as glTF counts it."""
+    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first two sets is written as 1 - V, as glTF counts it, of
+    every material the game does not turn itself (`game_turns`)."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -581,13 +594,14 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
+            turns = v_from_bottom and not game_turns(j['materials'][material(index, first)])
             attributes = dict(POSITION=acc([tuple(pos[v][c] + normals[v][c] * out_by + (lift if c == 1 else 0.0) - off[c] for c in range(3)) for v in order],
                                            3, target=34962, minmax=True),
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
             for kind, (name, width) in ATTRIBUTES.items():
                 if kind in cols:
                     values = [tuple(cols[kind][v][:width]) for v in order]
-                    if v_from_bottom and kind in (3, 4):
+                    if turns and kind in (3, 4):
                         values = [(u, 1.0 - w) for u, w in values]
                     attributes[name] = acc(values, width, target=34962)
             if colours:

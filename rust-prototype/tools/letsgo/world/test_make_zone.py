@@ -613,17 +613,38 @@ def box_of(path):
     return [f(p[i] for p in points) for i in range(3) for f in (min, max)], [m['name'] for m in j['materials']]
 
 
-def test_a_placed_object_s_picture_is_read_from_its_bottom_as_its_pack_counts_it(tmp_path, monkeypatch):
-    """BUG-ba92c067's rule in the maker: every model of the placed pack counts V from the bottom of its pictures, glTF from the top. Read as it
-    was, a made boulder was half the plain top of its picture, while the boulder the game draws from the kit was right."""
-    model = dict(textures=['rock'], materials=[dict(name='r', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+def placed_v(tmp_path, monkeypatch, shader):
+    """The V written for one material of `shader` of a model of the placed pack (the file's V is 0.75), and the material written."""
+    model = dict(textures=['leaf'], materials=[dict(name='r', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                  groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
-    settings = [dict(name='r', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])]
-    texdir = folder(tmp_path / 'tex', rock=(90, 90, 90, 255))
+    settings = [dict(name='r', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+    texdir = folder(tmp_path / 'tex', leaf=(90, 90, 90, 255))
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), texdir))
     uri = make_zone.Pieces('no romfs', str(tmp_path / 'world'), str(tmp_path)).piece('kairiki_rock.gfbmdl')[0]
     j, rows = read((tmp_path / 'world' / uri).read_bytes())
-    assert [tuple(r) for r in rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])] == [(0.25, 0.25)] * 3      # the file's (0.25, 0.75)
+    return rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])[0][1], j['materials'][0]
+
+
+def test_no_placed_material_is_turned_both_by_the_maker_and_by_the_game(tmp_path, monkeypatch):
+    """Pewter's bushes and flower beds were thin leaves with no flowers: every model of the placed pack counts V from the bottom of its
+    pictures, the maker wrote 1 - V, and the game turns most of those materials itself (letsgo_material::turned_family): turned twice, a leaf
+    card read the empty part of its picture. One turn each: the game's where it turns, the maker's where it does not. The game's list is read
+    from its own source, so the two never part."""
+    with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', 'letsgo_material.rs'), encoding='utf-8') as f:
+        rule = f.read().split('fn turned_family')[1].split('}')[0]
+    family = tuple(re.findall(r'"(\w+)"', rule))
+    assert len(family) == 6 and 'matches!(kind, 0 | KIND_TREE | KIND_BLEND2)' in rule
+    # every shader a material of the placed pack's made pieces wears, and the family's own
+    shaders = ['FieldObjectShader', 'FieldObjectShader_Emission', 'FieldObjectShader_room', 'FieldDefaultShader', 'FieldWindowShader',
+               'FieldTreeShader01', 'FieldTreeShader02', 'FieldTreeShader04', 'FieldTreeShader05', 'FieldEncGrassShader01', 'FieldGrassShader02',
+               'FieldCliffShader01', 'FieldGroundShader01', 'FieldRockShader', 'PokeDefaultShader']
+    for i, shader in enumerate(shaders):
+        (tmp_path / str(i)).mkdir()
+        v, material = placed_v(tmp_path / str(i), monkeypatch, shader)
+        kind = material['extras']['lg']['kind']
+        game = shader.startswith(family) and kind in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2)
+        maker = v == 0.25
+        assert maker != game and v in (0.25, 0.75), (shader, kind, v)
 
 
 def test_a_beam_a_barrier_and_a_counter_let_s_go_lacks_are_made_by_rule_along_their_cells(tmp_path):
