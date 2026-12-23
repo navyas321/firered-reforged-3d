@@ -550,6 +550,7 @@ class Pieces:
     def __init__(self, romfs, world, work):
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
+        self.low = {}       # a part's piece: how high its foot is in the room it is cut from
 
     def by_rule(self, kind):
         """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
@@ -586,6 +587,7 @@ class Pieces:
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), footprint(cut), low[1] > 0.5
+                    self.low[uri] = low[1]
         return self.made[key]
 
     def building(self, zone, to, cut=made_buildings.cut):
@@ -1312,9 +1314,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             continue
         uri, used, wide, hung = made
         (dx, dz), turn = ((0, 0), 0) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.open_side(zone.get('cells', []), x, z)
-        edge = 0.5 if hung else 0.0      # what hangs stands at its wall's face, not inside the wall
+        edge = 0.5 if hung and behavior not in made_furniture.acts.SMALL else 0.0      # what hangs stands at its wall's face, not inside the wall
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, z + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)

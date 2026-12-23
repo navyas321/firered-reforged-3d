@@ -1205,3 +1205,13 @@ def test_a_hung_thing_is_made_once_and_not_at_all_where_the_room_has_its_own():
     own = {"furniture": [{"name": "made_obj/bm_picture01", "cells": [[5, 0]]}]}
     assert made_furniture.lacking([{"cell": [2, 1], "behavior": 0x94}], own) == []
     assert made_furniture.lacking([{"cell": [1, 0], "behavior": 0x81}, {"cell": [2, 0], "behavior": 0x81}], {}) == [((1, 0), 0x81), ((2, 0), 0x81)]
+
+
+def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
+    """BUG-1a24b07d: never at a height with nothing under it."""
+    from world import made_furniture
+    zone = {"furniture": [{"name": "made_obj/bm_desk01", "cells": [[3, 2]]}]}
+    assert made_furniture.lift(0x9B, (3, 2), zone, 0.8) == 0      # the desk holds it at the height it has in its own room
+    assert made_furniture.lift(0x9B, (5, 2), zone, 0.8) == -0.8   # nothing under it: down to the floor
+    assert made_furniture.lift(0x85, (5, 2), zone, 1.4) == 0      # a hung thing stays on its wall
+    assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []

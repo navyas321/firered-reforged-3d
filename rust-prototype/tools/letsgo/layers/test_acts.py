@@ -166,3 +166,15 @@ def test_where_the_room_has_its_own_behind_furniture_it_is_read_from_in_front_of
     grid = ["#######", "#.#...#", "#.....#", "#.....#", "###.###"]
     got, left = acts.lay(room({(5, 0): 0x94}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
     assert got == [{"cell": [2, 1], "behavior": 0x94}] and left == []
+
+
+def test_a_small_thing_is_laid_on_a_table_and_the_room_s_own_is_read_from_in_front():
+    """BUG-1a24b07d: FireRed's cup hung in the air in the ship's cabins."""
+    grid = ["#######", "#.....#", "#.##..#", "#.....#", "###.###"]
+    table = [{"name": "made_obj/bm_desk01", "cells": [[3, 2]]}]
+    got, _ = acts.lay(room({(1, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, table)
+    assert got == [{"cell": [3, 2], "behavior": 0x9B}]
+    own = table + [{"name": "made_obj/bm_cup01_1/cup01_01", "cells": [[3, 1]]}]
+    grid = ["#######", "#.###.#", "#..#..#", "#.....#", "###.###"]
+    got, _ = acts.lay(room({(1, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, own)
+    assert got == [{"cell": [3, 2], "behavior": 0x9B}]

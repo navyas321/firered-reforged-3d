@@ -32,10 +32,16 @@ def lacking(asked, zone):
     for a in asked:
         cell = tuple(a['cell'])
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
-        if cell not in theirs and not (theirs and a['behavior'] in acts.HUNG):      # a room with its own hung one is not given a second
+        if cell not in theirs and not (theirs and a['behavior'] in acts.HUNG | acts.SMALL):      # a room with its own is not given a second
             out.setdefault(cell, a['behavior'])
     # FireRed's hung thing two cells wide is one thing
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
+
+
+def lift(behavior, cell, zone, low):
+    """How far a made piece is moved from the height it has in its own room (its foot `low` above that floor): a small thing with nothing
+    that holds it under its cell stands on the floor."""
+    return -low if behavior in acts.SMALL and tuple(cell) not in acts.holders(zone.get('furniture', ())) else 0
 
 
 def open_side(cells, x, z):
