@@ -215,8 +215,23 @@ def _meshes(data, flat):
     return {n: m for n, m in zip(numbers, primitives(data[held['data']:])) if m}
 
 
-def read(data):
-    """The emitters of a particle file's bytes, in the file's order, each with its set's name."""
+# The byte beside the emission's numbers that says an emitter fires once: set on most of the moves' own, clear on the torches, mists
+# and drips that stand in the world (a reading).
+ONCE = 0x7f0
+
+
+def kept_going(e, block):
+    """`e` as the world plays it: an emitter not marked to fire once fires every `every` frames with no end."""
+    if not block[ONCE]:
+        e['loop'] = True
+        if 'every' in e:
+            e['duration'] = e['every']
+    return e
+
+
+def read(data, world=False):
+    """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
+    world, whose emitters go on (`kept_going`)."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
@@ -242,5 +257,7 @@ def read(data):
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
             placed[e['at']] = len(out)
+            if world:
+                kept_going(made, block)
             out.append(made)
     return out
