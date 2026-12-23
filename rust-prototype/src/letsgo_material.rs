@@ -810,6 +810,11 @@ fn texture_asset(file: &str, own: &HashMap<usize, String>, i: usize) -> bevy::as
         .unwrap_or_else(|| GltfAssetLabel::Texture(i).from_asset(file.to_owned()))
 }
 
+/// Asks for texture `i` of `file` where the game asks for it itself.
+fn ask_picture(server: &AssetServer, file: &str, own: &HashMap<usize, String>, _wraps: &HashMap<usize, [u64; 2]>, i: usize) -> Handle<Image> {
+    crate::models::load_glb(server, texture_asset(file, own, i))
+}
+
 /// Whether the load of a texture has failed (the file's read landed without it, or the label is not in the file).
 fn texture_failed(server: &AssetServer, texture: bevy::asset::AssetPath<'static>) -> bool {
     server.get_path_id(texture).is_some_and(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Failed(_))))
@@ -939,6 +944,8 @@ pub(super) struct GlbInfo {
     ramps: Vec<usize>,
     /// {texture: its image's `uri`} for the textures whose picture is a file of its own.
     own: HashMap<usize, String>,
+    /// {texture: its sampler's (wrapS, wrapT)} for those.
+    wraps: HashMap<usize, [u64; 2]>,
 }
 pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     use std::io::Read;
@@ -3333,6 +3340,41 @@ mod texture_count_tests {
         assert_eq!(super::texture_asset(file, &info.own, 0), bevy::asset::AssetPath::from("letsgo/world/pictures/ab.ktx2"), "as paths: Windows writes its own slashes");
         assert_eq!(super::texture_asset(file, &info.own, 1).to_string(), "letsgo/world/models/town.glb#Texture1");
     }
+    /// 2.0.0, the flat ponds: a picture beside a model that no material of the file's own holds (the water's nets, the lawn's blend,
+    /// the clouds) is let go as the file's read ends, and the game then reads it itself. It must be read with the wrap the file says:
+    /// read without, it is clamped, and a picture meant to repeat shows its edge row drawn out into streaks.
+    #[test]
+    fn a_picture_beside_the_glb_is_read_with_the_wrap_its_file_says() {
+        // A white picture of one point.
+        const PNG: [u8; 68] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3, 253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-own-wrap-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        for name in ["p.png", "q.png"] {
+            std::fs::write(dir.join(name), PNG).expect("picture");
+        }
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{"source":0,"sampler":0},{"source":1,"sampler":1}],"images":[{"uri":"p.png"},{"uri":"q.png"}],"samplers":[{"wrapS":10497,"wrapT":10497},{"wrapS":33071,"wrapT":33648}]}  "#, &dir.join("town.glb"));
+        let info = super::glb_info(&dir.join("town.glb")).expect("facts");
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..Default::default() }))
+            .init_asset::<bevy::image::Image>()
+            .register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::NONE));
+        let server = app.world().resource::<bevy::asset::AssetServer>().clone();
+        let asked: Vec<_> = (0..2).map(|i| super::ask_picture(&server, "town.glb", &info.own, &info.wraps, i)).collect();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while asked.iter().any(|h| !server.is_loaded(h)) {
+            assert!(std::time::Instant::now() < until, "the pictures did not load");
+            app.update();
+        }
+        let wraps: Vec<_> = asked.iter().map(|h| match &app.world().resource::<bevy::asset::Assets<bevy::image::Image>>().get(h).expect("picture").sampler {
+            bevy::image::ImageSampler::Descriptor(d) => Some((d.address_mode_u, d.address_mode_v)),
+            bevy::image::ImageSampler::Default => None,
+        }).collect();
+        use bevy::image::ImageAddressMode::{ClampToEdge, MirrorRepeat, Repeat};
+        assert_eq!(wraps, [Some((Repeat, Repeat)), Some((ClampToEdge, MirrorRepeat))]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&*dir);
+    }
+
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
     /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
     /// poll asked nothing), where the stamp taken each frame used to see a changed file and read it again.
