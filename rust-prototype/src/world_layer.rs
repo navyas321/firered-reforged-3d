@@ -583,7 +583,7 @@ fn split_shared(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<S
                     _ => EAST,
                 };
                 let Some(other) = world.maps.iter().find(|m| m.id == *to) else { continue };
-                let meets = (0..map.height()).any(|y| (0..map.width()).any(|x| {
+                let meets = (0..map.height() as i32).any(|y| (0..map.width() as i32).any(|x| {
                     let next = Cell(x, y).offset(step);
                     map.holds(Cell(x, y)) && other.holds(Cell(next.0 - offset.0, next.1 - offset.1))
                 }));

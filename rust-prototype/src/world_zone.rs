@@ -457,6 +457,22 @@ pub fn animated(file: &Path) -> bool {
 }
 
 
+/// The floor under the point `x`, `z` of a zone, in tiles: the heights stand at the cells' centres (the game's whole numbers), straight
+/// between them, and past the edge the edge's own. None for a place with no heights of its own (world.json's).
+pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
+    if map.heights.is_empty() {
+        return None;
+    }
+    let (w, h) = (map.width(), map.height());
+    let (x, z) = (x.clamp(0., (w - 1) as f32), z.clamp(0., (h - 1) as f32));
+    let (x0, z0) = (x.floor() as usize, z.floor() as usize);
+    let (x1, z1) = ((x0 + 1).min(w - 1), (z0 + 1).min(h - 1));
+    let (fx, fz) = (x - x0 as f32, z - z0 as f32);
+    let at = |x: usize, z: usize| map.heights[z * w + x];
+    let row = |z: usize| at(x0, z) * (1. - fx) + at(x1, z) * fx;
+    Some(row(z0) * (1. - fz) + row(z1) * fz)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
