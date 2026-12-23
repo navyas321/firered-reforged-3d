@@ -51,6 +51,8 @@ pub struct Step {
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
+    /// A follow step: where the model's named point stands, a frame a place from the step's start (the last one stays).
+    pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
     /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
@@ -910,7 +912,7 @@ impl Made {
                     let before = self.steps.iter().take_while(|p| !std::ptr::eq(*p, s));
                     let Some(p) = before.filter(|p| p.what == s.what && p.handle == handle && p.model >= 0 && p.on_pos != 0).last() else { continue };
                     let (at, facing) = self.placed("model", p.model as u32, s.at, anchor);
-                    Anchor { pos: at, yaw: facing }.place(p.offset)
+                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at))
                 }
                 _ => continue,
             };
@@ -921,9 +923,17 @@ impl Made {
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
             let (at, facing) = self.placed("model", p.model as u32, frame, anchor);
-            return (Anchor { pos: at, yaw: facing }.place(p.offset), if p.on_turn != 0 { facing } else { yaw });
+            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
+    }
+
+    /// Where a follower stands from its model at `frame`: its step's offset and, where it names a point of the model, that
+    /// point, as large as the model is then made.
+    fn beside(&self, p: &Step, frame: f32, scaled: f32) -> [f32; 3] {
+        let Some(point) = p.point.get((frame - p.at).max(0.) as usize).or(p.point.last()) else { return p.offset };
+        let size = self.along("model_scale", p.model as u32, scaled, |q| q.scale.unwrap_or([1.; 3]), [1.; 3]);
+        std::array::from_fn(|a| p.offset[a] + point[a] * size[a])
     }
 
     /// The step by which the particle `handle` goes with a model at `frame`.
