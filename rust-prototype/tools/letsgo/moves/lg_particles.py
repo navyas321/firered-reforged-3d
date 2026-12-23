@@ -80,11 +80,11 @@ def emitter(name, block):
     e.update(_motion(block))
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
-    # The turn a particle is born with, three angles from 0x700: none of it is read yet. A half turn of the card (the lower jaw of a
-    # bite) turns the picture over, so a move with one is held.
+    # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
+    # of a bite: the upper one's picture turned over): the card's turn at birth.
     x, y, z = _three(block, 0x700)
     if not x and not y and abs(abs(z) - math.pi) < 0.01:
-        e['unread'] = ['starting half turn']
+        e['rotation'] = abs(z)
     if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
         e['turn_random'] = abs(_f(block, 0x718))
     if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
@@ -246,6 +246,13 @@ def kept_going(e, block):
     return e
 
 
+def half_turned(e):
+    """A half turn the player cannot give holds the move: it turns a mesh about the upright and no card stretched along its flight."""
+    if 'rotation' in e and ('mesh' in e or e.get('draw') == 'stretched'):
+        e['unread'] = ['starting half turn']
+    return e
+
+
 def read(data, world=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`)."""
@@ -276,5 +283,5 @@ def read(data, world=False):
             placed[e['at']] = len(out)
             if world:
                 kept_going(made, block)
-            out.append(made)
+            out.append(half_turned(made))
     return out
