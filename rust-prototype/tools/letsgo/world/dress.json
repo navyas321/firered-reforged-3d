@@ -1,6 +1,6 @@
 {
   "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`. `tree`: in place of a wall block, one tree of that zone: a trunk and the crown about it. `rock`: the pieces its shut cells take by their shape (a cave's rock; a room's own walls on the sides `faces` turns to, floor to top).",
-  "made": ["cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor"],
+  "made": ["cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout"],
   "kinds": {
     "cave": {"from": "r010d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004", "rock": {"from": "r010d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "room": {"from": "t001r0101", "floor": "floor01_t001r01", "wall": "wall01_t001r01", "rock": {"from": "t001r0101", "material": ["wall01_t001r01", "frame01_t001r01"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
@@ -10,9 +10,13 @@
     "route": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "town": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}},
+    "mountain": {"from": "r023d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r023d01_grd002_01", "rock": {"from": "r023d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
+    "cave_seafoam": {"from": "r020d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd001", "rock": {"from": "r020d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
+    "room_hideout": {"from": "t007r0801", "floor": "floor01_t007r08", "wall": "wall01_t007r08", "rock": {"from": "t007r0801", "material": ["wall01_t007r08"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
-  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "seafoam_islands": "cave", "island_harbor": "room_harbor"},
+  "places": {"mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "rocket_warehouse": "room_hideout"},
+  "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
     "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
