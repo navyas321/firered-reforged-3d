@@ -90,7 +90,8 @@ def name_zones(world, table):
         fallback = table.get(ground)
         kinds = zone.get('floor_kinds', {})
         if zone.get('source'):
-            found = {v: table[v] for v in kinds.values() if v in table}
+            # a "_safe" floor (no wild Pokemon on it) is fought on as its own kind is: the table names no _safe ground
+            found = {v: table[of] for v in kinds.values() if (of := v.removesuffix('_safe')) in table}
             walked = {}
             for row, cells in zip(zone.get('floor', []), zone.get('cells', [])):
                 for letter, cell in zip(row, cells):

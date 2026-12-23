@@ -150,3 +150,13 @@ def test_the_world_stage_writes_the_arenas_into_every_zone_it_read_and_added(tmp
     steps = (lambda *a: None, lambda world, data: 'laid', added, lambda *a: None, lambda *a, **k: [])
     stage.make('romfs', str(out), say=lambda line: None, steps=steps)
     assert read(out / 'world', 'one_island')['arena'] == 'btl_N_grass'
+
+
+def test_a_safe_floor_fights_where_its_own_kind_does_and_sea_water_in_a_room_is_the_sea(tmp_path):
+    import world.read as reader
+    zone(tmp_path, 'gym', kind='room', source={'room': 'a/b'}, floor_kinds={'a': 'cave_safe', 'b': 'woodenfloor'}, floor=['abb'], cells=['...'],
+         water_kind=reader.water_of([('col_sea', None), ('col_wall', None)]))
+    arenas.name_zones(str(tmp_path), TABLE)
+    got = read(tmp_path, 'gym')['arenas']
+    assert got['cave_safe'] == 'btl_N_cave' and got['~'] == 'btl_N_sea'
+    assert reader.water_of([('col_sea', None), ('col_poolice', None)]) == 'poolice' and reader.water_of([('col_grass', None)]) is None

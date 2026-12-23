@@ -62,10 +62,10 @@ def _reaches(floor, frame):
                for _, t in floor)
 
 
-def pool_of(floor):
-    """The pool water of a zone's collision that has an arena of its own, or None (the sea's and every other water go by the zone's kind)."""
+def water_of(floor):
+    """The water of a zone's collision by Let's Go's name (a pool of its own before the sea), or None: the zone's kind then says which arena."""
     named = {kind for kind, _ in floor}
-    return next((k for k in ('poolhanada', 'poolice') if 'col_' + k in named), None)
+    return next((k for k in ('poolhanada', 'poolice', 'sea') if 'col_' + k in named), None)
 
 
 def shut(name, g, walked):
@@ -164,7 +164,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
-            **({'water_kind': pool} if (pool := pool_of(meshes[name][0])) else {}),      # Cerulean Cave's or Seafoam's water (arenas.py)
+            **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
