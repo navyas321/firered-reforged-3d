@@ -24,7 +24,7 @@ def test_a_run_of_cells_is_covered_by_as_few_lengths_as_hold_it():
 
 
 def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_on_top(tmp_path, monkeypatch):
-    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree001_newsha1', 'cliff01_com_grass01_com')
+    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree006_sha', 'cliff01_com_grass01_com')
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
 
@@ -50,7 +50,7 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     assert ([2.0, 0.0, 1], 0, [1.0, 1, 1]) in cliffs      # one length under the four rock cells, facing the floor
     tops = sorted(p['at'][0] for p in pieces if worn_by[p['model']] == ('grass01_com_soil01_com',) and p['at'][1] == 1.0)
     assert tops == [0.5, 1.5, 2.5, 3.5]
-    trees = [p for p in pieces if 'tree001_newsha1' in worn_by[p['model']]]
+    trees = [p for p in pieces if 'tree006_sha' in worn_by[p['model']]]
     assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
 
 
@@ -62,7 +62,8 @@ def test_a_fence_or_a_hedge_runs_through_the_middle_of_its_cells_along_the_way_t
 
 def test_the_table_has_a_length_of_let_s_go_s_own_for_each_kind_that_is_no_tree():
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        assert sorted(json.load(f)['edges']) == ['b', 'f', 'g', 'h', 'r', 's', 'w']
+        # 'l' is no wall letter of FireRed's: Let's Go's ledge lip, laid at a hop where its ground has no step (BUG-4e661329)
+        assert sorted(json.load(f)['edges']) == ['b', 'f', 'g', 'h', 'l', 'r', 's', 'w']
 
 
 def test_a_tile_in_no_list_is_told_by_what_it_does_or_by_its_tileset_s_own_number():
