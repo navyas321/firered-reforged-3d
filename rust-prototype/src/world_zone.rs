@@ -1,6 +1,7 @@
 //! 2.0.0, the game's side of the world (design 2.0.0 sections 4 and 7; the files: tools/letsgo/world/FORM.md): the made zones read and given
 //! to the game through the ONE way a place's grid, heights, doors and joins reach it. Both sources fill the same [`World`]: the present one
 //! reads world.json, the other the world's zones. The setting is off by default, and off is the present path unchanged.
+use crate::world_layer;
 use crate::{Cell, Connection, EAST, Map, NORTH, Npc, SOUTH, WEST, Warp, World, read_place_file};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -264,7 +265,7 @@ pub struct ZonePlaces(pub Vec<Zone>);
 impl PlaceSource for ZonePlaces {
     fn world(&self, _keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
         let maps = self.0.iter().map(|z| z.map(&self.0)).collect::<Result<Vec<_>, _>>()?;
-        let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default() };
+        let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default(), laid: None };
         let indoor: std::collections::HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
             warp.to_indoor = indoor.get(&warp.map).copied();
@@ -278,8 +279,64 @@ impl PlaceSource for ZonePlaces {
 pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
     match on {
         None => PresentPlaces(present.to_owned()).world(keep),
-        Some(folder) => ZonePlaces(read(folder)?.zones).world(keep),
+        Some(folder) => {
+            let made = read(folder)?;
+            let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
+            let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
+            let layers = if off { Vec::new() } else { world_layer::read(folder)? };
+            let zones = ZonePlaces(made.zones).world(keep)?;
+            if layers.is_empty() {
+                return Ok(zones);
+            }
+            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal)
+        }
     }
+}
+
+/// One scene to stand on the game's ground: a file under the world's folder, where it stands, its turn about y (radians) and its size.
+#[derive(Debug, PartialEq)]
+pub struct Placed {
+    pub file: String,
+    pub at: [f32; 3],
+    pub turn: f32,
+    pub scale: [f32; 3],
+}
+
+#[derive(Deserialize)]
+struct Piece {
+    model: String,
+    at: [f32; 3],
+    #[serde(default)]
+    turn: f32,
+    #[serde(default = "whole")]
+    scale: [f32; 3],
+}
+
+fn whole() -> [f32; 3] {
+    [1.; 3]
+}
+
+#[derive(Deserialize)]
+struct Pieces {
+    pieces: Vec<Piece>,
+}
+
+/// What draws the zone `zone`, lying `offset` cells from the one that is drawn: its model and its pieces (either may be missing), each
+/// half a cell off its own zero (`placed`).
+pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, String> {
+    let stand = |at: [f32; 3]| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32]);
+    let mut out = Vec::new();
+    let model = format!("models/{zone}.glb");
+    if folder.join(&model).is_file() {
+        out.push(Placed { file: model, at: stand([0.; 3]), turn: 0., scale: whole() });
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if list.is_file() {
+        let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+        let pieces: Pieces = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", list.display()))?;
+        out.extend(pieces.pieces.into_iter().map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
+    }
+    Ok(out)
 }
 
 /// The zone and cell of the spot `id`: what a walk to a target is given.
@@ -468,6 +525,20 @@ mod tests {
         let world = ZonePlaces(vec![slope]).world(&|_, _| true).unwrap();
         assert_eq!(collision(&world, "slope", Cell(0, 0), 3, EAST), Collision::None);
         assert_eq!((placed([0., 0., 0.]), placed([2.5, 1., 3.5])), ([-0.5, 0., -0.5], [2., 1., 3.]), "a cell's middle in the files is the game's whole cell");
+    }
+
+    #[test]
+    fn a_zone_is_drawn_by_its_model_and_pieces_half_a_cell_off() {
+        let dir = crate::TestPath::new(format!("zone-drawing-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        assert_eq!(drawing(&dir, "a", Cell(0, 0)).unwrap(), [], "a zone with neither file");
+        std::fs::write(dir.join("models").join("a.glb"), "glb").unwrap();
+        std::fs::write(dir.join("models").join("a.json"), r#"{"pieces":[{"model":"pieces/p.glb","at":[2.0,0.5,3.0],"turn":90,"scale":[2,1,1]}]}"#).unwrap();
+        let drawn = drawing(&dir, "a", Cell(10, -4)).unwrap();
+        assert_eq!(drawn[0], Placed { file: "models/a.glb".into(), at: [9.5, 0., -4.5], turn: 0., scale: [1.; 3] });
+        assert_eq!(drawn[1], Placed { file: "pieces/p.glb".into(), at: [11.5, 0.5, -1.5], turn: std::f32::consts::FRAC_PI_2, scale: [2., 1., 1.] });
+        std::fs::write(dir.join("models").join("a.json"), "{").unwrap();
+        assert!(drawing(&dir, "a", Cell(0, 0)).unwrap_err().contains("a.json"));
     }
 
     #[test]

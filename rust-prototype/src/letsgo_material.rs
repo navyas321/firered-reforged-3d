@@ -1160,6 +1160,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if is_hedge(shader) { flags |= F_HEDGE; }
+        flags |= own_water(lg);
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
@@ -1529,6 +1530,13 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
         },
         other => Err(format!("extras.lg.blend {other} is not a blend name")),
     }
+}
+
+/// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
+/// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
+const F_OWN_WATER: u32 = 128;
+fn own_water(lg: &serde_json::Value) -> u32 {
+    if lg["water_own"].as_u64() == Some(1) { F_OWN_WATER } else { 0 }
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
@@ -4567,5 +4575,18 @@ mod made_water_look_tests {
         app.update();
         assert!(app.world().get::<LgSeen>(sheet).is_some(), "recorded and loaded: dressed");
         assert_eq!(app.world().get::<MeshMaterial3d<FieldMaterial>>(sheet).map(|m| m.0.clone()), Some(handle));
+    }
+}
+
+#[cfg(test)]
+mod own_water_tests {
+    #[test]
+    fn a_made_world_s_water_asks_for_its_own_colours_by_a_bit_the_shader_reads() {
+        let lg = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(super::own_water(&lg(r#"{"water_own":1}"#)), super::F_OWN_WATER);
+        assert_eq!(super::own_water(&lg(r#"{"kind":5}"#)), 0, "the scenery's water stays as it is");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains(&format!("const F_OWN_WATER: u32 = {}u;", super::F_OWN_WATER)));
+        assert!(shader.contains("deep = lg.deep.rgb;") && shader.contains("shallow = lg.base.rgb;"));
     }
 }

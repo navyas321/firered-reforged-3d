@@ -29,6 +29,10 @@ class Place(NamedTuple):
     faces: dict  # trainers turned: event -> side
     doors_made: list  # FireRed ways with no Let's Go door (doors.py): {"cell", "to", "event"}
     pc: object  # a Center's made PC {"cell", "from"}, else None
+    blocked: list  # [{"cell", "what"}]: cells a block row shuts, and what seat 2 stands there
+    entrance: tuple  # FireRed's cell the place was walked from
+    opened: list  # the zone's `shut` cells: ground where FireRed's layer is on (its story opens the walls before them)
+    part: object  # of a zone that holds two places, this one's cells [x0, z0, x1, z1] (half open), else None
 
 
 class Plan(NamedTuple):
@@ -76,16 +80,35 @@ def _lay(key, place, table, zone_id, data, firered, field):
     name, file = key.split("@")[0], table.files[zone_id]
     zone = zone_form.zone(data[zone_id])
     here = [file["firered"]] + file.get("also", [])
+    part = None
     if len(here) > 1:  # this place's part of a zone that holds two
         box = split.shared({n: firered[n] for n in here}, data[zone_id])
         if box is None:
             return ("no way", "%s (%s): the two places of the zone do not say which comes first" % (key, zone_id))
-        x0, y0, x1, y1 = box[name]
+        part = [x0, y0, x1, y1] = list(box[name])
         inside = lambda c: x0 <= c[0] < x1 and y0 <= c[1] < y1
         zone = dict(zone, walked={c for c in zone["walked"] if inside(c)}, water={c for c in zone["water"] if inside(c)},
                     spots=[s for s in zone["spots"] if inside(s["cell"])])
+        unnamed = next((r for r in file["rows"] if r.get("place") not in here), None)
+        if unnamed:
+            raise ValueError("%s: a row of a zone that holds two places names no place of them: %s" % (zone_id, unnamed))
+        file = dict(file, rows=[r for r in file["rows"] if r["place"] == name])
+        outside = next((r for r in file["rows"] if "cell" in r and not inside(r["cell"])), None)
+        if outside:
+            raise ValueError("%s: a row's cell is outside %s's part %s: %s" % (zone_id, name, part, outside))
+    opened = [tuple(c) for c in data[zone_id].get("shut", ()) if part is None or inside(c)]
+    zone["walked"] |= set(opened)
     stands = sorted(tuple(r["cell"]) for r in file["rows"] if r.get("stand"))
     zone["walked"] -= set(stands)
+    blocks = [r for r in file["rows"] if "block" in r]
+    unnamed = next((r for r in blocks if not r.get("what")), None)
+    if unnamed:
+        raise ValueError("%s: a block row does not say what stands there (nothing shuts unseen): %s" % (zone_id, unnamed))
+    cuttable = {e["id"] for e in anchors.events(place) if e["kind"] == "cut_tree"}
+    blocked = [(tuple(c), r["what"]) for r in blocks if r.get("with") not in cuttable for c in r["block"]]
+    trees = [tuple(c) for r in blocks if r.get("with") in cuttable for c in r["block"]]
+    for cells in (zone["walked"], zone["water"]):
+        cells -= {c for c, _ in blocked}
     walked, ledges = zone_form.fr_grid(place)
     if "walked_part" in place:
         x0, y0, x1, y1 = place["walked_part"]
@@ -100,7 +123,11 @@ def _lay(key, place, table, zone_id, data, firered, field):
         if zone_from is None:  # a way in that is one way (the League's rooms): where the other side's door puts one down
             zone_from = next((tuple(d["arrive"]) for z in table.zones_of.get(source, ()) if z in data for d in data[z]["doors"] if d["to"] == zone_id), None)
         if fr_from is not None and zone_from is not None:
-            zone_from = anchors.door_of(place, zone, fr_from, source, table.zones_of) or zone_from
+            door = anchors.door_of(place, zone, fr_from, source, table.zones_of)
+            if door is None:  # FireRed has more doors there than Let's Go: walk from the one Let's Go's door stands for
+                pairs = ((tuple(w["at"]), anchors.door_of(place, zone, tuple(w["at"]), source, table.zones_of)) for w in place.get("warps", []) if w["map"] == source)
+                fr_from, door = next((p for p in pairs if p[1] is not None), (fr_from, None))
+            zone_from = door or zone_from
             break
     else:
         if ways and not any(z in data for w in ways for z in table.zones_of[w]):
@@ -108,6 +135,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
+    made.trees.extend(c for c in trees if c not in made.trees)
     arrivals = {}
     for w in place.get("warps", []):
         there = [data[z] for z in table.zones_of.get(w["map"], ()) if z in data]
@@ -116,13 +144,17 @@ def _lay(key, place, table, zone_id, data, firered, field):
     found = anchors.events(place)
     side = anchors.sides(found, made.cells, walked, ledges, zone["walked"] | zone["water"], zone["ledges"])
     doors_made = doors.lay(place, zone, made, arrivals, {e["id"]: e["at"] for e in found}, side)
+    doored = {c for s in zone["spots"] if s["kind"] == "warp" for c in s["cells"]}
+    leads = {"warp:%d,%d" % tuple(w["at"]): w["map"] for w in place.get("warps", [])}
+    for row in (r for r in file["rows"] if r.get("event") in leads and "cell" in r and tuple(r["cell"]) not in doored):  # a row's way with no door there
+        doors_made.append({"cell": tuple(row["cell"]), "to": leads[row["event"]], "event": row["event"]})
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()})
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -163,6 +195,12 @@ def write(got, folder):
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
+        if p.opened:
+            made["open"] = p.opened
+        if p.blocked:
+            made["blocked"] = p.blocked
+        if p.part:
+            made["part"] = p.part
         if p.zone in zones:  # the zone's second FireRed place
             zones[p.zone].setdefault("also", []).append(made)
         else:

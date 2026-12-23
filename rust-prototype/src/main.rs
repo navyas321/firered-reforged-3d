@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
+mod zone_scene;
 mod bag_draw;
 mod item_balls;
 mod boxes_screen;
@@ -731,10 +732,17 @@ fn main() {
     let bot = story_bot::Bot::from_args();
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
+    // With the zones on, a game that names no map starts where the made world says (its index).
+    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
+        let (zone, cell) = made.start;
+        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_of(&zone).to_owned()), cell)
+    });
     let mut game = Game::new(
         &world,
         if let Some(m) = start_map.as_deref() {
             m
+        } else if let Some((zone, _)) = &zone_start {
+            zone
         } else if interior {
             "home"
         } else if route {
@@ -748,6 +756,9 @@ fn main() {
     // computed spawn is exactly them; Route 1's start stays at the Pallet end, where it has always been.
     if start_map.is_none() && !interior && route {
         game.position = ROUTE1_START;
+    }
+    if let (None, Some((_, cell))) = (&start_map, &zone_start) {
+        game.position = *cell;
     }
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
@@ -1195,7 +1206,7 @@ fn main() {
         }
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
-    let field = field_screen::Field::new(persistence.state.rng.next16());
+    let field = field_screen::Field::new(persistence.state.rng.next16()).on(&world);
     // A player's start: not a test run, not asked to be fullscreen. Test runs keep the window hidden so they never flash up or take
     // focus on a PC someone is using (the controller smoke feeds synthetic input and needs no focus); a test run asked to be
     // fullscreen has to be shown. Every run that TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
@@ -1407,6 +1418,9 @@ fn main() {
         .add_systems(Update, presentation::animate_water)
         .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
+        .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
+        .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(Update, zone_scene::draw.after(input).before(presentation::rebuild))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)
@@ -1906,7 +1920,7 @@ fn input(
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
             play_the_story(&mut p);
             field.reset_world(&mut s);
-            *field = field_screen::Field::new(session.state.rng.next16());
+            *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
             battle.active = false;
             s.free = firered_native_prototype::free::Controller::new(&s.game);
             s.free_vector = [0., 0.];

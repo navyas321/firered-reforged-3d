@@ -1,5 +1,7 @@
 """Setup's rows for wave 0's six zones: written, and reached only by their own switch (the group's place in _order.json)."""
 import json
+import shutil
+import sys
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +16,9 @@ def read(*path):
 
 def test_the_six_zones_are_the_ones_the_layers_stand_on():
     row = read(ROWS, 'letsgo_world', 'w0-pallet-six-zones.json')
-    assert row['areas'] == sorted(row['areas']) and set(row['areas']) <= {f[:-len('.json')] for f in os.listdir(LAYERS) if f.endswith('.json')}
+    # Wave 0's six, each with its own rows file; the layers hold rows for every place of the later waves too.
+    assert row['areas'] == ['road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301', 'town001']
+    assert all(os.path.isfile(os.path.join(LAYERS, a + '.json')) for a in row['areas'])
     assert row['id'] == 'w0-pallet-six-zones' and row['at'] == '2.0.0'
 
 
@@ -27,3 +31,18 @@ def test_the_world_s_row_says_all_of_it_and_the_screen_has_its_words():
     assert read(ROWS, 'letsgo_world', 'w1-whole-world.json')['areas'] == 'all'
     group = read(ROWS, 'letsgo_world', '_group.json')
     assert group['adds'] and group['without']
+
+
+def test_switched_on_the_table_holds_the_world_group_with_its_rows(tmp_path):
+    """The switch is one word in _order.json: with it, the joined table (join_recipes) carries the world's group, its two rows and its words."""
+    sys.path.insert(0, os.path.join(HERE, '..', '..', '..', '..', 'tools'))
+    import join_recipes
+    into = tmp_path / 'recipes'
+    shutil.copytree(ROWS, into)
+    order = read(str(into), '_order.json')
+    order['groups'].append('letsgo_world')
+    (into / '_order.json').write_text(json.dumps(order), encoding='utf-8')
+    (group,) = [g for g in json.loads(join_recipes.join(str(into)))['recipes'] if g['group'] == 'letsgo_world']
+    assert group['stages'] == ['import_letsgo_world.py'] and group['adds'] and group['without']
+    assert sorted(r['id'] for r in group['rows']) == ['w0-pallet-six-zones', 'w1-whole-world']
+    assert [r['areas'] for r in group['rows'] if r['id'] == 'w1-whole-world'] == ['all']

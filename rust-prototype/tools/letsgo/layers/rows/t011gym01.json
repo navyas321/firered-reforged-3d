@@ -1,1 +1,3 @@
-{"zone": "t011gym01", "firered": "saffron_gym", "rows": []}
+{"zone": "t011gym01", "firered": "saffron_gym", "rows": [
+  {"event": "npc:1", "cell": [43, 42], "why": "Let's Go's and FireRed's facing both meet a wall where the trainer was laid; no rule moves a trainer off his spot: this cell's sight is walked"}
+]}

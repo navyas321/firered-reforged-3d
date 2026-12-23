@@ -32,12 +32,42 @@ def _keys(b, where, wide):
     return [[_f(b, table + 16 * k + 12)] + [_f(b, table + 16 * k + 4 * i) for i in range(wide)] for k in range(n)]
 
 
+# how the picture is laid on what is behind it
+BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
+# the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder)
+SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line', 'line',
+          'rectangle', 'mesh')
+
+
+def _motion(block):
+    """Falling, drag, turning, laying on and the shape of birth: what an emitter says only where it is not the usual."""
+    e = {}
+    fall = [round(_f(block, 0xbc) * _f(block, 0xb0 + 4 * i), 4) + 0.0 for i in range(3)]
+    if any(fall):
+        e['fall'] = fall
+    if 0 < _f(block, 0xc0) < 1:
+        e['drag'] = _f(block, 0xc0)
+    spin, more = _f(block, 0x728), _f(block, 0x738)
+    if spin or more:
+        e['spin'], e['spin_random'] = spin, more
+        if 0 < _f(block, 0x72c) < 1:
+            e['spin_drag'] = _f(block, 0x72c)
+    e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
+    if _f(block, 0x3b0) not in (0.0, 1.0):
+        e['bright'] = _f(block, 0x3b0)
+    e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
+    if 0 < _f(block, 0x840) < 6.28:
+        e['arc'] = _f(block, 0x840)
+    return e
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': bool(block[0x753])}
+    e.update(_motion(block))
     if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
         e['turn_random'] = abs(_f(block, 0x718))
     if block[0x7f2]:                                    # it fires by the distance it goes; the spacing is not read

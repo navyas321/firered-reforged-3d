@@ -44,4 +44,6 @@ def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
     lab = table.files["t001r0301"]["rows"]
     assert [r["event"] for r in lab if "event" in r] == ["npc:5", "npc:6", "npc:7", "npc:9", "npc:10"], "the three balls at the table, the two POKeDEXes on the desk (D-1528)"
     assert [r["walk"] for r in lab if "walk" in r] == ["PalletTown_ProfessorOaksLab_Movement_OakEnter"]
-    assert alias.hand_rows(table) == 6 <= 10
+    # The design's stop point is for wave 0's six places; waves 2 and 3 have their own rows, counted per wave.
+    six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
+    assert sum(len(table.files[table.zone_of[name]]["rows"]) for name in six) == 6 <= 10

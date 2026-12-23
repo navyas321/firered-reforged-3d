@@ -55,7 +55,8 @@ impl Intro {
     /// The start's map (by world.json's own id) and cell; None when the world has no such map.
     pub fn start_in(&self, world: &crate::World) -> Option<(String, crate::Cell)> {
         let m = world.maps.iter().find(|m| m.source == self.start.source)?;
-        Some((m.id.clone(), crate::Cell(self.start.x, self.start.y)))
+        let cell = crate::Cell(self.start.x, self.start.y);
+        Some((m.id.clone(), world.laid.as_ref().map_or(cell, |laid| laid.cell(m, cell))))
     }
     /// A word of strings.c by its label; the label itself when the import does not hold it (the tests check
     /// every one the welcome uses is there).

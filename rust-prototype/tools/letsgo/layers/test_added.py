@@ -36,3 +36,71 @@ def test_the_layer_puts_every_event_on_the_cell_it_has_in_firered():
     assert layer["cells"] == {"npc:1": [2, 1], "sign:3,0": [3, 0], "trigger:3,3": [3, 3], "warp:2,4": [2, 4]}
     assert layer["spots"]["npc:1"] == "made_house:person:0" and layer["unplaced"] == [] and layer["firered"] == "made_house"
     assert zone_form.zone(make.zone(PLACE, {"floor": "f", "light": "l"}))["walked"] <= zone_form.fr_grid(PLACE)[0]
+
+
+def test_a_connection_is_a_join_at_firereds_offset():
+    """The other's origin less this one's: below is this height down, above the other's height up, and so for the sides."""
+    sizes = {"low": (6, 7), "high": (9, 3), "east": (4, 4), "west": (10, 2)}
+    place = dict(PLACE, connections=[{"direction": "down", "offset": 1, "map": "low"}, {"direction": "up", "offset": -2, "map": "high"},
+                                     {"direction": "right", "offset": -3, "map": "east"}, {"direction": "left", "offset": 2, "map": "west"}])
+    joins = make.zone(place, {"floor": "f", "light": "l"}, sizes)["joins"]
+    assert joins == [{"to": "low", "side": "south", "offset": [1, H]}, {"to": "high", "side": "north", "offset": [-2, -3]},
+                     {"to": "east", "side": "east", "offset": [W, -3]}, {"to": "west", "side": "west", "offset": [-10, 2]}]
+
+
+def test_arrows_currents_and_tall_grass_are_the_zones_movers_and_grass():
+    behaviors = list(BEHAVIORS)
+    behaviors[1 * W + 1], behaviors[1 * W + 2], behaviors[1 * W + 3], behaviors[1 * W + 4] = 0x54, 0x58, 0x53, 0x02
+    encounters = [1] * (W * H)
+    z = make.zone(dict(PLACE, behaviors=behaviors, encounter_types=encounters), {"floor": "f", "light": "l"})
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 3, 0), ([2, 1], 4, 0), ([3, 1], 1, 1)]
+    assert z["grass"] == [[4, 1]], "tall grass only: a cave's floor rolls encounters and is no grass"
+    assert zone_form.zone(z)["ledges"].movers == {(1, 1): ((1, 0), "arrow"), (2, 1): (None, "arrow"), (3, 1): ((0, 1), "current")}
+
+
+def test_a_scripted_walk_is_laid_on_firereds_own_cells():
+    from test_walks import FIELD, made_place
+    place = dict(made_place(), map_type="MAP_TYPE_TOWN", terrains=[0] * 64, encounter_types=[0] * 64, connections=[], hidden_items=[])
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}), FIELD)
+    ends = {(w["actor"], w["kind"]): w["ends"] for w in layer["walks"]}
+    assert ends[(0xFF, "turn")] == [{"from": [4, 5], "to": [3, 2]}] and [5, 0, 5, 0] in layer["named"]
+
+
+def test_writing_a_place_adds_it_to_the_index_once(tmp_path):
+    import json
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "index.json").write_text(json.dumps({"format": 1, "zones": ["town001"], "areas": {"town": ["town001"]}, "start": {"zone": "town001", "cell": [1, 1]}}))
+    for _ in range(2):
+        faults = make.write(str(tmp_path), [PLACE], {"floor": "f", "light": "l"}, FIELD_OF_NOTHING)
+    index = json.loads((tmp_path / "index.json").read_text())
+    assert index["zones"] == ["town001", "made_house"] and index["areas"] == {"town": ["town001"], "made_house": ["made_house"]}
+    assert index["start"] == {"zone": "town001", "cell": [1, 1]} and faults == {}
+    assert json.loads((tmp_path / "zones" / "made_house.json").read_text())["zone"] == "made_house"
+    assert json.loads((tmp_path / "layers" / "made_house.json").read_text())["firered"] == "made_house"
+
+
+FIELD_OF_NOTHING = {"bytes": [], "labels": {}, "handlers": []}
+
+
+def test_what_firereds_own_grid_cannot_reach_either_is_no_fault_of_the_makers():
+    """Dunsparce's tunnel: a part FireRed opens by the story. An elevator: no warp of its own, its way in is the game's."""
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    shut = dict(PLACE, cells=cells, npcs=[{"local_id": 1, "at": [5, 3]}], signs=[], coords=[])
+    assert make.faults(shut, make.zone(shut, {"floor": "f", "light": "l"})) == []
+    lift = dict(PLACE, warps=[])
+    assert make.faults(lift, make.zone(lift, {"floor": "f", "light": "l"})) == []
+
+
+def test_a_door_into_a_copied_room_arrives_where_the_room_says():
+    z = make.zone(PLACE, {"floor": "f", "light": "l"}, inside={"made_town": ([4, 4], "east")})
+    assert (z["doors"][0]["arrive"], z["doors"][0]["face"]) == ([4, 4], "east")
+
+
+def test_ice_is_a_mover_of_its_own_type():
+    behaviors = list(BEHAVIORS)
+    behaviors[1 * W + 1] = 0x23
+    z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 0, 2)]
+    assert zone_form.zone(z)["ledges"].movers == {(1, 1): (None, "ice")}

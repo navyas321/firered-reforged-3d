@@ -30,7 +30,12 @@ def _gradient(g):
     return colour, alpha
 
 
-def emitter(name, t):
+# Unity's shape numbers, in the words Let's Go's are told in (FORM.md)
+SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'box', 16: 'box', 10: 'circle', 12: 'line', 18: 'rectangle',
+          6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
+
+
+def emitter(name, t, material=None):
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
     size = _ends(start['startSize'])
@@ -54,9 +59,16 @@ def emitter(name, t):
         e['travels'], e['per_unit'] = True, _n(far / UNIT)
     if t.get('looping'):
         e['loop'] = True
-    gravity = start['gravityModifier']['scalar']
-    if gravity:
-        e['gravity'] = _n(round(gravity * FALL, 2))
+    force = t.get('ForceModule') or {}
+    pull = [_ends(force[a])[0] if force.get('enabled') else 0.0 for a in 'xyz']
+    fall = [round(f * UNIT / RATE / RATE, 2) + 0.0 for f in pull]
+    fall[1] = round(fall[1] - start['gravityModifier']['scalar'] * FALL, 2) + 0.0
+    if any(fall):
+        e['fall'] = fall
+    if material:
+        e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
+        if material.get('_ColorScale', 1.0) != 1.0:
+            e['bright'] = _n(material['_ColorScale'])
     turn = _ends(start['startRotation'])
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
@@ -75,6 +87,10 @@ def emitter(name, t):
             e['colour' + key], e['alpha' + key] = _gradient(gradient)
     shape = t.get('ShapeModule') or {}
     if shape.get('enabled'):
+        e['shape'] = SHAPES.get(shape.get('type', 0), 'point')
+        arc = shape.get('arc', {}).get('value', 360.0)
+        if 0 < arc < 360:
+            e['arc'] = _n(arc * 3.14159265 / 180)
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
@@ -92,12 +108,21 @@ def read(data):
     UnityPy, _ = bdsp_unity._unitypy()
     objects = UnityPy.load(data).objects
     names = {o.path_id: o for o in objects if o.type.name == 'GameObject'}
+    materials = {o.path_id: o for o in objects if o.type.name == 'Material'}
+    worn = {}                                           # a game object's first material's numbers
+    for o in objects:
+        if o.type.name == 'ParticleSystemRenderer':
+            t = o.read_typetree()
+            first = next((materials.get(m['m_PathID']) for m in t['m_Materials']), None)
+            if first:
+                worn[t['m_GameObject']['m_PathID']] = dict(first.read_typetree()['m_SavedProperties']['m_Floats'])
     out = []
     for o in objects:
         if o.type.name == 'ParticleSystem':
             t = o.read_typetree()
             go = names.get(t['m_GameObject']['m_PathID'])
-            made = emitter(go.read_typetree()['m_Name'] if go else str(o.path_id), t)
+            made = emitter(go.read_typetree()['m_Name'] if go else str(o.path_id), t,
+                           worn.get(t['m_GameObject']['m_PathID']))
             if fires(made):
                 out.append(made)
     return out
