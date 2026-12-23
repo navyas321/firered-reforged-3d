@@ -81,3 +81,17 @@ def test_a_cut_tree_and_a_pc_are_lets_go_s_own_on_the_cell_s_floor_shrunk_to_it(
     assert (pc['at'], pc['scale']) == ([0.5, 0.5, 1.5], [0.25, 0.25, 0.25])
     j, _ = read((world / pc['model']).read_bytes())
     assert [n['name'] for n in j['nodes']] == ['com_pc_display_01']      # not the healing balls, not the wall
+
+
+def test_a_way_lets_go_has_no_door_for_gets_its_own_door_in_the_wall_north_of_the_cell(tmp_path, monkeypatch):
+    models = {'town008_door03.gfbmdl': thing(1, ['door'])}
+    tex = folder(tmp_path / 'tex', wood=(120, 80, 40, 255))
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (models.get, tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'layers').mkdir()
+    (world / 'zones' / 'hall.json').write_text(json.dumps(dict(origin=[0, 0], width=3, height=3, heights=[[0] * 3] * 3)))
+    (world / 'layers' / 'hall.json').write_text(json.dumps(dict(doors_made=[dict(cell=[2, 1], to='attic', event='warp:2,1')])))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['hall']
+    (door,) = json.loads((world / 'models' / 'hall.json').read_text())['pieces']
+    assert (door['at'], door['turn'], door['scale']) == ([2.5, 0.0, 1], 0, [1, 1, 1])
