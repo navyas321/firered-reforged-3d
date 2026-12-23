@@ -1406,6 +1406,19 @@ mod tests {
         assert_eq!(laid.beside("house", Cell(9, 9), (5, 3)), laid.drawn("house", Cell(9, 9)), "a place of one zone, wherever it is");
     }
 
+    #[test]
+    fn a_script_turns_an_arrow_on_a_made_zone() {
+        // The Rocket Warehouse's two arrows are turned by its own script once the admin is beaten; a zone only took the blocking.
+        let (zones, layers, mut present) = made();
+        present.maps[0].metatile_attributes = Some([std::sync::Arc::from(vec![0u32, 0x56, 0x69]), std::sync::Arc::from(Vec::new())]);
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut town = world.map("town").clone();
+        town.set_metatile(Cell(3, 2), 1, false);
+        assert_eq!(town.behavior(Cell(3, 2)), 0x56, "the arrow is the new one");
+        town.set_metatile(Cell(3, 2), 2, false);
+        assert_eq!(town.behavior(Cell(3, 2)), 0x56, "any other behaviour of FireRed's tiles stays off a zone");
+    }
+
     /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.
     #[test]
     fn a_layer_the_game_cannot_lay_is_named_and_left_out() {
