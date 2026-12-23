@@ -376,6 +376,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // people and Pokemon).
     let level = l.full / lg.light_ref * FOLIAGE_GAIN;
     var seen = (col * lit + sdw * (1.0 - lit)) * level;
+    if (lg.kind == KIND_TREE && (lg.flags & (F_T3 | F_T4)) != 0u) {
+        // Let's Go's crown light: the material's own table (lightToonTable, else ShadowToonTable) read by the half-lambert, which a cast
+        // shadow holds in the shade band; where the table says shade the leaf is multiplied by the material's Shadow_Color.
+        let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
+        var high: f32;
+        if ((lg.flags & F_T4) != 0u) {
+            high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, at, 0.0).rgb).r;
+        } else {
+            high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
+        }
+        seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
+    }
     if ((lg.flags & F_HEDGE) != 0u) {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
         // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
