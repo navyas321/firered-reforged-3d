@@ -873,7 +873,7 @@ pub(super) fn update(
         let set = map.map_or(FarSet::Outdoor, far_set);
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
         let arena = match map {
-            Some(map) if !on_the_field(map) => made_arena(map, s.game.surf.is_some(), &stages.by_map, |n| stages.scenes.contains_key(n)),
+            Some(map) if !on_the_field(map) => made_arena(map, s.game.surf.is_some(), |n| stages.scenes.contains_key(n)),
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
@@ -2447,17 +2447,33 @@ pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
-pub(super) fn made_arena(map: &firered_native_prototype::Map, surfing: bool, by_map: &HashMap<String, String>, made: impl Fn(&str) -> bool) -> Option<String> {
-    // By the kind of place; the first that the install holds.
+pub(super) fn made_arena(map: &firered_native_prototype::Map, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
+    // A gym's and the League's rooms have arenas of their own, named for their city or their member (tokiwa: Viridian).
+    let room = match map.id.as_str() {
+        "viridian_gym" => "btl_N_tokiwa",
+        "pewter_gym" => "btl_N_nibi",
+        "cerulean_gym" => "btl_N_hanada",
+        "vermilion_gym" => "btl_N_kuchiba",
+        "celadon_gym" => "btl_N_tamamushi",
+        "fuchsia_gym" => "btl_N_sekichiku",
+        "saffron_gym" => "btl_N_yamabuki",
+        "cinnabar_gym" => "btl_N_guren",
+        "league_lorelei" => "btl_N_kanna",
+        "league_bruno" => "btl_N_shiba",
+        "league_agatha" => "btl_N_kikuko",
+        "league_lance" => "btl_N_wataru",
+        "league_champion" => "btl_N_champion",
+        _ => "",
+    };
+    // Else by the kind of place; the first that the install holds. (battle.json's own maps are the old maps' rule.)
     let of_kind: &[&str] = match far_set(map) {
-        FarSet::Room => &[],
+        FarSet::Room => &[room],
         FarSet::Cave => &["btl_N_cave"],
         FarSet::Outdoor if surfing => &["btl_N_sea", "btl_N_pond", "btl_N_grass"],
         FarSet::Outdoor if map.map_type == "MAP_TYPE_TOWN" => &["btl_N_road", "btl_N_grass"],
         FarSet::Outdoor => &["btl_N_grass"],
     };
-    let own = by_map.get(&map.id).filter(|n| !surfing && made(n)).cloned();
-    own.or_else(|| of_kind.iter().find(|n| made(n)).map(|n| n.to_string()))
+    of_kind.iter().find(|n| made(n)).map(|n| n.to_string())
 }
 
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
@@ -2865,11 +2881,10 @@ mod tests {
 
     #[test]
     fn a_made_zone_s_battle_is_fought_in_the_arena_of_its_place() {
-        let by_map = std::collections::HashMap::new();
         let arena = |id: &str, kind: &str, surfing: bool, made: &[&str]| {
             let mut map = firered_native_prototype::Map::empty(id, vec![".".into()], firered_native_prototype::Cell(0, 0));
             (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
-            made_arena(&map, surfing, &by_map, |n| made.contains(&n))
+            made_arena(&map, surfing, |n| made.contains(&n))
         };
         let few = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa", "btl_N_nibi"];
         let all = ["btl_N_grass", "btl_N_road", "btl_N_sea", "btl_N_cave", "btl_N_hanada", "btl_N_shiba"];
