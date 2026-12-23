@@ -5347,10 +5347,10 @@ mod tests {
 
     /// The shipped plan and today's, without the backed chairs that shipped as stools (12-22, rooms-read-c, decided: the five shipped
     /// houses' blue chairs with backs are chairs now, turned to their table): where a shipped "seat" is a chair today, both are left out.
-    fn but_the_chairs_given_backs(now: Vec<serde_json::Value>, shipped: &serde_json::Value) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    fn but_the_chairs_given_backs(all: &serde_json::Value, now: Vec<serde_json::Value>, shipped: &serde_json::Value) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
         let shipped: Vec<serde_json::Value> = shipped.as_array().unwrap().clone();
         let given: Vec<serde_json::Value> = shipped.iter()
-            .filter(|p| p["kind"] == "seat" && now.iter().any(|n| n["cells"] == p["cells"] && n["kind"] == "chair"))
+            .filter(|p| p["kind"] == "seat" && all.as_array().unwrap().iter().any(|n| n["cells"] == p["cells"] && (n["kind"] == "chair" || n["kind"] == "walked chair")))
             .map(|p| p["cells"].clone())
             .collect();
         let keep = |v: Vec<serde_json::Value>| v.into_iter().filter(|p| !given.contains(&p["cells"])).collect();
@@ -5375,7 +5375,7 @@ mod tests {
             // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only pieces of kinds it did not have are added: walked furniture, wall things.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
             let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap()) || p["kind"] == "chair").cloned().collect();
-            let (mut kept, shipped_plan) = but_the_chairs_given_backs(kept, &shipped["rooms"][m]["plan"]);
+            let (mut kept, shipped_plan) = but_the_chairs_given_backs(&now["rooms"][m], kept, &shipped["rooms"][m]["plan"]);
             kept.retain(|p| had.contains(p["kind"].as_str().unwrap()));
             assert_eq!(kept, shipped_plan, "{m}: a new rule changed the plan of a released room");
         }
@@ -6011,7 +6011,7 @@ mod tests {
             // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only pieces of kinds it did not have are added: walked furniture, wall things.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
             let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap()) || p["kind"] == "chair").cloned().collect();
-            let (mut kept, shipped_plan) = but_the_chairs_given_backs(kept, &shipped["rooms"][m]["plan"]);
+            let (mut kept, shipped_plan) = but_the_chairs_given_backs(&plans["rooms"][m], kept, &shipped["rooms"][m]["plan"]);
             kept.retain(|p| had.contains(p["kind"].as_str().unwrap()));
             assert_eq!(kept, shipped_plan, "{m}: a released room keeps its plan as shipped");
         }
