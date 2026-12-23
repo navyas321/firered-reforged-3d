@@ -35,8 +35,9 @@ def run_kind(models):
         return files
 
     def convert(pack, out, files=None, **kw):
-        converts.append((out, files, kw.get('shiny', False)))
-        open(out, 'wb').write(b'glb' + (b's' if kw.get('shiny') else b''))
+        converts.append((out, files, kw.get('shiny_out')))
+        open(out, 'wb').write(b'glb')
+        open(kw['shiny_out'], 'wb').write(b'glbs')
         return Info(clips=['Idle', 'Walk'], height=1.0)
 
     def clips_for(pack, ride=True, files=None):
@@ -54,8 +55,9 @@ def test_a_kinds_pack_is_read_once_and_the_clips_and_both_conversions_get_those_
     with tempfile.TemporaryDirectory() as models:
         out, reads, converts, clips_files, files = run_kind(models)
         assert len(reads) == 1, reads                                     # today: clips_for, convert and the shiny convert each read it
-        assert [c[1] is files for c in converts] == [True, True], converts   # the model and the shiny model are made from the same files
-        assert [c[2] for c in converts] == [False, True]
+        # D-1460: one conversion writes the model and the shiny one (it was two calls), from those files.
+        assert [c[1] is files for c in converts] == [True], converts
+        assert converts[0][2].endswith('testmon_shiny.glb.new'), converts
         assert clips_files == [files]
 
 

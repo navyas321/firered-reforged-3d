@@ -54,8 +54,9 @@ def cut_short(path):
 def pokemon_world(monkeypatch, root, stop_at=None):
     conv = Converter(stop_at)
 
-    def convert(pack, out, shiny=False, **kw):
-        conv.write(out, ('%s %s' % (os.path.basename(pack), shiny)).encode())
+    def convert(pack, out, shiny_out=None, **kw):
+        conv.write(out, ('%s plain' % os.path.basename(pack)).encode())
+        conv.write(shiny_out, ('%s shiny' % os.path.basename(pack)).encode())
         return dict(clips=['Idle', 'Walk', 'Run'], height=1.0, native_m=1.0, idle_s=1.0, lift_m=0.0, float_m=None, check_m=0.0,
                     hidden=[], unraised_m=0.0, walk_low_m=0.0, field_low_m=0.0, walk_touch_m=0.0, portrait=None, envelope=None,
                     native_speed={}, scale=0.01)
