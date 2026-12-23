@@ -2938,6 +2938,14 @@ mod tests {
         (commands, result, log)
     }
 
+    /// A row that names "moves" runs the stage for the moves alone: every helper is told so, and none is given a kind.
+    #[test]
+    fn a_moves_only_run_tells_the_reader_and_the_importer() {
+        let (commands, result, _) = run_bd_stage("moves-only", Some(40 << 30), Some(vec!["moves".into()]), |_, _, _| Ok(vec![]));
+        assert!(result.is_ok() && commands.len() == 2, "{commands:?}");
+        assert!(commands.iter().all(|c| c.split(' ').any(|a| a == "--moves") && !c.contains("--kinds")), "{commands:?}");
+    }
+
     /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
     #[test]
     fn the_models_runs_are_told_to_go_on_from_a_stop() {
@@ -3501,6 +3509,11 @@ mod tests {
         assert!(s.refresh && !s.import && s.kinds == Some(vec![]), "the refresh alone: no kind made again, the importer never runs");
         let s = super::bd_step(w(&["282", "351", "numbers"]), false);
         assert!(s.refresh && s.import && s.kinds == w(&["282", "351"]), "kinds beside it are made, then the refresh");
+        // Moves alone: the importer runs for them and no kind; with kinds or numbers beside them the kinds' run makes the moves anyway.
+        let s = super::bd_step(w(&["moves"]), false);
+        assert_eq!((s.kinds, s.import, s.refresh), (w(&["moves"]), true, false));
+        let s = super::bd_step(w(&["282", "moves"]), false);
+        assert_eq!(s.kinds, w(&["282"]));
         let s = super::bd_step(w(&["282"]), false);
         assert!(!s.refresh && s.import);
         let s = super::bd_step(Some(vec![]), false);

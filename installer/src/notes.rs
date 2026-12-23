@@ -1179,6 +1179,8 @@ mod tests {
         assert_eq!(stale_line(&status_of(current.clone(), &dir), "Brilliant Diamond"), None);
         // A row that names "numbers": written on the models already made; kept in the areas beside the kinds, never a reason to make a kind.
         assert_eq!(areas(table(&[row("fix-numbers", serde_json::json!("numbers"))]), false), Some(Some(vec!["numbers".to_string()])));
+        // A row that names "moves": the stage runs for the moves alone.
+        assert_eq!(areas(table(&[row("more-moves", serde_json::json!(["moves"]))]), false), Some(Some(vec!["moves".to_string()])));
         assert_eq!(areas(table(&[row("fix-numbers", serde_json::json!(["numbers"])), row("fix-kind", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "numbers".to_string()])));
         // A row naming kinds: those kinds only, sorted, once; with the none row beside it the same.
         assert_eq!(areas(table(&[row("fix-two", serde_json::json!(["351", "282"])), row("fix-three", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "351".to_string()])));
@@ -1196,7 +1198,7 @@ mod tests {
         assert!(before_moves.rows.iter().any(|r| r == "moves-flame-wheel"), "the table has the moves' row");
         before_moves.rows.retain(|r| r != "moves-flame-wheel");
         write(&dir, &[before_moves]).unwrap();
-        assert_eq!(areas(current.clone(), false), Some(None));
+        assert_eq!(areas(current.clone(), false), Some(Some(vec!["moves".to_string()])), "the moves alone, no Pokemon made again");
         // Written once the row is noted, nothing is made at all.
         write(&dir, &[note("bdsp_pokemon", src.to_vec(), "")]).unwrap();
         assert_eq!(areas(current, false), None, "the note holds every row: nothing to make");
