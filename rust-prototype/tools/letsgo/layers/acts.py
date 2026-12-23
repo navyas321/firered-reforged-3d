@@ -111,6 +111,13 @@ def currents(place, rows, part=None):
     return out
 
 
+def currents_stopped(place, rows, part=None):
+    """The same of FireRed's `current_stopped` layout (Seafoam's B3F and B4F once the boulders are down), which keeps some."""
+    for other in place.get("alt_layouts") or ():
+        if other["name"] == "current_stopped":
+            return currents(dict(place, behaviors=other["behaviors"], terrains=other.get("terrains") or place.get("terrains")), rows, part)
+    return []
+
 def land(place, rows, cells, part=None):
     """FireRed land with something on it where Let's Go has open sea (no FireRed thing is dropped, R15): each islet of FireRed's in its own
     shape, round the plan cell of a thing on it, else as far between the zone's (or its part's) ends as it lies between FireRed's.

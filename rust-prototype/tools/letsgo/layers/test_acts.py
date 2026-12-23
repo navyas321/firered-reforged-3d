@@ -178,3 +178,18 @@ def test_a_small_thing_is_laid_on_a_table_and_the_room_s_own_is_read_from_in_fro
     grid = ["#######", "#.###.#", "#..#..#", "#.....#", "###.###"]
     got, _ = acts.lay(room({(1, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, own)
     assert got == [{"cell": [3, 2], "behavior": 0x9B}]
+
+
+def test_the_stopped_layout_keeps_its_own_currents_and_waterfall():
+    """FireRed's Seafoam floors with their currents stopped still carry a surfer north and down the fall: the game reads currents_stopped."""
+    place = sea({}, [])
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    size = width * height
+    place["terrains"] = [2 if (i % width, i // width) in {(0, 0), (1, 0)} else 0 for i in range(size)]
+    place["behaviors"] = [{(0, 0): 0x50, (1, 0): 0x50}.get((i % width, i // width), 0) for i in range(size)]
+    stopped = [{(0, 0): 0x52}.get((i % width, i // width), 0) for i in range(size)]
+    place["alt_layouts"] = [{"name": "current_stopped", "behaviors": stopped, "terrains": place["terrains"]}]
+    rows = ["~~"]
+    assert acts.currents_stopped(place, rows) == [[0, 0, "north"]]
+    assert acts.currents(place, rows) == [[0, 0, "east"], [1, 0, "east"]]
+    assert acts.currents_stopped(dict(place, alt_layouts=[]), rows) == []

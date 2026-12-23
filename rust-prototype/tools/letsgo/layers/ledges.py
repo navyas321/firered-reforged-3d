@@ -5,7 +5,7 @@ import anchors
 
 BEHAVIORS = {(1, 0): 0x38, (-1, 0): 0x39, (0, -1): 0x3A, (0, 1): 0x3B}
 OWN = 3  # cells: a ledge of the zone's own this near is the same one
-REACH = 6  # cells: how far a row is looked for ground
+REACH = 16  # cells: how far a row is looked for ground
 SHIFTS = sorted(((x, y) for x in range(-REACH, REACH + 1) for y in range(-REACH, REACH + 1) if abs(x) + abs(y) <= REACH), key=lambda s: (abs(s[0]) + abs(s[1]), s))
 
 
