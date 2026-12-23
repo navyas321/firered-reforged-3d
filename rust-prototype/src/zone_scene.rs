@@ -33,9 +33,19 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
-/// A zone's water cells by their height.
-pub(super) fn water(_m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i32)>)> {
-    Vec::new()
+/// A zone's water cells by their height (`height_at` is what a surfer stands on): the made models hold no water surface.
+pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i32)>)> {
+    let mut sheets: Vec<(f32, Vec<(i32, i32)>)> = Vec::new();
+    for (z, row) in m.tiles.iter().enumerate() {
+        for (x, _) in row.bytes().enumerate().filter(|(_, c)| *c == b'W') {
+            let level = m.heights.get(z * m.width() + x).copied().unwrap_or(0.);
+            match sheets.iter_mut().find(|(at, _)| *at == level) {
+                Some((_, cells)) => cells.push((x as i32, z as i32)),
+                None => sheets.push((level, vec![(x as i32, z as i32)])),
+            }
+        }
+    }
+    sheets
 }
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
