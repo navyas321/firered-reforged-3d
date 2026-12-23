@@ -1025,7 +1025,9 @@ impl Field {
         }
         if fresh && address.is_none() {
             self.coord_cell = Some(cell);
-            if let Some(coord) = self.actor_data.maps[&map].coord_at(simulation.game.position, simulation.game.elevation, &session.state)? {
+            // A made zone has no FireRed people or triggers of its own.
+            let here = self.actor_data.maps.get(&map).map(|m| m.coord_at(simulation.game.position, simulation.game.elevation, &session.state)).transpose()?.flatten();
+            if let Some(coord) = here {
                 address = Some(self.data.label(&coord.script)?);
             }
         }

@@ -7,9 +7,9 @@
 NEAR = 4
 
 
-def lay(place, zone, plan, arrivals, ats):
+def lay(place, zone, plan, arrivals, ats, side=None):
     """`arrivals`: warp event -> cells of this zone where a door of the other side's puts one down; `ats`: anchored event ->
-    FireRed's cell. Returns the made doors [{"cell", "to", "event"}] and takes their warps off `plan.unplaced`."""
+    FireRed's cell; `side`: anchors.sides of the place. Returns the made doors [{"cell", "to", "event"}] and takes their warps off `plan.unplaced`."""
     warps = {"warp:%d,%d" % tuple(w["at"]): (tuple(w["at"]), w["map"]) for w in place.get("warps", [])}
     ats = dict(ats, **{k: at for k, (at, _) in warps.items()})
     walked = zone["walked"]
@@ -26,7 +26,8 @@ def lay(place, zone, plan, arrivals, ats):
             if cell is None:
                 by = min((k for k in plan.cells if k in ats), key=lambda k: (abs(ats[k][0] - at[0]) + abs(ats[k][1] - at[1]), k), default=None)
                 want = (plan.cells[by][0] + at[0] - ats[by][0], plan.cells[by][1] + at[1] - ats[by][1]) if by else at
-                cell = min((c for c in wall if c not in taken), key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]), default=None)
+                there = side(at) if side else set()
+                cell = min((c for c in ([c for c in wall if c in there] or wall) if c not in taken), key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]), default=None)
             if cell is None:
                 continue
             plan.cells[ident] = cell

@@ -30,7 +30,7 @@ pub(super) fn map_tag(id: &str) -> u64 {
 pub(super) struct SpawnedAt(pub &'static std::panic::Location<'static>);
 /// Geometry, with the map whose pieces are being made (`TAG`).
 #[track_caller]
-fn geo() -> (Geometry, MapPiece, SpawnedAt) {
+pub(super) fn geo() -> (Geometry, MapPiece, SpawnedAt) {
     (Geometry, MapPiece(TAG.with(|t| t.get())), SpawnedAt(std::panic::Location::caller()))
 }
 /// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
@@ -3295,7 +3295,7 @@ pub(super) fn build_ahead_border(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead_border");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -4913,7 +4913,7 @@ pub(super) fn build_ahead(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -5225,7 +5225,7 @@ pub(super) fn build_ahead_scenery(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead_scenery");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();

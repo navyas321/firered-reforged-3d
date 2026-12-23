@@ -1,1 +1,3 @@
-{"zone": "road024", "firered": "route24", "rows": []}
+{"zone": "road024", "firered": "route24", "rows": [
+  {"event": "hidden:19,4", "cell": [20, 8], "why": "the offset from the nearest anchor puts the hidden item where nothing walked touches it"}
+]}

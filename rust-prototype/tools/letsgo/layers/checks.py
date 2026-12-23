@@ -55,7 +55,8 @@ def faces(place, zone, plan, fr_walked):
     return out
 
 
-def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=()):
+def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=(), beyond=()):
+    """`beyond`: the zone's cells walked to from the entrance through the dungeon's other floors (floors.py)."""
     found = anchors.events(place)
     walked, there, here = zone["walked"] | zone.get("water", set()), tuple(zone_entrance), tuple(fr_entrance)  # water is SURF's way (FireRed's own walked cells hold it)
     ledges = zone.get("ledges")
@@ -65,7 +66,8 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     stood = [e for e in placed if e["id"].startswith("npc:")]
     faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
                for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
-    reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]], pads)]
+    far = dict.fromkeys(beyond, 0)
+    reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]], pads) or anchors._met(far, plan.cells[e["id"]]) < anchors.FAR]
     # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
     ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
     for e in (e for e in placed if e not in reached and not e.get("arrival")):  # where one only lands is not walked to

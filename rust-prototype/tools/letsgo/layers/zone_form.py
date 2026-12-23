@@ -10,7 +10,18 @@ FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
 # A one-way wall's sides (MB_IMPASSABLE_EAST 0x30 .. SOUTHWEST 0x37).
 _E, _W, _N, _S = (1, 0), (-1, 0), (0, -1), (0, 1)
 FR_WALLS = {0x30: (_E,), 0x31: (_W,), 0x32: (_N,), 0x33: (_S,), 0x34: (_N, _E), 0x35: (_N, _W), 0x36: (_S, _E), 0x37: (_S, _W)}
+WAYS = {0: None, 1: _N, 2: _W, 3: _E, 4: _S}  # a mover spot's `way`
+# FireRed's forced floors: MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT, MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING.
+FR_MOVERS = {0x50: (_E, "current"), 0x51: (_W, "current"), 0x52: (_N, "current"), 0x53: (_S, "current"),
+             0x54: (_E, "arrow"), 0x55: (_W, "arrow"), 0x56: (_N, "arrow"), 0x57: (_S, "arrow"), 0x58: (None, "arrow")}
 FR_SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
+
+
+def movers(spots):
+    """The zone's moving floors and currents (FORM.md, "mover"), for anchors.distances."""
+    out = anchors.Ledges()
+    out.movers = {tuple(s["cell"]): (WAYS[s["way"]], "current" if s.get("type") == 1 else "arrow") for s in spots if s["kind"] == "mover"}
+    return out
 
 
 def zone(data):
@@ -34,6 +45,9 @@ def zone(data):
                 spot["facing"] = SIDES[s["facing"]]
             spots.append(spot)
     spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"], "arrive": tuple(d.get("arrive") or d["cells"][0])} for d in data["doors"]]
+    carried = movers(data["spots"])
+    carried.update(ledges)
+    ledges = carried
     return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"]}
 
 
@@ -79,6 +93,7 @@ def fr_grid(place):
         elif not (cell >> 10) & 3:
             walked.add(at)
     ledges.walls = walls
+    ledges.movers = {(i % width, i // width): FR_MOVERS[b] for i, b in enumerate(place["behaviors"]) if b in FR_MOVERS}
     return walked, ledges
 
 
