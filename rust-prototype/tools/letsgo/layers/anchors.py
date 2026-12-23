@@ -327,11 +327,29 @@ def furnished(furniture):
     return {tuple(c) for f in furniture if FURNITURE & set(re.findall("[a-z]+", f["name"].lower().split("/", 1)[-1].replace("_room", ""))) for c in f["cells"]}
 
 
-def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep=()):
+LEADERS = ("_BROCK", "_MISTY", "_LT_SURGE", "_ERIKA", "_KOGA", "_SABRINA", "_BLAINE", "_GIOVANNI")
+
+
+def leaders(place, cells, spots, walked):
+    """A gym's leader stands on Let's Go's leader spot: a standing one that faces south, the northmost, where he is not on one already.
+    Moves `cells`; -> {event: spot id}."""
+    own = sorted((s for s in spots if s["kind"] == "person" and not s.get("pose") and s.get("facing") == "south" and tuple(s["cell"]) in walked),
+                 key=lambda s: (s["cell"][1], s["cell"][0]))
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) for s in own):
+            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for c in cells.values()}]
+            if free:
+                cells[ident], out[ident] = tuple(free[0]["cell"]), free[0]["id"]
+    return out
+
+
+def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep=(), spots=()):
     """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
     side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.
     Moves `cells`; -> the events moved."""
-    under = furnished(furniture)
+    under = furnished(furniture) | {tuple(s["cell"]) for s in spots if str(s.get("pose", "")).startswith("chair")}  # a seat is for one who sits
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     if not floor:
         return []

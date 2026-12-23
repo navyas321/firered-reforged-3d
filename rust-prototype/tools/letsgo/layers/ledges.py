@@ -5,6 +5,8 @@ import anchors
 
 BEHAVIORS = {(1, 0): 0x38, (-1, 0): 0x39, (0, -1): 0x3A, (0, 1): 0x3B}
 OWN = 3  # cells: a ledge of the zone's own this near is the same one
+REACH = 6  # cells: how far a row is looked for ground
+SHIFTS = sorted(((x, y) for x in range(-REACH, REACH + 1) for y in range(-REACH, REACH + 1) if abs(x) + abs(y) <= REACH), key=lambda s: (abs(s[0]) + abs(s[1]), s))
 
 
 def rows(theirs):
@@ -36,17 +38,24 @@ def lay(theirs, pairs, walked, own, entrance, things):
         ledged.update(laid)
         ledged.walls, ledged.movers = getattr(own, "walls", set()), getattr(own, "movers", {})
         ground = walked - set(laid)
-        fits = there <= ground and not there & (set(things) | {entrance}) and all(
-            (x - way[0], y - way[1]) in ground - there and (x + way[0], y + way[1]) in ground - there for x, y in there)
-        if fits:
-            was = anchors.distances(ground, entrance, ledged)
-            ledged.update({c: way for c in there})
-            now = anchors.distances(ground - there, entrance, ledged)
+        taken = set(things) | {entrance}
+        was, found = None, []
+        for dx, dy in SHIFTS:  # where it lay, else the nearest ground that takes the most of it
+            cells = {(x + dx, y + dy) for x, y in there}
+            cells = {(x, y) for x, y in cells if (x, y) in ground - taken and (x - way[0], y - way[1]) in ground - cells and (x + way[0], y + way[1]) in ground - cells}
+            if cells and not any(abs(a - x) + abs(b - y) <= OWN for a, b in own for x, y in cells):
+                found.append(cells)
+        for cells in sorted(found, key=len, reverse=True):  # (stable: of as many, the nearest)
+            was = anchors.distances(ground, entrance, ledged) if was is None else was
+            trial = anchors.Ledges(ledged)
+            trial.walls, trial.movers = ledged.walls, ledged.movers
+            trial.update({c: way for c in cells})
+            now = anchors.distances(ground - cells, entrance, trial)
             # nothing reached before is lost, and from each of those one still gets back to where one came in
-            fits = all(anchors._met(now, c) < anchors.FAR and anchors._met(anchors.distances(ground - there, c, ledged), entrance) < anchors.FAR
-                       for c in things if anchors._met(was, c) < anchors.FAR)
-        if fits:
-            laid.update({c: way for c in there})
+            if all(anchors._met(now, c) < anchors.FAR and anchors._met(anchors.distances(ground - cells, c, trial), entrance) < anchors.FAR
+                   for c in things if anchors._met(was, c) < anchors.FAR):
+                laid.update({c: way for c in cells})
+                break
         else:
             refused += 1
     return laid, refused

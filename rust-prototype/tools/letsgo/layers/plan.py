@@ -204,7 +204,10 @@ def _lay(key, place, table, zone_id, data, firered, field):
     zone["walked"] |= {tuple(c) for c in land}
     acts.ashore(place, made.cells, data[zone_id]["cells"], zone["walked"])
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
-    for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held, set(served) | hand):
+    led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
+    made.spot_of.update(led)
+    for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
+                                       set(served) | set(led), data[zone_id]["spots"]):
         made.spot_of.pop(ident, None)
     unmatched = []
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)

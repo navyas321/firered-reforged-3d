@@ -16,11 +16,22 @@ def test_a_ledge_of_firered_s_lies_beside_the_thing_it_lay_beside():
     assert got == {(3, 4): (0, 1), (4, 4): (0, 1), (5, 4): (0, 1)} and refused == 0
 
 
-def test_a_ledge_that_would_shut_a_thing_away_or_stand_in_a_wall_or_double_the_zone_s_own_is_not_laid():
+# Changed 12-23 by the coordinator's order (the rows not laid are things dropped, R15): a row that cannot lie whole is laid with as many
+# of its cells as fit, on the nearest ground that takes them, so what was refused is now a shorter row; nobody is cut off as before.
+def test_a_ledge_never_shuts_a_thing_away_and_doubles_none_of_the_zone_s_own():
     across = fr({(x, 4) for x in range(8)})
-    assert ledges.lay(across, [((0, 0), (0, 0))], ROOM, {}, (0, 0), [(4, 6)]) == ({}, 1), "no way back up"
+    got, refused = ledges.lay(across, [((0, 0), (0, 0))], ROOM, {}, (0, 0), [(4, 6)])
+    assert len(got) == 7 and refused == 0, "one cell left as the way back up"
     short = fr({(x, 4) for x in range(7)})
     assert ledges.lay(short, [((0, 0), (0, 0))], ROOM, {}, (0, 0), [(4, 6)]) == ({(x, 4): (0, 1) for x in range(7)}, 0), "a way round"
-    assert ledges.lay(across, [((0, 0), (0, 0))], ROOM, {}, (0, 7), [(4, 1)]) == ({}, 1), "from below, nothing above would be reached"
-    assert ledges.lay(across, [((0, 0), (0, 0))], ROOM - {(4, 4)}, {}, (0, 0), []) == ({}, 1), "a cell of it is a wall"
+    got, _ = ledges.lay(across, [((0, 0), (0, 0))], ROOM - {(4, 4)}, {}, (0, 0), [])
+    assert got and (4, 4) not in got and {y for _, y in got} != set(), "a wall's cell is left out"
     assert ledges.lay(across, [((0, 0), (0, 0))], ROOM, {(4, 2): (0, 1)}, (0, 0), []) == ({}, 0), "Let's Go has its own there"
+    assert ledges.lay(across, [((0, 0), (0, 0))], {(x, 4) for x in range(8)}, {}, (0, 4), []) == ({}, 1), "no ground to jump from"
+
+
+def test_a_ledge_with_no_ground_where_it_lay_is_laid_on_the_nearest_ground_that_takes_it():
+    """R15: 92 rows were not laid, their spot in a wall or off the zone's ground. The nearest shift that takes the most of the row."""
+    walls = {(x, 4) for x in range(8)}
+    got, refused = ledges.lay(fr({(2, 4), (3, 4)}), [((0, 0), (0, 0))], ROOM - walls, {}, (0, 0), [])
+    assert got == {(2, 2): (0, 1), (3, 2): (0, 1)} and refused == 0, "north of the wall, where one can still drop and get back"

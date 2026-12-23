@@ -356,3 +356,17 @@ def test_a_guard_firered_puts_behind_a_counter_stands_behind_let_s_go_s():
     assert anchors.across_counters(fr, cells, [], walked, grid, furniture, reached) == {"npc:1": "east"} and cells["npc:1"] == (1, 3)
     cells = {"npc:1": (6, 6)}
     assert anchors.across_counters(fr, cells, [], walked, grid, furniture, reached | {(2, 3)}) == {}, "one the player walks up to is no one behind it"
+
+
+def test_a_gym_leader_stands_on_let_s_go_s_leader_spot_and_no_one_stands_in_a_seat():
+    """Brock stood on a spectator's stool among shut cells. Let's Go's leader spot: a standing one that faces south, the northmost."""
+    spots = [{"id": "z:person:5", "kind": "person", "cell": [4, 1], "facing": "south"}, {"id": "z:person:6", "kind": "person", "cell": [2, 4], "facing": "south"},
+             {"id": "z:person:7", "kind": "person", "cell": [1, 3], "facing": "east", "pose": "chairwait01"}]
+    floor = {(x, y) for x in range(1, 7) for y in range(1, 5)}
+    fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_BROCK")], tiles=[[0] * 8] * 6)
+    cells = {"npc:1": (1, 3)}
+    assert anchors.leaders(fr, cells, spots, floor) == {"npc:1": "z:person:5"} and cells["npc:1"] == (4, 1)
+    grid = ["########", "#......#", "#......#", "#......#", "#......#", "########"]
+    fr = place(npcs=[npc(2, (0, 3))], tiles=[[0] * 8] * 6)
+    cells = {"npc:2": (1, 3)}
+    assert anchors.off_furniture(fr, cells, floor, grid, [], (3, 4), spots=spots) == ["npc:2"] and cells["npc:2"] != (1, 3)
