@@ -415,13 +415,57 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     return e
 
 
-def main_texture(material):
-    """The pointer of a material's main picture (the game's particle shader's first), or None."""
+def main_env(material):
+    """A material's main picture as it is bound (the game's particle shader's first): the pointer, scale and offset; or None."""
     envs = dict(material['m_SavedProperties']['m_TexEnvs'])
     for name in ('_Texture0', '_MainTex'):
         if name in envs and envs[name]['m_Texture']['m_PathID']:
-            return envs[name]['m_Texture']
+            return envs[name]
     return None
+
+
+def main_texture(material):
+    """The pointer of a material's main picture, or None."""
+    env = main_env(material)
+    return env and env['m_Texture']
+
+
+def wrapped(u, mode):
+    """A texture coordinate as Unity's wrap `mode` takes it: 0 repeat, 1 clamp, 2 mirror, 3 mirrored once and then clamped."""
+    if mode == 0:
+        return u % 1.0
+    if mode == 2:
+        u %= 2.0
+        return 2.0 - u if u > 1.0 else u
+    return min(1.0, max(0.0, abs(u) if mode == 3 else u))
+
+
+def placed(image, scale, offset, wrap):
+    """`image` as a card from 0 to 1 samples it: at uv * `scale` + `offset` (up from the bottom, as Unity's are), wrapped by
+    `wrap` (across, down). A quarter of a round glow, twice over and mirrored, is the whole glow. The same picture where the
+    material places it as it is."""
+    from PIL import Image
+    if tuple(scale) == (1, 1) and tuple(offset) == (0, 0):
+        return image
+    w, h = image.size
+    width, height = w * max(1, round(abs(scale[0]))), h * max(1, round(abs(scale[1])))
+    across = [min(w - 1, int(wrapped((x + 0.5) / width * scale[0] + offset[0], wrap[0]) * w)) for x in range(width)]
+    down = [min(h - 1, int((1.0 - wrapped((1.0 - (y + 0.5) / height) * scale[1] + offset[1], wrap[1])) * h)) for y in range(height)]
+    columns = Image.new(image.mode, (width, h))
+    for x, at in enumerate(across):
+        columns.paste(image.crop((at, 0, at + 1, h)), (x, 0))
+    out = Image.new(image.mode, (width, height))
+    for y, at in enumerate(down):
+        out.paste(columns.crop((0, at, width, at + 1)), (0, y))
+    return out
+
+
+def placing(env, held):
+    """((across, down) scale, offset, wrap) of a bound picture; `held` is its texture."""
+    settings = getattr(held, 'm_TextureSettings', None)
+    return ((env['m_Scale']['x'], env['m_Scale']['y']),
+            (env.get('m_Offset', {}).get('x', 0.0), env.get('m_Offset', {}).get('y', 0.0)),
+            (getattr(settings, 'm_WrapU', 0), getattr(settings, 'm_WrapV', 0)))
 
 
 # `_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha,
@@ -498,11 +542,14 @@ def layers_of(bundles, material, tree, floats):
         if texture:
             held = texture.read()
             k = int(name[-1])
-            scale = (env['m_Scale']['x'], env['m_Scale']['y'])
+            scale, offset, wrap = placing(env, held)
             channels, image = picture_of(picture_held(held), floats, k)
+            moved = ''
+            if wrap != (0, 0) and (scale != (1, 1) or offset != (0, 0)):    # not a plain tile: placed here, joined once
+                image, moved = placed(image, scale, offset, wrap), ':st%g,%g,%d%d' % (*offset, *wrap)
             blends = (int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)))
-            layers.append((image, scale, *blends))
-            said.append('%s%s:%g:%g:%d%d' % (held.m_Name, channels, *scale, *blends))
+            layers.append((image, (1, 1) if moved else scale, *blends))
+            said.append('%s%s:%g:%g:%d%d%s' % (held.m_Name, channels, *scale, *blends, moved))
     return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
 
 
@@ -621,30 +668,40 @@ def read(data, shared=(), images=None, grids=None):
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
-        pointer = main_texture(tree)
+        bound, moved = main_env(tree), False
+        pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
         if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
             held = texture.read()
             raw = held.m_Name
-            picture, linear = held.m_Name + '-bend', True
-            images.setdefault(picture, picture_held(held))
+            scale, offset, wrap = placing(bound, held)
+            moved = scale != (1, 1) or offset != (0, 0)
+            picture, linear = held.m_Name + '-bend' + ('-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap) if moved else ''), True
+            images.setdefault(picture, placed(picture_held(held), scale, offset, wrap))
         elif texture:
             held = texture.read()
             raw = held.m_Name
             suffix, image = picture_of(picture_held(held), floats)
+            scale, offset, wrap = placing(bound, held)
+            moved = scale != (1, 1) or offset != (0, 0)
+            if moved:
+                image = placed(image, scale, offset, wrap)
+                suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
             more, layers = layers_of(bundles, material, tree, floats)
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
-        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw, moved
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
+        floats, picture, linear, mesh, renderer, size, raw, moved = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None, False))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        if moved and made.get('sheet', [1, 1]) != [1, 1]:     # how a flipbook's cell and the picture's scale meet is not read
+            made.setdefault('unread', set()).add('picture scale')
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
