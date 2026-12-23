@@ -272,7 +272,7 @@ fn bd_begin_of(table: &[Recipe], install: &Path, files: &str) {
                 let _ = std::fs::remove_file(r);
             }),
             // These change nothing already made.
-            Err(_) if matches!(area.as_str(), "none" | "numbers") => {}
+            Err(_) if matches!(area.as_str(), "none" | "numbers" | "moves") => {}
             Err(_) => remove_records(&models, "bd-"),
         }
     }

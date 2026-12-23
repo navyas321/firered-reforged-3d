@@ -1196,7 +1196,7 @@ mod tests {
         std::fs::remove_file(dir.join("assets/models/bd0152/bd0152_shiny.glb")).unwrap();
         assert_eq!(areas(current.clone(), false), Some(None), "a file of an entry gone: whole");
         std::fs::write(dir.join("assets/models/bd0152/bd0152_shiny.glb"), b"s").unwrap();
-        // The row that brings the first move played as Brilliant Diamond made it: an install made before it has the whole group made.
+        // The row that brings the first move played as Brilliant Diamond made it: an install made before it has the moves alone made.
         let mut before_moves = note("bdsp_pokemon", src.to_vec(), "");
         assert!(before_moves.rows.iter().any(|r| r == "moves-flame-wheel"), "the table has the moves' row");
         before_moves.rows.retain(|r| r != "moves-flame-wheel");
