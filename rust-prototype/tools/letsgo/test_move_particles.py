@@ -477,8 +477,11 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         return e['picture'], 'unread' in e
     assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
-    for grids in ({}, {('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
+    for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
+    # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
+    # side), so it is turned as any other stretched one is.
+    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
 
 def with_part(data, tag, body):
     """`vfxb`'s file with one plugin part on its first emitter."""
