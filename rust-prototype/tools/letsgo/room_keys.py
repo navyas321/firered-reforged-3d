@@ -15,13 +15,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = 'rooms.keys.json'
 VERSION = 1
 ROOT = ('import_letsgo_rooms', 'make_one_room')
+# What a room is drawn from that no reached function names: the tables a run reads before its rooms (RoomRun) and FireRed's maps.
+TABLES = ('room-plans.json', 'room-plans-released.json', 'room-kinds.json')
 
 
 def global_digest(folder=HERE, proto=None, romfs=None):
     """What every room's make reads. None when it cannot be told: then no room is kept."""
     h = hashlib.sha256(('v%d python %d.%d\n' % ((VERSION,) + sys.version_info[:2])).encode())
     try:
-        h.update(step_reach.digest([ROOT], folder).encode())
+        h.update(step_reach.digest([ROOT, ('import_letsgo_rooms', 'RoomRun.__init__')], folder).encode())
         h.update(step_reach.constants_digest([ROOT], folder).encode())
         for name in step_reach.literals([ROOT], folder, suffixes=('.json', '.tbl', '.txt')):
             for base in (folder, proto):
@@ -32,6 +34,11 @@ def global_digest(folder=HERE, proto=None, romfs=None):
         req = os.path.join(folder, '..', '..', '..', 'installer', 'requirements.txt')
         if os.path.exists(req):
             h.update(open(req, 'rb').read())
+        if proto:
+            import game_data
+            for path in [os.path.join(proto, n) for n in TABLES] + [game_data.data_file('world.json', proto)]:
+                h.update(os.path.basename(path).encode() + b'\n')
+                h.update(open(path, 'rb').read())      # a table that is not there: no keys
         if romfs:
             import import_cache
             h.update(import_cache.romfs_identity(romfs).encode())
