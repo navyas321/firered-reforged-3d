@@ -37,6 +37,12 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
     let Some((folder, name)) = &zones.0 else { return };
+    for gate in laid.into_iter().flat_map(|l| l.gates(&m.id)) {
+        let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", gate.model)));
+        let [x, y, z] = firered_native_prototype::world_zone::placed(gate.at);
+        let at = Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(gate.turn.to_radians()));
+        c.spawn((super::presentation::geo(), SceneRoot(scene), at, ZoneGate(gate.cells.clone())));
+    }
     let mut shown = vec![(m.id.clone(), Cell::default())];
     shown.extend(m.joined.iter().cloned());
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
@@ -62,8 +68,18 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 
 use firered_native_prototype::Cell;
 
-/// What a layer's gate stands as.
-pub(super) fn show_gates() {}
+/// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
+#[derive(Component)]
+pub(super) struct ZoneGate(Vec<Cell>);
+
+/// A gate stands while a cell of it is shut: a script's setmetatile shuts and opens them.
+pub(super) fn show_gates(s: Res<Simulation>, mut gates: Query<(&ZoneGate, &mut Visibility)>) {
+    let map = s.world.map(&s.game.map);
+    for (gate, mut visibility) in &mut gates {
+        let shut = gate.0.iter().any(|c| !map.terrain_walkable(*c));
+        visibility.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
 
 #[cfg(test)]
 mod tests {

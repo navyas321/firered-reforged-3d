@@ -162,6 +162,11 @@ fn walked_near(map: &Map, at: Cell) -> Option<Cell> {
 }
 
 impl Laid {
+    /// The gates of `place`'s layer.
+    pub fn gates(&self, place: &str) -> impl Iterator<Item = &Gate> {
+        self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.gates.iter())
+    }
+
     /// A laid world's layers alone (a test of what draws them).
     pub fn of(layers: Vec<Layer>) -> Laid {
         Laid { layers, ..Default::default() }
