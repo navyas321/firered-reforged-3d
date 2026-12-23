@@ -118,9 +118,10 @@ impl Chain {
             asked.ended = Some((id.clone(), format!("{id}: played")));
         } else if f.next || self.quiet >= self.limit || self.frames >= CAP {
             let how = if f.next { "left" } else { "stuck" };
-            let at = if !self.started { "never started" } else if f.at.is_empty() { "no script" } else { f.at };
+            let at = if f.at.is_empty() { "no script" } else { f.at };
             self.stuck += 1;
-            asked.ended = Some((id.clone(), format!("{id}: {how} at {at}")));
+            let line = if self.started { format!("{id}: {how} at {at}") } else { format!("{id}: {how}, never started: waited for a script at {}", f.stands) };
+            asked.ended = Some((id.clone(), line));
             self.leave();
         }
         asked
@@ -149,6 +150,8 @@ pub(super) struct Scenes {
     chain: Chain,
     file: String,
     out: PathBuf,
+    /// The scene built last begins with a step into its trigger line, not yet made.
+    walks: bool,
 }
 
 impl Scenes {
@@ -158,7 +161,8 @@ impl Scenes {
         let out = std::path::Path::new(&file).parent().unwrap_or(std::path::Path::new(".")).join("scenes-played");
         std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         let first = format!("{file}#{}", ids[0]);
-        Ok((Self { chain: Chain::new(ids, QUIET), file, out }, first))
+        let walks = state_maker::walks_into_line(&first);
+        Ok((Self { chain: Chain::new(ids, QUIET), file, out, walks }, first))
     }
 
     fn log(&self, line: &str) {
@@ -196,12 +200,29 @@ pub(super) fn drive(
         }
         h.finish()
     };
+    // A trigger line's scene: its first step is made here, once the place is taken in and while nothing else runs.
+    if scenes.walks && !field.entering() && !s.dirty && !field.active() && !s.game.script_locked && s.game.motion.is_none() {
+        scenes.walks = false;
+        let game = &s.game;
+        let map = s.world.map(&game.map);
+        match field.line_map(&game.map).map(|m| m.line_step(game.position, game.facing, game.elevation, &session.state, &|c| map.terrain_walkable(c))) {
+            Some(Ok(Some((stand, way)))) => {
+                let world = s.world.clone();
+                s.game.elevation = world.map(&s.game.map).elevation(stand);
+                (s.game.position, s.game.facing) = (stand, way);
+                s.game.tick(&world, firered_native_prototype::Input { direction: Some(way), ..Default::default() });
+            }
+            _ => scenes.log(&format!("{}: no trigger line to step into", game.map)),
+        }
+    }
+    let stands = format!("{} ({}, {}) facing ({}, {})", s.game.map, s.game.position.0, s.game.position.1, s.game.facing.0, s.game.facing.1);
     let asked = scenes.chain.frame(Frame {
         ready: !field.entering() && !s.dirty,
         script: field.active() || field.sighting() || battle.active,
         busy: field.entering() || s.game.script_locked || s.game.dialogue.is_some(),
         next: keys.just_pressed(KeyCode::PageDown),
         at: &at,
+        stands: &stands,
         battle: battle.active,
         mark,
     });
@@ -212,8 +233,10 @@ pub(super) fn drive(
     }
     let Some(id) = asked.build else { return };
     let world = s.world.clone();
-    match state_maker::scene(&format!("{}#{id}", scenes.file), &mut s.game, &world, welcome.intro()) {
+    let spec = format!("{}#{id}", scenes.file);
+    match state_maker::scene(&spec, &mut s.game, &world, welcome.intro()) {
         Ok(made) => {
+            scenes.walks = state_maker::walks_into_line(&spec);
             *session = made;
             super::swap_in(&mut p, &mut s, &mut field, &mut battle, &mut session);
         }
