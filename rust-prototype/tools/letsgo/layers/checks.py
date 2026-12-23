@@ -164,6 +164,10 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
             if not any(_reaches(fr_walked, fr_ledges, fr_shut, here, c) for c in theirs - fr_shut):
                 if any(set(anchors.distances(walked - shut, s, ledges)) & (ours - shut) for s in starts if s not in shut):
                     faults.append("%s does not shut the way to %s" % (min(e["id"] for e in line), name))
+    if "terrains" in place:  # a way on water is surfed to (D-1543): one FireRed walks to lying there is a fault of the reading
+        width, water = len(place["tiles"][0]), zone.get("water", set())
+        faults += ["%s is walked to in FireRed and its way here is on water" % e["id"] for e in placed
+                   if e["kind"] == "warp" and tuple(plan.cells[e["id"]]) in water and not place["terrains"][e["at"][1] * width + e["at"][0]] & 2]
     turned = faces(place, zone, plan, fr_walked)
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
