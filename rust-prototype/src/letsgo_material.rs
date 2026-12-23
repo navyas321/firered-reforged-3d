@@ -2670,7 +2670,7 @@ mod tests {
     fn a_made_zone_is_never_faded_whatever_the_player_stands_behind() {
         use super::*;
         let present = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let line_of = |map: &str, zone: bool, at: (f32, f32)| {
+        let line_of = |map: &str, zone: bool, at: (f32, f32), battle: bool| {
             let mut world = present.clone();
             if zone {
                 let m = world.maps.iter_mut().find(|m| m.id == map).unwrap();
@@ -2699,7 +2699,11 @@ mod tests {
                 dirty: false,
             })
             .insert_resource(prefs)
-            .insert_resource(crate::battle_screen::Screen::new(false))
+            .insert_resource({
+                let mut screen = crate::battle_screen::Screen::new(false);
+                screen.active = battle;
+                screen
+            })
             .init_resource::<Time<Real>>()
             .init_resource::<super::FadeLine>()
             .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
@@ -2715,12 +2719,18 @@ mod tests {
             app.world().resource::<super::FadeLine>().0
         };
         for (map, at) in [("lab", (8., 4.)), ("lab", (10., 4.)), ("bedroom", (6., 7.)), ("pallet", (16., 9.))] {
-            let line = line_of(map, true, at);
+            let line = line_of(map, true, at, false);
             assert_eq!((line.a.w, line.c.w, line.d.w, line.f.w), (0., 0., 0., 0.), "{map} {at:?}: nothing is thinned");
             assert!(line.others.iter().all(|o| o.w == 0.), "{map} {at:?}: nor before anyone else");
         }
-        assert_eq!(line_of("pallet", false, (16., 9.)).a.w, 1., "an old map out of doors fades as before");
-        assert_eq!(line_of("bedroom", false, (6., 7.)).a.w, 0., "and its rooms do not, as before");
+        assert_eq!(line_of("pallet", false, (16., 9.), false).a.w, 1., "an old map out of doors fades as before");
+        assert_eq!(line_of("bedroom", false, (6., 7.), false).a.w, 0., "and its rooms do not, as before");
+        // A battle on the world presses the encounter grass flat along its strip (BS-2) on a made zone as on an old map, so nobody stands
+        // to the knees in it: that is no see-through of the player's (BUG-cf3ef9c5).
+        crate::battle_stage::set_world_battle_for_test(true);
+        let line = line_of("route1", true, (12., 8.), true);
+        crate::battle_stage::set_world_battle_for_test(false);
+        assert_eq!((line.a.w, line.c.w, line.d.w), (0., super::CLEAR_HALF_WIDTH, 1.), "nothing fades, the strip's grass is cleared");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(!shader.contains("fade_data.f.w") && !shader.contains("fn window("), "no rule of a made zone's own is left in the shader");
     }

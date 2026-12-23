@@ -8,6 +8,8 @@ use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
+#[cfg(test)]
+pub(super) use super::battle_strip::set_world_battle as set_world_battle_for_test;
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
