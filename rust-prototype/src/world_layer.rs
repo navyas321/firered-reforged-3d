@@ -1291,6 +1291,20 @@ mod tests {
                 }
             }
         }
+        // Seat 3's list (reports/w0-beats-1223.md): who stands turned which way, by FireRed's movement type (7 north, 8 south, 9 west).
+        for (place, id, way) in [("home", 1, 0x09), ("pallet", 3, 0x07), ("rival_home", 2, 0x08), ("lab", 4, 0x08), ("lab", 5, 0x08), ("lab", 6, 0x08),
+            ("lab", 7, 0x08), ("lab", 8, 0x08), ("lab", 9, 0x08), ("lab", 10, 0x08)] {
+            let turned = actors.maps[place].objects.iter().find(|o| o.local_id == id).map(|o| o.movement);
+            if turned != Some(way) {
+                oak_missing.push(format!("{place}: person {id} is turned by {turned:?}, the list says {way}"));
+            }
+        }
+        // Each of the three balls lies on something: the table, or the stand the maker makes under the third.
+        for ball in actors.maps["lab"].objects.iter().filter(|o| (5..=7).contains(&o.local_id)) {
+            if world.map("lab").terrain_walkable(ball.at) {
+                oak_missing.push(format!("beat 5: the ball {} at {:?} lies on open floor, with no stand", ball.local_id, ball.at));
+            }
+        }
         missing.extend(oak_missing);
         assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
