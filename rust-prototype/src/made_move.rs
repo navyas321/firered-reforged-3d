@@ -542,6 +542,57 @@ mod tests {
     }
 
     #[test]
+    fn a_brilliant_diamond_emitter_fires_steadily_again_and_in_later_bursts() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"duration":10,"rate":0.5,"life":100,"size":[50,50,50]},
+                  {"duration":10,"count":1,"life":4,"size":[50,50,50],"loop":true},
+                  {"duration":10,"count":2,"more_bursts":[[5,3]],"life":100,"size":[50,50,50]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let of = |frame: f32, n: usize| m.sprites(frame, anchor).iter().filter(|s| s.emitter == n).count();
+        assert_eq!((of(6., 0), of(50., 0)), (4, 5));
+        assert_eq!((of(22., 1), of(26., 1)), (1, 0));
+        assert_eq!((of(4., 2), of(5., 2)), (2, 5));
+    }
+
+    #[test]
+    fn a_step_can_make_particles_follow_turn_and_shake_them() {
+        let emitter = r#"{"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1]}"#;
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},{step}
+                  {{"at":10,"to":10,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let at = |m: &Made, frame: f32| m.sprites(frame, anchor)[0].pos;
+        let plain = made("");
+        let follow = made(r#"{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
+        // The emitter goes from the user (z 1) to the target (z -2): a particle that was born stays, one that follows goes too.
+        assert!(at(&plain, 20.)[2] > -2. && at(&plain, 20.)[0].abs() < 1e-4);
+        assert!((at(&follow, 20.)[2] - (at(&plain, 20.)[2] - 3.)).abs() < 1e-4);
+        let turned = made(r#"{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]},"#);
+        assert!((at(&turned, 2.)[2] - 1.2).abs() < 1e-4, "{:?}", at(&turned, 2.));
+        let shaken = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},"#);
+        assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && at(&shaken, 9.)[0].abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_camera_step_beside_the_one_before_moves_it_and_changes_its_lens() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[100,0,0],"look":[0,10,0]},
+                {"at":10,"to":10,"do":"camera_pos","pos":[0,50,0],"look":[0,0,0],"fov":40,"relative":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let shot = m.camera(10.).to.expect("a camera");
+        assert_eq!((shot.who, shot.eye, shot.look, shot.fov), (1, [100., 50., 0.], [0., 10., 0.], 40.));
+    }
+
+    #[test]
     fn a_shake_goes_up_and_down_and_dies_away() {
         let m = made();
         assert_eq!(m.shake(59.), 0.);
