@@ -226,7 +226,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick',
-                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps'))
+                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).

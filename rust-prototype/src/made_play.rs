@@ -105,6 +105,34 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
         .with_inserted_indices(Indices::U32(data.tris.clone()))
 }
 
+/// A trail's strip about its first point, each cross-piece its width wide and turned to the eye (`back`: toward it).
+fn strip_mesh(s: &made_move::Sprite, back: Vec3) -> Mesh {
+    let head = Vec3::from(s.pos);
+    let points: Vec<Vec3> = s.strip.iter().map(|p| Vec3::from(p.0) - head).collect();
+    let (mut at, mut uv, mut colours, mut tris) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, point) in points.iter().enumerate() {
+        let way = points[(i + 1).min(points.len() - 1)] - points[i.saturating_sub(1)];
+        let side = way.cross(back).normalize_or_zero() * (s.size[0] / 2.);
+        let along = i as f32 / (points.len().max(2) - 1) as f32;
+        let [r, g, b, a] = s.strip[i].1;
+        let lit = |v: f32| if s.screen { v.powf(2.2) } else { v };
+        for (edge, v) in [(*point + side, 0.), (*point - side, 1.)] {
+            at.push(edge.to_array());
+            uv.push([along, v]);
+            colours.push([lit(r), lit(g), lit(b), a.min(1.)]);
+        }
+        if i + 1 < points.len() {
+            let base = 2 * i as u32;
+            tris.extend([base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+        .with_inserted_indices(Indices::U32(tris))
+}
+
 /// Holds each effect model's own animation at its step's moment: the players come with the scene, a few frames after it.
 pub(super) fn pose(
     mut c: Commands,
@@ -348,6 +376,7 @@ pub(super) fn draw(
     for s in m.sprites(frame, anchor) {
         let Some(emitter) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
+        let strip = !s.strip.is_empty();
         let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
         if step[3] == 0 {
             continue;
@@ -355,6 +384,7 @@ pub(super) fn draw(
         // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
         // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
+            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
                 (
@@ -365,7 +395,7 @@ pub(super) fn draw(
             None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
         };
         // What bends the scene behind it shows no colour of its own.
-        if let Some([x, y]) = emitter.bend {
+        if let Some([x, y]) = emitter.bend.filter(|_| !strip) {
             let material = made
                 .bends
                 .entry((picture.file.clone(), s.cell, step[3]))
@@ -392,7 +422,7 @@ pub(super) fn draw(
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
         // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
-        let own = second.is_some() || s.screen && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen);
+        let own = !strip && (second.is_some() || s.screen && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -460,11 +490,13 @@ pub(super) fn draw(
             })
             .clone();
         match entities.next() {
-            Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+            Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                 *transform = place;
                 worn.0 = material;
                 drawn.0 = shape;
                 *seen = Visibility::Visible;
+                // A strip's bounds are its own each frame, and the entity may have been a quad's.
+                c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
             }
             None => {
                 c.spawn((MadeSprite, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));

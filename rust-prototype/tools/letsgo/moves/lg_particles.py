@@ -97,6 +97,21 @@ CHILD_AT = 0x7f8
 TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
 
 
+# The plugin parts that are taken for trails, and where each says how many frames its trail holds (a reading of the parts'
+# values over the game's files)
+TRAILS = {'EP02': 0x14, 'EP03': 0x18}
+
+
+def trail(e, tag, body):
+    """Adds the trail a plugin part gives the particles (`trail`, moves/FORM.md): as long as the frames it says, a share of
+    their life; as wide as they are, of their own colour (readings)."""
+    at = TRAILS.get(tag)
+    frames = struct.unpack_from('<I', body, at)[0] if at is not None and len(body) >= at + 4 else 0
+    if frames:
+        e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
+                      'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+
+
 def child(e, block, parent, life):
     """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
     file's list, `life` the frames that one's particles live, which is as long as the child goes on from each."""
@@ -219,6 +234,7 @@ def read(data):
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
                 if path:
                     made['path'] = path
+                trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = flattened(mesh, made['size'])

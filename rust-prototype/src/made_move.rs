@@ -159,6 +159,24 @@ pub enum Blend {
     Multiply,
 }
 
+/// A strip behind a particle: `life` its length as a share of the particle's life, `width` its width in the particle's sizes,
+/// its colours along it (head to tail), whether its points stay where they were (`world`), whether it goes with its particle
+/// (`dies`) and takes its colour (`inherit`).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Trail {
+    pub life: f32,
+    pub width: f32,
+    pub colour: Vec<[f32; 4]>,
+    pub alpha: Vec<[f32; 2]>,
+    pub world: bool,
+    pub dies: bool,
+    pub inherit: bool,
+}
+
+/// The points of a trail's strip.
+const STRIP: usize = 12;
+
 /// A child emitter's parent (its place in the file's list), the share of each of that one's particles' lives at which this one
 /// starts from it, and what it takes over then (`rotation`, `colour`, `size`).
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -229,6 +247,8 @@ pub struct Emitter {
     pub grow: Vec<[f32; 4]>,
     /// A child emitter: whose particles bear it.
     pub born_of: Option<BornOf>,
+    /// A strip drawn behind each particle along its own way.
+    pub trail: Option<Trail>,
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
@@ -474,6 +494,8 @@ pub struct Sprite {
     pub along: Option<[f32; 3]>,
     /// A mesh with a whole start turn: radians about x, y and z (z, then x, then y), mirrored as its points are.
     pub turn3: Option<[f32; 3]>,
+    /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
+    pub strip: Vec<([f32; 3], [f32; 4])>,
 }
 
 impl Sprite {
@@ -586,6 +608,13 @@ fn along_path(path: &[[f32; 4]], age: f32) -> [f32; 3] {
     let (a, b) = (path[after - 1], path[after]);
     let k = (age - a[0]) / (b[0] - a[0]);
     std::array::from_fn(|i| a[i + 1] + (b[i + 1] - a[i + 1]) * k)
+}
+
+impl Emitter {
+    /// How long one of its particles is drawn, in its lives.
+    fn stays(&self) -> f32 {
+        1. + self.trail.as_ref().filter(|t| !t.dies).map_or(0., |t| t.life)
+    }
 }
 
 /// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
@@ -1272,8 +1301,8 @@ impl Made {
         // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
         let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
         let Some((of, parent)) = born_of else {
-            let mut fired = births(e, s.at + e.delay, frame, last, e.life);
-            fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0, e.life));
+            let mut fired = births(e, s.at + e.delay, frame, last, e.life * e.stays());
+            fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0, e.life * e.stays()));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
@@ -1295,8 +1324,8 @@ impl Made {
             }
             let at = |when: f32| self.flight(s, parent, &pr, born, origin, when, frame);
             let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
-            let mut fired = births(e, start, frame, until, e.life);
-            fired.extend(trail(e, start, frame, until, &at, e.life));
+            let mut fired = births(e, start, frame, until, e.life * e.stays());
+            fired.extend(trail(e, start, frame, until, &at, e.life * e.stays()));
             for particle in &mut fired {
                 particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
             }
@@ -1336,11 +1365,12 @@ impl Made {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
-            if life <= 0. || age >= life || *alive >= MOST {
+            // A trail that does not go with its particle is seen until its tail reaches the particle's end.
+            if life <= 0. || age >= life * e.stays() || *alive >= MOST {
                 continue;
             }
             *alive += 1;
-            let t = age / life;
+            let t = (age / life).min(1.);
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
             let (over, turned, sized) = taken(born);
             let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);
@@ -1403,7 +1433,7 @@ impl Made {
         let tint = self.particle_tint(frame);
         let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
-        if e.draw == "none" {
+        if e.draw == "none" && e.trail.is_none() {
             continue;
         }
         // A stretched particle is its own length long and as much more as it flies in the frames the file says.
@@ -1417,7 +1447,32 @@ impl Made {
             let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
-        out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3 });
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, strip: Vec::new() };
+        if let Some(trail) = &e.trail {
+            // Back along its own way to where it was that long ago, and no further than its birth.
+            let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
+                .map(|k| {
+                    let u = k as f32 / (STRIP - 1) as f32;
+                    let when = (frame - u * trail.life * life).min(born + life).max(born);
+                    let mut point = place(when - born);
+                    if !trail.world {
+                        // Its points go with the emitter.
+                        let from = if follows { when } else { born };
+                        let (was, is) = (origin(from).0, origin(if follows { frame } else { born }).0);
+                        point = std::array::from_fn(|a| point[a] + is[a] - was[a]);
+                    }
+                    let own = if trail.inherit { sprite.rgba } else { [1.; 4] };
+                    let colour = |a: usize| own[a - 1] * at_keys(&trail.colour, u, a, 1.);
+                    (point, [colour(1), colour(2), colour(3), own[3] * at_keys(&trail.alpha, u, 1, 1.)])
+                })
+                .collect();
+            let wide = sprite.size[0] * trail.width;
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, ..sprite.clone() });
+        }
+        // Past its life only a trail that stays is left.
+        if e.draw != "none" && age < life {
+            out.push(sprite);
+        }
         }
     }
 }
