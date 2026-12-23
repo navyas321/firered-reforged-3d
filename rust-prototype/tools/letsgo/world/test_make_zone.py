@@ -665,3 +665,27 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     made = [p for p in pieces if box_of(tmp_path / p['model'])[1] == ['s']]
     assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
     assert any('telephone' in line or '0x96' in line for line in said), 'a kind nothing is made of yet is named'
+
+
+def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
+    """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
+    maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
+    colours = {'Shadow_Color': (0.45, 0.45, 0.45), 'lightColor': (0.3, 0.25, 0.15)}
+    switches = {'LightDir_Hilight': True}
+    model = dict(textures=['shade', 'high', 'wall'], materials=[
+        dict(name='wall', shader='FieldObjectShader_room', maps=maps, switches=switches, values={}, colors=colours),
+        dict(name='card', shader='FieldObjectShader', maps=[('Texture01', 2)], switches={}, values={}, colors={})],
+        groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)], bones=[part()],
+        meshes=[mesh(((100, 100), (200, 100), (100, 200))), dict(mesh(((200, 200), (300, 200), (200, 300))))])
+    model['meshes'][1]['polys'][0]['material'] = 1
+    said_ = lambda name, of, on, c: dict(name=name, shader=of, switches=on, values={}, colors=c, render={})
+    settings = [dict(said_('wall', 'FieldObjectShader_room', switches, colours), maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('ShadowToonTable', 'shade'), ('lightToonTable', 'high'), ('Texture01', 'wall'))]),
+                dict(said_('card', 'FieldObjectShader', {}, {}), maps=[dict(slot='Texture01', picture='wall', sampler={})])]
+    tex = folder(tmp_path / 'tex', shade=(90, 90, 90, 255), high=(0, 0, 0, 255), wall=(200, 200, 150, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    wall, card = (next(m for m in j['materials'] if m['name'] == n) for n in ('wall', 'card'))
+    lg = wall['extras']['lg']
+    assert lg['toon'] == 1 and lg['deep_color'] == pytest.approx([0.3, 0.25, 0.15]) and lg['shadow'][:3] == pytest.approx([0.45, 0.45, 0.45])
+    assert [j['images'][j['textures'][lg['tex'][i]]['source']]['name'] for i in (3, 4)] == ['shade', 'high']
+    assert [j['samplers'][j['textures'][lg['tex'][i]]['sampler']]['wrapS'] for i in (3, 4)] == [33071, 33071]
+    assert 'toon' not in card['extras']['lg']
