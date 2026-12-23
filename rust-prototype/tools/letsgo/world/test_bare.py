@@ -1,4 +1,7 @@
 import json
+import struct
+
+import numpy as np
 
 import make_zone
 import made_land
@@ -23,4 +26,40 @@ def test_each_place_s_walked_cells_with_nothing_drawn_under_them_are_counted_and
     said = []
     assert bare.report(str(world), said.append) == {'here': 1}
     assert said == ['world: here: walked cells with nothing drawn under them: 1', 'world: there: walked cells with nothing drawn under them: 0',
-                    'world: walked cells with nothing drawn under them: 1 in all (here 1)']
+                    'world: walked cells with nothing drawn under them: 1 in all (here 1)', 'world: land walked with only water under it: 0 in all']
+
+
+def flat(x0, z0, x1, z1):
+    return np.array([[(x0, 0, z0), (x1, 0, z0), (x0, 0, z1)], [(x1, 0, z0), (x1, 0, z1), (x0, 0, z1)]], float)
+
+
+def test_a_cell_drawn_beside_its_middle_is_not_bare():
+    """Indigo Plateau's stairs: a riser stands at the very middle of three cells, treads on both sides of it."""
+    assert bare.covered(np.concatenate([flat(0, 0, 1, 0.45), flat(0, 0.55, 1, 1)])) == {(0, 0)}
+    assert bare.covered(flat(0, 0, 1, 0.1)) == set()
+
+
+def test_land_that_has_only_the_water_s_sheet_under_it_is_counted(tmp_path, monkeypatch):
+    """Route 12's missing land lay under its sea, so the cells over it counted as drawn. Water cells (`~`) over water are right."""
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'sea.json').write_text(json.dumps(dict(zone='sea', area='a', origin=[0, 0], cells=['..~'])))
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: ({(0, 0), (1, 0), (2, 0)}, {(0, 0)}))
+    said = []
+    assert bare.report(str(world), said.append) == {}
+    assert said[-2:] == ['world: walked cells with nothing drawn under them: 0 in all',
+                         'world: land walked with only water under it: 1 in all (sea 1)']
+
+
+def test_water_is_told_from_land_by_the_material_s_shader(tmp_path):
+    binary = struct.pack('<9f', 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    j = dict(accessors=[dict(bufferView=0, componentType=5126, type='VEC3', count=3)], bufferViews=[dict(buffer=0, byteLength=36)], nodes=[dict(mesh=0)],
+             materials=[dict(name='sea_com', extras=dict(lg=dict(shader='FieldWaterShader01'))), dict(name='sand')],
+             meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), material=0), dict(attributes=dict(POSITION=0), material=1)])])
+    head = json.dumps(j).encode()
+    head += b' ' * (-len(head) % 4)
+    path = tmp_path / 'a.glb'
+    path.write_bytes(struct.pack('<III', 0x46546C67, 2, 28 + len(head) + 36) + struct.pack('<II', len(head), 0x4E4F534A) + head
+                     + struct.pack('<II', 36, 0x004E4942) + binary)
+    every, wet = bare.triangles(str(path))
+    assert len(every) == 2 and wet.tolist() == [True, False]
