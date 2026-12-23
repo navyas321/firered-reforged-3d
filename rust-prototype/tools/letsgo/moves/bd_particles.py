@@ -1,7 +1,10 @@
 """A Brilliant Diamond particle system read into the move form's emitter record (FORM.md, "Particle files"): Unity's ParticleSystem,
 every field named. Times in frames at 30 a second, lengths in the game's units (100 to a Unity unit, as Let's Go's)."""
+import math
+
 RATE = 30
 UNIT = 100
+FOREVER = 1e5
 FALL = 981.0 / RATE / RATE                              # units a frame a frame of a gravityModifier of 1
 
 
@@ -268,6 +271,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
+    if math.isinf(life):                # it never dies: its normalised age stays at the start, as with a life far past any move
+        life, life_random = FOREVER, 0.0
     unread = set()
 
     def sized(curve):
@@ -423,6 +428,17 @@ COLOUR_CHANNELS = ('', '-w', '-n', '-a', '-na')
 ALPHA_CHANNELS = ('', '-r', '-o', '-i', '-ir')
 
 
+def picture_held(held):
+    """A Unity texture as a picture. RGBA64 is read here (each channel's high byte, rows from the bottom as Unity keeps them):
+    the library asks Pillow for a mode it does not have."""
+    from PIL import Image
+    if getattr(held, 'm_TextureFormat', None) != 74:
+        return held.image
+    w, h = held.m_Width, held.m_Height
+    data = bytes(held.get_image_data())[1:w * h * 8:2]
+    return Image.frombytes('RGBA', (w, h), data).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+
 def picture_of(image, floats, k=0):
     """(what the name is followed by, the picture as the material samples it) for its picture `k`: its colour and its alpha each by
     its own channel; the first is white where the colour does not come from it (`_ColorTextureExpression` 0)."""
@@ -481,7 +497,7 @@ def layers_of(bundles, material, tree, floats):
             held = texture.read()
             k = int(name[-1])
             scale = (env['m_Scale']['x'], env['m_Scale']['y'])
-            channels, image = picture_of(held.image, floats, k)
+            channels, image = picture_of(picture_held(held), floats, k)
             blends = (int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)))
             layers.append((image, scale, *blends))
             said.append('%s%s:%g:%g:%d%d' % (held.m_Name, channels, *scale, *blends))
@@ -609,11 +625,11 @@ def read(data, shared=(), images=None, grids=None):
             held = texture.read()
             raw = held.m_Name
             picture, linear = held.m_Name + '-bend', True
-            images.setdefault(picture, held.image)
+            images.setdefault(picture, picture_held(held))
         elif texture:
             held = texture.read()
             raw = held.m_Name
-            suffix, image = picture_of(held.image, floats)
+            suffix, image = picture_of(picture_held(held), floats)
             more, layers = layers_of(bundles, material, tree, floats)
             if layers:
                 image = combined(image, layers)
