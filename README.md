@@ -191,18 +191,15 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **Saffron City:** its four gates stay closed until you give a guard the TEA from the woman in Celadon City's Condominiums, as in FireRed.
 - **Wild battles:** wherever FireRed puts wild Pokémon. In the Pokémon Tower and the Safari Zone they are met unseen, each in that place's own kind of battle.
 
-## What's new and what's coming
+## What's new
 
-Each version's changes are in its [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest). Coming:
-
-- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or built from simple pieces, and Let's Go's own buildings where another place's stand in.
-- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
+Each version's changes are in its [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest).
 
 ## Known problems
 
 **What doesn't work yet?**
 
-- The quest log is coming in a later version.
+- The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
