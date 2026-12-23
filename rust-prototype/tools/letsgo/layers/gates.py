@@ -3,9 +3,16 @@ gate on the zone's cells, with the zone's own piece that stands there; a gate wi
 
 PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
 NEAR = 2
+# What FireRed shows where Let's Go has no piece, by the place's second tileset: seat 2 makes it (nothing shuts unseen, nothing dropped).
+MAKES = {"cave": "rock_barrier", "mart": "counter", "vermilion_gym": "electric_beam", "silph_co": "shutter",
+         "cinnabar_gym": "gym_barrier", "pokemon_mansion": "mansion_gate", "pokemon_league": "league_door"}
 
 
-def lay(tiles, named, zone, walked):
+def made(tilesets):
+    return next((MAKES[t.split("/")[-1]] for t in tilesets or () if t.split("/")[-1] in MAKES), "barrier")
+
+
+def lay(tiles, named, zone, walked, tilesets=None):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
@@ -25,5 +32,7 @@ def lay(tiles, named, zone, walked):
         if near and min(near)[0] <= NEAR:
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
+        else:
+            gate["make"] = made(tilesets)
         out.append(gate)
     return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0]))

@@ -25,4 +25,12 @@ def test_the_cells_that_open_or_shut_are_one_gate_tied_to_the_door_beside_it():
 
 def test_a_gate_with_no_piece_is_named_not_skipped():
     walked = {(x, y) for x in range(8) for y in range(8)}
-    assert gates.lay({(1, 1): {1}}, [[1, 1, 5, 5]], {"spots": []}, walked) == [{"cells": [[5, 5]], "model": None}]
+    assert gates.lay({(1, 1): {1}}, [[1, 1, 5, 5]], {"spots": []}, walked) == [{"cells": [[5, 5]], "model": None, "make": "barrier"}]
+
+
+def test_a_gate_the_zone_has_no_piece_for_says_what_is_made_there():
+    """FireRed's beams, barriers and card doors where Let's Go has none: a thing to see, named by the place's own tiles."""
+    walked = {(x, y) for x in range(8) for y in range(8)}
+    got = gates.lay({(1, 1): {1}, (3, 3): {1}}, [[1, 1, 5, 5], [3, 3, 7, 7]], {"spots": []}, walked, ["primary/building", "secondary/vermilion_gym"])
+    assert [g["make"] for g in got] == ["electric_beam", "electric_beam"]
+    assert gates.lay({(1, 1): {1}}, [[1, 1, 5, 5]], {"spots": []}, walked)[0]["make"] == "barrier", "a tileset with no name of its own still shuts with something"
