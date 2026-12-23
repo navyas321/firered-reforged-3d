@@ -189,6 +189,10 @@ def rows(b, record, number):
         here['size'], here['turn'] = None, 0.0
         if number == 1:                                     # who stands: the sort's and the one's hashes (a person, or one of Let's Go's Pokemon)
             here['who'] = tuple(struct.unpack_from('<Q', b, holder[k])[0] if k in holder else None for k in (1, 2))
+        if number == 28:                                    # a fog volume: its box, the distances it grows over and its colour
+            box = _child(b, holder, 2)
+            here['fog'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'near': flat.number(b, holder, 5),
+                           'far': flat.number(b, holder, 6), 'colour': tuple(flat.number(b, holder, k) for k in (8, 9, 10))}
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
             here['type'] = flat.u32(b, holder[6]) if 6 in holder else 0
