@@ -1,13 +1,95 @@
-"""Let's Go's waiting cameras -> assets/letsgo/battle/waiting.json."""
+"""Let's Go's waiting cameras -> assets/letsgo/battle/waiting.json: what the battle shows between moves.
+
+bin/battle/data_table/wait_camera.prmb is a tree of nodes (field 1: children, field 2: a value) over a list of typed values. One of its
+nodes lists the records: each names a clip (bin/battle/waza/camera/wait/<stem>.gfbcam and .gfbcama) and, last, the records that may not be
+played after it (itself and those that look alike: a reading). Only the arena's own clips (w_f_*) are written: the others stand by a
+Pokemon or a trainer, whose places in Let's Go's arena are not in the files read."""
+import json
+import os
+import struct
+
+from world import flat
+
+TABLE = ('bin', 'battle', 'data_table', 'wait_camera.prmb')
+CLIPS = ('bin', 'battle', 'waza', 'camera', 'wait')
+ARENA = 'w_f_'
 
 
 def records(b):
-    return []
+    """[(clip stem, [indices of the records that may not follow])], in the table's order."""
+    root = flat.table(b, flat.u32(b, 0))
+    nodes, values = flat.vector(b, root[0]), flat.vector(b, root[1])
+
+    def node(i):
+        return flat.table(b, nodes[i])
+
+    def kids(i):
+        t = node(i)
+        if 1 not in t:
+            return []
+        r = flat.ref(b, t[1])
+        return [flat.u32(b, r + 4 + 4 * k) for k in range(flat.u32(b, r))]
+
+    def value(i):
+        """(its kind, where it lies) of leaf node i, or None."""
+        t = node(i)
+        if 2 not in t or flat.u32(b, t[2]) == 0xffffffff:
+            return None
+        v = flat.table(b, values[flat.u32(b, t[2])])
+        kind = b[v[0]] if 0 in v else 0
+        held = flat.table(b, flat.ref(b, v[1])) if 1 in v else {}
+        return kind, held.get(0)
+
+    def text(i):
+        held = value(i)
+        if not held or held[0] != 3 or held[1] is None:
+            return None
+        at = flat.ref(b, held[1])
+        return b[at + 4:at + 4 + flat.u32(b, at)].decode('latin-1')
+
+    def clip(i):
+        """The stem of the clip record i names, or None for a node that is no record."""
+        inside = kids(i)
+        name = text(inside[0]) if inside else None
+        return name.rsplit('/', 1)[-1][:-len('.gfbcam')] if name and name.endswith('.gfbcam') else None
+
+    for top in kids(0):
+        listed = kids(top)
+        if listed and all(clip(r) for r in listed):
+            out = []
+            for r in listed:
+                after = []
+                for n in kids(kids(r)[-1]):
+                    held = value(n)
+                    at = 0 if held is None or held[1] is None else struct.unpack_from('<i', b, held[1])[0]
+                    if held is not None and at >= 0:
+                        after.append(at)
+                out.append((clip(r), after))
+            return out
+    raise ValueError('wait_camera.prmb: no list of records')
 
 
 def table(recs, camera):
-    return {'format': 1, 'clips': []}
+    """What the game reads: the arena's clips by name, each with its frames as `camera(stem)` reads them and what may not follow it."""
+    clips = []
+    for stem, after in sorted(recs):
+        if not stem.startswith(ARENA):
+            continue
+        c = camera(stem)
+        clips.append(dict(name=stem, avoid=sorted({recs[i][0] for i in after if i < len(recs)}), fps=c['fps'], fov=c['fov'],
+                          position=c['position'], rotation=c['rotation']))
+    return {'format': 1, 'clips': clips}
 
 
 def write(romfs, dst_dir):
-    pass
+    """Writes `dst_dir`/waiting.json from the player's files; nothing where they have no such table."""
+    path = os.path.join(romfs, *TABLE)
+    if not os.path.isfile(path):
+        return
+    import import_letsgo_trade
+    with open(path, 'rb') as f:
+        recs = records(f.read())
+    made = table(recs, lambda stem: import_letsgo_trade.camera(os.path.join(romfs, *CLIPS), stem))
+    with open(os.path.join(dst_dir, 'waiting.json'), 'w') as f:
+        json.dump(made, f, separators=(',', ':'))
+    print('battle: %d waiting clips' % len(made['clips']))

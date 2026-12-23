@@ -32,8 +32,34 @@ pub struct Pose {
     pub fov: f32,
 }
 
-pub fn parse(_text: &str) -> Vec<Clip> {
-    Vec::new()
+/// The clips of `battle/waiting.json` that can be played, by name; none for a text that is not the table.
+pub fn parse(text: &str) -> Vec<Clip> {
+    #[derive(serde::Deserialize)]
+    struct Table {
+        clips: Vec<Clip>,
+    }
+    let mut clips = serde_json::from_str::<Table>(text).map(|t| t.clips).unwrap_or_default();
+    clips.retain(|c| c.fps > 0. && !c.position.is_empty() && c.position.len() == c.rotation.len() && !matches!(&c.fov, Lens::Each(f) if f.is_empty()));
+    clips.sort_by(|a, b| a.name.cmp(&b.name));
+    clips
+}
+
+/// The clip that starts a battle.
+const FIRST: &str = "w_f_default";
+
+/// The clip after `now`: the next in turn, by name, that `now` lets follow it.
+fn after(clips: &[Clip], now: usize) -> usize {
+    let n = clips.len();
+    (1..n).map(|k| (now + k) % n).find(|&i| !clips[now].avoid.contains(&clips[i].name)).unwrap_or((now + 1) % n)
+}
+
+/// `v` turned by the quaternion `q` (x, y, z, w).
+fn turned(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let u = [q[0], q[1], q[2]];
+    let t = cross(u, v).map(|x| 2. * x);
+    let w = cross(u, t);
+    std::array::from_fn(|i| v[i] + q[3] * t[i] + w[i])
 }
 
 /// Which clip plays and how far it is.
@@ -44,8 +70,32 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    pub fn pose(&mut self, _clips: &[Clip], _dt: f32) -> Option<Pose> {
-        None
+    /// `dt` seconds on, where the camera is; None without a table.
+    pub fn pose(&mut self, clips: &[Clip], dt: f32) -> Option<Pose> {
+        if clips.is_empty() {
+            return None;
+        }
+        let mut now = *self.now.get_or_insert_with(|| clips.iter().position(|c| c.name == FIRST).unwrap_or(0));
+        now %= clips.len();
+        self.t += dt.max(0.);
+        let long = |c: &Clip| c.position.len() as f32 / c.fps;
+        // (One clip a call at the most: a long pause is not played through.)
+        if self.t >= long(&clips[now]) {
+            self.t = (self.t - long(&clips[now])).min(dt.max(0.)).min(0.1);
+            now = after(clips, now);
+            self.now = Some(now);
+        }
+        let clip = &clips[now];
+        let at = self.t * clip.fps;
+        let (i, k) = (at.floor() as usize, at.fract());
+        let last = clip.position.len() - 1;
+        let (i, j) = (i.min(last), (i + 1).min(last));
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        let fov = match &clip.fov {
+            Lens::One(f) => *f,
+            Lens::Each(f) => mix(f[i.min(f.len() - 1)], f[j.min(f.len() - 1)]),
+        };
+        Some(Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov })
     }
 }
 
