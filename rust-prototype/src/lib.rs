@@ -5846,9 +5846,10 @@ mod door_moving_tests {
         town.door_faces.push(SOUTH);
         town.warp_doors.push(step);
         let house = world.maps.iter_mut().find(|m| m.id == way.map).unwrap();
-        let mut mat = Cell::default();
+        // The house's exit arrow is the cell the way in lands on; its other warps are the mat's side cells.
+        let mat = way.to;
         for w in house.warps.iter_mut().filter(|w| w.map == "pallet") {
-            (w.to, mat) = (step, w.at);
+            w.to = step;
         }
         let has = |c: Cell| c == step;
         let mut g = Game::new(&world, "pallet");
