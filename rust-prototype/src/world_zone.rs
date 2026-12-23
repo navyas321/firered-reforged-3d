@@ -612,14 +612,16 @@ pub struct FogBox {
 
 impl Fog {
     /// Whether the point of the zone's own grid (the game's numbers, a cell's middle whole) is inside the box.
-    pub fn holds(&self, _x: f32, _z: f32) -> bool {
-        false
+    pub fn holds(&self, x: f32, z: f32) -> bool {
+        let (at, half) = (self.space.at, self.space.half);
+        (x + 0.5 - at[0]).abs() <= half[0] && (z + 0.5 - at[2]).abs() <= half[2]
     }
 }
 
 /// The zone's fog, None where it says none.
-pub fn fog(_folder: &Path, _zone: &str) -> Option<Fog> {
-    None
+pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    serde_json::from_value(serde_json::from_str::<serde_json::Value>(&text).ok()?.get("fog")?.clone()).ok()
 }
 
 #[cfg(test)]

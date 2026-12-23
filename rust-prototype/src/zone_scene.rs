@@ -2,6 +2,7 @@
 //! it, in place of everything the game builds from FireRed's cells. Only a zone has heights of its own: world.json's places are untouched.
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, removable, Side};
 use std::path::{Path, PathBuf};
@@ -369,16 +370,21 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
 pub(super) struct ZoneSun(pub Option<Vec3>, pub bool, pub Option<f32>);
 
 /// Reads the zone's light when the zone the player stands in changes.
-pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>) {
+pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>,
+    mut fog: ResMut<ZoneFog>, mut said_fog: Local<Option<firered_native_prototype::world_zone::Fog>>) {
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
     let map = s.world.map(&s.game.map);
     let zone = folder.filter(|_| !map.heights.is_empty()).map(|_| {
         let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
         s.world.laid.as_deref().map_or(map.id.as_str(), |laid| laid.file_at(&map.id, cell).0).to_owned()
     });
+    let about = said_fog_at(&s, *said_fog);
     if *read == zone {
+        fog.set_if_neq_fog(about);
         return;
     }
+    *said_fog = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::fog(folder, zone));
+    fog.set_if_neq_fog(said_fog_at(&s, *said_fog));
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor;
@@ -390,8 +396,50 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
 #[derive(Resource, Default)]
 pub(super) struct ZoneFog(pub Option<firered_native_prototype::world_zone::Fog>);
 
+impl ZoneFog {
+    fn set_if_neq_fog(&mut self, fog: Option<firered_native_prototype::world_zone::Fog>) {
+        if self.0 != fog {
+            self.0 = fog;
+        }
+    }
+}
+
+/// `fog` where the player stands in its box, in the zone's own grid.
+fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone::Fog>) -> Option<firered_native_prototype::world_zone::Fog> {
+    fog.filter(|fog| {
+        let map = s.world.map(&s.game.map);
+        let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        let own = s.world.laid.as_deref().map_or(cell, |laid| laid.file_at(&map.id, cell).1);
+        fog.holds(s.displayed.x + (own.0 - cell.0) as f32, s.displayed.z + (own.1 - cell.1) as f32)
+    })
+}
+
 /// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
-pub(super) fn zone_fog(_c: Commands, _fog: Res<ZoneFog>, _camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>) {}
+pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>,
+    battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>) {
+    // (a battle's own stage has its own distances: battle_stage sets them)
+    let fog = fog.0.filter(|_| !battle.is_some_and(|b| b.active));
+    for (e, now) in &camera {
+        match fog {
+            Some(f) => {
+                let want = DistanceFog { color: Color::srgb(f.colour[0], f.colour[1], f.colour[2]), falloff: FogFalloff::Linear { start: f.near, end: f.far }, ..default() };
+                before.entry(e).or_insert_with(|| now.cloned());
+                // (the hour's haze writes its colour every frame: the zone's is written after it)
+                if now.is_none_or(|n| n.color != want.color || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
+                    c.entity(e).insert(want);
+                }
+            }
+            None => {
+                if let Some(was) = before.remove(&e) {
+                    match was {
+                        Some(was) => c.entity(e).insert(was),
+                        None => c.entity(e).remove::<DistanceFog>(),
+                    };
+                }
+            }
+        }
+    }
+}
 
 /// The healing machine's steps on the player its model came with.
 #[derive(Component)]
@@ -673,7 +721,7 @@ mod tests {
                 std::fs::create_dir_all(world.join("zones")).unwrap();
                 std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
             });
-            app.init_resource::<ZoneSun>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
             app.update();
             let w = app.world_mut();
             w.query_filtered::<&Transform, With<presentation::SceneSun>>().single(w).unwrap().forward().as_vec3()
@@ -696,7 +744,7 @@ mod tests {
                 std::fs::create_dir_all(world.join("zones")).unwrap();
                 std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
             });
-            app.init_resource::<ZoneSun>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
             app.update();
             let w = app.world_mut();
             let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
