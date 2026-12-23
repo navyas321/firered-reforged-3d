@@ -140,6 +140,10 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
     mine.filter(|(_, instance, given_up)| !given_up && !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
 }
 
+/// The made harbour's own ship, and where she stands along x at her berth: the departure slides her from there (ss_anne_screen).
+#[derive(Component)]
+pub(super) struct ZoneShip(pub f32);
+
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
 pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
@@ -197,6 +201,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
+                let ship = laid.is_some_and(|l| l.place_of(&zone) == "ssanne_exterior")
+                    .then(|| firered_native_prototype::world_zone::ship(folder, &zone, offset)).flatten().map(|s| s.file);
                 for p in placed {
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
@@ -215,6 +221,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         }
                         if let Some(appears) = appears {
                             root.insert(appears);
+                        }
+                        if ship.as_ref() == Some(&p.file) {
+                            root.insert(ZoneShip(p.at[0]));
                         }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
@@ -235,6 +244,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if let Some(appears) = appears {
                         // (hidden until `show_appearing` reads its conditions)
                         root.insert((appears, Visibility::Hidden));
+                    }
+                    if ship.as_ref() == Some(&p.file) {
+                        root.insert((ZoneShip(p.at[0]), Visibility::default()));
                     }
                     if sky {
                         root.insert(UnderSky);
