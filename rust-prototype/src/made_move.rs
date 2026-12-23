@@ -273,6 +273,11 @@ pub struct Emitter {
     /// Brilliant Diamond: the particle's alpha less twice what the picture's lacks of one, texel by texel (`_AlphaExpression`).
     #[serde(default)]
     pub alpha_cut: bool,
+    /// Brilliant Diamond, a mesh: its alpha goes from nothing to all as it turns to face the eye, between these two numbers
+    /// (`_FresnelAlphaType` "Fragment", `_FresnelAlphaRef`; what the numbers mean is a reading, and the maker writes none while
+    /// that is switched off).
+    #[serde(default)]
+    pub fade_face: Option<[f32; 2]>,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
     pub tint: Vec<[f32; 4]>,
     pub tint_low: Vec<[f32; 4]>,
@@ -317,6 +322,18 @@ pub struct MeshData {
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
     pub tris: Vec<u32>,
+}
+
+/// The normals of a particle mesh's points, each the mean of the triangles that hold it (the made file holds none; a point of no
+/// triangle is given one toward the eye's usual side).
+pub fn mesh_normals(data: &MeshData) -> Vec<[f32; 3]> {
+    let mut sums = vec![Vec3::ZERO; data.pos.len()];
+    for tri in data.tris.chunks_exact(3) {
+        let Some([a, b, c]) = tri.iter().map(|&i| data.pos.get(i as usize).map(|p| Vec3::from(*p))).collect::<Option<Vec<_>>>().and_then(|v| v.try_into().ok()) else { continue };
+        let face = (b - a).cross(c - a);
+        tri.iter().for_each(|&i| sums[i as usize] += face);
+    }
+    sums.into_iter().map(|n| n.try_normalize().unwrap_or(Vec3::Z).to_array()).collect()
 }
 
 #[derive(Debug, Clone, Deserialize)]

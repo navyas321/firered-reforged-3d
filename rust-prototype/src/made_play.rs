@@ -118,12 +118,13 @@ pub(super) fn glow(
     }
 }
 
-/// A mesh particle's mesh for the renderer; it is lit by nothing, so it has no normals.
-fn particle_mesh(data: &made_move::MeshData) -> Mesh {
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+/// A mesh particle's mesh for the renderer; it is lit by nothing, so it has normals only where it fades by how it faces the eye.
+fn particle_mesh(data: &made_move::MeshData, faces: bool) -> Mesh {
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
-        .with_inserted_indices(Indices::U32(data.tris.clone()))
+        .with_inserted_indices(Indices::U32(data.tris.clone()));
+    if faces { mesh.with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, made_move::mesh_normals(data)) } else { mesh }
 }
 
 /// A trail's strip about its first point, each cross-piece its width wide and turned to the eye (`back`: toward it).
@@ -184,7 +185,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, Option<[u32; 2]>), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
@@ -411,7 +412,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             Some(data) => {
                 let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
                 (
-                    made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
+                    made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data, emitter.fade_face.is_some()))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
                 )
             }
@@ -445,7 +446,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
         // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
         let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
-        let own = !strip && (second.is_some() || (s.screen || s.cut) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let fade = emitter.fade_face.filter(|_| emitter.mesh.is_some());
+        let own = !strip && (second.is_some() || (s.screen || s.cut || fade.is_some()) && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         if own {
             // With no second colour there is the first times the picture.
             let combine = if second.is_some() { s.combine } else { Combine::Product };
@@ -460,13 +462,13 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut)))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut), fade.map(|f| f.map(f32::to_bits))))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(u8::from(s.cut))) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(u8::from(s.cut))), fade: fade.map_or(Vec4::ZERO, |[from, to]| Vec4::new(from, to, 1., 0.)) };
                     twos.add(TwoColour { particle, picture: image })
                 })
                 .clone();

@@ -13,8 +13,9 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::mesh_view_bindings::view
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, fade: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -38,9 +39,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 0.5) {
         alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);
     }
+    // fade: (from, to, on): the alpha goes from none to all as the surface turns to face the eye.
+    var face = 1.0;
+    if (p.fade.z > 0.5) {
+        let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+        face = clamp((facing - p.fade.x) / max(p.fade.y - p.fade.x, 0.0001), 0.0, 1.0);
+        alpha = alpha * face;
+    }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
     if (p.added.x > 2.5) {
-        return vec4<f32>(colour * p.first.a, alpha);
+        return vec4<f32>(colour * p.first.a * face, alpha);
     }
     if (p.added.x > 1.5) {
         return vec4<f32>(colour, 1.0);
@@ -61,6 +69,8 @@ pub(super) struct Particle {
     pub cell: Vec4,
     /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha.
     pub added: Vec4,
+    /// (from, to, on): the fade by how the surface faces the eye; zero: none.
+    pub fade: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
