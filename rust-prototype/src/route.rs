@@ -854,4 +854,88 @@ mod tests {
         assert_ne!(from.elevation, crate::surf::LAND, "the plateau is not at the land's height");
         assert!(step_surfing(&w, &from, Cell(0, -1)).is_none(), "no jump from the plateau");
     }
+
+    type Came = HashMap<String, Option<(String, Cell, Cell)>>;
+
+    /// Every map walked to from `starts`, each with where it was first entered from; and the maps in that order.
+    fn walked(world: &World, starts: Vec<At>, surf: bool) -> (Came, Vec<String>) {
+        let (mut came, mut order) = (Came::new(), Vec::new());
+        let mut seen: std::collections::HashSet<At> = Default::default();
+        let mut queue = VecDeque::new();
+        for at in starts {
+            if came.insert(at.map.clone(), None).is_none() {
+                order.push(at.map.clone());
+            }
+            if seen.insert(at.clone()) {
+                queue.push_back(at);
+            }
+        }
+        while let Some(at) = queue.pop_front() {
+            for d in [NORTH, SOUTH, WEST, EAST] {
+                let next = if surf { step_surfing(world, &at, d) } else { step(world, &at, d) };
+                let Some(next) = next else { continue };
+                if !seen.insert(next.clone()) {
+                    continue;
+                }
+                if !came.contains_key(&next.map) {
+                    came.insert(next.map.clone(), Some((at.map.clone(), at.cell, next.cell)));
+                    order.push(next.map.clone());
+                }
+                queue.push_back(next);
+            }
+        }
+        (came, order)
+    }
+
+    /// The path check (a tool): each place FireRed's own world is walked to is walked to on the made world with the same HMs, people
+    /// gone and the layers' gates open. It prints the first places where the two part.
+    #[test]
+    fn made_world_reaches_what_firered_s_does() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else { return };
+        let path = crate::game_data("world.json");
+        let (tree, boulder, rock) = ("OBJ_EVENT_GFX_CUT_TREE", "OBJ_EVENT_GFX_PUSHABLE_BOULDER", "OBJ_EVENT_GFX_ROCK_SMASH_ROCK");
+        let read = crate::world_zone::read(&folder).unwrap();
+        let stages: [(&str, Vec<&str>, bool); 4] = [("no HM", vec![], false), ("CUT", vec![tree], false), ("CUT SURF STRENGTH", vec![tree, boulder], true), ("every HM", vec![tree, boulder, rock], true)];
+        for (name, cleared, surf) in stages {
+            let keep = |_: &str, n: &crate::Npc| [tree, boulder, rock].contains(&n.graphics.as_str()) && !cleared.contains(&n.graphics.as_str());
+            let base = crate::world_zone::places(None, &path, &keep).unwrap();
+            let mut made = crate::world_zone::places(Some(&folder), &path, &keep).unwrap();
+            let laid = made.laid.clone().expect("a made world with layers");
+            for (place, cell) in laid.gate_cells() {
+                if let Some(m) = made.maps.iter_mut().find(|m| m.id == place) {
+                    m.set_metatile(cell, 1, false);
+                }
+            }
+            let (zone, bed) = read.start.clone();
+            let room = laid.place_of(&zone).to_owned();
+            let starts = |world: &World, bed: Cell| {
+                let mut starts = vec![at_cell(world, room.clone(), bed, 3)];
+                for m in world.maps.iter().filter(|m| m.id.ends_with("_island_harbor") || m.id == "safari_zone_center") {
+                    for w in &m.warps {
+                        for d in [NORTH, SOUTH, WEST, EAST] {
+                            let c = w.at.offset(d);
+                            if m.terrain_walkable(c) && m.holds(c) {
+                                starts.push(at_cell(world, m.id.clone(), c, 3));
+                            }
+                        }
+                    }
+                }
+                starts
+            };
+            let (theirs, order) = walked(&base, starts(&base, Cell(6, 6)), surf);
+            let (ours, _) = walked(&made, starts(&made, bed), surf);
+            let missing: Vec<&String> = order.iter().filter(|m| !ours.contains_key(*m)).collect();
+            eprintln!("PATH [{name}] FireRed walks {} places, the made world {}; {} missing", theirs.len(), ours.len(), missing.len());
+            for m in &missing {
+                if let Some((from, at, to)) = &theirs[m.as_str()] {
+                    if ours.contains_key(from) {
+                        eprintln!("PATH [{name}] BREAK {from} {at:?} (made cell {:?}) -> {m} {to:?} (made cell {:?})", made.zone_cell(from, *at), made.zone_cell(m, *to));
+                    }
+                }
+            }
+            eprintln!("PATH [{name}] missing: {}", missing.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(" "));
+        }
+        let none: Vec<String> = Vec::new();
+        eprintln!("PATH done {}", none.len());
+    }
 }

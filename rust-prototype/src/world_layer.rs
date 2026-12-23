@@ -361,6 +361,11 @@ impl Laid {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.get(&format!("npc:{id}")).copied())
     }
 
+    /// The path check's: every cell a gate of a layer shuts, by its place.
+    pub fn gate_cells(&self) -> Vec<(String, Cell)> {
+        self.layers.iter().flat_map(|l| l.gates.iter().flat_map(|g| g.cells.iter().map(|c| (l.firered.clone(), *c)))).collect()
+    }
+
     /// The place a zone is in this world.
     pub fn place_of<'a>(&'a self, zone: &'a str) -> &'a str {
         self.layers.iter().find(|l| l.zone == zone).map_or(zone, |l| &l.firered)
