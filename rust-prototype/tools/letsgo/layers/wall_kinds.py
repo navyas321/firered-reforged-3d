@@ -22,7 +22,21 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              # a Center's and a Mart's roofs and walls; the other Sevii houses; a path's sand; a fence post
              **{('primary/general', m): 'h' for m in (0x33, 0x41, 0x48, 0x49, 0x4a, 0x63)},
              **{('secondary/sevii_islands_67', m): 'h' for m in (0x28a, 0x28b, 0x28c, 0x28d, 0x291, 0x295, 0x29b, 0x29c)},
-             ('primary/general', 0xdc): 'g', ('primary/general', 0xf8): 'f'}
+             ('primary/general', 0xdc): 'g', ('primary/general', 0xf8): 'f',
+             # more roofs and walls (Center, Mart, rest house, Sevii houses, a stall's awning); path sand; fence posts; cliff corners; trees
+             **{('primary/general', m): 'h' for m in (0x4b, 0x30, 0x31, 0x58, 0x187, 0x50, 0x197)},
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x2f1, 0x2fe, 0x28a, 0x28d, 0x295, 0x2e2, 0x291)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x2a7, 0x28f, 0x2a6, 0x2a5, 0x2a9)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x29d,)},
+             **{('secondary/fuchsia_city', m): 'h' for m in (0x2c4, 0x2c6, 0x2cc, 0x2ce)},
+             **{('primary/general', m): 'g' for m in (0xe4, 0x1e6)},
+             **{('primary/general', m): 'f' for m in (0xe8, 0xeb)},
+             **{('secondary/sevii_islands_123', m): 'f' for m in (0x327,)},
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
+             **{('secondary/sevii_islands_45', m): 'r' for m in (0x307, 0x281)},
+             **{('primary/general', m): 't' for m in (0x1b,)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)}}
 
 
 def of(place, cells):

@@ -115,3 +115,21 @@ def test_a_center_s_and_a_mart_s_roof_and_wall_a_sevii_house_a_path_and_a_fence_
     assert wall_kinds.of(place('secondary/sevii_islands_67', 0x48, 0x49, 0x4a, 0x33, 0x41, 0x63), ['######']) == ['hhhhhh']
     assert wall_kinds.of(place('secondary/sevii_islands_67', 0x291, 0x29b, 0x29c, 0x28a, 0x28b, 0x28c, 0x28d, 0x295), ['########']) == ['hhhhhhhh']
     assert wall_kinds.of(place('secondary/sevii_islands_45', 0xdc, 0xf8), ['##']) == ['gf']
+
+
+def test_the_sevii_houses_the_other_rooftops_and_the_islands_edges_are_named():
+    def place(second, *metatiles):
+        return dict(cells=list(metatiles), tilesets=['primary/general', second], behaviors=[0] * len(metatiles))
+    assert wall_kinds.of(place('primary/general', 0x4b, 0x30, 0x31, 0x58, 0x187, 0x50, 0x197), ['#######']) == ['hhhhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_45', 0x2f1, 0x2fe, 0x28a, 0x28d, 0x295, 0x2e2, 0x291), ['#######']) == ['hhhhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x2a7, 0x28f, 0x2a6, 0x2a5, 0x2a9), ['#####']) == ['hhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x29d), ['#']) == ['h']
+    assert wall_kinds.of(place('secondary/fuchsia_city', 0x2c4, 0x2c6, 0x2cc, 0x2ce), ['####']) == ['hhhh']
+    assert wall_kinds.of(place('primary/general', 0xe4, 0x1e6), ['##']) == ['gg']
+    assert wall_kinds.of(place('primary/general', 0xe8, 0xeb), ['##']) == ['ff']
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x327), ['#']) == ['f']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x31d, 0x31f), ['##']) == ['rr']
+    assert wall_kinds.of(place('secondary/sevii_islands_45', 0x307, 0x281), ['##']) == ['rr']
+    assert wall_kinds.of(place('primary/general', 0x1b), ['#']) == ['t']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x363, 0x364, 0x365), ['###']) == ['ttt']
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x340, 0x343), ['##']) == ['tt']
