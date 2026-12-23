@@ -634,6 +634,12 @@ impl Made {
         self.steps.iter().rev().find(|s| s.what == "camera_shake" && s.at <= frame && frame < s.to)
     }
 
+    /// Whether the move has the camera at a frame: a shot of its own, or a shake of the one that stands.
+    pub fn holds_camera(&self, frame: f32) -> bool {
+        let at = self.camera(frame);
+        at.from.is_some() || at.to.is_some() || self.shake(frame) != 0.
+    }
+
     /// The camera shake's axis bits at a frame.
     pub fn shake_axis(&self, frame: f32) -> u32 {
         self.shaking(frame).map_or(0, |s| s.axis)
@@ -1518,6 +1524,14 @@ mod tests {
         assert!((at(&with, 30.).pos[0] - at(&without, 30.).pos[0]).abs() > 1., "it has gone where the model went");
         assert!((at(&without, 30.).pos[2] - 1.).abs() < 1e-4, "stays at the user");
         assert!((at(&with, 30.).size[0] - 2. * at(&without, 30.).size[0]).abs() < 1e-4);
+    }
+
+    /// A shake with no shot of the move's own still holds the camera, so that it is seen.
+    #[test]
+    fn a_shake_with_no_shot_of_the_moves_own_still_holds_the_camera() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":10,"to":20,"do":"camera_shake","srate":800,"erate":800}]},"files":{}}"#);
+        let m = m.expect("the made-up move reads");
+        assert!(!m.holds_camera(5.) && (10..20).any(|f| m.holds_camera(f as f32 + 0.25)) && !m.holds_camera(30.));
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.

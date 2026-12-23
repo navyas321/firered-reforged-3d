@@ -165,7 +165,8 @@ pub(super) fn draw(
             (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { lens })
         })
     };
-    if at.from.is_some() || at.to.is_some() {
+    // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
+    if m.holds_camera(frame) {
         let (from, to) = (pose(at.from), pose(at.to));
         let k = if at.smooth { at.k * at.k * (3. - 2. * at.k) } else { at.k };
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
