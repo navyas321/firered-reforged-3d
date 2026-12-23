@@ -189,6 +189,11 @@ impl Laid {
         Laid { layers, ..Default::default() }
     }
 
+    /// The zone whose files draw `cell` of `place`, and the cell there.
+    pub fn file_at<'a>(&'a self, place: &'a str, cell: Cell) -> (&'a str, Cell) {
+        (self.zone_of(place).unwrap_or(place), cell)
+    }
+
     /// The zone a laid place stands on: what its model and pieces are named by.
     pub fn zone_of(&self, place: &str) -> Option<&str> {
         self.layers.iter().find(|l| l.firered == place).map(|l| l.zone.as_str())
@@ -871,6 +876,8 @@ mod tests {
         let laid = world.laid.as_deref().unwrap();
         assert_eq!(laid.drawn("town", Cell(10, 0)), [("mt".to_owned(), Cell(10, 0)), ("mr".to_owned(), Cell(10, 6))]);
         assert_eq!(laid.drawn("house", Cell(0, 0)), [("mh".to_owned(), Cell(0, 0))]);
+        // What a cell of the place is drawn by: the zone it lies in, and the cell there.
+        assert_eq!((laid.file_at("town", Cell(3, 2)), laid.file_at("town", Cell(1, 6))), (("mt", Cell(3, 2)), ("mr", Cell(1, 0))));
     }
 
     /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.
@@ -884,6 +891,12 @@ mod tests {
         let mut first = Layer::default();
         absorb(&mut first, shut, Cell(0, 5));
         assert_eq!(first.blocked.iter().map(|b| b.cell).collect::<Vec<_>>(), [Cell(1, 6)]);
+        // A second grid's gate and the points its things are drawn at move with it.
+        let second: Layer = serde_json::from_value(json!({"zone": "mr", "firered": "town", "shown": {"npc:2": [1.5, 0.25, 1.5]},
+            "gates": [{"cells": [[1, 1]], "model": "pieces/gate.glb", "at": [1.5, 0, 1.5]}]})).unwrap();
+        absorb(&mut first, second, Cell(0, 5));
+        assert_eq!(first.shown.get("npc:2"), Some(&[1.5, 0.25, 6.5]));
+        assert_eq!(first.gates.iter().map(|g| (g.cells.clone(), g.at)).collect::<Vec<_>>(), [(vec![Cell(1, 6)], [1.5, 0., 6.5])]);
     }
 
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
@@ -912,6 +925,7 @@ mod tests {
         assert_eq!((people(north), people(south)), (vec![(1, Cell(1, 1))], vec![(1, Cell(2, 2))]));
         assert!(north.holds(Cell(0, 1)) && !north.holds(Cell(0, 2)) && south.holds(Cell(0, 2)) && !south.holds(Cell(0, 1)));
         assert_eq!(world.destination("north", Cell(1, 2)), Some(("south".into(), Cell(1, 2))), "over the line between them");
+        assert_eq!(world.laid.as_deref().unwrap().file_at("south", Cell(2, 2)), ("mr", Cell(2, 2)), "both are drawn by the zone's files");
         assert_eq!(world.destination("south", Cell(1, 1)), Some(("north".into(), Cell(1, 1))));
         assert_eq!(world.destination("north", Cell(1, -1)), Some(("top".into(), Cell(1, 0))), "the zone's join is the north place's");
         assert_eq!(world.destination("top", Cell(1, 1)), Some(("north".into(), Cell(1, 0))));
