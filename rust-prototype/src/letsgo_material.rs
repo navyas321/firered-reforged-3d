@@ -1870,10 +1870,10 @@ pub(super) fn soil_edge_material(
 
 /// PICTURES-FROM-THE-BOTTOM-1221, point 1: the Let's Go field shaders whose models count V from the bottom of the picture (every Let's Go model does;
 /// glTF and the game count from the top). A tiled plain picture (ground, cliff, rock, water, forest shadow, arena floor) cannot tell which way is right and
-/// is left alone; so are people, effects and the sky (kind), whatever their shader is called.
+/// is left alone; so are people and effects (kind), whatever their shader is called. The sky dome is turned: its picture has a bottom, the clouds.
 fn turned_family(shader: &str, kind: u32) -> bool {
     let family = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader", "FieldTreeShader", "FieldGrassShader", "FieldEncGrassShader"];
-    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2)
+    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2 | KIND_SKY)
 }
 
 /// Point 2: a grass card or tuft picture is a bake the importer already turned (gf2glb `_cut_card_texture`, `decoration_texture`, `_tuft_atlas_texture`);

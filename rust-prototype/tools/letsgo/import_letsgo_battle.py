@@ -2,15 +2,16 @@
 
 usage: python import_letsgo_battle.py <Let's Go RomFS root> <out assets dir> [stage ...]
 Stages are centred on the battle origin at 0.01 scale; battle.json lists them with the
-FireRed map ids that use each one. btl_N_* are the full trainer-battle arenas; btl_F_*
-are only rings meant to surround the overworld, so they are not used.
+FireRed map ids that use each one. btl_N_* are the arenas, 20 m round the battle; btl_F_* are their far rings (17.5 to
+106 m: firs, hills, forest), listed as `far` of the arena of the same ground and drawn where the sky is. That Let's Go draws the one
+round the other is a reading.
 
 Made: the arenas of STAGES, and every other arena Let's Go's ground names (arenas.py): a place of the made world is fought in its own.
 One of those others that cannot be made is said and left out; the rest are made.
 """
 import os, sys, json, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import arenas, battle_waiting, gfpak, bntx, gf2glb, stopped
+import arenas, battle_floor, battle_waiting, gfbmdl, gfpak, bntx, gf2glb, stopped
 
 STAGES = {
     'btl_N_grass': ['route1', 'route2', 'route22', 'viridian_forest'],
@@ -32,7 +33,11 @@ def convert_stage(romfs, name, dst):
     mdl = max((d for _, d in files if d[:4] == b'\x20\x00\x00\x00'), key=len)
     tmp = os.path.join(work, name + '.gfbmdl')
     open(tmp, 'wb').write(mdl)
-    return gf2glb.convert(tmp, texdir, dst, root=(0.0, 0.0, 0.01), sky=True, crowns=False)
+    info = gf2glb.convert(tmp, texdir, dst, root=(0.0, 0.0, 0.01), sky=True, crowns=False)
+    model = gfbmdl.load(mdl)
+    battle_floor.apply(dst, texdir, {m['name']: {slot: gf2glb.tex_name(model, m, slot) for slot, _ in m['maps']}
+                                     for m in model['materials'] if m['shader'] == battle_floor.SHADER})
+    return info
 
 def main(romfs, out, only=()):
     dst_dir = os.path.join(out, 'battle')
@@ -54,6 +59,15 @@ def main(romfs, out, only=()):
             continue
         manifest[name] = dict(path='letsgo/battle/%s.glb' % name, maps=maps,
                               sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info)
+        ring = name.replace('btl_N_', 'btl_F_')
+        if ring != name and os.path.isfile(os.path.join(romfs, 'bin', 'archive', 'background', ring + '.gfpak')):
+            try:
+                convert_stage(romfs, ring, os.path.join(dst_dir, ring + '.glb'))
+                manifest[name]['far'] = 'letsgo/battle/%s.glb' % ring
+            except Exception as e:
+                if stopped.not_the_maps(e):
+                    raise
+                print('battle: %s not made: %s: %s' % (ring, type(e).__name__, e))
         print(name, info)
     json.dump(manifest, open(os.path.join(dst_dir, 'battle.json'), 'w'), indent=1)
     battle_waiting.write(romfs, dst_dir)
