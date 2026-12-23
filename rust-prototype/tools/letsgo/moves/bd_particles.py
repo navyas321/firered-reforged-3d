@@ -1,7 +1,10 @@
 """A Brilliant Diamond particle system read into the move form's emitter record (FORM.md, "Particle files"): Unity's ParticleSystem,
 every field named. Times in frames at 30 a second, lengths in the game's units (100 to a Unity unit, as Let's Go's)."""
+import math
+
 RATE = 30
 UNIT = 100
+FOREVER = 1e5
 FALL = 981.0 / RATE / RATE                              # units a frame a frame of a gravityModifier of 1
 
 
@@ -77,11 +80,20 @@ def colours(e, t):
     colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour)."""
     custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
 
+    def numbers(x):
+        """`x` with 0 where it holds no number (the file's own "not a number"), and the move held: none is made up."""
+        if isinstance(x, (list, tuple)):
+            return type(x)(numbers(v) for v in x)
+        if isinstance(x, float) and x != x:
+            e['unread'].add('colour state')
+            return 0.0
+        return x
+
     def read(rec):
         got = colour_record(rec)
         if got is None:
             e['unread'].add('colour state')
-        return got
+        return numbers(got)
 
     def put(key, got):
         colour, alpha, low, pick = got
@@ -128,11 +140,37 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
-HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail')
+HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
+         'primitive alpha', 'alpha expression', 'picture scale',
+         'fresnel')
+# The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
+KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
+                  '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
+                  '_LIGHTCOLORENABLED_')
+# ...and these stand alone. Any other keyword is one the reader has no row for: it holds its move.
+KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
+                      '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
+
+
+def unknown_keywords(words):
+    """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
+    return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
+            for w in words if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+
+
+def combiner_of(floats):
+    """The name of the combiner a material's keywords ask for (`_COMBINER_...`), or None."""
+    return next((w[len('_COMBINER_'):].lower() for w in sorted(floats.get('_keywords', ())) if w.startswith('_COMBINER_')), None)
+
+
+def holds(name):
+    """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
+    return name in HOLDS or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_MultiTextureMode', (0,), 'multi texture'), ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+           ('_ColorPrimitive', (0,), 'primitive colour'), ('_AlphaPrimitive', (0,), 'primitive alpha'),
+          ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
 
 
 def trail_said(e, trail):
@@ -181,7 +219,7 @@ def sheet_said(e, sheet, picture):
             if not said and not turned:
                 e['unread'].add('sheet grid')
         if swap:
-            across, down, e['quarter'] = down, across, True
+            across, down, e['quarter'], e['reversed'] = down, across, True, True     # its cells count from the far end (a reading)
     e['sheet'] = [across, down]
     cells = across * down
     over, first = sheet.get('frameOverTime'), sheet.get('startFrame')
@@ -243,6 +281,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
+    if math.isinf(life):                # it never dies: its normalised age stays at the start, as with a life far past any move
+        life, life_random = FOREVER, 0.0
     unread = set()
 
     def sized(curve):
@@ -288,6 +328,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
                 e[also] = True
         else:
             unread.add('blend pair')
+        unread |= unknown_keywords(material.get('_keywords', ()))
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
@@ -321,8 +362,28 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     if expression == 2 and 'colour_2' in e:
         e['mix'] = True
     elif expression in (0, 1):                          # the second colour is not used
-        for k in ('colour_2', 'alpha_2', 'colour_2_low', 'alpha_2_low'):
+        for k in ('colour_2', 'colour_2_low'):
             e.pop(k, None)
+    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
+    said = int((material or {}).get('_AlphaExpression', 0))
+    if said == 1:
+        e['alpha_gain'] = True
+    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
+        e['alpha_cut'] = True
+    elif said:
+        e['unread'].add('alpha expression')
+    if expression in (0, 1) and said != 1:
+        for k in ('alpha_2', 'alpha_2_low'):
+            e.pop(k, None)
+    # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
+    combiner = combiner_of(material or {})
+    if combiner:
+        e['combiner'] = combiner
+        if combiner.startswith('dissolve'):
+            e['combine'] = 'picture'
+            e.pop('mix', None)
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut'):    # the first alpha alone
+                e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
         three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
@@ -364,54 +425,124 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     return e
 
 
-def main_texture(material):
-    """The pointer of a material's main picture (the game's particle shader's first), or None."""
+def main_env(material):
+    """A material's main picture as it is bound (the game's particle shader's first): the pointer, scale and offset; or None."""
     envs = dict(material['m_SavedProperties']['m_TexEnvs'])
     for name in ('_Texture0', '_MainTex'):
         if name in envs and envs[name]['m_Texture']['m_PathID']:
-            return envs[name]['m_Texture']
+            return envs[name]
     return None
 
 
-def picture_of(image, floats):
-    """(what the name is followed by, the picture as the material samples it): its alpha from the red channel where the material
-    says so (`_AlphaTexture0Channel` 1), white where the colour does not come from it (`_ColorTextureExpression` 0)."""
+def main_texture(material):
+    """The pointer of a material's main picture, or None."""
+    env = main_env(material)
+    return env and env['m_Texture']
+
+
+def wrapped(u, mode):
+    """A texture coordinate as Unity's wrap `mode` takes it: 0 repeat, 1 clamp, 2 mirror, 3 mirrored once and then clamped."""
+    if mode == 0:
+        return u % 1.0
+    if mode == 2:
+        u %= 2.0
+        return 2.0 - u if u > 1.0 else u
+    return min(1.0, max(0.0, abs(u) if mode == 3 else u))
+
+
+def placed(image, scale, offset, wrap):
+    """`image` as a card from 0 to 1 samples it: at uv * `scale` + `offset` (up from the bottom, as Unity's are), wrapped by
+    `wrap` (across, down). A quarter of a round glow, twice over and mirrored, is the whole glow. The same picture where the
+    material places it as it is."""
     from PIL import Image
-    red, white = floats.get('_AlphaTexture0Channel') == 1, floats.get('_ColorTextureExpression') == 0
-    if not red and not white:
+    if tuple(scale) == (1, 1) and tuple(offset) == (0, 0):
+        return image
+    w, h = image.size
+    width, height = w * max(1, round(abs(scale[0]))), h * max(1, round(abs(scale[1])))
+    across = [min(w - 1, int(wrapped((x + 0.5) / width * scale[0] + offset[0], wrap[0]) * w)) for x in range(width)]
+    down = [min(h - 1, int((1.0 - wrapped((1.0 - (y + 0.5) / height) * scale[1] + offset[1], wrap[1])) * h)) for y in range(height)]
+    columns = Image.new(image.mode, (width, h))
+    for x, at in enumerate(across):
+        columns.paste(image.crop((at, 0, at + 1, h)), (x, 0))
+    out = Image.new(image.mode, (width, height))
+    for y, at in enumerate(down):
+        out.paste(columns.crop((0, at, width, at + 1)), (0, y))
+    return out
+
+
+def placing(env, held):
+    """((across, down) scale, offset, wrap) of a bound picture; `held` is its texture."""
+    settings = getattr(held, 'm_TextureSettings', None)
+    return ((env['m_Scale']['x'], env['m_Scale']['y']),
+            (env.get('m_Offset', {}).get('x', 0.0), env.get('m_Offset', {}).get('y', 0.0)),
+            (getattr(settings, 'm_WrapU', 0), getattr(settings, 'm_WrapV', 0)))
+
+
+# `_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha,
+# OneMinusR (the shader's names, by their numbers): what each is followed by in the made picture's name
+COLOUR_CHANNELS = ('', '-w', '-n', '-a', '-na')
+ALPHA_CHANNELS = ('', '-r', '-o', '-i', '-ir')
+
+
+def picture_held(held):
+    """A Unity texture as a picture. RGBA64 is read here (each channel's high byte, rows from the bottom as Unity keeps them):
+    the library asks Pillow for a mode it does not have."""
+    from PIL import Image
+    if getattr(held, 'm_TextureFormat', None) != 74:
+        return held.image
+    w, h = held.m_Width, held.m_Height
+    data = bytes(held.get_image_data())[1:w * h * 8:2]
+    return Image.frombytes('RGBA', (w, h), data).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+
+def picture_of(image, floats, k=0):
+    """(what the name is followed by, the picture as the material samples it) for its picture `k`: its colour and its alpha each by
+    its own channel; the first is white where the colour does not come from it (`_ColorTextureExpression` 0)."""
+    from PIL import Image, ImageChops
+    colour, alpha = int(floats.get('_ColorTexture%dChannel' % k, 0)), int(floats.get('_AlphaTexture%dChannel' % k, 0))
+    if k == 0 and floats.get('_ColorTextureExpression') == 0:
+        colour = 1
+    if not colour and not alpha:
         return '', image
     r, g, b, a = image.convert('RGBA').split()
-    if red:
-        a = r
-    if white:
-        r = g = b = Image.new('L', image.size, 255)
-    return ('-r' if red else '') + ('-w' if white else ''), Image.merge('RGBA', (r, g, b, a))
+    full = Image.new('L', image.size, 255)
+    rgb = [(r, g, b), (full,) * 3, tuple(map(ImageChops.invert, (r, g, b))), (a,) * 3, (ImageChops.invert(a),) * 3][colour]
+    own = [a, r, full, ImageChops.invert(a), ImageChops.invert(r)][alpha]
+    return ALPHA_CHANNELS[alpha] + COLOUR_CHANNELS[colour], Image.merge('RGBA', (*rgb, own))
 
 
 def multiplied(floats):
-    """The further pictures of a material that multiply its first (`_ColorTexture<k>BlendType` 0: that 0 is multiply is read
-    from the order the game's effect tool lists the three ways in, multiply, add, subtract); the other ways are not read."""
-    return ['_Texture%d' % k for k in (1, 2) if floats.get('_ColorTexture%dBlendType' % k) == 0]
+    """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
+    13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
+    force: its pictures are not layers."""
+    if combiner_of(floats):
+        return []
+    mode = int(floats.get('_MultiTextureMode', 0))
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)]
 
 
 def combined(image, layers):
-    """`image` times each of `layers` ((picture, (across, down))): a layer lies over the picture that many times. It is held
-    still: the game's scrolling of it is not read."""
+    """`image` with each of `layers` ((picture, (across, down), colour blend, alpha blend)) joined to it: 0 multiplied, 1 added,
+    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read."""
     from PIL import Image, ImageChops
+    joins = (ImageChops.multiply, ImageChops.add, ImageChops.subtract)
     out = image.convert('RGBA')
     w, h = out.size
-    for layer, (across, down) in layers:
+    for layer, (across, down), *blends in layers:
+        colour, alpha = blends or (0, 0)
         tile = layer.convert('RGBA').resize((max(1, round(w / (across or 1))), max(1, round(h / (down or 1)))))
         sheet = Image.new('RGBA', (w, h))
         for x in range(0, w, tile.width):
             for y in range(0, h, tile.height):
                 sheet.paste(tile, (x, y))
-        out = ImageChops.multiply(out, sheet)
+        rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
+        rgb.putalpha(joins[alpha](out.getchannel('A'), sheet.getchannel('A')))
+        out = rgb
     return out
 
 
 def layers_of(bundles, material, tree, floats):
-    """(what the picture's name is followed by, the layers `combined` lays over it) of a material."""
+    """(what the picture's name is followed by, the layers `combined` joins to it) of a material."""
     import hashlib
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     layers, said = [], []
@@ -420,9 +551,15 @@ def layers_of(bundles, material, tree, floats):
         texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
         if texture:
             held = texture.read()
-            scale = (env['m_Scale']['x'], env['m_Scale']['y'])
-            layers.append((held.image, scale))
-            said.append('%s:%g:%g' % (held.m_Name, *scale))
+            k = int(name[-1])
+            scale, offset, wrap = placing(env, held)
+            channels, image = picture_of(picture_held(held), floats, k)
+            moved = ''
+            if wrap != (0, 0) and (scale != (1, 1) or offset != (0, 0)):    # not a plain tile: placed here, joined once
+                image, moved = placed(image, scale, offset, wrap), ':st%g,%g,%d%d' % (*offset, *wrap)
+            blends = (int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)))
+            layers.append((image, (1, 1) if moved else scale, *blends))
+            said.append('%s%s:%g:%g:%d%d%s' % (held.m_Name, channels, *scale, *blends, moved))
     return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
 
 
@@ -452,6 +589,11 @@ def renderer_mesh(bundles, renderer, t):
     return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
 
 
+def also_unread(e, name):
+    """Adds `name` to what a read emitter left unread (a sorted list, or none)."""
+    e['unread'] = sorted({*e.get('unread', ()), name})
+
+
 def fires(e):
     """Whether a read emitter gives any particle at all."""
     return any(k in e for k in ('count', 'rate', 'per_unit'))
@@ -469,16 +611,15 @@ def children(systems):
     out = [(i, t, made) for i, t, made in systems if fires(made)]
     place = {i: n for n, (i, _t, _made) in enumerate(out)}
     subs = {i: ((t.get('SubModule') or {}).get('enabled') and t['SubModule'].get('subEmitters')) or [] for i, t, _made in systems}
+    subs = {i: [s for s in held if s['emitter']['m_PathID']] for i, held in subs.items()}      # an empty slot (0) names no system
     named = [s['emitter']['m_PathID'] for held in subs.values() for s in held]
     borne = {s for s in named}
     silent = set()                                      # children of a system that gives no particle: they give none either
     for i, _t, made in systems:
-        if not subs[i]:
-            continue
         if i not in place:
             silent.update(s['emitter']['m_PathID'] for s in subs[i])
             continue
-        whole = True
+        whole = True                                    # (no slot names a system: nothing is left unread)
         for s in subs[i]:
             child = s['emitter']['m_PathID']
             if s.get('type', 0) not in EVENTS or named.count(child) > 1 or i in borne or subs.get(child):
@@ -518,7 +659,7 @@ def settle(files, grids):
             name, across, down = of
             ways = grids.get((name, across * down))
             if ways == {(down, across)} and 'picture' in e:
-                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True)
+                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
             elif ways != {(across, down)}:
                 continue
             e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
@@ -541,30 +682,41 @@ def read(data, shared=(), images=None, grids=None):
             continue
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
         floats = dict(tree['m_SavedProperties']['m_Floats'])
-        pointer = main_texture(tree)
+        floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
+        bound, moved = main_env(tree), False
+        pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
         if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
             held = texture.read()
             raw = held.m_Name
-            picture, linear = held.m_Name + '-bend', True
-            images.setdefault(picture, held.image)
+            scale, offset, wrap = placing(bound, held)
+            moved = scale != (1, 1) or offset != (0, 0)
+            picture, linear = held.m_Name + '-bend' + ('-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap) if moved else ''), True
+            images.setdefault(picture, placed(picture_held(held), scale, offset, wrap))
         elif texture:
             held = texture.read()
             raw = held.m_Name
-            suffix, image = picture_of(held.image, floats)
+            suffix, image = picture_of(picture_held(held), floats)
+            scale, offset, wrap = placing(bound, held)
+            moved = scale != (1, 1) or offset != (0, 0)
+            if moved:
+                image = placed(image, scale, offset, wrap)
+                suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
             more, layers = layers_of(bundles, material, tree, floats)
             if layers:
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
-        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw, moved
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
+        floats, picture, linear, mesh, renderer, size, raw, moved = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None, False))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        if moved and made.get('sheet', [1, 1]) != [1, 1]:     # how a flipbook's cell and the picture's scale meet is not read
+            also_unread(made, 'picture scale')
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
