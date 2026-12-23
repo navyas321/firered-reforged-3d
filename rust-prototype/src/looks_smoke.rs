@@ -144,6 +144,11 @@ impl Kind {
     }
 }
 
+/// Whether a picture run writes the move's words into the box for a look played this way (the box else keeps the real turn's).
+fn says_words(kind: Kind) -> bool {
+    matches!(kind, Kind::Plain)
+}
+
 #[derive(Resource, Default)]
 pub(super) struct LooksSmoke {
     result: Option<PathBuf>,
@@ -440,6 +445,14 @@ mod tests {
     fn the_frame_after_a_held_still_is_not_timed_and_its_look_goes_on() {
         assert_eq!(super::look_frame_ms(true, None), None);
         assert_eq!((super::look_frame_ms(true, Some(16.)), super::look_frame_ms(false, Some(16.))), (Some(16.), None));
+    }
+
+    /// Seen: TRIPLE KICK played while the box still said TACKLE, the real turn's move.
+    #[test]
+    fn a_picture_runs_box_says_the_move_it_shows_however_it_is_played() {
+        use super::Kind;
+        let said = [Kind::Plain, Kind::NoEffect, Kind::Multi, Kind::TwoTurn, Kind::Cut].map(super::says_words);
+        assert_eq!(said, [true, true, true, true, false]);
     }
 
     /// The commit figure is this process's own: it is read, and memory the process takes shows in it.
@@ -1245,7 +1258,7 @@ pub(super) fn drive(
                 };
                 // A picture run shows the move's own words in the box (FireRed's "<name> used <MOVE>!"), not the real turn's last line.
                 let mut events = events;
-                if sm.pictures && matches!(kind, Kind::Plain) && !move_looks::is_stat_look(&id) && scene.is_none() {
+                if sm.pictures && says_words(kind) && !move_looks::is_stat_look(&id) && scene.is_none() {
                     let user = battle.battle.mons.get(side).map_or_else(String::new, |m| if side == 1 { format!("Wild {}", m.name) } else { m.name.clone() });
                     let words = id.trim_start_matches("MOVE_").replace('_', " ");
                     events.insert(0, ShowEvent::Line { text: format!("{user} used {words}!"), id: None });
