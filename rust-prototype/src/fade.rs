@@ -57,7 +57,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, (rooms, materials): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, (rooms, materials, fonts): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>, Option<Res<super::ui_tokens::Fonts>>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -104,7 +104,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let waiting = people_left + scenes + meshes + placing + room;
             let (hold, says_loading) = zone_holds(fade.dark, zone_left);
             if says_loading && fade.word.is_none() {
-                let word = c.spawn((ChildOf(root), Text::new("Loading"), TextFont { font_size: 28., ..default() }, TextColor(if fade.white { Color::BLACK } else { Color::WHITE }))).id();
+                let font = TextFont { font: fonts.as_ref().map(|f| f.bold.clone()).unwrap_or_default(), font_size: 28., ..default() };
+                let ink = if fade.white { super::ui_tokens::INK } else { super::ui_tokens::ON_ACCENT };
+                let word = c.spawn((ChildOf(root), Text::new("Loading"), font, TextColor(ink))).id();
                 fade.word = Some(word);
             }
             if !hold && lifts(fade.calm, fade.dark, waiting) {
