@@ -322,11 +322,32 @@ pub fn peak_rate(far: f32) -> f32 {
 }
 
 impl Answer {
-    pub fn cue(&mut self, _cue: Cue) {}
+    pub fn cue(&mut self, cue: Cue) {
+        (self.lean, self.near) = match cue {
+            Cue::Acts { foe } => (if foe { LEAN } else { -LEAN }, 0.),
+            Cue::Falls | Cue::Caught => (self.lean, CLOSER),
+        };
+        self.held = CUE_SECS;
+    }
+
     /// One frame: the arc's own angle and far end in; the angle shown and the share of the table's distance out. `fits`: whether the view
     /// still holds every battler at that share.
-    pub fn frame(&mut self, _dt: f32, arc: f32, _far: f32, _fits: impl Fn(f32) -> bool) -> (f32, f32) {
-        (arc, 1.)
+    pub fn frame(&mut self, dt: f32, arc: f32, far: f32, fits: impl Fn(f32) -> bool) -> (f32, f32) {
+        self.held = (self.held - dt).max(0.);
+        if self.held == 0. {
+            (self.lean, self.near) = (0., 0.);
+        }
+        let goal = (arc + self.lean).clamp(0., far);
+        let was = self.shown.unwrap_or(arc).min(far);
+        let step = peak_rate(far) * dt;
+        let shown = was + (goal - was).clamp(-step, step);
+        self.shown = Some(shown);
+        // (six per cent of a few metres in a second: under the eye's own limit)
+        let next = self.closer + (self.near - self.closer).clamp(-CLOSER * dt, CLOSER * dt);
+        if next <= self.closer || fits(1. - next) {
+            self.closer = next;
+        }
+        (shown, 1. - self.closer)
     }
 }
 
