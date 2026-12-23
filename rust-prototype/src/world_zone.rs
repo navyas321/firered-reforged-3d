@@ -792,9 +792,17 @@ mod tests {
         // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
         let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
         zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
+        zones.push(("good", zones[zones.len() - 1].1.clone()));
+        // Two grids joined over one another that both hold a cell: the first listed goes, and the other's join to it with it.
+        let joined = |id: &str, to: &str, side: &str, x: i32| room(id, &format!(r#", "joins": [{{"to": "{to}", "side": "{side}", "offset": [{x}, 0]}}]"#));
+        zones.push(("over", joined("over", "under", "east", 1)));
+        zones.push(("under", joined("under", "over", "west", -1)));
         let dir = folder("bad-zones", &zones, &[]);
         let made = read(&dir).unwrap();
-        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good", "under"]);
+        for (id, cause) in [("good", "listed twice"), ("over", "both hold")] {
+            assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
+        }
         for (id, _, cause) in &bad {
             assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
         }

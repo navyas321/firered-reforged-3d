@@ -1096,6 +1096,29 @@ mod tests {
         assert!(world.unwrap().laid.is_some_and(|l| layers.iter().all(|row| l.layers.iter().any(|x| x.firered == row.firered))));
     }
 
+    /// Each way a layer's row can be refused (D-1543): one row, one line, and the other rows are laid.
+    #[test]
+    fn every_kind_of_refused_row_is_left_out_alone() {
+        let kinds = [
+            (json!({"zone": "mr", "firered": "house2", "doors_made": []}), "no place"),
+            (json!({"zone": "mr", "firered": "cellar", "cells": {}, "doors_made": [{"cell": [0, 0], "event": "warp:7,7"}]}), "no warp"),
+            (json!({"zone": "mr", "firered": "cellar", "stands": [[9, 9]]}), "past the zone"),
+            (json!({"zone": "mr", "firered": "cellar", "also": [{"zone": "mr", "firered": "attic"}]}), "no part"),
+            (json!({"zone": "mr", "firered": "cellar", "stands": [[0, 0]]}), "Blocked spawn"),
+        ];
+        for (row, cause) in kinds {
+            let (zones, layers, mut present) = made();
+            let mut cellar = present.maps[1].clone();
+            cellar.id = "cellar".into();
+            present.maps.push(cellar);
+            let mut all = layers.clone();
+            all.push(serde_json::from_value(row).unwrap());
+            let (world, left) = lay_what_holds(zones, all, &present, &HashMap::new(), &HashMap::new());
+            assert!(left.len() == 1 && left[0].contains(cause), "{cause}: {left:?}");
+            assert!(world.unwrap().laid.is_some_and(|l| l.layers.len() == layers.len()), "{cause}");
+        }
+    }
+
     /// FORM.md's `gates` with no model: the maker stands what `make` names and says no `at`; the layer is read all the same.
     #[test]
     fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
