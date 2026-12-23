@@ -12,8 +12,8 @@ _E, _W, _N, _S = (1, 0), (-1, 0), (0, -1), (0, 1)
 FR_WALLS = {0x30: (_E,), 0x31: (_W,), 0x32: (_N,), 0x33: (_S,), 0x34: (_N, _E), 0x35: (_N, _W), 0x36: (_S, _E), 0x37: (_S, _W)}
 # A mover spot's `way`, by its `type`. 0, an arrow floor: seen in Let's Go's own picture of Viridian's gym (D-1536).
 ARROW_WAYS = {0: _N, 1: _S, 2: _W, 3: _E, 4: None}
-# 1, a water current: NOT CONFIRMED by that picture. FORM.md's first reading, kept apart until a current is seen.
-CURRENT_WAYS = {0: None, 1: _N, 2: _W, 3: _E, 4: _S}
+# 1, a water current: NOT CONFIRMED by that picture. Read as the arrows' numbers (FORM.md), kept a table of its own until a current is seen.
+CURRENT_WAYS = {0: _N, 1: _S, 2: _W, 3: _E, 4: None}
 # FireRed's forced floors: MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT, MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING.
 FR_MOVERS = {0x50: (_E, "current"), 0x51: (_W, "current"), 0x52: (_N, "current"), 0x53: (_S, "current"),
              0x54: (_E, "arrow"), 0x55: (_W, "arrow"), 0x56: (_N, "arrow"), 0x57: (_S, "arrow"), 0x58: (None, "arrow"), 0x23: (None, "ice")}  # MB_ICE

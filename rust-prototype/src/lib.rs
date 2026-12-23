@@ -214,6 +214,7 @@ pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
 pub mod battle_camera;
+pub mod camera_measure;
 pub mod big_moments;
 pub mod surface_guard;
 pub mod move_looks;
@@ -652,6 +653,10 @@ pub struct Map {
     /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
     #[serde(default)]
     pub door_faces: Vec<Cell>,
+    /// A zone's neighbours, each with where it lies: cell `c` here is cell `c - offset` there. A cell written blank is not this zone's.
+    /// Empty for a place of world.json, which crosses by `connections`.
+    #[serde(default)]
+    pub joined: Vec<(String, Cell)>,
     /// FireRed's border pattern, 2x2 metatiles in row order, drawn outside the map (S2, SW-5). Empty for an
     /// import from before 0.7.1.
     #[serde(default)]
@@ -871,6 +876,16 @@ impl World {
     }
     pub fn destination(&self, id: &str, p: Cell) -> Option<(String, Cell)> {
         let m = self.map(id);
+        if !m.joined.is_empty() {
+            // A zone: off its grid, or on a cell that is not its own, lies the neighbour that holds that cell.
+            if !m.holds(p) {
+                let there = m.joined.iter().map(|(to, offset)| (to, Cell(p.0 - offset.0, p.1 - offset.1))).find(|(to, q)| self.map(to).holds(*q));
+                if let Some((to, q)) = there {
+                    return Some((to.clone(), q));
+                }
+            }
+            return m.in_bounds(p).then(|| (id.into(), p));
+        }
         if m.in_bounds(p) {
             return Some((id.into(), p));
         }
@@ -989,6 +1004,7 @@ impl Map {
             source: String::new(),
             heights: Vec::new(),
             door_faces: Vec::new(),
+            joined: Vec::new(),
             border: Vec::new(),
             tilesets: Vec::new(),
             tree_metatiles: None,
@@ -1314,6 +1330,10 @@ impl Map {
         };
         w.source_index == LANE || warp_tile(behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
     }
+    /// Whether the cell is one of this place's own: on its grid and not written blank.
+    pub fn holds(&self, p: Cell) -> bool {
+        self.in_bounds(p) && self.tiles[p.1 as usize].as_bytes()[p.0 as usize] != b' '
+    }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
     }
@@ -1356,6 +1376,7 @@ impl Map {
             source: String::new(),
             heights: vec![],
             door_faces: vec![],
+            joined: vec![],
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,

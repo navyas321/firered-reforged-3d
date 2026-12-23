@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
+mod zone_scene;
 mod bag_draw;
 mod item_balls;
 mod boxes_screen;
@@ -48,6 +49,7 @@ use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+mod world_material;
 mod material_moves;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
@@ -730,10 +732,14 @@ fn main() {
     let bot = story_bot::Bot::from_args();
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
+    // With the zones on, a game that names no map starts where the made world says (its index).
+    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| made.start);
     let mut game = Game::new(
         &world,
         if let Some(m) = start_map.as_deref() {
             m
+        } else if let Some((zone, _)) = &zone_start {
+            zone
         } else if interior {
             "home"
         } else if route {
@@ -747,6 +753,9 @@ fn main() {
     // computed spawn is exactly them; Route 1's start stays at the Pallet end, where it has always been.
     if start_map.is_none() && !interior && route {
         game.position = ROUTE1_START;
+    }
+    if let (None, Some((_, cell))) = (&start_map, &zone_start) {
+        game.position = *cell;
     }
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
@@ -1406,6 +1415,9 @@ fn main() {
         .add_systems(Update, presentation::animate_water)
         .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
+        .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
+        .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(Update, zone_scene::draw.after(input).before(presentation::rebuild))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)
@@ -1798,6 +1810,7 @@ fn main() {
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
+        .add_systems(Update, world_material::shadows)
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(
             Update,

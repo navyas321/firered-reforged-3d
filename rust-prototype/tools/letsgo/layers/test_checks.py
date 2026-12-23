@@ -151,6 +151,6 @@ def test_an_arrow_floors_five_numbers():
     assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}
 
 
-def test_a_currents_numbers_are_another_reading_not_confirmed_by_that_picture():
+def test_a_currents_numbers_are_read_as_the_arrows_not_confirmed_by_that_picture():
     spots = [{"kind": "mover", "cell": [way, 0], "way": way, "type": 1} for way in range(5)]
-    assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: None, 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (0, 1)}
+    assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}

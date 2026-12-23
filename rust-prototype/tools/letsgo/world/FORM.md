@@ -50,6 +50,7 @@ walk of the world alone begins (the bedroom).
 | `doors` | see below |
 | `joins` | see below |
 | `spots` | see below |
+| `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
 | `light` | a name in `lights.json` |
 | `model` | `"models/<zone>.glb"`, from the folder above |
 | `source` | what the maker reads for the look: `{"pack": "<area>/<model>"}` or `{"room": "<folder>/<model>"}`; absent for an added zone |
@@ -83,7 +84,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `step` | a box that fires when stepped into | `cells`: every cell it covers |
 | `heal` | where one wakes after a heal | `facing` |
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
-| `mover` | a moving floor's tile | `way`: 0 stops; 1 carries north, 2 west, 3 east, 4 south; `type`: 0 a floor's arrow, 1 a water current |
+| `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
 | `plant` | flowers and grass tufts, look only | `model` |
 
 `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
