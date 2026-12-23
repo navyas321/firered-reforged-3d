@@ -1626,11 +1626,13 @@ fn own_shading(lg: &serde_json::Value) -> f32 {
 }
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
-/// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
+/// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
+/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
+        Some(3) => 3.,
         _ => 0.,
     }
 }
@@ -4303,6 +4305,27 @@ mod picture_turn_tests {
         let crown = block.split("F_FOLIAGE").nth(1).expect("a branch for foliage");
         assert!(crown.contains("edge = rim * pbr_input.material.base_color.rgb;"), "times the surface's colour: {crown}");
         assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
+    }
+
+    /// The Center counter's gold ball is its material's second picture, laid over the first at the second coordinates.
+    #[test]
+    fn a_made_world_s_second_picture_is_laid_over_the_first() {
+        assert_eq!(super::ground_mix(&serde_json::json!({"mix": 3})), 3.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("if (lg.kind == 0u && lg.white.w > 2.5) {").nth(1).expect("the second picture").split("\n    }").next().unwrap();
+        assert!(block.contains("textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y))"), "{block}");
+        assert!(block.contains("over.a"), "laid by its own alpha: {block}");
+    }
+
+    /// A plant's rim colour (green) and a grass card's (teal) were added alone, as the firs' was.
+    #[test]
+    fn a_plant_s_and_a_grass_card_s_rim_is_their_own_colour_times_the_materials() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        let plant = block.split("let plant =").nth(1).expect("what a plant is").split(';').next().unwrap();
+        assert!(plant.contains("F_LEAVES") && plant.contains("lg.rim.w > 1.5"), "the made world's leaves, not every object: {plant}");
+        assert!(plant.contains("F_CARD"), "the grass cards: {plant}");
+        assert!(block.contains("|| plant)"), "takes the crown's way: {block}");
     }
 
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from

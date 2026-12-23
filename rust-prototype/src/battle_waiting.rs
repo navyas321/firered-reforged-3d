@@ -1,0 +1,407 @@
+//! Let's Go's waiting cameras: the clips the battle plays between moves.
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct Clip {
+    pub name: String,
+    pub fps: f32,
+    pub avoid: Vec<String>,
+    pub fov: Lens,
+    pub position: Vec<[f32; 3]>,
+    pub rotation: Vec<[f32; 4]>,
+    /// Whom the clip is by: 0 the arena; an odd number a Pokemon, an even one a trainer; 1 and 2 the player's side, 3 and 4 the foe's,
+    /// 5 and 6 either (a reading of the table's numbers).
+    #[serde(default)]
+    pub subject: u32,
+    /// The point of the one it is by that its places are told from: 0 the feet, 3 the head, else the middle (a reading).
+    #[serde(default)]
+    pub anchor: u32,
+    /// How much farther off the camera stands for each of the four sizes of Pokemon.
+    #[serde(default)]
+    pub size: [f32; 4],
+    /// Of a send-out's track: the frame the ball is thrown at and the frame the Pokemon appears at (0, 0: no such moments).
+    #[serde(default)]
+    pub throw: f32,
+    #[serde(default)]
+    pub appear: f32,
+}
+
+/// One who stands in the battle: where (its feet, from the arena's middle), which way it faces (radians about y; 0 looks along +z), how
+/// tall it is, whether it is on the player's side and whether it is a person.
+#[derive(Clone, Copy, Debug)]
+pub struct Battler {
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub height: f32,
+    pub own: bool,
+    pub trainer: bool,
+}
+
+/// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
+/// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
+pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe) -> (Vec<Clip>, Vec<bool>) {
+    let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
+    clips
+        .iter()
+        .map(|clip| {
+            if clip.subject == 0 {
+                return (clip.clone(), keeps(clip, &pokemon, safe));
+            }
+            let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
+            let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
+            // Either side's: the foe's first, whom the player looks at.
+            let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
+            for b in by {
+                let carried = carry(clip, b);
+                if inside(&carried, &[(b.at, b.height)], safe, false) {
+                    return (carried, true);
+                }
+            }
+            (clip.clone(), false)
+        })
+        .unzip()
+}
+
+/// The height in metres at which each size of Pokemon but the first begins (a reading: Let's Go's own sizes are not read).
+const SIZES: [f32; 3] = [0.6, 1., 1.6];
+
+/// `clip`, told from the one it is by, as it stands in the arena beside `b`.
+pub fn carry(clip: &Clip, b: &Battler) -> Clip {
+    let size = SIZES.iter().filter(|&&from| b.height >= from).count();
+    let far = if b.trainer || clip.size[size] <= 0. { 1. } else { clip.size[size] };
+    let rise = match clip.anchor {
+        0 => 0.,
+        3 => b.height,
+        _ => b.height / 2.,
+    };
+    let turn = [0., (b.yaw / 2.).sin(), 0., (b.yaw / 2.).cos()];
+    let mut out = clip.clone();
+    for p in &mut out.position {
+        let way = turned(turn, p.map(|v| v * far));
+        *p = [b.at[0] + way[0], b.at[1] + rise + way[1], b.at[2] + way[2]];
+    }
+    for q in &mut out.rotation {
+        let ([ax, ay, az, aw], [x, y, z, w]) = (turn, *q);
+        *q = [aw * x + ax * w + ay * z - az * y, aw * y - ax * z + ay * w + az * x, aw * z + ax * y - ay * x + az * w, aw * w - ax * x - ay * y - az * z];
+    }
+    out
+}
+
+/// One lens (radians) for the clip, or one a frame.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Lens {
+    One(f32),
+    Each(Vec<f32>),
+}
+
+impl Default for Lens {
+    fn default() -> Self {
+        Lens::One(0.)
+    }
+}
+
+/// Where the camera stands, which way it looks (a unit vector) and its lens (radians), in metres from the arena's middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub eye: [f32; 3],
+    pub forward: [f32; 3],
+    pub fov: f32,
+}
+
+/// The clips of `battle/waiting.json` that can be played, by name; none for a text that is not the table.
+pub fn parse(text: &str) -> Vec<Clip> {
+    #[derive(serde::Deserialize)]
+    struct Table {
+        clips: Vec<Clip>,
+    }
+    let mut clips = serde_json::from_str::<Table>(text).map(|t| t.clips).unwrap_or_default();
+    clips.retain(playable);
+    clips.sort_by(|a, b| a.name.cmp(&b.name));
+    clips
+}
+
+/// The send-out and entrance tracks of `battle/waiting.json` (`views`), by name.
+pub fn parse_views(text: &str) -> Vec<Clip> {
+    #[derive(serde::Deserialize)]
+    struct Table {
+        #[serde(default)]
+        views: Vec<Clip>,
+    }
+    let mut views = serde_json::from_str::<Table>(text).map(|t| t.views).unwrap_or_default();
+    views.retain(playable);
+    views
+}
+
+fn playable(c: &Clip) -> bool {
+    c.fps > 0. && !c.position.is_empty() && c.position.len() == c.rotation.len() && !matches!(&c.fov, Lens::Each(f) if f.is_empty())
+}
+
+/// The send-out track for battler `b` (FireRed's numbers: odd ones are the foe's, 2 and 3 a double's second) of `height` metres. Ours
+/// has a shape for the Pokemon's build, taken by its height (a stand-in: Let's Go's own mark is not read).
+pub fn send_out_name(b: usize, height: f32) -> &'static str {
+    match b {
+        0 if height < 0.5 => "out_ours_SS",
+        0 if height < 1. => "out_ours_SM",
+        0 if height < 1.6 => "out_ours_MM",
+        0 => "out_ours_L",
+        2 => "out_ours_2",
+        1 => "out_theirs",
+        _ => "out_theirs_2",
+    }
+}
+
+/// Whether Let's Go opens a wild battle with this kind by its legendaries' camera.
+pub fn legend(species: &str) -> bool {
+    ["articuno", "zapdos", "moltres", "mewtwo", "snorlax"].iter().any(|k| species.eq_ignore_ascii_case(k))
+}
+
+/// The frame of a send-out's track `t` seconds into our send-out, whose ball leaves the hand at `release` and opens at `opens`: our two
+/// moments meet the track's throw and appearing.
+pub fn send_out_frame(clip: &Clip, t: f32, release: f32, opens: f32) -> f32 {
+    if clip.appear <= clip.throw {
+        t * clip.fps
+    } else if t < release {
+        clip.throw * t / release
+    } else if t < opens {
+        clip.throw + (clip.appear - clip.throw) * (t - release) / (opens - release)
+    } else {
+        clip.appear + (t - opens) * clip.fps
+    }
+}
+
+/// Where the camera stands at `frame` of `clip` (between its frames; its last one after them).
+pub fn at(clip: &Clip, frame: f32) -> Pose {
+    let (i, k) = (frame.max(0.).floor() as usize, frame.max(0.).fract());
+    let last = clip.position.len() - 1;
+    let (i, j) = (i.min(last), (i + 1).min(last));
+    let mix = |a: f32, b: f32| a + (b - a) * k;
+    let fov = match &clip.fov {
+        Lens::One(f) => *f,
+        Lens::Each(f) => mix(f[i.min(f.len() - 1)], f[j.min(f.len() - 1)]),
+    };
+    Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov }
+}
+
+/// The clip that starts a battle.
+const FIRST: &str = "w_f_default";
+
+/// The clip after `now`, of those that may be played (`ok`): the next in turn, by name, that `now` lets follow it; else the next that
+/// may be played at all (itself, when it is the only one).
+fn after(clips: &[Clip], ok: &[bool], now: usize) -> usize {
+    let n = clips.len();
+    let turn = || (1..=n).map(|k| (now + k) % n).filter(|&i| ok.get(i) == Some(&true));
+    turn().find(|&i| i != now && !clips[now].avoid.contains(&clips[i].name)).or_else(|| turn().next()).unwrap_or(now)
+}
+
+/// `v` turned by the quaternion `q` (x, y, z, w).
+fn turned(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let u = [q[0], q[1], q[2]];
+    let t = cross(u, v).map(|x| 2. * x);
+    let w = cross(u, t);
+    std::array::from_fn(|i| v[i] + q[3] * t[i] + w[i])
+}
+
+/// The lens the battle is seen through: the waiting clip's own, giving way to the game's by how far the camera has gone to another view
+/// (`away`, 0 to 1).
+pub fn lens(clip: Option<f32>, own: f32, away: f32) -> f32 {
+    let away = away.clamp(0., 1.);
+    clip.map_or(own, |f| f * (1. - away) + own * away)
+}
+
+/// What of the picture the battlers must stay in: its shape (width over height), the top of the text box and the two columns of cards
+/// (left edge, right edge, bottom edge), all as shares of the picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Safe {
+    pub aspect: f32,
+    pub bottom: f32,
+    pub cards: [(f32, f32, f32); 2],
+}
+
+/// Whether `clip`, from its first frame to its last, keeps every battler (its feet's place, from the arena's middle, and its height) in the
+/// picture, above the text box and out from under the cards.
+pub fn keeps(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe) -> bool {
+    inside(clip, battlers, safe, true)
+}
+
+/// `keeps`, or with `head` false only the middle of each asked: a clip by one of them may come close enough to cut its head off.
+fn inside(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe, head: bool) -> bool {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    (0..clip.position.len()).all(|i| {
+        let (eye, q) = (clip.position[i], clip.rotation[i]);
+        let fov = match &clip.fov {
+            Lens::One(f) => *f,
+            Lens::Each(f) => f[i.min(f.len() - 1)],
+        };
+        let (ahead, right, up) = (turned(q, [0., 0., -1.]), turned(q, [1., 0., 0.]), turned(q, [0., 1., 0.]));
+        let half = (fov / 2.).tan();
+        let seen = |p: [f32; 3]| {
+            let rel = std::array::from_fn(|a| p[a] - eye[a]);
+            let z = dot(rel, ahead);
+            (z > 0.3).then(|| (0.5 + dot(rel, right) / z / half / safe.aspect / 2., 0.5 - dot(rel, up) / z / half / 2.))
+        };
+        // The middle of its body is what must be clear (a near Pokemon's feet may run under the text box's edge, as in Let's Go);
+        // its head stays in the picture.
+        battlers.iter().all(|&(feet, height)| {
+            let (Some(middle), Some(top)) = (seen([feet[0], feet[1] + height / 2., feet[2]]), seen([feet[0], feet[1] + height, feet[2]])) else { return false };
+            (0. ..=1.).contains(&middle.0) && (0. ..=safe.bottom).contains(&middle.1) && (!head || top.1 >= 0.) && !safe.cards.iter().any(|&(l, r, b)| (l..=r).contains(&middle.0) && middle.1 < b)
+        })
+    })
+}
+
+/// Which clip plays and how far it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Waiting {
+    pub now: Option<usize>,
+    pub t: f32,
+}
+
+impl Waiting {
+    /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`); None without a table or with none that may.
+    pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
+        let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
+        let first = || clips.iter().position(|c| c.name == FIRST).filter(|&i| may(i)).or_else(|| (0..clips.len()).find(|&i| may(i)));
+        let mut now = match self.now {
+            Some(i) if may(i) => i,
+            _ => {
+                self.t = 0.;
+                first()?
+            }
+        };
+        self.now = Some(now);
+        self.t += dt.max(0.);
+        let long = |c: &Clip| c.position.len() as f32 / c.fps;
+        // (One clip a call at the most: a long pause is not played through.)
+        if self.t >= long(&clips[now]) {
+            self.t = (self.t - long(&clips[now])).min(dt.max(0.)).min(0.1);
+            now = after(clips, ok, now);
+            self.now = Some(now);
+        }
+        Some(at(&clips[now], self.t * clips[now].fps))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn made_up() -> Vec<Clip> {
+        let clip = |name: &str, avoid: &[&str], x: f32| {
+            format!(
+                r#"{{"name":"{name}","fps":2,"avoid":{avoid:?},"fov":[0.4,0.6],"position":[[{x},1,9],[{},1,9]],"rotation":[[0,0,0,1],[0,0,0,1]]}}"#,
+                x + 2.
+            )
+        };
+        let clips = [clip("w_f_default", &["w_f_default", "w_f_101"], 0.), clip("w_f_101", &["w_f_101"], 10.), clip("w_f_102", &["w_f_102"], 20.)];
+        parse(&format!(r#"{{"format":1,"clips":[{}]}}"#, clips.join(",")))
+    }
+
+    #[test]
+    fn the_default_clip_comes_first_and_slides_while_its_lens_opens() {
+        let clips = made_up();
+        let mut w = Waiting::default();
+        let start = w.pose(&clips, &[true; 3], 0.).unwrap();
+        assert_eq!(start, Pose { eye: [0., 1., 9.], forward: [0., 0., -1.], fov: 0.4 });
+        let half = w.pose(&clips, &[true; 3], 0.25).unwrap();
+        assert!((half.eye[0] - 1.).abs() < 1e-5 && (half.fov - 0.5).abs() < 1e-5, "{half:?}");
+    }
+
+    #[test]
+    fn a_clip_is_followed_by_the_next_that_may_follow_it() {
+        let clips = made_up();
+        let mut w = Waiting::default();
+        // Two frames at two a second: a second a clip. 101 may not follow the default, so 102 does.
+        assert_eq!(w.pose(&clips, &[true; 3], 0.).unwrap().eye[0], 0.);
+        assert_eq!(w.pose(&clips, &[true; 3], 1.).unwrap().eye[0], 20.);
+        // Then in turn, by name: after 102 the default, after it 102 again.
+        assert_eq!(w.pose(&clips, &[true; 3], 1.).unwrap().eye[0], 0.);
+    }
+
+    #[test]
+    fn the_clips_lens_gives_way_to_the_games_own_as_the_view_leaves_it() {
+        assert_eq!(lens(None, 0.7, 0.), 0.7);
+        assert_eq!([lens(Some(0.3), 0.7, 0.), lens(Some(0.3), 0.7, 0.5), lens(Some(0.3), 0.7, 1.), lens(Some(0.3), 0.7, 2.)], [0.3, 0.5, 0.7, 0.7]);
+    }
+
+    #[test]
+    fn a_clip_is_played_only_if_it_keeps_every_battler_in_view_for_its_whole_slide() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        // The camera stands at (0, 1, 9) looking straight ahead, a lens of 0.6 radians: at the middle plane the picture is 5.6 m high.
+        let still = |x: f32, y: f32| Clip { name: "w".into(), fps: 1., avoid: vec![], fov: Lens::One(0.6), position: vec![[0., y, 9.], [x, y, 9.]], rotation: vec![[0., 0., 0., 1.]; 2], ..Clip::default() };
+        let both = [([0., 0., 1.6], 0.9), ([0., 0., -2.2], 0.9)];
+        assert!(keeps(&still(0., 1.), &both, safe));
+        assert!(!keeps(&still(20., 1.), &both, safe), "it slides off them");
+        assert!(!keeps(&still(0., 3.), &both, safe), "the camera so high that the near one is behind the text box");
+        // (The cards end a fifth down the picture: one has to stand this high to be under one. It stood at 1.5 m, a third down, and was not.)
+        assert!(!keeps(&still(0., 1.), &[([-3.5, 2.4, 0.], 0.9)], safe), "one under the left column of cards");
+        assert!(keeps(&still(0., 1.), &[([0., 2.4, 0.], 0.9)], safe), "as high between the cards it is in view");
+        assert!(!keeps(&still(0., 1.), &[([0., 0., 20.], 0.9)], safe), "one behind the camera");
+    }
+
+    #[test]
+    fn only_the_clips_that_keep_them_are_played_and_none_leaves_the_games_own_view() {
+        let clips = made_up();
+        // By name: 101, 102, the default. Without the default the battle starts on the first that may be played.
+        let mut w = Waiting::default();
+        assert_eq!(w.pose(&clips, &[false, true, false], 0.).unwrap().eye[0], 20.);
+        assert_eq!(w.pose(&clips, &[false, true, false], 1.).unwrap().eye[0], 20., "the only one is played again");
+        // Two that may not follow each other still take turns when there is no third.
+        let mut w = Waiting::default();
+        assert_eq!(w.pose(&clips, &[true, false, true], 0.).unwrap().eye[0], 0.);
+        assert_eq!(w.pose(&clips, &[true, false, true], 1.).unwrap().eye[0], 10.);
+        assert_eq!(Waiting::default().pose(&clips, &[false; 3], 0.), None);
+    }
+
+    #[test]
+    fn a_clip_by_a_pokemon_or_a_trainer_is_carried_to_its_place_and_need_keep_only_that_one() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        // Three metres straight in front of the one it is by, level with its middle.
+        let by = |subject: u32| Clip { name: "w".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 0., 3.]], rotation: vec![[0., 0., 0., 1.]], subject, anchor: 2, size: [1., 1., 1.5, 2.], ..Clip::default() };
+        let pi = std::f32::consts::PI;
+        let pokemon = |z: f32, yaw: f32, height: f32, own: bool| Battler { at: [0., 0., z], yaw, height, own, trainer: false };
+        let both = [pokemon(1.6, pi, 0.8, true), pokemon(-2.2, 0., 0.8, false)];
+        // The foe faces +z: the clip's place is beyond it by as much, at its middle.
+        let (clips, ok) = fitted(&[by(3)], &both, safe);
+        assert_eq!(ok, [true]);
+        assert!((clips[0].position[0][1] - 0.4).abs() < 1e-5 && (clips[0].position[0][2] - 0.8).abs() < 1e-5, "{:?}", clips[0].position);
+        // The player's faces -z: the same clip stands on the other side of it, turned about.
+        let (clips, ok) = fitted(&[by(1)], &both, safe);
+        assert_eq!(ok, [true], "the other one need not be in the picture");
+        assert!((clips[0].position[0][2] - (1.6 - 3.)).abs() < 1e-5, "{:?}", clips[0].position);
+        let ahead = turned(clips[0].rotation[0], [0., 0., -1.]);
+        assert!((ahead[2] - 1.).abs() < 1e-5, "{ahead:?}");
+        // A big one is seen from farther off: the third size's number.
+        let (clips, _) = fitted(&[by(3)], &[pokemon(-2.2, 0., 1.2, false)], safe);
+        assert!((clips[0].position[0][2] - (-2.2 + 4.5)).abs() < 1e-5, "{:?}", clips[0].position);
+        // A trainer's clip with no such trainer is not played; either side's takes the foe's first.
+        assert_eq!(fitted(&[by(4)], &both, safe).1, [false]);
+        let (clips, ok) = fitted(&[by(5)], &both, safe);
+        assert!(ok[0] && (clips[0].position[0][2] - 0.8).abs() < 1e-5);
+        // An arena clip stays where it is and must keep every Pokemon.
+        let mut arena = by(0);
+        arena.position = vec![[0., 1., 9.]];
+        let (clips, ok) = fitted(&[arena], &both, safe);
+        assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
+    }
+
+    #[test]
+    fn a_send_outs_track_is_picked_by_side_and_shape_and_meets_our_ball() {
+        assert_eq!([send_out_name(0, 0.3), send_out_name(0, 0.9), send_out_name(0, 1.5), send_out_name(0, 2.1)], ["out_ours_SS", "out_ours_SM", "out_ours_MM", "out_ours_L"]);
+        assert_eq!([send_out_name(1, 2.), send_out_name(2, 2.), send_out_name(3, 2.)], ["out_theirs", "out_ours_2", "out_theirs_2"]);
+        assert!(legend("Snorlax") && legend("MEWTWO") && legend("Zapdos") && !legend("Pidgey"));
+        let track = &parse_views(r#"{"format":1,"clips":[],"views":[{"name":"out_theirs","fps":60,"avoid":[],"fov":[0.4,0.4,0.4],"position":[[0,0,0],[1,0,0],[2,0,0]],
+            "rotation":[[0,0,0,1],[0,0,0,1],[0,0,0,1]],"throw":60,"appear":120}]}"#)[0];
+        // Thrown half a second in, open at one second: the track's frames 60 and 120 are there, then it runs on at its own pace.
+        assert_eq!([0., 0.25, 0.5, 0.75, 1., 1.5].map(|t| send_out_frame(track, t, 0.5, 1.)), [0., 30., 60., 90., 120., 150.]);
+        assert_eq!((at(track, 0.5).eye[0], at(track, 1.).eye[0], at(track, 90.).eye[0]), (0.5, 1., 2.), "held on its last frame");
+        // A track with no such moments runs at its own pace from the start.
+        let plain = Clip { fps: 60., position: track.position.clone(), rotation: track.rotation.clone(), ..Clip::default() };
+        assert_eq!(send_out_frame(&plain, 0.5, 0.5, 1.), 30.);
+    }
+
+    #[test]
+    fn no_table_no_clip() {
+        assert_eq!(Waiting::default().pose(&parse(""), &[], 0.), None);
+        assert_eq!(Waiting::default().pose(&parse(r#"{"clips":[{"name":"w_f_1","fps":0,"avoid":[],"fov":0.4,"position":[],"rotation":[]}]}"#), &[], 0.), None);
+    }
+}
