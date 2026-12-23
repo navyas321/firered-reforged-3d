@@ -236,3 +236,12 @@ def test_a_town_s_and_a_route_s_path_tiles_are_path_floor():
     # indoors the same numbers are a room's tiles
     room = make.zone(dict(PLACE, cells=cells, tilesets=["primary/general", "secondary/sevii_islands_123"]), {"floor": "woodenfloor", "light": "room"})
     assert room["floor_kinds"] == {"f": "woodenfloor"} and "p" not in "".join(room["floor"])
+
+
+def test_a_made_place_keeps_fire_red_s_boulder_switches_and_holes():
+    """Tanoby Key: seven switches and not one on the made floor's layer, so no boulder ever stayed."""
+    behaviors = list(BEHAVIORS)
+    behaviors[3], behaviors[4] = 0x20, 0x66
+    fr = dict(PLACE, behaviors=behaviors)
+    got = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"]
+    assert [a["behavior"] for a in got] == [0x20, 0x66], got
