@@ -1016,6 +1016,16 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
+        // A lift's doors lead where the ride says (`Map::dynamic_warps`, no warp of the zone's): they stay, on their cells of the zone,
+        // with FireRed's own behaviour (the mat one walks out over).
+        for at in &place.dynamic_warps {
+            let to = plan_cell(&known, *at).unwrap_or(*at);
+            if new.in_bounds(to) {
+                let i = to.1 as usize * new.width() + to.0 as usize;
+                new.behaviors[i] = place.behavior(*at);
+                new.dynamic_warps.push(to);
+            }
+        }
         counters(&mut new);
         floors_meet(&mut new, place);
         cycling_slope(&mut new, place);
