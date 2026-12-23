@@ -256,7 +256,7 @@ pub(super) fn drive(
                     let at = on_ground(&scenery, prefs.letsgo_scenery, &s.game.map, at);
                     let to_eye = eye.translation() - at;
                     let e = models::spawn(&mut c, &catalog, k, models::Role::Shown, at);
-                    c.entity(e).insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
+                    c.entity(e).try_insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
                     sheet.crowd_shown.push(e);
                 }
                 sheet.sub = 1;
@@ -323,7 +323,7 @@ pub(super) fn drive(
                 let at = on_ground(&scenery, prefs.letsgo_scenery, &s.game.map, player + ahead * 2.4 + side * 0.9);
                 let to_eye = eye.translation() - at;
                 let e = models::spawn(&mut c, &catalog, &key, models::Role::Shown, at);
-                c.entity(e).insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
+                c.entity(e).try_insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
                 sheet.shown = Some(e);
                 sheet.sub = 1;
                 sheet.since = 0.;
@@ -384,7 +384,7 @@ pub(super) fn drive(
                     // Beside the foe, facing the player's side as the foe does.
                     let at = battle_stage::spot(1) + Vec3::new(1.3, 0., 0.);
                     let e = models::spawn(&mut c, &catalog, &key, models::Role::Shown, at);
-                    c.entity(e).insert(Transform::from_translation(at).with_rotation(battle_stage::facing(1)));
+                    c.entity(e).try_insert(Transform::from_translation(at).with_rotation(battle_stage::facing(1)));
                     sheet.shown = Some(e);
                 }
                 sheet.sub = 2;

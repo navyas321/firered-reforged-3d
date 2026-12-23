@@ -54,6 +54,9 @@ def grey_road(proto, fm, x, z):
 
 def said_rows(rows, holes, res, weight):
     """The height file's `hole_soil` rows with every hole sample, and every sample already given a weight, on a cell FireRed speaks for ('0' or '9')."""
+    if rows is None:      # no model of the map says a soil weight (lavender): every hole sample is FireRed's to say; no word, no rows, as it came
+        got = said_rows([''.join('.' for _ in line) for line in holes], holes, res, weight)
+        return got if any(ch != '.' for line in got for ch in line) else None
     out = []
     for j, row in enumerate(rows):
         line = []

@@ -9,6 +9,7 @@ import os
 import re
 import statistics
 
+import cave_marks
 import hole_outline
 
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
@@ -210,16 +211,33 @@ def rock_thing(fm, x, z):
 # are the plain floor of Rock Tunnel and Diglett's entrances.
 PATCHES = {'altering_cave': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
            'tanoby_key': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
+# cave-floor-marks: the pale square and ring floors of the Dotted Hole and Ruby Path and Lost Cave's yellow sand, the same numbers in three tile sets
+PATCH_TILES = frozenset((755, 756, 757, 760, 761, 763, 764, 765, 768, 769, 771, 772, 773))
+PATCH_SETS = ('secondary/navel_rock', 'secondary/mt_ember', 'secondary/cave')
+PATCH_MIDDLE = 764       # the tile of such a patch that is all patch: its colour is the patch's
 
 
 def floor_patch(fm, x, z):
-    """Whether the walked cell is a floor patch."""
-    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
-    return fm['tiles'][z][x] != 'X' and metatile >= 640 and metatile in PATCHES.get(fm.get('id'), ())
+    """Whether the walked cell is a floor patch: one of the maps of PATCHES, or a patch tile of a tile set of PATCH_SETS where such tiles are the smaller part of
+    the floor (a patch is laid on a floor; where they cover most of it they are the floor)."""
+    w = len(fm['tiles'][0])
+    metatile = fm['cells'][z * w + x] & 0x3ff
+    if fm['tiles'][z][x] == 'X' or metatile < 640:
+        return False
+    if metatile in PATCHES.get(fm.get('id'), ()):
+        return True
+    # a Sevii cave: Mt. Moon and Victory Road draw these numbers too, and their floors are Let's Go's own
+    if fm.get('id') in PATCHES or not is_sevii(fm) or metatile not in PATCH_TILES or (fm.get('tilesets') or [None, None])[1] not in PATCH_SETS:
+        return False
+    walked = [fm['cells'][j * w + i] & 0x3ff for j, row in enumerate(fm['tiles']) for i, ch in enumerate(row) if ch != 'X']
+    return 2 * sum(m in PATCH_TILES for m in walked) < len(walked)
 
 
 def made_rock(fm, x, z):
-    """The stone a made cave stands on a blocked cell: FireRed's boulder or rubble, or a boulder for a rock that stands free (no blocked cell beside it), or None."""
+    """The stone a made cave stands on a blocked cell: FireRed's braille plate, its boulder or rubble, or a boulder for a rock that stands free (no blocked cell
+    beside it), or None."""
+    if fm['tiles'][z][x] == 'X' and (x, z) in cave_marks.braille_cells(fm):
+        return 'plate'
     free = fm.get('lone_rocks') and fm['tiles'][z][x] == 'X' and all(
         0 <= z + dz < len(fm['tiles']) and 0 <= x + dx < len(fm['tiles'][0]) and fm['tiles'][z + dz][x + dx] != 'X' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
     return rock_thing(fm, x, z) or ('boulder' if free else None)
@@ -338,7 +356,7 @@ def spring_rim_picture(dst):
         for x in range(64):
             if y % 32 < 2 or (x + 16 * (y // 32)) % 32 < 2:
                 out.putpixel((x, y), joint)
-    out.save(dst)
+    save_picture(out, dst)
     return dst
 
 
@@ -902,11 +920,36 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     shafts and pits the plan lays (cave_plan.py): of the floors only the pond beds' are made here."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall, tops = [], [], []
+
+    def bare(x, z):      # no floor quad on this cell
+        return is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds)
+
+    # BUG-fe5e733b: a ledge is a step on a made floor too: the floor is flat at each side's own height up to the ledge's line, and a face stands on it
+    # (spread over two cells the drop left the game's lip in the air, a green bar across the lawn).
+    steps = {}      # (cell, the side of it the line lies on)
+    for z, row in enumerate(fm['tiles'] if floors else ()):
+        for x, c in enumerate(row):
+            d = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}.get((fm.get('behaviors') or [0] * (w * h))[z * w + x]) if c == 'L' else None      # world_fill.rs ledge_drop
+            nx, nz = (x + d[0], z + d[1]) if d else (-1, -1)
+            if not (0 <= nx < w and 0 <= nz < h) or bare(x, z) or bare(nx, nz):
+                continue
+            high, low = ground(x, z), ground(nx, nz)
+            if high - low <= STEP_FACE_MIN:
+                continue
+            steps[((x, z), d)] = steps[((nx, nz), (-d[0], -d[1]))] = True
+            a = (x + d[0] * .5 - d[1] * .5, z + d[1] * .5 + d[0] * .5)
+            b = (x + d[0] * .5 + d[1] * .5, z + d[1] * .5 - d[0] * .5)
+            wall.append([(a[0], low, a[1]), (b[0], low, b[1]), (b[0], high, b[1]), (a[0], high, a[1])])
+
+    def corner(x, z, dx, dz):
+        on_line = ((x, z), (int(dx * 2), 0)) in steps or ((x, z), (0, int(dz * 2))) in steps
+        return ground(x, z) if on_line else ground(x + dx, z + dz)
+
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds):
+            if bare(x, z):
                 continue
-            floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+            floor.append([(x + dx, corner(x, z, dx, dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):
         top = ground(x, z) + looks['wall_height']
         if side is None:
@@ -1222,7 +1265,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, f
     for kind, quads in sorted(faces.items()):
         if not quads:
             continue
-        if (kind.startswith('floor') or kind in ('top', 'ledge')) and pictures[kind] and os.path.exists(pictures[kind]):      # rule P: a strip cannot reach a face that looks up, whatever chose it
+        base = kind.split('@')[0]      # `top@rock`: a top in another picture
+        if (kind.startswith('floor') or base in ('top', 'ledge')) and pictures[kind] and os.path.exists(pictures[kind]):      # rule P: a strip cannot reach a face that looks up, whatever chose it
             wide, high = picture_size(pictures[kind])
             if wide >= 3 * high:
                 raise SeviiError(f'{os.path.basename(path)}: the kind {kind} looks up and its picture {os.path.basename(pictures[kind])} is a strip ({wide} by {high})')
@@ -1233,7 +1277,7 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, f
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind in ('wall', 'wall2', 'top', 'ledge', 'rim') and ny / ln >= FLOOR_NORMAL:
+            if base in ('wall', 'wall2', 'top', 'ledge', 'rim') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):
@@ -1248,7 +1292,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, f
             nrm += [n] * 4
             uv += tex
             idx += [k, k + 2, k + 1, k, k + 3, k + 2] if kind.startswith('floor') else [k, k + 1, k + 2, k, k + 2, k + 3]
-        mid = g.material('sevii_' + kind, pictures[kind], False, False)
+        mid = g.material('sevii_' + kind, pictures[kind], False, False)      # (by kind: a material is kept once a key, so each picture has its own)
+        g.j['materials'][mid]['name'] = 'sevii_' + base      # the name the game knows
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
         if foot and not kind.startswith('floor'):
@@ -1309,9 +1354,25 @@ def step_faces(fm, ground, rock, rate, work):
         faces.update(floor_greystep=treads, greyfront=fronts, floor_nose=noses)
         for kind, rgb in (('floor_greystep', STEP_GREY), ('greyfront', STEP_GREY), ('floor_nose', STEP_WHITE)):
             png = os.path.join(work, 'step_%s.png' % kind)
-            Image.new('RGB', (16, 16), rgb).save(png)
+            save_picture(Image.new('RGB', (16, 16), rgb), png)
             pictures[kind], rates[kind] = png, 1.0
     return faces, pictures, rates
+
+
+# FireRed's mountain rock in the general tileset (the tan mounds and their faces): no grass grows on it (BUG-9f535b9a: before the Trainer Tower)
+MOUNTAIN_ROCK = frozenset((*range(0x68, 0x6E), *range(0x70, 0x74), 0x75, *range(0x78, 0x7E), 0x80, 0x82, 0x88, 0x8A, 0x90, 0x92, 0x98, 0x99, 0x9A, 0xA0, 0xA2,
+                           0xA8, 0xAA, 0xB2, 0xB3, 0xBA, 0xBB, 0x10F, 0x117, 0x11F))
+
+
+def rock_wall_cell(fm, x, z):
+    """Whether FireRed draws the blocked cell (x, z) as bare rock: mountain rock of the general tileset, or a secondary tileset's BARE_ROCK."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] != 'X' or not fm.get('cells'):
+        return False
+    mt, sets = fm['cells'][z * w + x] & 0x3ff, fm.get('tilesets') or []
+    if mt < 640:
+        return 'primary/general' in sets and mt in MOUNTAIN_ROCK
+    return any(mt in BARE_ROCK.get(t, frozenset()) for t in sets)
 
 
 def bare_rock_tops(fm):
@@ -1323,11 +1384,25 @@ def bare_rock_tops(fm):
 
 
 def rock_tops(fm, faces, pictures, rates):
-    """navel-rock-exterior-133: on a map of bare rock the tops and the lips of its walls wear the donor's rock ground, not its grass."""
-    if 'floor_rock' in pictures and bare_rock_tops(fm):
-        for kind in ('top', 'lip', 'ledge'):
-            if faces.get(kind):
-                pictures[kind], rates[kind] = pictures['floor_rock'], rates['floor_rock']
+    """navel-rock-exterior-133: on a map of bare rock the tops and the lips of its walls wear the donor's rock ground, not its grass. On any other map the
+    lid or lip of a cell FireRed draws as bare rock does (BUG-9f535b9a): those faces go to a kind of their own, `top@rock`, which keeps the material's
+    name (write_faces), so the game treats it as the made rock it is."""
+    if 'floor_rock' not in pictures:
+        return
+    whole = bare_rock_tops(fm)
+    for kind in ('top', 'lip', 'ledge'):
+        if not faces.get(kind):
+            continue
+        if whole:
+            pictures[kind], rates[kind] = pictures['floor_rock'], rates['floor_rock']
+            continue
+        rock, rest = [], []
+        for q in faces[kind]:
+            x, z = (int(math.floor(sum(p[i] for p in q) / len(q) + 0.5)) for i in (0, 2))
+            (rock if rock_wall_cell(fm, x, z) else rest).append(q)
+        if rock:
+            faces[kind], faces[kind + '@rock'] = rest, rock
+            pictures[kind + '@rock'], rates[kind + '@rock'] = pictures['floor_rock'], rates['floor_rock']
 
 
 # cave-own-colours (BUG-227b642e, BUG-c9bb7c76): how far (Euclidean, 0..255 a channel) a made cave's floor or wall may lie from the mean colour of its own

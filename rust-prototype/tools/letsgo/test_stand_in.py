@@ -720,3 +720,17 @@ def test_the_setup_row_names_berry_forest_and_pattern_bush():
     row = json.load(open(os.path.join(HERE, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'berry-forest-and-pattern-bush-are-made-from-lets-gos-forest-floor.json'), encoding='utf-8'))
     assert row['at'] == '1.3.2' and row['areas'] == ['berry_forest', 'pattern_bush']
+
+
+def test_a_ledge_on_a_made_floor_is_a_step_with_a_face_not_a_slope():
+    """BUG-fe5e733b (Berry Forest (44, 37)): the made floor spread a ledge's drop over two cells, so the game's grass lip stood in the air over it as a
+    green bar. The floor is flat on each side of the ledge's line and a face stands on the line."""
+    fm = made(['...', 'LLL', '...'], 'secondary/cave')
+    fm['behaviors'] = [0] * 3 + [0x3b] * 3 + [0] * 3
+    ground = lambda x, z: min(0.5, max(0.0, 2 * (1.75 - z)))      # the walk grid: 0.5 to z 1.5, down to 0 at 1.75
+    faces = stand_in.made_faces(fm, ground, dict(wall_height=2.0), lambda x, z: False)
+    for q in faces['floor']:
+        row = round(sum(p[2] for p in q) / 4)
+        assert {p[1] for p in q} == ({0.5} if row < 2 else {0.0}) or row == 0, (row, q)
+    line = [q for q in faces['wall'] if all(abs(p[2] - 1.5) < 1e-6 for p in q)]
+    assert len(line) == 3 and all(sorted({p[1] for p in q}) == [0.0, 0.5] for q in line), line

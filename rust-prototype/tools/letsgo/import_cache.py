@@ -159,6 +159,9 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    # a sign's cell takes no tree and no fill (sign-cells)
+    ('area_rules', 'sign_cells'),
+    ('area_rules', 'signs_kept'),
     ('import_letsgo_field', 'walls_kind'),
     # the Pallet bank's end piece squared on copies (pallet-bank-end)
     ('bank_end', 'square_toe'),
@@ -174,6 +177,7 @@ RELEASED_FUNCTIONS = (
     ('glb_stage', 'read'),
     ('glb_stage', 'staged'),
     ('glb_stage', 'put'),
+    ('glb_stage', 'again'),
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),
@@ -352,6 +356,7 @@ RELEASED_FUNCTIONS = (
     ('mips', 'chain'),
     ('mips', 'clamp_ramps'),
     ('mips', 'is_ktx2'),
+    ('mips', 'file_stamps'),
     ('mips', 'ktx2'),
     ('mips', 'picture'),
     ('mips', 'rehash_manifest'),

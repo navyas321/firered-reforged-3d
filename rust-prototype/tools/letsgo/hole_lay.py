@@ -50,7 +50,8 @@ class ModelGround:
 
     def wears(self, name):
         """Whether a face of material `name` is ground that is laid."""
-        return terrain.is_ground(name, self.cave) and name not in self.cards
+        # a boulder's rock counts as ground by its kind: it stands on the ground and is never cut or laid (C39)
+        return terrain.is_ground(name, self.cave) and name not in self.cards and scenery_kinds.standing_piece(name) is None
 
     def at(self, x, z):
         """(height, material) of the ground at a point, the face nearest the walked height; None where the model has none."""

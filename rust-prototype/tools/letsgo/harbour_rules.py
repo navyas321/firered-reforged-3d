@@ -3,7 +3,7 @@
 R2  Every walkable cell has ground of its own place: a walkable sample with no Let's Go ground, or with water over it, gets a quad at walking
     height in the material of the nearest Let's Go walk surface (planks, asphalt, tile) within `REACH` cells, written as `<map>_walk.glb`; it is no
     longer a hole of the height map. Kit grass stays where the nearest surface is grass (the sample stays a hole).
-R3  Land ends where walking ends: `drop_far_land` is the importer's `drop` clause for the triangles of walk surfaces (bridge, paving, walk kinds) whose
+R3  Land ends where walking ends: the deck step (deck.py) lays and cuts the walk surfaces; this was the importer's `drop` clause for the triangles of walk surfaces (bridge, paving, walk kinds) whose
     middle lies on a FireRed water cell within two cells of a walkable cell.
 
 Standard library, numpy (through terrain) and the importer's own readers.
@@ -43,37 +43,6 @@ def near_water_cells(fm, near=NEAR):
             and any((x + dx, z + dz) in walk for dx in range(-near, near + 1) for dz in range(-near, near + 1))}
 
 
-SKIRT_MATERIAL = 'block01_area09_grass01'   # the harbour's concrete block under a quay or pier: its sides are named for grass (kind ground)
-LEVEL_SAME = 0.1                            # cells' walking levels this close are one level
-SKIRT_STEP = 0.75                           # cells either side of a face's middle, outward from its outer edge
-
-
-def skirt_over_water(name, corners, tiles, walk=None, level=None):
-    """BUG-1aadb31e (the lime bar on the water): a vertical side face of the harbour's block (material `block01_area09_grass01*`, three
-    corners (x, z) in cells, in a line) with a FireRed water cell beside it, judged from the face's outer edge: the cells `SKIRT_STEP` either
-    side of its middle (across the line), never its middle. FireRed has no grass bank there, so the face goes.
-    vermilion-pier-end: with `walk` (the cells one walks on, `walk_cells`) and `level` (a cell -> its walking height) a face between two walked cells
-    whose levels lie within `LEVEL_SAME` goes too (both sides pier: the block's inside, which wore the grass picture as a lime line at the quay's end where
-    the deck's two layers step); a land cell one does not walk stays, and so does a face between two levels further apart (a step)."""
-    if not (name or '').lower().startswith(SKIRT_MATERIAL):
-        return False
-    (ax, az), (bx, bz), (cx, cz) = corners
-    if abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) > 1e-4:
-        return False                                   # a flat triangle: the block's top or bottom
-    ends = max(((p, q) for p in corners for q in corners), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
-    # a long face that runs off the map is judged on the part of it the map holds (BUG-ff9383fb: a lip along x from the quay's end out past the edge)
-    (px, pz), (qx, qz) = [(min(max(x, -0.5), len(tiles[0]) - 0.5), min(max(z, -0.5), len(tiles) - 0.5)) for x, z in ends]
-    length = math.hypot(qx - px, qz - pz)
-    if length < 1e-6:
-        return False
-    mx, mz, nx, nz = (px + qx) / 2, (pz + qz) / 2, -(qz - pz) / length, (qx - px) / length
-    sides = [area_rules.cell_of(mx + sign * SKIRT_STEP * nx, mz + sign * SKIRT_STEP * nz) for sign in (1, -1)]
-    for x, z in sides:
-        if 0 <= z < len(tiles) and 0 <= x < len(tiles[z]) and tiles[z][x] == 'W':
-            return True
-    if walk is None or level is None or not all(c in walk for c in sides):
-        return False
-    return abs(level(sides[0]) - level(sides[1])) <= LEVEL_SAME
 
 
 def place_from_warps(fm, like):
@@ -231,48 +200,7 @@ def pieces_on(parts, mats, cells):
 DECK = 0.05         # tiles: the vertices of a bridge piece within this of its top are its deck
 
 
-def bridge_stays_whole(material):
-    """BUG-85f4b3db (the jetty's planks): True for a material of the town's bridge (`roadbrige*`). A bridge piece `bridge_pieces_off` leaves in is drawn
-    WHOLE: the town's dry-cell test (a triangle's middle and corners over dry cells the pier leaves bare) is for the town's ground and cut its planks
-    over the water and over the pier's cells away (276 of 1316 triangles stayed). Bridge is no standing thing and blocks no cell."""
-    return bool(material) and material.split('|')[0].startswith('roadbrige')
-
-
 DECK_STEP = 0.1     # tiles: the spacing of the points a bridge piece's deck is judged at
-
-
-def deck_dry_share(deck, dry, step=DECK_STEP):
-    """BUG-85f4b3db: the share (0..1) of the box of `deck` (its vertices) that lies over `dry` cells, measured at points `step` apart, each in the middle
-    of its step (a plank's end on a cell's edge is never counted as lying over that cell: a vertex-count made a plank three cells over water, one
-    end on a dry cell's edge, half dry)."""
-    x0, x1 = min(v[0] for v in deck), max(v[0] for v in deck)
-    z0, z1 = min(v[2] for v in deck), max(v[2] for v in deck)
-    nx, nz = max(1, int(math.ceil((x1 - x0) / step - 1e-9))), max(1, int(math.ceil((z1 - z0) / step - 1e-9)))
-    over = sum(1 for i in range(nx) for k in range(nz) if area_rules.cell_of(x0 + (i + 0.5) * (x1 - x0) / nx, z0 + (k + 0.5) * (z1 - z0) / nz) in dry)
-    return over / (nx * nz)
-
-
-def bridge_pieces_off(parts, dry, below=DECK):
-    """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck does not lie MORE than half over cells the dock has
-    as dry land (`dry`; FireRed's water otherwise). The town's bridge is decided WHOLE by its deck, as the sea's rocks are (pieces_on): cut triangle
-    by triangle, the deck over the water went and the planks' vertical edges stayed, a row of thin spikes, and a jetty's planks ended in
-    jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top; the deck is its box (deck_dry_share), so a stray plank
-    over three water cells with one end on the jetty's edge goes with the water, and a half and half piece (a tie) goes too."""
-    out = set()
-    for p in parts:
-        if not p['mats'] or not all(bridge_stays_whole(m) for m in p['mats']):
-            continue
-        top = max(v[1] for v in p['verts'])
-        deck = [v for v in p['verts'] if v[1] >= top - below]
-        if deck_dry_share(deck, dry) * 2 <= 1:
-            out.add((p['group'], p['first']))
-    return out
-
-
-def partly_cut(full, kept, share=1 / 3):
-    """BUG-85f4b3db: [(piece, kept, total)] of the pieces of which more than `share` but not all of the triangles were dropped (full / kept:
-    {piece name: triangle count} of the model whole and as the dock draws it). A piece goes whole or stays whole: this list is empty."""
-    return [(k, kept.get(k, 0), t) for k, t in sorted(full.items()) if kept.get(k, 0) > 0 and (t - kept.get(k, 0)) > share * t]
 
 
 def node_triangles(path):
@@ -317,16 +245,6 @@ def undecked(cells, tris):
     return sorted(c for c in cells if not any(inside((c[0] + 0.5, c[1] + 0.5), t) for t in binned.get(c, ())))
 
 
-def drop_far_land(fm, bridge_cells=()):
-    """R3: a `drop(name, c)`-style test on a cell: True for a walk-surface triangle whose middle is on such a water cell. Cells under a bridge's
-    own footprint (`bridge_cells`: the cells FireRed's bridge is walked on) stay."""
-    water = near_water_cells(fm) - set(bridge_cells)
-
-    def drop(name, cell):
-        return cell in water and is_walk_surface(name)
-    return drop
-
-
 def _read(path):
     b = glb_stage.read(path)
     n = struct.unpack_from('<I', b, 12)[0]
@@ -339,14 +257,7 @@ def material_names(path):
 
 
 def _accessor(j, b, start, i):
-    a = j['accessors'][i]
-    v = j['bufferViews'][a['bufferView']]
-    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[a['type']]
-    fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
-    size = struct.calcsize(fmt)
-    stride = v.get('byteStride', size * comp)
-    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
-    return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+    return list(map(tuple, _accessor_np(j, b, start, i).tolist()))      # (one read of the whole run of bytes, not one unpack a vertex; the same values)
 
 
 _NP_FORMAT = {5126: '<f4', 5125: '<u4', 5123: '<u2', 5121: 'u1'}
@@ -845,7 +756,8 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     if not quads:
         return None
     g = gf2glb.GLB()
-    tmp = tempfile.mkdtemp()
+    holder = tempfile.TemporaryDirectory()      # the loose pictures go with the function (the file holds them)
+    tmp = holder.name
     by_mat = {}
     for cell, mat in quads:
         by_mat.setdefault(mat, []).append(cell)
@@ -919,6 +831,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     g.j['nodes'].append(dict(name='harbour_walk', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
+    holder.cleanup()
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
 
 
@@ -947,7 +860,8 @@ def write_stairs(path, tops, risers, rates, files=()):
     if not tops and not risers:
         return None
     g = gf2glb.GLB()
-    tmp = tempfile.mkdtemp()
+    holder = tempfile.TemporaryDirectory()      # the loose pictures go with the function (the file holds them)
+    tmp = holder.name
     by_mat = {}
     for quad, mat in tops:
         by_mat.setdefault(mat, ([], []))[0].append(quad)
@@ -995,6 +909,7 @@ def write_stairs(path, tops, risers, rates, files=()):
     g.j['nodes'].append(dict(name='cave_stairs', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
+    holder.cleanup()
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[], named=named, plain=plain)
 
 
@@ -1011,49 +926,3 @@ def one_water(has_sea, ponds, sea_levels):
 
 DECK_PAST = 0.51      # tiles: how far past the deck's cells a jetty's plank still belongs to it
 
-
-def planks_onto_deck(path, dry):
-    """BUG-85f4b3db (the jetty's planks, seen again in 1.3.2): the town's jetty stands half a cell off FireRed's cells, so the face at its end hung past
-    the dock's deck over the water, a lone brown plank. A vertex of a bridge material (bridge_stays_whole) over water, within DECK_PAST of a `dry` cell,
-    goes onto that cell's edge; the piece stays whole. Returns the number of vertices moved."""
-    import low_over_walked
-    import wet_rules
-    j, b, start = _read(path)
-    b = bytearray(b)
-    moved = 0
-
-    def onto(x, z):
-        near = None
-        for cx, cz in dry:
-            nx, nz = min(max(x, cx - 0.5), cx + 0.5), min(max(z, cz - 0.5), cz + 0.5)
-            d = max(abs(nx - x), abs(nz - z))
-            if near is None or d < near[0]:
-                near = (d, nx, nz)
-        return near if near and 1e-6 < near[0] <= DECK_PAST else None
-    for i, m in list(low_over_walked._nodes(j)):
-        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
-            mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-            if not bridge_stays_whole(mat.split('|')[0]):
-                continue
-            ai = p['attributes']['POSITION']
-            rows = [tuple(r) for r in _accessor(j, b, start, ai)]
-            n = 0
-            for k, v in enumerate(rows):
-                x, y, z = (m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
-                got = onto(x, z)
-                if got:
-                    step = low_over_walked._local(m, (got[1] - x, got[2] - z))
-                    rows[k] = tuple(v[r] + step[r] for r in range(3))
-                    n += 1
-            if n:
-                p['attributes']['POSITION'] = wet_rules._append(j, b, start, rows, ai)
-                moved += n
-    if moved:
-        b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
-        j['buffers'][0]['byteLength'] = len(b) - start
-        js = json.dumps(j, separators=(',', ':')).encode()
-        js += b' ' * ((4 - len(js) % 4) % 4)
-        binary = bytes(b[start:])
-        head = struct.pack('<II', len(js), 0x4E4F534A) + js
-        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
-    return moved

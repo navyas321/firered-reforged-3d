@@ -6,6 +6,7 @@ all four cells round it belong to the group) is a hill. Every TOP corner stands 
 that touch a TOP corner are drawn as quads between them in the picture of the ground beside the hill (top cells flat, edge cells sloping down to the sheet). The cells so
 drawn leave the fill (no rock there) and the cube (`hill` of the height file); a group cell no TOP corner touches (a thin arm) keeps its rock.
 Standard library and the importer's own readers (harbour_rules, wet_rules, gf2glb)."""
+import glb_stage
 import hashlib
 import json
 import os
@@ -137,22 +138,25 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     material = max(sorted(look), key=look.get)
     rate, src = rates[material]
-    png = None
+    png = holder = None
     j, b, start = harbour_rules._read(src)
     m = next((m for m in j['materials'] if m.get('name') == material), None)
     tex = m and m['pbrMetallicRoughness'].get('baseColorTexture')
     if tex is not None:
         image = j['images'][j['textures'][tex['index']]['source']]
         view = j['bufferViews'][image['bufferView']]
-        png = os.path.join(tempfile.mkdtemp(), 'hill.png')
+        holder = tempfile.TemporaryDirectory()      # the loose picture goes with the step
+        png = os.path.join(holder.name, 'hill.png')
         open(png, 'wb').write(b[start + view.get('byteOffset', 0):start + view.get('byteOffset', 0) + view['byteLength']])
     import terrain
     dst = os.path.join(out, FILE % mid)
     info = write(dst, quads(drawn, tops, lambda x, z: terrain.sample(res, grid, x, z)), material, rate, png)
+    if holder:
+        holder.cleanup()
     entry['scenes'].append(dict(path='letsgo/%s' % (FILE % mid), source='the hill mound: a grass mound over FireRed\'s blocked hill cells, in the ground picture beside it',
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     log('%s: hill mound: %d cell(s) in %s (%s)' % (mid, len(drawn), FILE % mid, material))
     return True

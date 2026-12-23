@@ -80,6 +80,39 @@ def hung_cells(files, fm, grid, res, holes=None):
     return out
 
 
+def bare_lips(files, fm, grid, res):
+    """BUG-5b47c98b: {walked cell: (the height above which its ground goes, the side it leans from)}: ground hanging over only the half of a walked cell beside
+    a cell nobody walks on, or beside a higher step, with nothing under it at the walked height anywhere it hangs: that cell's lip. A raised ground that
+    reaches past the middle is no lip and stays."""
+    faces = [tri for path in files for _, mat, tri in world_fit.glb_triangles(path, materials=True)
+             if wet_rules.GROUND((mat or '').split('|')[0]) and terrain.tri_normal_y(tri) > SLOPED]
+    at = collections.defaultdict(list)
+    for tri in faces:
+        for x in range(math.floor(min(v[0] for v in tri) + .5), math.floor(max(v[0] for v in tri) + .5) + 1):
+            for z in range(math.floor(min(v[2] for v in tri) + .5), math.floor(max(v[2] for v in tri) + .5) + 1):
+                if area_rules.walkable(fm, x, z):
+                    at[(x, z)].append(tri)
+    out = {}
+    for (cx, cz), here in at.items():
+        hung, held = set(), False
+        for dx in IN_CELL:
+            for dz in IN_CELL:
+                ground = terrain.sample(res, grid, cx + dx, cz + dz)
+                ys = [y for y in (_height_at(t, cx + dx, cz + dz) for t in here) if y is not None]
+                if any(HANG < y - ground < world_fit.WALK_TOP for y in ys):
+                    hung.add((dx, dz))
+                    held = held or any(abs(y - ground) <= UNDER for y in ys)
+        if not hung or held:
+            continue
+        for sx, sz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            # from a cell nobody walks on, or from the higher step beside it (a rim at a level step)
+            higher = not area_rules.walkable(fm, cx + sx, cz + sz) or terrain.sample(res, grid, cx + sx, cz + sz) - terrain.sample(res, grid, cx, cz) > HANG
+            if higher and all(dx * sx + dz * sz > 0 for dx, dz in hung):
+                out[(cx, cz)] = (terrain.sample(res, grid, cx, cz) + HANG, (sx, sz))
+                break
+    return out
+
+
 def lips(files, fm, grid, res):
     """{(x0, x1, z0, z1): the height above which the ground goes}: the near half of a blocked cell beside a walked one, where the walk ground is still low
     there and climbs to a sheet only in the far half, and the sheet starts before it: a flat slab with air under it (Route 3, x 19.5 to 20.15). A half a
@@ -94,6 +127,11 @@ def lips(files, fm, grid, res):
         for x in range(math.floor(min(v[0] for v in tri) + .5), math.floor(max(v[0] for v in tri) + .5) + 1):
             for z in range(math.floor(min(v[2] for v in tri) + .5), math.floor(max(v[2] for v in tri) + .5) + 1):
                 at[(x, z)].append(tri)
+    by_cell = collections.defaultdict(list)      # the steep faces by the cell of their middle: a face that closes a half has its middle in that half
+    for t in steep:
+        x, z = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
+        for c in {(math.floor(x + .5 + dx), math.floor(z + .5 + dz)) for dx in (-1e-6, 1e-6) for dz in (-1e-6, 1e-6)}:
+            by_cell[c].append(t)
     out = {}
     for cx, cz in sorted(at):
         if area_rules.walkable(fm, cx, cz):
@@ -119,7 +157,7 @@ def lips(files, fm, grid, res):
             x0, x1 = sorted((cx + 0.5 * dx, cx)) if dx else (cx - 0.5, cx + 0.5)
             z0, z1 = sorted((cz + 0.5 * dz, cz)) if dz else (cz - 0.5, cz + 0.5)
             closed = any(min(v[1] for v in t) <= low + UNDER and max(v[1] for v in t) >= sheet - UNDER
-                         and x0 < sum(v[0] for v in t) / 3 < x1 and z0 < sum(v[2] for v in t) / 3 < z1 for t in steep)
+                         and x0 < sum(v[0] for v in t) / 3 < x1 and z0 < sum(v[2] for v in t) / 3 < z1 for t in by_cell.get((cx, cz), ()))
             if not closed:
                 out[(x0, x1, z0, z1)] = low + HANG
     return out
@@ -161,6 +199,28 @@ def apply(out, mid, fm, entry, log=print):
         if n:
             cut += n
             e['sha256'] = wet_rules.hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    bare = bare_lips([f for _, f in scenes], fm, heights['grid'], heights['res'])
+    if bare:
+        taken = 0
+        for e, f in scenes:
+            n = wet_rules.cut_ground(f, {c: level for c, (level, _) in bare.items()}, up=ROUNDED)
+            if n:
+                taken += n
+                e['sha256'] = wet_rules.hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        if taken:
+            r, grid = heights['res'], heights['grid']
+            holes = [list(row) for row in heights.get('holes') or []] or [['0'] * len(grid[0]) for _ in grid]
+            for (cx, cz), (_, (sx, sz)) in bare.items():      # the game lays its ground on the half the lip left
+                for j in range(int(cz * r), int((cz + 1) * r)):
+                    for i in range(int(cx * r), int((cx + 1) * r)):
+                        if ((i + 0.5) / r - 0.5 - cx) * sx + ((j + 0.5) / r - 0.5 - cz) * sz > 0:
+                            holes[j][i] = '1'
+            heights['holes'] = [''.join(row) for row in holes]
+            with open(hpath + '.part', 'w', encoding='utf-8') as fh:
+                json.dump(heights, fh)
+            os.replace(hpath + '.part', hpath)
+            log('%s: %d ground triangle(s) of lips with nothing under them end at %d walked cell(s); the game lays the ground there (BUG-5b47c98b)' % (mid, taken, len(bare)))
+        cut += taken
     boxes = lips([f for _, f in scenes], fm, heights['grid'], heights['res'])
     if boxes:
         taken = 0

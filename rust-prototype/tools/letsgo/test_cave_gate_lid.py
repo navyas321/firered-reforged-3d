@@ -29,3 +29,16 @@ def test_a_caves_gate_keeps_no_flat_top_over_the_cells_he_walks(tmp_path):
     flat_high = [t for t in left if {round(v[1], 1) for v in t} == {2.8}]
     assert len(left) == 3 and len(flat_high) == 1 and min(v[0] for v in flat_high[0]) == 3.0, left
     assert hr.drop_gate_lid(path, fm) == 0
+
+
+def test_no_made_cliff_stands_on_the_cells_a_cave_gate_covers():
+    """A made map: rock all round a doorway at (3, 2). The gate's triangles span x 2 to 4: its posts' cells (2, 2) and (4, 2) are no wall."""
+    import gate_opening
+    import import_letsgo_field as field
+    fm = {'tiles': ['XXXXXXX', 'XXXXXXX', 'XXX.XXX', '.......'], 'behaviors': [0] * 28, 'cells': [0] * 28}
+    tris = [((1.6, 0.0, 1.6), (4.4, 0.0, 1.6), (4.4, 2.0, 2.4))]
+    built = field.sevii_built(fm, [], gate_opening.covered_cells(tris, fm['tiles']))
+    assert {(2, 2), (4, 2)} <= built
+    spared = field.sevii_spared(fm, built)
+    assert not field.sevii_wall_cell(fm, 2, 2, built, spared) and not field.sevii_wall_cell(fm, 4, 2, built, spared)
+    assert field.sevii_wall_cell(fm, 1, 0, built, spared), 'the cliff behind the gate stands'

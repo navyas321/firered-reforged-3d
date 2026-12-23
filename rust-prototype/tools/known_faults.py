@@ -1,7 +1,7 @@
 """The one list of known faults and left-out features: docs/known-faults.json. Two readers are made from it:
 
   python -I tools/known_faults.py readme          the README's list for "What doesn't work yet?" (one bullet per entry with in_readme)
-  python -I tools/known_faults.py notes           the release notes' "Known problems" section (every entry, grouped by kind)
+  python -I tools/known_faults.py notes           the release notes' "Known problems" section (faults and what is not built, grouped by kind)
   python -I tools/known_faults.py write-readme    puts the list into README.md between its heading and the release-notes line
 
 The README and the release notes are never written from memory: tools/test_known_faults.py fails when the README lists something the file does
@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILE = ROOT / 'docs' / 'known-faults.json'
 README = ROOT / 'README.md'
 KINDS = ('fault', 'not-built', 'left-out')
-KIND_TITLE = {'fault': 'Faults we know of', 'not-built': 'Not built yet', 'left-out': 'Left out on purpose'}
+KIND_TITLE = {'fault': 'Faults we know of', 'not-built': 'Not built yet'}
 HEADING = "**What doesn't work yet?**"
 TAIL = 'The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.'
 FORBIDDEN = ('BL-', 'BUG-', 'PR #', 'LG-', 'D-', 'MO-')   # no internal ids in public wording
@@ -49,7 +49,7 @@ def readme_lines(faults=None):
 def notes_section(faults=None):
     faults = load() if faults is None else faults
     out = ['### Known problems', '']
-    for kind in KINDS:
+    for kind in (k for k in KINDS if k != 'left-out'):   # owner 12-22: no page prints what is left out on purpose
         rows = [f for f in faults if f['kind'] == kind]
         if not rows:
             continue
@@ -61,21 +61,27 @@ def notes_section(faults=None):
 
 
 def readme_block(text):
-    """(start, end) of the lines between the heading and the tail line, and the lines themselves."""
+    """(lines, start, end): the list's part of the README, from its heading to the tail line. With no heading (an empty list
+    leaves it out) start and end are both the tail line."""
     lines = text.split('\n')
-    try:
-        h = lines.index(HEADING)
-    except ValueError:
-        raise SystemExit('README.md has no %s' % HEADING)
-    t = next((i for i in range(h + 1, len(lines)) if lines[i] == TAIL), None)
+    t = next((i for i, l in enumerate(lines) if l == TAIL), None)
     if t is None:
-        raise SystemExit('README.md: the line "%s" is missing after the heading' % TAIL)
-    return lines, h + 1, t
+        raise SystemExit('README.md: the line "%s" is missing' % TAIL)
+    h = lines.index(HEADING) if HEADING in lines[:t] else t
+    return lines, h, t
 
 
 def readme_listed(text):
     lines, a, b = readme_block(text)
-    return [l for l in lines[a:b] if l.strip()]
+    return [l for l in lines[a:b] if l.strip() and l != HEADING]
+
+
+def readme_text(text, faults=None):
+    """The README with its list made anew: heading and lines, or neither when the list is empty."""
+    lines, a, b = readme_block(text)
+    listed = readme_lines(faults)
+    lines[a:b] = [HEADING, ''] + listed + [''] if listed else []
+    return '\n'.join(lines)
 
 
 def main(argv):
@@ -85,10 +91,7 @@ def main(argv):
     elif cmd == 'notes':
         sys.stdout.write(notes_section())
     elif cmd == 'write-readme':
-        text = README.read_text(encoding='utf-8')
-        lines, a, b = readme_block(text)
-        lines[a:b] = [''] + readme_lines() + ['']
-        README.write_text('\n'.join(lines), encoding='utf-8', newline='')
+        README.write_text(readme_text(README.read_text(encoding='utf-8')), encoding='utf-8', newline='')
     else:
         print(__doc__)
         return 2

@@ -55,7 +55,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), (rooms, materials): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -94,7 +94,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let not_placed = if scenes == 0 { scenes_not_placed(&roots, &spawner, &residency.now) } else { 1 };
             let placing = usize::from(p.letsgo_scenery && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
-            let waiting = people_left + scenes + meshes + placing;
+            // A room come to from afar (Fly, a script, Escape Rope, a lift) was not asked for beforehand: its files are waited for.
+            let room = usize::from(p.letsgo_scenery && rooms.as_ref().zip(materials.as_ref()).is_some_and(|(r, m)| r.waiting(&s.world.map(&s.game.map).source, &server, m)));
+            let waiting = people_left + scenes + meshes + placing + room;
             if lifts(fade.calm, fade.dark, waiting) {
                 if waiting > 0 {
                     eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}, scenes being placed: {}",
@@ -147,8 +149,14 @@ pub(super) fn tell_the_game(fade: Res<Fade>, mut s: ResMut<super::Simulation>) {
 /// main.rs `RENDER_ASSET_BYTES_PER_FRAME`): a long frame in the dark is not seen, and the meshes handed over in it are on the GPU before
 /// the light comes back (`MeshHandover::on_the_way`). Kept to that limit, a map's meshes took the 2 s hold to prepare (hms-stutter6, 12-09).
 /// As the title's cover does (title_gate.rs, ST-5); the limit is put back when the lift starts, by this system only if it took it away.
-pub(super) fn upload_limit(fade: Res<Fade>, mut limit: ResMut<bevy::render::render_asset::RenderAssetBytesPerFrame>, mut lifted: Local<bool>) {
-    let dark = fade.alpha() >= 1.;
+/// The same rate while a placed picture waits for the uploads (stills-uploads, `flat_check::release_shots`): nobody plays those frames.
+pub(super) fn upload_limit(
+    fade: Res<Fade>,
+    mut limit: ResMut<bevy::render::render_asset::RenderAssetBytesPerFrame>,
+    mut lifted: Local<bool>,
+    shots: Query<(), With<crate::flat_check::PendingShot>>,
+) {
+    let dark = fade.alpha() >= 1. || !shots.is_empty();
     if dark && limit.max_bytes == Some(super::RENDER_ASSET_BYTES_PER_FRAME) {
         limit.max_bytes = Some(super::DARK_ASSET_BYTES_PER_FRAME);
         *lifted = true;
@@ -272,6 +280,30 @@ mod tests {
         app.world_mut().resource_mut::<Fade>().lift = Some(LIFT / 2.);
         app.update();
         assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::DARK_ASSET_BYTES_PER_FRAME));
+    }
+
+    /// stills-uploads: a placed picture is held until everything is uploaded (`release_shots`), so the dark rate holds while one waits, with the screen
+    /// light too: at 4 MiB a frame a camera at Cerulean waited some 100 s. The limit is back once the picture is taken.
+    #[test]
+    fn the_upload_limit_takes_the_dark_rate_while_a_picture_waits() {
+        use bevy::render::render_asset::RenderAssetBytesPerFrame;
+        let mut app = App::new();
+        app.insert_resource(Fade { root: Some(Entity::PLACEHOLDER), lift: Some(LIFT * 2.), ..default() });
+        app.insert_resource(RenderAssetBytesPerFrame::new(crate::RENDER_ASSET_BYTES_PER_FRAME));
+        app.add_systems(Update, upload_limit);
+        app.update();
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::RENDER_ASSET_BYTES_PER_FRAME), "light, no picture");
+        crate::flat_check::shoot_screen(&mut app.world_mut().commands(), "unused.png");
+        app.world_mut().flush();
+        app.update();
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::DARK_ASSET_BYTES_PER_FRAME), "a picture waits");
+        let world = app.world_mut();
+        let asked: Vec<Entity> = world.query_filtered::<Entity, With<crate::flat_check::PendingShot>>().iter(world).collect();
+        asked.into_iter().for_each(|e| {
+            world.despawn(e);
+        });
+        app.update();
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::RENDER_ASSET_BYTES_PER_FRAME), "taken: the limit is back");
     }
 
     /// The number put into one frame while hidden: finite (a whole map's 1.5 GB in one frame ended a run), over the usual limit, and room for the

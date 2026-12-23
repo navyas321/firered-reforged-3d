@@ -3981,7 +3981,7 @@ pub(super) fn sweet_keep_player(
             let Ok(m) = pieces.get(e) else { continue };
             let Some(mut own) = materials.get(&m.0).cloned() else { continue };
             own.extension.keep_from_scent();
-            c.entity(e).insert((MeshMaterial3d(materials.add(own)), ScentKept));
+            c.entity(e).try_insert((MeshMaterial3d(materials.add(own)), ScentKept));
         }
     }
 }
@@ -4012,11 +4012,11 @@ pub(super) fn sweet_tint_plain(
             let Some(base) = standard.get(&m.0) else { continue };
             let object = std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| people.get(a).is_ok_and(|who| !who.is_player()));
             let handle = cache.entry((m.0.id(), object)).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade, object))).clone();
-            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
         }
     } else if !worn.is_empty() {
         for (e, w) in &worn {
-            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().insert(MeshMaterial3d(w.0.clone()));
+            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().try_insert(MeshMaterial3d(w.0.clone()));
         }
         cache.clear();
     }
@@ -13370,6 +13370,8 @@ mod tower_tests;
 
 #[cfg(test)]
 mod flute_tests;
+#[cfg(test)]
+mod map_sound_tests;
 #[cfg(test)]
 mod fame_tests;
 #[cfg(test)]

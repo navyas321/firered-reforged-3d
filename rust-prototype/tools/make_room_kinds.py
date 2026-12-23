@@ -38,7 +38,7 @@ NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "room-kinds-nam
 STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
              "stairs down", "escalator up", "escalator down", "sea", "pool", "pier",
              "ship hull", "spin arrow", "stop pad", "warp pad", "floor mark", "hole", "gate", "railing", "invisible wall"]
-WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
+WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map"],
         "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
         "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],
         "porthole": ["window"], "blueprints": ["picture", "board"],
@@ -107,7 +107,8 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # (The first-aid box has no word above: Let's Go has none, and the Center's first-aid box is made by rule on its cell: D-1288 drew nothing, the owner reversed it 12-21.)
 # A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
-NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
+NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "town map": ["t002pc01/t002pc01_00:com_pc_map_01"],
+         "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 # hideout-plain-machines (BUG-6fc71f4d): B3F's wall machines are one part of its model, so no run took one and grey boxes stood: the Hideout's own
 # machine of B1F is set over FireRed's cells.
 SCOPED = {"machine": {"RocketHideout_B3F": {"piece": "t007r08/t007r0801_00:machine05_001+machine_01_002", "repeat": True}},
@@ -116,6 +117,8 @@ SCOPED = {"machine": {"RocketHideout_B3F": {"piece": "t007r08/t007r0801_00:machi
           "monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
+          # ROOMS-WHOLE rule 6: Let's Go has no Network Machine (a loop machine of another building stood there as a white tub): FireRed's tall machine is made.
+          "network machine": {"OneIsland_PokemonCenter_1F": {"made": "network"}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
           # statue-figures-rest: FireRed draws a creature on the pedestal in these rooms (read from the tileset pictures: the plinth's upper half stands on the cell above), so
           # the statue is the League's figure on its pedestal, not Let's Go's bare plaque. A released room's pin gives way to it.
@@ -128,7 +131,7 @@ WALKABLE = [
     ("Building", [0x043, 0x044, 0x045, 0x046, 0x053, 0x056, 0x05b, 0x05c, 0x05e], "rug",
      "green rug with a dotted border (Red's house, both floors); walkable"),
     ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
-    ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
+    ("Building", [0x04b, 0x04e], "chair", "rooms-read-c: the blue chair with its back beside the table (six houses); walked on"),
     # 0.17.1 (the Elite Four's rooms): the metatiles the story's scripts set (setmetatile) are named too, or the room falls back to blocks
     # the moment the way in shuts (CloseEntry, Lance's SetEntryClosed) or the door opens (SetDoorOpen, OpenDoorLance).
     ("PokemonLeague", [0x29d, 0x29e, 0x29f, 0x2a5, 0x2a6, 0x2a7], "wall", "0.17.1: the way in, shut behind the player (setmetatile)"),
@@ -292,10 +295,13 @@ def make(names, root):
     # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
     # silph-desks-blocks: no room of Let's Go's Silph has a desk to fill FireRed's tables: one maker makes them on every floor.
     kinds["office desk"] = {"class": "piece", "letsgo": [], "made": "office_desk"}
+    # rooms-read-c: Let's Go has no microscope (a table or a desk borrowed would hold none): it is made by rule on its stand.
+    kinds["microscope"] = {"class": "piece", "letsgo": ["table", "desk"]}
     # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
     kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     # D-1389: a harbour's rails stand on floor as pieces; quay_room lays the handrail on each run.
     kinds["quay rail"] = {"class": "piece", "letsgo": [], "made": "quay_rail"}
+    kinds["gold gravestone"] = {"class": "piece", "letsgo": [], "made": "gold_grave", "repeat": True}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     # the Fighting Dojo's two windows are round with a cross of bars (BUG-6804e1f8): Let's Go's window part is a square dark one.
     kinds["round window"] = {"class": "wall", "letsgo": [], "made": "porthole"}
@@ -313,6 +319,8 @@ def make(names, root):
         kinds[name] = {"class": "piece", "letsgo": [], "made": how}
     # a fence or a railing that stands across cells (the quay's, the roof's, the pen's): low, made by rule, never a full wall.
     kinds["rail"] = {"class": "piece", "letsgo": [], "made": "rail"}
+    # rooms-next: the table with a stack of papers of Silph's and the Hideout's floors (it was read as a computer).
+    kinds["papers"] = {"class": "piece", "letsgo": [], "made": "papers"}
     # the galley's sinks: a kitchen unit of the room's own; where no model holds one, the worktop made by rule.
     if "sink" in kinds:
         kinds["sink"]["made"] = "counter"
@@ -322,7 +330,7 @@ def make(names, root):
     kinds["shelf"]["parts"] = {"mart": ["objset05_a_01", "objset05_b_01", "objset05_a_02", "objset05_b_02", "objset04_01", "objset04_02"]}
     # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
-    kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
+    kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True, "made": "rug"}      # (made where the room's own model has no carpet)
     kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
     # walkable-furniture (owner 12-21): furniture on cells one walks on (rooms.rs WALKED_FURNITURE) is its base kind under the name "walked ...".
     for name, words in (("stool", ["chair", "stool"]), ("deck chair", ["chair"]), ("register", ["cashtray", "register"]), ("network machine", ["machine"]),

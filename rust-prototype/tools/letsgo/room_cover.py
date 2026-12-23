@@ -245,7 +245,9 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
 # found), drawn by the game as its own thin beam between the posts; a solid block there would be wrong. Left to a later look pass.
 NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block",
               # trainer-tower-roof-block: FireRed's aerial is thin and its upper cell is its shaft against the sky; a block or a second post there was a grey block.
-              "lamp post": "a thin aerial: nothing stands over its shaft"}
+              "lamp post": "a thin aerial: nothing stands over its shaft",
+              # the Pokemon Mansion's columns: two or three cells of FireRed's are one column; a second post or a block before and behind it is what was mended
+              "pillar": "one column stands on the middle of its cells"}
 
 
 def kind_groups(plan_pieces, kind):
@@ -1199,6 +1201,24 @@ def scaled_piece(src, dst, scale):
     return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3), round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
 
 
+WALL_TOP = 2.75      # a thing on the wall ends here at the latest: the game's wall is 2.8 high
+
+
+def under_the_wall(path):
+    """rooms-wall-top: a thing hung on the wall that reaches over the wall's top (the Celadon and Fuchsia gyms' windows, 2.85 high from 0.75) is pressed down to end
+    under it, its foot where it was and as wide as it was. Returns ([width, height, depth], [foot, top]), or None for one that already ends under it."""
+    j, binary, prims = _glb_prims(path)
+    pts = [v for p in prims for t in p[4] for v in t]
+    low, high = min(v[1] for v in pts), max(v[1] for v in pts)
+    if high <= WALL_TOP or low >= WALL_TOP:
+        return None
+    s = (WALL_TOP - low) / (high - low)
+    out = [(pr, names, comps, [tuple((v[0], low + (v[1] - low) * s) + tuple(v[2:]) for v in t) for t in tris]) for pr, _, names, comps, tris in prims]
+    _write_glb(path, j, binary, out, os.path.splitext(os.path.basename(path))[0])
+    size = [round(max(v[i] for v in pts) - min(v[i] for v in pts), 3) for i in (0, 2)]
+    return [size[0], round(WALL_TOP - low, 3), size[1]], [round(low, 3), WALL_TOP]
+
+
 # mansion-rubble: one stone of a heap: the rubble's own rock drawn this wide and deep, its height between the two; stones this far apart, in cells
 HEAP_STONE, HEAP_HIGH, HEAP_STEP = 0.72, (0.32, 0.78), 0.38
 
@@ -1338,6 +1358,29 @@ def run_pieces(src, dest, stem, runs):
         got = scaled_piece(src, os.path.join(dest, file), run_scale(size, r))
         made.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + file, "size": got})
     return made
+
+
+POT_WIDE = 1.2      # a plant no wider than this is one pot; a wider one is a planter, laid as it is
+
+
+def pots_in_a_row(path, want):
+    """rooms-read-b: FireRed draws a pot on each cell of a run of potted plants; `path` (one pot, standing for the whole run) is rewritten as a copy of it on
+    each cell of `want`'s width, none wider than a cell. Returns the new size [width, height, depth], or None where the run is one cell or the piece is
+    a planter."""
+    j, binary, prims = _glb_prims(path)
+    pts = [v for p in prims for t in p[4] for v in t]
+    wide, deep = (max(v[i] for v in pts) - min(v[i] for v in pts) for i in (0, 2))
+    n = int(round(want[0]))
+    if n < 2 or max(wide, deep) > POT_WIDE:
+        return None
+    s = min(1.0, 0.92 / max(wide, deep))
+    mid = [(max(v[i] for v in pts) + min(v[i] for v in pts)) / 2 for i in (0, 2)]
+    step = want[0] / n
+    offs = [-want[0] / 2 + (k + 0.5) * step for k in range(n)]
+    copies = [(pr, names, comps, [tuple(((v[0] - mid[0]) * s + x, v[1] * s, (v[2] - mid[1]) * s) + tuple(v[3:]) for v in t) for x in offs for t in tris])
+              for pr, _, names, comps, tris in prims]
+    _write_glb(path, j, binary, copies, None)
+    return [round(offs[-1] - offs[0] + wide * s, 3), round(max(v[1] for v in pts) * s, 3), round(deep * s, 3)]
 
 
 def rail_end(src, dst, want, side=0.35):

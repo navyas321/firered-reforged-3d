@@ -459,6 +459,21 @@ def standing_pieces(tris, place, owner=None):
     return out
 
 
+def trunk_pieces(pieces):
+    """{vertex: piece index} of the trunks among `standing_pieces`' pieces."""
+    return {v: i for i, p in enumerate(pieces) if p['kind'] == 'tree' and p['foot'] is not None for v in p['verts']}
+
+
+def owners_on(owner, trunk_of, corners):
+    """`owner` ({crown vertex: a corner of its trunk}) over a trunk that lost faces: a crown whose trunk corner is not among `corners` (the vertices
+    the trunks still draw or keep) is handed to the least of them on the same trunk (`trunk_of`, trunk_pieces). A trunk with none left keeps its corner."""
+    stays = {}
+    for v in corners:
+        if v in trunk_of and (trunk_of[v] not in stays or v < stays[trunk_of[v]]):
+            stays[trunk_of[v]] = v
+    return {v: t if t in corners or t not in trunk_of else stays.get(trunk_of[t], t) for v, t in owner.items()}
+
+
 class TreeCrownOwner(Exception):
     """A crown that standing_pieces cannot hang from its trunk: no owner, or an owner trunk that is not drawn."""
 

@@ -20,4 +20,4 @@ Only the newest stable version gets fixes. A fault found after a stable release 
 
 ## Known problems
 
-The release notes list the faults we know of, what is not built yet and what is left out on purpose. Check them before you report.
+The release notes list the faults we know of and what is not built yet. Check them before you report.

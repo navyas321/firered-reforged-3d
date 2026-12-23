@@ -597,7 +597,7 @@ const WARM_SCALE: f32 = 0.02;
 pub(super) fn spawn_warm(c: &mut Commands, catalog: &Catalog, key: &str, at: Vec3) -> Entity {
     let spot = at - Vec3::Y;
     let e = spawn(c, catalog, key, Role::Warm, spot);
-    c.entity(e).insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
+    c.entity(e).try_insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
     e
 }
 
@@ -799,6 +799,8 @@ pub(super) struct Scenery {
     pub came_out: std::sync::Mutex<Option<(String, usize)>>,
     /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
     pub rides_ship: HashMap<String, Vec<usize>>,
+    /// The scenes drawn only while a cell has its metatile (the manifest's `while_shut`: a door a script opens), by map id and scene number.
+    pub while_shut: HashMap<(String, usize), (firered_native_prototype::Cell, u16)>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// sea-edge-overlap: the cells past an edge that the map's own sea sheet covers (the manifest's `sea_reach`: side, first and last cell along the edge, tiles of reach),
@@ -867,6 +869,10 @@ pub(super) struct Heights {
     /// BUG-2561de2a: the cells a Sevii island's made cliff stands on (the importer's `made_rock`). The camera boom stops at them: their cover would let it pass as a
     /// thing that fades, and the made cliff is no such thing. Empty on every other map.
     pub made_rock: std::collections::HashSet<(i32, i32)>,
+    /// BUG-7ea60fd9 (F3, F4 of one far ground; the import's `far_reach`): the lawn the map's model wears (its asset label, how often it runs in a tile), and how
+    /// far the model's land goes past each edge ('w', 'e', 'n', 's': for each row or column, tiles and the height there in the file's frame). None, empty: none.
+    pub far_lawn: Option<(String, f32)>,
+    pub land_reach: Vec<(char, Vec<(f32, f32)>)>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
@@ -896,7 +902,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ledge_paved: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], far_lawn: None, land_reach: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ledge_paved: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1149,7 +1155,11 @@ impl Scenery {
         let cell = (x.round() as i32, z.round() as i32);
         let level = match h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
             Some((pond, _)) => *pond,
-            None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+            // one-sea (BUG-18d92d0a): on a cell the one sheet lies on, its level and no other: a swimmer and the player's SURF are on it.
+            None => match h.sea.as_ref().filter(|s| s.cells.contains(&cell)) {
+                Some(sea) => sea.level,
+                None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+            },
         };
         Some(level + self.scene_level(map))
     }
@@ -1220,6 +1230,15 @@ impl Scenery {
         }
         self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
     }
+    /// The lawn a map's far ground wears, where its height file names one.
+    pub fn far_lawn(&self, enabled: bool, map: &str) -> Option<&(String, f32)> {
+        self.heights.get(map).filter(|_| enabled).and_then(|h| h.far_lawn.as_ref())
+    }
+    /// How far the map's model has land of its own past each edge (`Heights::land_reach`), and the lift of its heights.
+    pub fn land_reach(&self, enabled: bool, map: &str) -> (&[(char, Vec<(f32, f32)>)], f32) {
+        (self.heights.get(map).filter(|_| enabled).map_or(&[][..], |h| &h.land_reach), self.level(map))
+    }
+
     fn stood_at(&self, map: &str, x: f32, z: f32) -> f32 {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
@@ -1360,7 +1379,17 @@ pub(super) struct RoomArt {
     pub anims: HashMap<String, std::sync::Arc<super::scene_anim::SceneAnimData>>,
     /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
     pub deck_pieces: HashMap<String, Vec<DeckPiece>>,
+    /// rooms.json and the assets folder it lies in. The maps above are filled from it when a room is first needed (`hold`).
+    manifest: std::sync::Arc<serde_json::Value>,
+    assets: std::path::PathBuf,
+    /// For every room of the manifest the builder can make: its kinds with the height one stands at on each, read without loading a
+    /// file (`fill_bases` asks it of every room at once).
+    stands: HashMap<String, HashMap<String, Option<f32>>>,
+    /// Rooms held that are no longer wanted, the one left last first (at most `ROOMS_KEPT`).
+    recent: Vec<String>,
 }
+/// How many rooms no door leads to any more stay loaded, the last left.
+const ROOMS_KEPT: usize = 4;
 /// One piece of the deck cut from the scene (`rooms::DeckPieceEntry`) with its model loaded.
 pub(super) struct DeckPiece {
     pub scene: Handle<Scene>,
@@ -1425,6 +1454,7 @@ pub(super) struct RoomLook {
     pub shell_floor: Option<Handle<Scene>>,
     pub shell_sides: Vec<Option<Handle<Scene>>>,
     pub extras: Vec<Handle<Scene>>,
+    pub shut_door: Option<Handle<Scene>>,
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
@@ -1435,7 +1465,7 @@ pub(super) struct RoomLook {
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
     pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
     /// room-low-blocks (a): by stairs kind, the treads' material of the room's own stairs piece: what the first step before the flight wears.
-    pub step_skins: HashMap<String, Handle<StandardMaterial>>,
+    pub step_skins: HashMap<String, (Handle<StandardMaterial>, Option<[[f32; 2]; 2]>)>,
     /// The straight bar of each counter the game leaves out (RC-19, `left_out_bar`): the cells of such a counter are in `fill`, and are drawn
     /// with its own bar laid along them, as a counter's run is lengthened, not with blocks (presentation.rs spawn_fill).
     pub left_out_bars: HashMap<String, (Handle<Scene>, Vec3)>,
@@ -1604,6 +1634,10 @@ impl Scenery {
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
     }
+    /// Whether scene `i` of map `id` stands for a thing a script has since opened: `while_shut` names a cell and the metatile it has while shut.
+    pub fn opened(&self, id: &str, i: usize, map: &firered_native_prototype::Map) -> bool {
+        self.while_shut.get(&(id.to_string(), i)).is_some_and(|&(at, metatile)| map.cell(at) & 0x3ff != metatile)
+    }
     /// SV-10: whether scene `i` of map `id` is made for another layout than the one the map shows now (`showing`: Map::layout_showing, None
     /// while it shows its first): such a scene is not drawn. A scene made for no layout in particular is drawn in every one.
     pub fn off_layout(&self, id: &str, i: usize, showing: Option<&str>) -> bool {
@@ -1639,6 +1673,83 @@ impl RoomArt {
         // One missing or unbound piece never drops the room to blocks: the rest is drawn and `missing` names the pieces left out (the caller logs them).
         plan.complete().then_some((look, plan))
     }
+    /// The art of no room yet: the manifest `v`, its files under `assets`.
+    pub fn of(assets: std::path::PathBuf, v: serde_json::Value) -> Self {
+        let stands = v["rooms"].as_object().into_iter().flatten().filter_map(|(map, r)| Some((map.clone(), room_kinds(r)?))).collect();
+        Self { manifest: std::sync::Arc::new(v), assets, stands, ..Default::default() }
+    }
+    /// The places one stands on in the built room of `map`, as `look` would give them, with no file loaded; None: not a room the builder makes.
+    pub fn stands_of(&self, map: &firered_native_prototype::Map) -> Option<Vec<([f32; 4], f32)>> {
+        use firered_native_prototype::rooms;
+        let kinds = self.stands.get(&map.source)?;
+        if !map.indoor || rooms::room(map).is_none() {
+            return None;
+        }
+        let mut plan = rooms::plan(map);
+        plan.close_undrawn_stairwells(|kind| kinds.contains_key(kind));
+        plan.complete().then(|| plan.pieces.iter().filter(|p| p.stand).filter_map(|p| Some(([p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]], (*kinds.get(&p.kind)?)?))).collect())
+    }
+    /// A room's art is loaded when it is first needed and let go when it is not: after this exactly the rooms of `wanted` the manifest
+    /// names are held. Before this every room's models and pictures (1.6 GB) stayed loaded for the whole game.
+    pub fn hold(&mut self, server: &AssetServer, materials: &mut Assets<StandardMaterial>, wanted: &std::collections::HashSet<String>) {
+        let left: Vec<String> = self.rooms.keys().chain(self.scenes.keys()).filter(|m| !wanted.contains(*m) && !self.recent.contains(m)).cloned().collect();
+        self.recent.retain(|m| !wanted.contains(m));
+        self.recent.splice(0..0, left);
+        self.recent.truncate(ROOMS_KEPT);
+        let recent = &self.recent;
+        let kept = |map: &String| wanted.contains(map) || recent.contains(map);
+        self.rooms.retain(|map, _| kept(map));
+        self.scenes.retain(|map, _| kept(map));
+        self.anims.retain(|map, _| kept(map));
+        self.deck_pieces.retain(|map, _| kept(map));
+        load_rooms(server, materials, self, wanted);
+    }
+    /// Whether the room of `source` still waits for a file of its own: a scene, or a picture of its walls and floor. A way from afar (Fly,
+    /// a script, Escape Rope, a lift, a loaded save) holds the black of the change on this (`fade::update`, the title's cover).
+    pub fn waiting(&self, source: &str, server: &AssetServer, materials: &Assets<StandardMaterial>) -> bool {
+        let pictured = |m: &Handle<StandardMaterial>| {
+            materials.get(m).and_then(|m| m.base_color_texture.as_ref()).is_some_and(|t| matches!(server.get_load_state(t), Some(bevy::asset::LoadState::Loading)))
+        };
+        let coming = |h: &Handle<Scene>| !load_over(server, h);
+        if let Some((scene, ..)) = self.scenes.get(source) {
+            return coming(scene) || self.deck_pieces.get(source).is_some_and(|p| p.iter().any(|p| coming(&p.scene)));
+        }
+        let Some(look) = self.rooms.get(source) else { return false };
+        let pieces = look.pieces.values().flat_map(|p| p.scene.iter().chain(&p.mirror).chain(p.door.iter().map(|d| &d.scene)).chain(p.run.iter().map(|r| &r.0)).chain(p.fitted.iter().map(|f| &f.1)));
+        let shell = look.shell_floor.iter().chain(look.shell_sides.iter().flatten()).chain(&look.extras).chain(&look.shut_door);
+        pieces.chain(shell).chain(look.left_out_bars.values().map(|b| &b.0)).any(coming)
+            || [&look.floor.0, &look.wall.0].into_iter().chain(look.wall_sides.iter().flatten().map(|s| &s.0)).chain(look.trim.iter().map(|t| &t.material)).chain(look.panels.values()).any(pictured)
+    }
+}
+/// The kinds of a room record's pieces with the height one stands at on each, for a room `load_rooms` builds from that record (no
+/// whole scene; a floor picture, a wall picture, a water record that reads).
+fn room_kinds(r: &serde_json::Value) -> Option<HashMap<String, Option<f32>>> {
+    let whole = r["scene"]["path"].is_string() && r["scene"]["at"].as_array().is_some_and(|a| a.len() == 3);
+    if whole || r["floor"]["texture"].as_str().is_none() || r["wall"]["texture"].as_str().is_none() || r.get("water").is_some_and(|w| water_record(w).is_err()) {
+        return None;
+    }
+    Some(r["pieces"].as_object().into_iter().flatten()
+        .filter(|(_, p)| p["joined_into"].is_string() || (p["size"].is_array() && p["path"].is_string()))
+        .map(|(kind, p)| (kind.clone(), p["stand"].as_f64().map(|s| s as f32)))
+        .collect())
+}
+/// The rooms to hold while the player is on `map`: the map itself, and every room a door of it, or of a map drawn with it, leads to.
+pub(super) fn rooms_wanted(world: &firered_native_prototype::World, map: &str) -> std::collections::HashSet<String> {
+    let find = |id: &str| world.maps.iter().find(|m| m.id == id);
+    let Some(here) = find(map) else { return Default::default() };
+    let mut near = vec![here];
+    if !here.indoor {
+        near.extend(super::presentation::in_view(world, map).0.iter().filter_map(|(id, _)| find(id)));
+    }
+    near.iter().copied().chain(near.iter().flat_map(|m| &m.warps).filter_map(|w| find(&w.map))).map(|m| m.source.clone()).collect()
+}
+/// Holds the art of the rooms around the player (`rooms_wanted`), asked again when the map changes; before `rebuild`.
+pub(super) fn hold_rooms(s: Res<super::Simulation>, server: Res<AssetServer>, mut materials: ResMut<Assets<StandardMaterial>>, mut art: ResMut<RoomArt>, mut at: Local<String>) {
+    if *at == s.game.map {
+        return;
+    }
+    at.clone_from(&s.game.map);
+    art.hold(&server, &mut materials, &rooms_wanted(&s.world, &s.game.map));
 }
 /// A box written by the room import: `lo` and `hi`, in cells, in the piece's own frame.
 fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
@@ -1666,8 +1777,56 @@ fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Resu
     }
 }
 
+/// The level faces of a glb primitive: (height, area, the UVs of the three corners), read from the file's binary chunk.
+fn level_faces(json: &serde_json::Value, bin: &[u8], p: &serde_json::Value) -> Option<Vec<(f32, f32, [[f32; 2]; 3])>> {
+    let span = |i: u64| {
+        let a = &json["accessors"][i as usize];
+        let v = &json["bufferViews"][a["bufferView"].as_u64()? as usize];
+        let at = (v["byteOffset"].as_u64().unwrap_or(0) + a["byteOffset"].as_u64().unwrap_or(0)) as usize;
+        Some((at, v["byteStride"].as_u64().unwrap_or(0) as usize, a["count"].as_u64()? as usize, a["componentType"].as_u64()?))
+    };
+    let floats = |i: u64, n: usize, k: usize| -> Option<Vec<f32>> {
+        let (at, stride, _, _) = span(i)?;
+        let from = at + k * if stride > 0 { stride } else { 4 * n };
+        (0..n).map(|c| Some(f32::from_le_bytes(bin.get(from + 4 * c..from + 4 * c + 4)?.try_into().ok()?))).collect()
+    };
+    let (place, uv) = (p["attributes"]["POSITION"].as_u64()?, p["attributes"]["TEXCOORD_0"].as_u64()?);
+    let index: Vec<usize> = match p["indices"].as_u64() {
+        None => (0..span(place)?.2).collect(),
+        Some(i) => {
+            let (at, _, count, kind) = span(i)?;
+            let size = match kind { 5121 => 1, 5123 => 2, _ => 4 };
+            (0..count).map(|k| bin.get(at + size * k..at + size * (k + 1)).map(|b| b.iter().rev().fold(0usize, |n, x| n << 8 | *x as usize))).collect::<Option<_>>()?
+        }
+    };
+    let mut out = Vec::new();
+    for t in index.chunks_exact(3) {
+        let [a, b, c] = [floats(place, 3, t[0])?, floats(place, 3, t[1])?, floats(place, 3, t[2])?];
+        if (a[1] - b[1]).abs() > 1e-3 || (a[1] - c[1]).abs() > 1e-3 {
+            continue;
+        }
+        let area = ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])).abs() / 2.;
+        let uvs = [floats(uv, 2, t[0])?, floats(uv, 2, t[1])?, floats(uv, 2, t[2])?];
+        out.push((a[1], area, uvs.map(|u| [u[0], u[1]])));
+    }
+    Some(out)
+}
+
+/// The strip of the picture a flight's first step wears: the box of the UVs of the lowest level faces that are a tread (at least half as large as
+/// the flight's largest level height).
+fn first_tread(faces: &[(f32, f32, [[f32; 2]; 3])]) -> Option<[[f32; 2]; 2]> {
+    let mut by: std::collections::BTreeMap<i32, f32> = Default::default();
+    for f in faces {
+        *by.entry((f.0 * 1000.).round() as i32).or_default() += f.1;
+    }
+    let most = by.values().copied().fold(0., f32::max);
+    let at = *by.iter().find(|(_, area)| **area >= most / 2.)?.0;
+    let uv = faces.iter().filter(|f| (f.0 * 1000.).round() as i32 == at).flat_map(|f| f.2);
+    Some(uv.fold([[f32::MAX; 2], [f32::MIN; 2]], |[lo, hi], u| [[lo[0].min(u[0]), lo[1].min(u[1])], [hi[0].max(u[0]), hi[1].max(u[1])]]))
+}
+
 /// The material of a piece file's widest level face (its treads, of a stairs): what the step before a flight wears. None for a file with none.
-fn tread_material(glb: &[u8]) -> Option<usize> {
+fn tread_material(glb: &[u8]) -> Option<(usize, Option<[[f32; 2]; 2]>)> {
     let json: serde_json::Value = (glb.get(..4)? == b"glTF").then_some(())
         .and_then(|_| glb.get(12..16))
         .and_then(|n| glb.get(20..20 + u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize))
@@ -1678,16 +1837,28 @@ fn tread_material(glb: &[u8]) -> Option<usize> {
         Some((span(0)? * span(2)?, p["material"].as_u64()? as usize))
     };
     let parts = json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten()).filter_map(level);
-    parts.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, material)| material)
+    let material = parts.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, material)| material)?;
+    // (the chunk after the JSON one: its length, "BIN\0", the bytes)
+    let bin = glb.get(20 + u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize + 8..).unwrap_or(&[]);
+    let faces: Vec<_> = json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten())
+        .filter(|p| p["material"].as_u64() == Some(material as u64)).filter_map(|p| level_faces(&json, bin, p)).flatten().collect();
+    Some((material, first_tread(&faces)))
 }
 
-fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
+fn read_rooms() -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
     let path = assets.join("letsgo/rooms/rooms.json");
     let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
         return RoomArt::default();
     };
+    RoomArt::of(assets, v)
+}
+
+/// Loads each room of `wanted` the manifest names and `out` does not hold.
+fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>, out: &mut RoomArt, wanted: &std::collections::HashSet<String>) {
+    let (v, assets) = (out.manifest.clone(), out.assets.clone());
+    let path = assets.join("letsgo/rooms/rooms.json");
     let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
         s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
             address_mode_u: bevy::image::ImageAddressMode::Repeat,
@@ -1695,8 +1866,11 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             ..bevy::image::ImageSamplerDescriptor::linear()
         })
     };
-    let mut out = RoomArt::default();
-    for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+    for map in wanted {
+        if out.rooms.contains_key(map) || out.scenes.contains_key(map) {
+            continue;
+        }
+        let Some(r) = v["rooms"].get(map) else { continue };
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
@@ -1847,6 +2021,13 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .flatten()
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
+        // BUG-2f7c85f3: the room's own tint on its walls' picture (rooms.json `wall_tint`).
+        if let Some([red, green, blue]) = firered_native_prototype::rooms::rooms().rooms.iter().find(|x| x.map == *map).and_then(|x| x.wall_tint) {
+            if let Some(m) = materials.get_mut(&wall.0) {
+                let c = m.base_color.to_linear();      // (over Let's Go's own vertex colour, where it has one)
+                m.base_color = Color::linear_rgb(c.red * red, c.green * green, c.blue * blue);
+            }
+        }
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
         let left_out_bars = r["pieces"]
             .as_object()
@@ -1864,8 +2045,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter(|(kind, _)| kind.starts_with("stairs"))
             .filter_map(|(kind, p)| {
                 let f = p["path"].as_str()?;
-                let index = tread_material(&std::fs::read(assets.join(f)).ok()?)?;
-                Some((kind.clone(), server.load(GltfAssetLabel::Material { index, is_scale_inverted: false }.from_asset(f.to_owned()))))
+                let glb = std::fs::read(assets.join(f)).ok()?;
+                let (index, strip) = tread_material(&glb)?;
+                // The block is drawn with the file's own material, not the turned copy the flight's mesh gets: the strip is turned here as
+                // the flight's picture is (`picture_turn`), so the block shows the pixels the first step shows.
+                let strip = strip.map(|s| if super::letsgo_material::turns_material(&glb, index, f) { [[s[0][0], 1. - s[1][1]], [s[1][0], 1. - s[0][1]]] } else { s });
+                Some((kind.clone(), (server.load(GltfAssetLabel::Material { index, is_scale_inverted: false }.from_asset(f.to_owned())), strip)))
             })
             .collect();
         let shell = firered_native_prototype::rooms::Shell::of(r);
@@ -1873,15 +2058,15 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         let shell_floor = shell.floor.as_ref().map(scene_at);
         let shell_sides = shell.sides.iter().map(|f| f.as_ref().map(scene_at)).collect();
         let extras = shell.extras.iter().map(|e| scene_at(&e.0)).collect();
+        let shut_door = shell.shut.as_ref().map(|s| scene_at(&s.0));
         let wall_sides = ["n", "e", "s", "w"].map(|k| {
             let one = &r["wall"]["sides"][k];
             let t = one["texture"].as_str()?;
             let cells = one["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
             Some((materials.add(StandardMaterial { base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)), perceptual_roughness: 1., reflectance: 0., ..default() }), cells, one["rows"].as_f64().unwrap_or(cells as f64) as f32))
         });
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, wall_sides, wall_once: r["wall"]["once"].as_bool().unwrap_or(false), trim, pieces, panels, water, fill, step_skins, left_out_bars, shell, shell_floor, shell_sides, extras });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, wall_sides, wall_once: r["wall"]["once"].as_bool().unwrap_or(false), trim, pieces, panels, water, fill, step_skins, left_out_bars, shell, shell_floor, shell_sides, extras, shut_door });
     }
-    out
 }
 
 /// How steep a map's ramp may be (0.17.1): rise per tile, about 2.3 degrees. The ring's misfit (below) is spread over the maps that may
@@ -2176,14 +2361,8 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
     for m in s.world.maps.iter().filter(|m| m.indoor) {
-        let Some((look, plan)) = rooms.look(m) else { continue };
+        let Some(stands) = rooms.stands_of(m) else { continue };
         built += 1;
-        let stands: Vec<([f32; 4], f32)> = plan
-            .pieces
-            .iter()
-            .filter(|p| p.stand)
-            .filter_map(|p| Some(([p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]], look.pieces.get(&p.kind)?.stand?)))
-            .collect();
         if !stands.is_empty() {
             scenery.stands.insert(m.id.clone(), stands);
         }
@@ -2560,6 +2739,11 @@ pub(crate) fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::
                 grass_missing,
                 fences_planned: h["fence"].is_array(),
                 made_rock: h["made_rock"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
+                far_lawn: h["lawn"]["file"].as_str().zip(h["lawn"]["index"].as_u64()).map(|(file, i)| (format!("letsgo/{file}#Material{i}"), h["lawn"]["rate"].as_f64().unwrap_or(1.0) as f32)),
+                land_reach: [('w', "west"), ('e', "east"), ('n', "north"), ('s', "south")]
+                    .into_iter()
+                    .filter_map(|(side, key)| Some((side, h["land_reach"][key].as_array()?.iter().map(|r| (r[0].as_f64().unwrap_or(0.0) as f32, r[1].as_f64().unwrap_or(0.0) as f32)).collect())))
+                    .collect(),
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ledge_paved: h["ledge_paved"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
@@ -2624,6 +2808,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 }
                 if let Some(l) = e["layout"].as_str() {
                     out.layouts.insert((map.clone(), i), l.to_string());
+                }
+                if let (Some(x), Some(z), Some(metatile)) = (e["while_shut"]["at"][0].as_i64(), e["while_shut"]["at"][1].as_i64(), e["while_shut"]["metatile"].as_u64()) {
+                    out.while_shut.insert((map.clone(), i), (firered_native_prototype::Cell(x as i32, z as i32), metatile as u16));
                 }
                 if e["rides_ship"].as_bool() == Some(true) {
                     out.rides_ship.entry(map.clone()).or_default().push(i);
@@ -2909,7 +3096,7 @@ pub(super) fn setup(
     c.insert_resource(catalog);
     c.insert_resource(load_scenery());
     c.insert_resource(SceneResidency::default());
-    c.insert_resource(load_rooms(&server, &mut materials));
+    c.insert_resource(read_rooms());
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
@@ -3145,14 +3332,14 @@ fn scene_ready(
     };
     let field_swimmer = !matches!(root.role, Role::Battle(_) | Role::Sheet | Role::SheetField | Role::Portrait(_));
     for child in children.iter_descendants(event.entity) {
-        c.entity(child).insert(layers.clone());
+        c.entity(child).try_insert(layers.clone());
         // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
         if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
-            c.entity(child).insert(bevy::light::NotShadowCaster);
+            c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
-            c.entity(child).insert(Visibility::Hidden);
+            c.entity(child).try_insert(Visibility::Hidden);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
@@ -3241,7 +3428,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
+            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -4018,7 +4205,7 @@ pub(super) fn ride_mount(
     }
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
-        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+        c.entity(e).try_insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
 /// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
@@ -4288,7 +4475,7 @@ pub(super) fn follower_ball(
             let mut found = false;
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert(AnimationGraphHandle(handle.clone()));
+                    c.entity(e).try_insert(AnimationGraphHandle(handle.clone()));
                     found = true;
                 }
             }
@@ -4595,10 +4782,10 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     for (e, extras, mesh) in &parts {
         match extras.value.contains("eye_closed").then(|| eye_closed_of(&extras.value)).flatten() {
             Some(by) => {
-                c.entity(e).insert(EyeStep::new(by, mesh.0.clone()));
+                c.entity(e).try_insert(EyeStep::new(by, mesh.0.clone()));
             }
             None => {
-                c.entity(e).insert(EyeScanned);
+                c.entity(e).try_insert(EyeScanned);
             }
         }
     }
@@ -4742,6 +4929,42 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// ssanne-stair-block: the step before a flight wears the pixels its first tread shows, not the flight's whole picture (planks and a white
+    /// rail in one).
+    #[test]
+    fn a_stairs_step_wears_the_strip_its_first_tread_shows() {
+        // two treads (the lowest at 0.2 reads v 0.89 to 0.99 of the file), and the small foot of a post under them
+        let quads: [([f32; 2], f32, [[f32; 2]; 2]); 3] = [([1.0, 0.25], 0.2, [[0.0, 0.89], [0.7, 0.99]]), ([1.0, 0.25], 0.4, [[0.0, 0.43], [0.7, 0.51]]), ([0.05, 0.05], 0.0, [[0.9, 0.2], [0.95, 0.3]])];
+        let (mut pos, mut uv) = (Vec::new(), Vec::new());
+        for ([w, d], y, [lo, hi]) in quads {
+            for (x, z, u, v) in [(0., 0., lo[0], lo[1]), (w, 0., hi[0], lo[1]), (w, d, hi[0], hi[1]), (0., 0., lo[0], lo[1]), (w, d, hi[0], hi[1]), (0., d, lo[0], hi[1])] {
+                pos.extend([x, y, z].into_iter().flat_map(f32::to_le_bytes));
+                uv.extend([u, v].into_iter().flat_map(f32::to_le_bytes));
+            }
+        }
+        let json = serde_json::json!({"asset": {"version": "2.0"},
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 18, "type": "VEC3", "min": [0, 0, 0], "max": [1, 0.4, 0.25]},
+                          {"bufferView": 1, "componentType": 5126, "count": 18, "type": "VEC2"}],
+            "bufferViews": [{"byteOffset": 0, "byteLength": pos.len()}, {"byteOffset": pos.len(), "byteLength": uv.len()}],
+            "materials": [{"name": "stairs01", "extras": {"lg": {"shader": "FieldObjectShader_room", "kind": 0}}}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}]});
+        let mut j = serde_json::to_vec(&json).unwrap();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut b = b"glTF".to_vec();
+        for n in [2u32, (28 + j.len() + pos.len() + uv.len()) as u32, j.len() as u32] {
+            b.extend_from_slice(&n.to_le_bytes());
+        }
+        b.extend_from_slice(b"JSON");
+        b.extend_from_slice(&j);
+        b.extend_from_slice(&((pos.len() + uv.len()) as u32).to_le_bytes());
+        b.extend_from_slice(b"BIN\0");
+        b.extend(pos.into_iter().chain(uv));
+        assert_eq!(super::tread_material(&b), Some((0, Some([[0.0, 0.89], [0.7, 0.99]]))));
+        assert!(super::super::letsgo_material::turns_material(&b, 0, "letsgo/rooms/ssanne_b1f_corridor_stairs_up.glb"), "a room's own picture is read from the bottom");
+    }
+
     #[test]
     fn a_stairs_step_takes_the_treads_material() {
         // a piece of two parts: its side wall (tall and narrow) and its treads (the widest level face)
@@ -4756,7 +4979,7 @@ mod tests {
         }
         b.extend_from_slice(b"JSON");
         b.extend_from_slice(&j);
-        assert_eq!(super::tread_material(&b), Some(2));
+        assert_eq!(super::tread_material(&b).map(|x| x.0), Some(2));
         assert_eq!(super::tread_material(b"glTF"), None);
     }
 
@@ -4904,12 +5127,56 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), shut_door: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
         assert!(!missing.is_empty(), "the kinds left out are named");
         assert!(firered_native_prototype::rooms::plan(map).pieces.iter().all(|p| missing.contains(&p.kind)));
+    }
+
+    /// reports/game-memory-140.md 1: a room's art is loaded when first needed and let go afterwards, not every room at the start.
+    #[test]
+    fn a_rooms_art_is_held_only_while_it_is_wanted() {
+        use super::{rooms_wanted, RoomArt};
+        use bevy::prelude::*;
+        use std::collections::HashSet;
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>().init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let room = serde_json::json!({"floor": {"texture": "f.png"}, "wall": {"texture": "w.png"}, "pieces": {"bed": {"path": "bed.glb", "size": [1, 1, 2], "stand": 0.4}}});
+        let names = ["A", "B", "C", "D", "E", "F"];
+        let manifest: serde_json::Map<String, serde_json::Value> = names.iter().map(|n| (n.to_string(), room.clone())).collect();
+        let mut art = RoomArt::of("assets".into(), serde_json::json!({"rooms": manifest}));
+        assert!(art.rooms.is_empty(), "no room is loaded before it is needed");
+        let want = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let held = |art: &RoomArt| { let mut h: Vec<String> = art.rooms.keys().cloned().collect(); h.sort(); h };
+        art.hold(&server, &mut materials, &want(&["A"]));
+        assert_eq!(held(&art), ["A"]);
+        assert!(art.rooms["A"].pieces.contains_key("bed"));
+        assert!(art.waiting("A", &server, &materials), "its files are on the way");
+        assert!(!art.waiting("B", &server, &materials), "a room not asked for is not waited on");
+        art.hold(&server, &mut materials, &want(&["B", "not a room"]));
+        assert_eq!(held(&art), ["A", "B"], "the last rooms left stay");
+        for n in &names[2..] {
+            art.hold(&server, &mut materials, &want(&[n]));
+        }
+        assert_eq!(held(&art), ["B", "C", "D", "E", "F"], "an older one is let go");
+        // Every door, stair and warp of the game leads to a room that is asked for on the side it starts from.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
+        let ids: std::collections::HashMap<&str, &firered_native_prototype::Map> = world.maps.iter().map(|m| (m.id.as_str(), m)).collect();
+        let indoor = world.maps.iter().filter(|m| m.indoor).count();
+        for map in &world.maps {
+            let wanted = rooms_wanted(&world, &map.id);
+            for w in &map.warps {
+                if let Some(to) = ids.get(w.map.as_str()) {
+                    assert!(wanted.contains(&to.source), "{}: the room behind its way to {}", map.id, w.map);
+                }
+            }
+            assert!(wanted.len() < indoor / 3, "{}: {} of {indoor} rooms", map.id, wanted.len());
+        }
     }
 
     /// Silph Co. 2F/4F black hole: a way-down stairs piece the room does not draw (left out by RC-19) leaves no hole: its stairwell cells
@@ -4940,7 +5207,7 @@ mod tests {
                 };
                 art.rooms.insert(
                     map.source.clone(),
-                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), shut_door: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
                 );
                 art.look(map).expect("a look").1
             };
@@ -4983,7 +5250,7 @@ mod tests {
         for map in world.maps.iter().filter(|m| rooms::built(m)) {
             let Some(laid) = plans["rooms"][map.source.as_str()].as_array() else { continue };
             let pieces: HashMap<String, RoomPiece> = laid.iter().map(|p| (p["kind"].as_str().unwrap().to_string(), piece())).collect();
-            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() });
+            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), shut_door: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() });
             assert_eq!(art.missing(map), Vec::<String>::new(), "{}: the room misses a piece the import makes", map.source);
             stairs_rooms += usize::from(rooms::plan(map).pieces.iter().any(|p| p.stairs.is_some()));
         }
@@ -5646,6 +5913,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// stone-door: a scene with `while_shut` is drawn only while its cell has that metatile (the Dotted Hole's door, opened by CUT).
+    #[test]
+    fn a_shut_doors_scene_goes_when_its_cell_is_opened() {
+        use super::scenery_from;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-shut-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({"valley": {"scenes": [{"path": "letsgo/ground.glb"}, {"path": "letsgo/door.glb", "while_shut": {"at": [1, 0], "metatile": 855}}]}});
+        for f in ["ground", "door"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let mut map: firered_native_prototype::Map = serde_json::from_value(serde_json::json!({
+            "id": "valley", "name": "valley", "spawn": [0, 0], "tiles": [".."], "cells": [0, 855], "behaviors": [0, 0], "encounter_types": [0, 0],
+            "indoor": false, "allow_running": true, "props": [], "npcs": [], "signs": [], "warps": [], "connections": [], "source": "Valley",
+            "door_metatiles": [], "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []
+        }))
+        .unwrap();
+        assert!(!sc.opened("valley", 1, &map) && !sc.opened("valley", 0, &map), "shut: the door's scene is drawn");
+        map.set_metatile(firered_native_prototype::Cell(1, 0), 0x15a, false);
+        assert!(sc.opened("valley", 1, &map) && !sc.opened("valley", 0, &map), "open: only the door's scene goes");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// sea-edge-overlap: the manifest's `sea_reach` (the cells past an edge the map's own sea sheet covers) is read, and `sea_covers` says yes only inside a run's
     /// cells along the edge and within its reach past it; a map with no key covers none.
     #[test]
@@ -6153,6 +6444,25 @@ mod tests {
         assert!(looked[0] > 0 && looked[1] > 0, "both edges give where one walks across ({looked:?} samples up, down)");
         // The level is in the grid: the map's origin stands at 0, its scenes at the fitted level.
         assert_eq!((sc.level("route1"), sc.scene_level("route1"), sc.heights["route1"].lift), (0., 0.7, 0.7));
+    }
+
+    /// BUG-18d92d0a (one-sea): whoever is on a cell the one sheet lies on (a swimmer, the player's SURF) is on the sheet's level, whatever water the
+    /// map's files still hold there; a pond keeps its own, and water the sheet does not lie on is as it was.
+    #[test]
+    fn a_swimmer_on_the_one_sea_stands_at_its_level() {
+        use super::Scenery;
+        let mut h = super::Heights::new(1, 4, 1, vec![0.; 4]);
+        h.sea = Some(super::SeaKey { level: -0.5, open: true, cells: [(0, 0), (1, 0), (2, 0)].into_iter().collect() });
+        h.water = Some(0.1);
+        h.water_top.insert((0, 0), -0.2);
+        h.ponds = vec![(0.4, [(2, 0)].into_iter().collect())];
+        let mut sc = Scenery::default();
+        sc.heights.insert("sea".into(), h);
+        assert_eq!(sc.afloat(true, "sea", 0., 0.), Some(-0.5), "the files' water under him does not lift him off the sheet");
+        assert_eq!(sc.afloat(true, "sea", 1., 0.), Some(-0.5), "nor the harbour's sea");
+        assert_eq!(sc.afloat(true, "sea", 2., 0.), Some(0.4), "a pond is its own");
+        assert_eq!(sc.afloat(true, "sea", 3., 0.), Some(0.1), "off the sheet as it was");
+        assert_eq!(sc.surface(true, "sea", 0., 0.), -0.5);
     }
 
     /// C32 (map-seam-lines): two maps the game draws (Route 22 and Route 23, made-up heights): the one whose id sorts first gives. Every
@@ -6856,7 +7166,7 @@ fn set_shadows(c: &mut Commands, surfing: bool, roots: &Query<(Entity, &Characte
         let casts = casts_shadow(&root.role, &root.key, surfing);
         for child in children.iter_descendants(entity) {
             match (casts, marked.contains(child)) {
-                (false, false) => { c.entity(child).insert(bevy::light::NotShadowCaster); }
+                (false, false) => { c.entity(child).try_insert(bevy::light::NotShadowCaster); }
                 (true, true) => { c.entity(child).remove::<bevy::light::NotShadowCaster>(); }
                 _ => {}
             }

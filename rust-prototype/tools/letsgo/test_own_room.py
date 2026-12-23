@@ -464,6 +464,55 @@ def test_a_part_holding_things_apart_is_several_things_and_what_lies_on_one_is_o
     assert sorted(sorted(t["tris"]) for t in got) == [["a", "flower"], ["b"], ["rug"]]
 
 
+def test_one_parts_lumps_that_touch_are_one_thing_a_lamp_and_not_tins_or_stools():
+    lamp = [((0, 20, 0, 20), (68.0, 110.0), ["post"]), ((2, 18, 2, 18), (110.0, 112.0), ["cap"]), ((5, 15, 5, 15), (112.0, 114.0), ["knob"])]
+    tins = [((100 + 12 * n, 108 + 12 * n, 0, 8), (60.0, 70.0), [f"tin {n}"]) for n in range(3)]
+    stools = [((300, 340, 0, 40), (0.0, 40.0), ["stool a"]), ((348, 388, 0, 40), (0.0, 40.0), ["stool b"])]
+    got = R.own_room.hanging_together(lamp + tins + stools, 100.0)
+    assert sorted(sorted(g[2]) for g in got) == [["cap", "knob", "post"], ["stool a"], ["stool b"], ["tin 0"], ["tin 1"], ["tin 2"]]
+    assert R.own_room.hanging_together([((0, 10, 0, 10), (0.0, 30.0), ["a"]), ((0, 10, 0, 10), (40.0, 41.0), ["b"])], 100.0)[0][2] == ["a"], "one above another, not touching"
+
+
+def test_a_taken_table_keeps_the_top_that_is_another_parts():
+    U = 100.0
+    legs = {"model": (0, 100, 0, 100), "y": (0.0, 40.0), "tris": ["legs"], "parts": [1]}
+    top = {"model": (0, 100, 0, 100), "y": (40.0, 45.0), "tris": ["top"], "parts": [2]}
+    rug = {"model": (0, 100, 0, 100), "y": (0.0, 1.0), "tris": ["rug"], "parts": [3]}
+    tin = {"model": (300, 310, 0, 10), "y": (40.0, 45.0), "tris": ["tin"], "parts": [4]}
+    got, also = R.own_room.with_flats([legs, top, rug, tin], 0, U, set())
+    assert got["tris"] == ["legs", "top"] and got["parts"] == [1, 2] and also == [1]
+    assert R.own_room.with_flats([legs, top], 0, U, {1})[1] == [], "what is drawn already is not drawn twice"
+
+
+def test_a_chairs_wheels_and_back_are_its_seats_and_two_chairs_are_two():
+    U = 100.0
+    def chair(x, name):
+        seat = ((x, x + 60, 0, 60), (40.0, 48.0), [name + " seat"])
+        back = ((x + 5, x + 55, 50, 62), (48.0, 90.0), [name + " back"])
+        wheels = [((x + dx, x + dx + 8, dz, dz + 8), (0.0, 6.0), [name + " wheel"]) for dx in (4, 48) for dz in (4, 48)]
+        return [seat, back] + wheels
+    rug = ((-100, 400, -100, 200), (0.0, 1.0), ["rug"])
+    got = R.own_room.belonging(chair(0, "a") + chair(200, "b") + [rug], U)
+    assert sorted(sorted(set(g[2])) for g in got) == [["a back", "a seat", "a wheel"], ["b back", "b seat", "b wheel"], ["rug"]]
+
+
+def test_a_thing_far_from_any_blocked_cell_goes_as_far_as_it_must():
+    blocked = lambda x, z: x == 0
+    box = ((3.2, 3.8), (2.2, 2.8))
+    assert R.own_room.slide_to_blocked(box, blocked, set()) is None
+    dx, dz = R.own_room.slide_to_blocked(box, blocked, set(), reach=4)
+    assert 0.0 <= 3.2 + dx and 3.8 + dx <= 1.0
+
+
+def test_a_statues_creature_rides_its_pillar_though_it_sticks_out_past_it():
+    U = 100.0
+    pillar = ((1122, 1228), (0, 153), (116, 216))
+    creature = ((1125, 1224), (149, 273), (94, 236))
+    shelf_above = ((1122, 1228), (220, 240), (116, 216))
+    wide_top = ((1000, 1360), (153, 160), (116, 216))
+    assert R.own_room.riders(pillar, {"creature": creature, "shelf": shelf_above, "top": wide_top}, U) == ["creature"]
+
+
 def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
     blocked = lambda x, z: x <= 0
     assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)
@@ -501,7 +550,8 @@ def test_the_importer_takes_slides_lays_or_names_what_stands_on_walked_cells(mon
     at = {e["source"].split(":")[1]: e["at"] for e in extras}
     assert got == ["walked blue stool"] and at["chair01"] == [5.5, 5.5], at
     assert at["easel01"][0] < 1.0, "slid to the wall"
-    assert at["paper01"] == [4.45, 4.45] and dropped == ["r000/made:table09"], (at, dropped)
+    assert at["paper01"] == [4.45, 4.45] and not dropped, (at, dropped)
+    assert at["table09"][0] < 1.0, "a table far from the wall goes to it, however many cells (R15)"
 
 
 def test_a_seat_taken_is_no_wider_than_its_run_and_says_how_high_one_sits(monkeypatch):
@@ -522,3 +572,149 @@ def test_a_seat_taken_is_no_wider_than_its_run_and_says_how_high_one_sits(monkey
                           {"walked sofa": [[(3, 5)]]}, lambda tris, suffix, centre: suffix, extras, [], heights=heights)
     assert got == ["walked sofa"] and extras[0]["scale"] == 0.5, extras
     assert heights == {"walked sofa": 0.2}, heights
+
+
+def test_what_hangs_by_a_wall_is_drawn_though_its_box_reaches_over_a_walked_cell(monkeypatch):
+    """rooms-lacks, posters and frames: thin, upright and off the floor beside a wall, it hangs there (D-1403 (c)), whatever side the shell knows
+    of it. The same in the middle of the floor, or a cup on a table, hangs on nothing."""
+    U = 100.0
+    def board(x0, x1, z0, z1, y0, y1):
+        v = [(x0 * U, y0 * U, z0 * U), (x1 * U, y0 * U, z1 * U), (x1 * U, y1 * U, z1 * U), (x0 * U, y1 * U, z0 * U)]
+        return [(0, (0, 1, 2), {0: [v[0], v[1], v[2]]}, None), (0, (0, 1, 2), {0: [v[0], v[2], v[3]]}, None)]
+    at = [(3.2, 3.8, 2.9, 3.05, 0.9, 1.7),      # on the wall north of row 3, its box over the walked cell
+          (3.2, 3.8, 5.4, 5.55, 0.9, 1.7),      # mid-floor
+          (5.2, 5.35, 3.0, 3.15, 0.8, 0.95)]    # a cup
+    class Boards(Named):
+        def triangles(self, bones):
+            return [t for b in bones for t in board(*at[b])]
+    mdl = Boards([("poster01", []), ("poster02", []), ("cup01", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"poster"})
+    extras, dropped = [], []
+    walkable = {(x, z) for x in range(1, 8) for z in range(3, 8)}
+    R.walked_things(mdl, [(0, None), (1, None), (2, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, {(x, 2) for x in range(8)}, {},
+                    lambda tris, suffix, centre: suffix, extras, dropped)
+    assert [(e["source"].split(":")[1], e["at"]) for e in extras] == [("poster01", [3.5, 2.975])], (extras, dropped)
+
+
+def test_a_heap_no_cell_takes_is_placed_part_by_part(monkeypatch):
+    U = 100.0
+    def quad(x0, x1, z0, z1, y0, y1):
+        v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1)]
+        return [(0, (0, 1, 2), {0: [v[0], v[1], v[2]]}, None), (0, (0, 1, 2), {0: [v[0], v[2], v[3]]}, None)]
+    at = {0: (110, 760, 210, 260), 1: (110, 160, 250, 700)}      # two long parts that touch in a corner: together no blocked cells take them
+    class Two(Named):
+        def triangles(self, bones):
+            return [t for b in bones for t in quad(*at[b], 0.0, 80.0)]
+    mdl = Two([("rail01", []), ("rail02", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"rail"})
+    walkable = {(x, z) for x in range(1, 8) for z in range(3, 8)}      # row 2 and column 0 are wall
+    extras, dropped = [], []
+    R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
+                    lambda tris, suffix, centre: suffix, extras, dropped)
+    assert sorted(e["source"].split(":")[1] for e in extras) == ["rail01", "rail02"] and not dropped, (extras, dropped)
+
+
+def test_a_thing_that_would_shrink_below_half_is_no_seat_or_table_to_take(monkeypatch):
+    """The Pokemon Centers (12-22): a lump of the room's own walls and seats was taken as FireRed's table and drawn at 3 to 24 hundredths, a speck, and the
+    table was gone."""
+    U = 100.0
+    def top(x0, x1, z0, z1, high):
+        a, b, c, d = x0 * U, x1 * U, z0 * U, z1 * U
+        return [(0, (0, 1, 2), {0: [(a, high, c), (b, high, c), (b, high, d)]}, None), (0, (0, 1, 2), {0: [(a, high, c), (b, high, d), (a, high, d)]}, None)]
+    class Room(Named):
+        def triangles(self, bones):
+            return top(0.0, 14.0, 2.0, 8.0, 0.4 * U)
+    mdl = Room([("table01", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"table"})
+    extras = []
+    got = R.walked_things(mdl, [(0, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 16), (2, 8)), set(), set(),
+                          {"table": [[(11, 6), (12, 6), (11, 7), (12, 7)]]}, lambda tris, suffix, centre: suffix, extras, [])
+    assert got == [], got
+    assert not [e for e in extras if e["scale"] < 0.5], extras
+
+
+def test_a_wall_thing_the_rooms_own_side_shows_is_accounted_for():
+    plan = [dict(kind='window', cells=[[3, 0]]), dict(kind='table', cells=[[1, 1]]), dict(kind='poster', cells=[[2, 0]])]
+    entry = dict(pieces={'table': {}}, shell_shows=['window'])
+    assert R.unaccounted(plan, entry) == [('poster', [[2, 0]])]
+
+
+def test_the_row_of_the_lump_names_every_room_it_stood_in():
+    """41 rooms drew a lump of their own walls as a speck (read in the made rooms, 12-22): every Pokemon Center FireRed's plans have, and three more.
+    A player's update makes each again."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "room-plans.json"), encoding="utf-8") as f:
+        plans = json.load(f)["rooms"]
+    with open(os.path.join(here, "..", "..", "..", "installer", "recipes", "letsgo_rooms", "a-lump-of-the-room-is-no-table.json"), encoding="utf-8") as f:
+        areas = set(json.load(f)["areas"])
+    centers = {r for r in plans if "PokemonCenter" in r}
+    assert len(centers) == 38 and areas == centers | {"CeladonCity_Hotel", "FuchsiaCity_WardensHouse", "PokemonMansion_2F"}
+    takes = lambda k: k.startswith("walked ") or k in ("table", "plant")
+    assert all(any(takes(p["kind"]) for p in plans[r]) for r in areas), "only a room with a seat, table or plant could have had one taken"
+
+
+def test_a_sheet_in_the_air_is_not_left_floating_over_walked_floor(monkeypatch):
+    """The Safari Zone's rest houses (12-22): a counter's flat top and its glass stayed where Let's Go has them, half a cell up, over floor RED walks on,
+    with no counter under them. Only what lies on the floor lies where it is."""
+    U = 100.0
+    def sheet(x, z, high):
+        a, b, c, d = x * U + 5, x * U + 95, z * U + 5, z * U + 95
+        y = R.FLOOR_Y + high * U
+        return [(0, (0, 1, 2), {0: [(a, y, c), (b, y, c), (b, y, d)]}, None), (0, (0, 1, 2), {0: [(a, y, c), (b, y, d), (a, y, d)]}, None)]
+    class Sheets(Named):
+        def triangles(self, bones):
+            return [t for i in bones for t in self.parts[i][1]]
+        def lumps(self, i):
+            return [(None, self.parts[i][1])]
+    mdl = Sheets([("glass01", sheet(3, 3, 0.6)), ("mat01", sheet(5, 5, 0.0))])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {m.name(i).rstrip("0123456789")})
+    walkable = {(x, z) for x in range(8) for z in range(2, 8)}
+    extras, dropped = [], []
+    R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
+                    lambda tris, suffix, centre: suffix, extras, dropped)
+    assert [e["source"].split(":")[1] for e in extras] == ["mat01"] and dropped == ["r000/made:glass01"], (extras, dropped)
+
+
+def test_what_stands_wholly_beyond_the_walls_is_not_made(monkeypatch):
+    """24 rooms (12-22): Let's Go's surroundings stood up to 30 cells outside FireRed's room, seen over its walls or costing loading only."""
+    boxes = {"in": ((-0.5, 0, -0.5), (0.5, 1, 0.5)), "wide": ((-20, 0, -15), (20, 1, 15))}
+    def extra(name, at, path="in", scale=1.0):
+        return {"path": path, "at": at, "scale": scale, "source": name}
+    extras = [extra("on the floor", [3, 3]), extra("on the wall's edge", [10.6, 3]), extra("east", [12, 3]), extra("north", [3, -30]),
+              extra("west", [-1.8, 3]), extra("south", [3, 9.8]), extra("a backdrop round the room", [5, 4], "wide"), extra("small far off", [-10, 3], "wide", 0.1)]
+    kept, gone = R.beyond_the_walls(extras, (10, 8), boxes.__getitem__)
+    assert [e["source"] for e in kept] == ["on the floor", "on the wall's edge", "a backdrop round the room"], kept
+    assert [e["source"] for e in gone] == ["east", "north", "west", "south", "small far off"], gone
+
+
+def test_nothing_of_lets_gos_stands_in_reds_way():
+    """12 readings (12-22): counters, drums, shelves and machines of Let's Go's stood on floor FireRed walks on, and RED walked through them."""
+    def box(x0, x1, z0, z1, low, high, mat="drumcan01"):
+        top = [((x0, high, z0), (x1, high, z0), (x1, high, z1)), ((x0, high, z0), (x1, high, z1), (x0, high, z1))]
+        side = [((x0, low, z0), (x1, low, z0), (x1, high, z0)), ((x0, low, z0), (x1, high, z0), (x0, high, z0))]
+        return [(mat, t) for t in top + side]
+    walkable = {(x, z) for x in range(1, 8) for z in range(2, 8)}
+    stands = R.own_room.in_the_way
+    assert stands(box(3, 4, 3, 4, 0, 0.8), walkable, set()), "a drum on a walked cell"
+    assert not stands(box(0, 1, 3, 4, 0, 0.8), walkable, set()), "on the wall"
+    assert not stands(box(3, 4, 3, 4, 0, 0.8), walkable, {(3, 3)}), "on a seat of the plan RED sits on"
+    assert not stands(box(3, 4, 3, 4, 0, 0.05), walkable, set()), "a mat"
+    assert not stands(box(3, 4, 3, 4, 0.8, 0.82), walkable, set()), "over his head's height: not in his way"
+    assert not stands(box(3, 3.15, 1, 6, 0, 0.9), walkable, set()), "a thin rail or screen keeps its place"
+    assert not stands(box(2, 5, 3, 6, 0, 0.8, "stairs01_step"), walkable, set()), "steps are walked"
+    assert not stands(box(0.1, 1.2, 3, 4, 0, 0.8), walkable, set()), "an edge over a walked cell is not in the way"
+
+
+def test_what_lay_on_a_thing_that_is_not_drawn_goes_with_it():
+    def sheet(x0, x1, z0, z1, y):
+        return [("top", ((x0, y, z0), (x1, y, z0), (x1, y, z1))), ("top", ((x0, y, z0), (x1, y, z1), (x0, y, z1)))]
+    gone = [((3.0, 4.0, 3.0, 4.0), 0.0, None)]
+    assert R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8), gone), "a counter's top over a counter that is gone"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8), gone + [((3.0, 4.0, 3.0, 4.0), 0.0, (0, 0))]), "it lies on one that is drawn"
+    assert not R.own_room.lay_on(sheet(5.0, 6.0, 3.0, 4.0, 0.8), gone), "beside it"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.0), gone), "a mat on the floor stays"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8) + [("top", ((3.1, 0.0, 3.1), (3.9, 0.0, 3.1), (3.9, 0.8, 3.1)))], gone), "a standing thing is no sheet"

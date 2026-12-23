@@ -79,6 +79,22 @@ def walkable(fm, x, z):
     return (x, z) in fm.get('beyond', ())
 
 
+def sign_cells(fm):
+    """The cells FireRed has a sign on (its sign events). Each takes no tree of the model and no fill, as a walked cell takes none (R4)."""
+    return {tuple(s['at']) for s in fm.get('signs', ()) if s.get('at')}
+
+
+def signs_kept(fm):
+    """`fm` as a tree is measured against it: each sign's cell open as a walked one is, so no tree stands on a sign or hangs low over it."""
+    at = [(x, z) for x, z in sign_cells(fm) if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][0])]
+    if not at:
+        return fm
+    tiles = [list(row) for row in fm['tiles']]
+    for x, z in at:
+        tiles[z][x] = '.'
+    return dict(fm, tiles=[''.join(row) for row in tiles])
+
+
 BEYOND_DEPTH = 8    # cells: how far past a map's border a neighbour's walked cells are kept (a crown reaches a few cells)
 
 
@@ -1046,6 +1062,25 @@ def parts_beyond(parts, inside):
     return out
 
 
+def close_pairs(ids, points, reach):
+    """[(distance, a, b)] in order for every pair a < b of `ids` (at `points`, (x, z) each) less than `reach` apart. Found by squares of `reach`: a forest has
+    thousands of trunks, and every trunk was measured against every other one."""
+    at, grid, out = dict(zip(ids, points)), {}, []
+    for i, (x, z) in at.items():
+        grid.setdefault((int(x // reach), int(z // reach)), []).append(i)
+    for a, (x, z) in at.items():
+        gx, gz = int(x // reach), int(z // reach)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for b in grid.get((gx + dx, gz + dz), ()):
+                    if a < b:
+                        d = math.hypot(x - at[b][0], z - at[b][1])
+                        if d < reach:
+                            out.append((d, a, b))
+    out.sort()
+    return out
+
+
 def things(parts, by_cell=False):
     """Things that stand and can be taken away whole. A tree is its trunk (parts of a `miki` material within
     TREE_REACH of each other) with the other tree parts whose middle lies within TRUNK_REACH of it, nearest trunk
@@ -1085,11 +1120,8 @@ def things(parts, by_cell=False):
     trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
     # Trunks within TREE_REACH of each other are one tree, the nearest pair first (terrain.tree_filter's rule), so an unnamed trunk between
     # two named trees joins the nearer one whatever order the parts came in.
-    close = sorted((math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]), a, b)
-                   for a in trunk for b in trunk if a < b)
-    for d, a, b in close:
-        if d < TREE_REACH:
-            join(a, b)
+    for d, a, b in close_pairs(trunk, [trees[i]['centre'] for i in trunk], TREE_REACH):
+        join(a, b)
     grid = {}
     for i in trunk:
         grid.setdefault((int(trees[i]['centre'][0] // TRUNK_REACH), int(trees[i]['centre'][1] // TRUNK_REACH)), []).append(i)
@@ -1283,6 +1315,8 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
         if p.get('raised') and not walkable(fm, *cell_of(*p['centre'])):
             p['kind'], p['raised'] = 'ground', False
     runs = world_fit.fence_runs(fm)
+    signs, open_signs = sign_cells(fm), signs_kept(fm)
+    clear = lambda t: open_signs if t['kind'] == 'tree' else fm     # a sign's cell takes no tree
     keep = set(keep)
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
@@ -1302,7 +1336,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             (gone if no_run and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
         elif t['kind'] == 'ladder':
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
-        elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
+        elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(clear(t), x, z):
             gone.append(t)
         elif lamp_on_water(t, fm, x, z):
             gone.append(t)      # BUG-18d92d0a step 7: a street lamp whose base stands on a water cell has no FireRed place (Vermilion's harbour)
@@ -1320,11 +1354,13 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
                     share.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, k))
         worst = None
         for (x, z), hits in share.items():
-            if walkable(fm, x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
+            if (x, z) in signs:
+                hits = [h for h in hits if rest[h[2]]['kind'] == 'tree']
+            if walkable(open_signs, x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
                 by = {}
                 for _, _, k in hits:
                     by[k] = by.get(k, 0) + 1
-                taken = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                taken = {k: n for k, n in by.items() if walkable(clear(rest[k]), *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
                 if max(by, key=by.get) not in taken:
                     spared.add(id(rest[max(by, key=by.get)]))      # (the census: the cull's first choice here was a thing on a cell FireRed blocks)
                 by = taken
@@ -1346,7 +1382,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     # The census (the run stops if it fails): a fence or tree is taken only where FireRed's cell is walkable, so none of those taken has its middle on a
     # cell FireRed blocks. The line says how many of each kind went, all of them on walkable cells.
     cell_rule = [t for t in gone if t['kind'] in ('fence', 'tree')]
-    on_blocked = [t for t in cell_rule if not walkable(fm, *cell_of(*t['centre']))]
+    on_blocked = [t for t in cell_rule if not walkable(clear(t), *cell_of(*t['centre']))]
     kinds = {}
     for t in cell_rule:
         kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
@@ -1356,7 +1392,27 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     overhead = overhead_decals(parts, ground)
     if overhead:
         log(f"{fm['id']}: {len(overhead)} shadow decal(s) standing over {OVERHEAD_DECAL} tile(s) above the ground are not drawn (BUG-36ea3b24)")
-    return {p['key'] for t in gone for p in t['parts']} | overhead, kept, len(gone)
+    hung = hung_flowers([p for p in parts if p['key'] not in keep], fm, ground, lift)
+    if hung:
+        log(f"{fm['id']}: {len(hung)} flower card(s) hanging over a walked cell are not drawn (BUG-e99fce33)")
+    return {p['key'] for t in gone for p in t['parts']} | overhead | hung, kept, len(gone)
+
+
+FLOWER_HUNG = 0.3      # tiles; BUG-e99fce33: a flower card's foot this far over the ground of a walked cell hangs in the air
+
+
+def hung_flowers(parts, fm, ground, lift=None):
+    """The keys of the flower cards (a part every material of which is a flower's, never a flower bed's) that hang over a cell one walks on: the bed they stood
+    in was taken or lies lower (Safari Center (10,17) to (11,19), flowers in the air over the walk). `lift` as in standing_samples_of."""
+    out = set()
+    for p in parts:
+        names = [(n or '').lower() for n, _ in p['tris']]
+        if not names or not all('flower' in n and 'flowerbed' not in n for n in names) or not walkable(fm, *cell_of(*p['centre'])):
+            continue
+        up = lift(*p['centre']) if lift else 0.0
+        if min(v[1] for _, tri in p['tris'] for v in tri) + up - ground(*p['centre']) > FLOWER_HUNG:
+            out.add(p['key'])
+    return out
 
 
 OVERHEAD_DECAL = 1.0     # tiles; BUG-36ea3b24: a shadow decal this far over the drawn ground has no ground to lie on
@@ -2301,17 +2357,46 @@ def footprint_fit(cluster, fm, ground, free=(), strict=False):
 ROOF_REACH = 0.3     # a trunk with a building over it and over this far round it stands inside the building, not under an eave
 
 
-def tree_under_roof(parts, houses, reach=ROOF_REACH):
+def roof_index(houses):
+    """{(x, z) whole tile: [(number, triangle)]} of the buildings' triangles, each under every tile its box reaches: built once for a map's trees."""
+    out = {}
+    for i, tri in enumerate(tri for p in houses for _, tri in p['tris']):
+        for x in range(math.floor(min(v[0] for v in tri) - 0.001), math.floor(max(v[0] for v in tri) + 0.001) + 1):
+            for z in range(math.floor(min(v[2] for v in tri) - 0.001), math.floor(max(v[2] for v in tri) + 0.001) + 1):
+                out.setdefault((x, z), []).append((i, tri))
+    return out
+
+
+def trunk_spot(parts):
+    """(trunk parts, x, z): where a tree stands (its `miki` parts, else all)."""
+    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
+    return trunks, sum(p['centre'][0] for p in trunks) / len(trunks), sum(p['centre'][1] for p in trunks) / len(trunks)
+
+
+def roof_near(index, x, z, reach=ROOF_REACH):
+    """The triangles of `index` that can lie over (x, z) or a point `reach` round it."""
+    got = {}
+    for gx in range(math.floor(x - reach), math.floor(x + reach) + 1):
+        for gz in range(math.floor(z - reach), math.floor(z + reach) + 1):
+            got.update(index.get((gx, gz), ()))
+    return [got[i] for i in sorted(got)]
+
+
+def tree_under_roof(parts, houses, reach=ROOF_REACH, index=None):
     """A town tree that stands inside a building (Celadon's store front: a Let's Go street tree whose trunk the placed store covers, its crown
     coming out of the wall as a loose bush; Route 8's gate: the leaves hung in the doorway): a building triangle higher than the trunk lies
     over the trunk's middle and over the four points `reach` tiles round it. A tree beside a house, or under its eaves, has at least one of
     them open. The crown may stand above the roof (the gate's tree does): the trunk says where the tree stands."""
-    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
-    tx = sum(p['centre'][0] for p in trunks) / len(trunks)
-    tz = sum(p['centre'][1] for p in trunks) / len(trunks)
+    trunks, tx, tz = trunk_spot(parts)
+    near = roof_near(index, tx, tz, reach) if index is not None else [tri for p in houses for _, tri in p['tris']]
+    if not near:
+        return False
     top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
-    roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
+    return _well_under([tri for tri in near if min(v[1] for v in tri) > top], tx, tz, reach)
 
+
+def _well_under(roof, tx, tz, reach):
+    """Whether triangles of `roof` lie over (tx, tz) and over the four points `reach` tiles round it."""
     def over(x, z):
         for a, b, c in roof:
             d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
@@ -2326,6 +2411,53 @@ def tree_under_roof(parts, houses, reach=ROOF_REACH):
     return all(over(tx + dx, tz + dz) for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)))
 
 
+def roof_array(houses):
+    """The buildings' triangles as crown_inside reads them, (N, 3, 3): made once for a map's trees."""
+    import numpy as np
+    return np.array([tri for p in houses for _, tri in p['tris']], dtype=float).reshape(-1, 3, 3)
+
+
+def crown_inside(parts, houses, reach=ROOF_REACH, roof=None):
+    """leaves-in-gate-doorway: the triangles of a tree that lie inside a building though its trunk does not stand wholly in it (Route 8's gate: the trunk at its
+    west wall, the leaves in the doorway): the middle well under a building triangle higher than the leaf itself (tree_under_roof's reach, so what hangs
+    outside the wall or under an eave stays)."""
+    import numpy as np
+    roof = roof_array(houses) if roof is None else roof
+    leaves = [tri for p in parts for _, tri in p['tris']]
+    if not len(roof) or not leaves:
+        return []
+    leaf = np.array(leaves, dtype=float)
+    x, z = ((leaf[:, 0, i] + leaf[:, 1, i] + leaf[:, 2, i]) / 3 for i in (0, 2))
+    lo, hi = roof.min(axis=(0, 1)), roof.max(axis=(0, 1))
+    left = np.nonzero((lo[0] <= x) & (x <= hi[0]) & (lo[2] <= z) & (z <= hi[2]))[0]
+    if not len(left):
+        return []
+    top = leaf[:, :, 1].max(axis=1)
+    # only the building triangles over the tree's own box can lie over its leaves: a city's thousands of others are never asked
+    # (Saffron: every leaf against every triangle of every building held one map for over an hour)
+    room = reach + 1e-6
+    near = ((roof[:, :, 0].max(axis=1) >= x[left].min() - room) & (roof[:, :, 0].min(axis=1) <= x[left].max() + room)
+            & (roof[:, :, 2].max(axis=1) >= z[left].min() - room) & (roof[:, :, 2].min(axis=1) <= z[left].max() + room)
+            & (roof[:, :, 1].min(axis=1) > top[left].min()))
+    a, b, c = roof[near, 0], roof[near, 1], roof[near, 2]
+    d = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+    flat = np.abs(d) >= 1e-9
+    a, b, c, d = a[flat], b[flat], c[flat], d[flat]
+    low = np.minimum(np.minimum(a[:, 1], b[:, 1]), c[:, 1])
+    for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)):
+        stays = []
+        for part in np.array_split(left, len(left) // 256 + 1):
+            px, pz = (x[part] + dx)[:, None] - c[:, 0], (z[part] + dz)[:, None] - c[:, 2]
+            l1 = ((b[:, 2] - c[:, 2]) * px + (c[:, 0] - b[:, 0]) * pz) / d
+            l2 = ((c[:, 2] - a[:, 2]) * px + (a[:, 0] - c[:, 0]) * pz) / d
+            over = (np.minimum(np.minimum(l1, l2), 1 - l1 - l2) >= -1e-9) & (low > top[part][:, None])
+            stays.append(part[over.any(axis=1)])
+        left = np.concatenate(stays)
+        if not len(left):
+            return []
+    return [leaves[i] for i in left.tolist()]
+
+
 def tree_fit(parts, fm, ground, free=(), strict=False):
     """SF-15: a tree whose trunk stands on a cell FireRed blocks, with parts below head height over a cell one walks on: centred on
     its trunk's cell and scaled down on the ground (x and z, about the cell's middle) by up to 15% to the first scale that leaves
@@ -2335,6 +2467,8 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
     tx = sum(p['centre'][0] for p in trunks) / len(trunks)
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     cx, cz = float(round(tx)), float(round(tz))
+    if not open_under([v for p in parts for _, tri in p['tris'] for v in tri], fm, free):
+        return None      # a tree with no open cell under it covers none: not sampled (a forest's trees stand on blocked cells)
     cov = _cover(parts, fm, ground, free, cx, cz, strict=strict, low=True)
     if cov is None:
         return None
@@ -2353,6 +2487,16 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
         if best[0] == 0:
             break
     return dict(best[1], cx=cx, cz=cz, before=before, after=best[0])
+
+
+def open_under(points, fm, free=()):
+    """Whether a cell one walks on (not one of `free`) lies under the box of `points`: without one, no sample of those triangles can name a cell."""
+    if not points:
+        return False
+    xs, zs = [v[0] for v in points], [v[2] for v in points]
+    return any(walkable(fm, x, z) and (x, z) not in free
+               for x in range(math.floor(min(xs) + 0.499999), math.floor(max(xs) + 0.500001) + 1)
+               for z in range(math.floor(min(zs) + 0.499999), math.floor(max(zs) + 0.500001) + 1))
 
 
 KEY_OFF = 0.000013
@@ -2374,6 +2518,9 @@ def low_crown_cut(parts, fm, ground):
         crown = [tri for n, tri in p['tris'] if 'miki' not in (n or '').lower()]
         hit = []
         for tri in crown:
+            if not open_under(tri, fm):
+                hit.append(False)
+                continue
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
             hit.append(any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)))
         # BUG-70e70b97: a leaf card (a vertex-joined group of at most CARD_TRIANGLES triangles) goes whole when any triangle of it is cut: a bush on the
@@ -3880,14 +4027,17 @@ def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=No
     foot = ground(x, z)
     half = world_fit.SUB * world_fit.SUB / 2 if min_hit is None else min_hit      # min_hit: a fence rail, which stands on NO cell one walks on
     out = []
+    signs = sign_cells(fm) if t.get('kind') != 'sign' else ()
     for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
-        if not walkable(fm, cx, cz):
+        sign = (cx, cz) in signs
+        if not (sign or walkable(fm, cx, cz)):
             continue
         g = ground(cx, cz)
         top = float('inf') if (cx, cz) in ways else world_fit.WALK_TOP
         hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if _hits(y, foot, g, top)}
-        if len(hit | (taken or {}).get((cx, cz), set())) >= half:
+        # a sign's cell is stood ON at half of it, whatever `min_hit`: a fence's rail passing its edge is the fence's
+        if len(hit | (taken or {}).get((cx, cz), set())) >= (world_fit.SUB * world_fit.SUB / 2 if sign else half):
             out.append((cx, cz))
     return out
 
@@ -3896,9 +4046,10 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=(), ky=1.0):
     """Records where a placed fill stands on cells one walks on (its samples there, in the map's sample grid)."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
+    signs = sign_cells(fm) if t.get('kind') != 'sign' else ()
     for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
-        if walkable(fm, cx, cz):
+        if (cx, cz) in signs or walkable(fm, cx, cz):
             g = ground(cx, cz)
             top = float('inf') if (cx, cz) in ways else world_fit.WALK_TOP
             taken.setdefault((cx, cz), set()).update((sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts
@@ -4009,6 +4160,8 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
     pool = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    if kind == 'sign':
+        pool = [s for s in pool if not is_speck(s[1])]      # fuchsia-pen-placard: the map's own too
     if kind == 'sign' and not own:
         # OWN-SIGN (c, d): another model's sign is as tall as a post, or is the road sign (which goes first); a League board is lent to no map
         road = lambda t: any('bm_signboard01_01' in (m or '') for p in t['parts'] for m, _ in p['tris'])
@@ -4041,6 +4194,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
     ways = ways_in(fm)
     out = []
     pools = {}
+    spans = {}      # _thing_high's answers for this map
     late = {}      # the last tier, once asked for: 'models' = (things_by_model, rocks_by_model), then {kind: pool}
     taken = {}
 
@@ -4227,7 +4381,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 near = ranked(pools[kind], x, z)
                 chosen, far, tall_shrunk = None, [], False
                 if kind == 'tree' and fill_kind(fm, x, z) == 'tree':      # (every tree of FireRed's, Route 16's row as the Safari's big ones: never a hedge where a tree fits)
-                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
+                    tall = lambda pool: [s for s in pool if _high_kept(s[1], 1.0, spans) >= BIG_TREE_HIGH]
                     safari = (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ())
                     tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if safari and more is not None else [])      # (the further models are read for the big trees only)
                     for scales in (FILL_SCALES, FILL_SHRINK):
@@ -4303,6 +4457,15 @@ def _thing_high(t, k):
     return (max(ys) - min(ys)) * k if ys else 0.0
 
 
+def _high_kept(t, k, kept):
+    """_thing_high, the thing walked once: `kept` ({id(t): (t, its height at scale 1)}) is one map's. A thing's height is its own, and a fill
+    asks every thing of a pool for every cell (Saffron: every triangle of every thing, cell after cell)."""
+    got = kept.get(id(t))
+    if got is None:
+        got = kept[id(t)] = (t, _thing_high(t, 1.0))      # (the thing held with its height, so its id stays its)
+    return got[1] * k
+
+
 def _inside_cell(t):
     """The scale that keeps a thing inside its own cell (1.0 when it already is): the widest side of its parts' boxes at most one cell."""
     side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
@@ -4322,6 +4485,7 @@ class LowFills:
         self.late = None
         self.ways = ways_in(fm)
         self.keyed = {}      # cell -> the first part's key of the thing stood on it
+        self.spans = {}      # _thing_high's answers for this map
 
     def _tiers(self):
         yield self.tiers[0]
@@ -4345,7 +4509,7 @@ class LowFills:
             fits = []
             for n, t in ranked:
                 k = _inside_cell(t)
-                high = _thing_high(t, k)
+                high = _high_kept(t, k, self.spans)
                 if high <= 0 or high > LOW_HIGH + 1e-9:
                     continue
                 if blocks_walk(fm, t, x, z, k, self.ground, {}, self.ways, 1.0, 1):
@@ -4399,7 +4563,7 @@ class LowFills:
                         zs = [v for q in t['parts'] for v in (q['bbox'][2], q['bbox'][3])]
                         wx, wz = max(xs) - min(xs), max(zs) - min(zs)
                         long_side, short_side = (wx, wz) if along == 0 else (wz, wx)
-                        high = _thing_high(t, 1.0)
+                        high = _high_kept(t, 1.0, self.spans)
                         if long_side <= 1.0 + 1e-9 or long_side > length + RUN_SLACK or short_side > 1.0 + RUN_SLACK or high <= 0 or high > RUN_HIGH + 1e-9:
                             continue
                         if blocks_walk(fm, t, x, z, 1.0, self.ground, {}, self.ways, 1.0, 1):
@@ -4417,6 +4581,16 @@ TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree 
 
 
 SIGN_MIN = 1.0     # vp-sign-block: a sign fill is at least this high (cells); the kit's own signpost, which the game stands on every sign cell a file leaves bare, is 1.51
+
+
+SPECK = 0.25       # a thing smaller than this (cells) every way is nothing one sees: a nail, a label split off its board
+
+
+def is_speck(t):
+    """fuchsia-pen-placard (BUG-165d6e27): Fuchsia's model holds a sign-named sliver (six triangles, a twentieth of a cell). Taken as the fill of the
+    placard's cell in the pen's fence, nothing stood there to be seen."""
+    points = [v for p in t['parts'] for _, tri in p['tris'] for v in tri]
+    return bool(points) and all(max(v[i] for v in points) - min(v[i] for v in points) < SPECK for i in range(3))
 
 
 def is_sign_sized(t):
@@ -4752,7 +4926,8 @@ def cave_fall_plan(fm, pools, tops, ground):
         level_at = lambda cells: next((p['level'] for p in pools if any(c in p['set'] for c in cells)), None)
         foot = level_at([(x, z1 + 1) for x in xs])
         if foot is None:
-            foot = round(min(ground(x, z1 + 1.0) for x in xs), 3)
+            # no pool under it: its bottom, the lower of the ground beyond and its own last ground (the rock a fall runs into stands higher than the fall)
+            foot = round(min(min(ground(x, z1 + 1.0), ground(x, z1 + 0.375)) for x in xs), 3)
         upper = next((p for p in pools if any((x, z0 - 1) in p['set'] for x in xs)), None)
         if upper and not upper['drawn'] and upper['level'] < foot:
             upper['level'] = round(foot + FALL_RISE, 3)

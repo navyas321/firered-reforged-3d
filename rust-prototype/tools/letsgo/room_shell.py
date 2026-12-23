@@ -91,9 +91,32 @@ def plane(faces, side, axis, default):
     return default
 
 
+# The League's rooms (the Elite Four's and the Champion's): their models' floors are the battle courts, many pictures and levels of paint on one floor, which the
+# floor's one tiled picture cannot show. Such a room walks on its model's own floor whether or not the model fits FireRed's room.
+COURT_MODELS = "t010champ/"
+COURT_WAY_IN = 2      # FireRed's way on stands two cells in front of a court's gate (the Elite Four's rooms)
+
+
 def shell_floor_allowed(room_name, kinds):
     """O6 (D-1364): a room with floor signs, and every gym, keeps its tiled floor. `kinds`: the kind names of its cells."""
     return "Gym" not in room_name and not any(k in SIGNS for k in kinds)
+
+
+def bare_cells(flat, cells):
+    """The cells of `cells` [(x, z)] under whose middle none of the triangles `flat` [((x, z), (x, z), (x, z))], in cells, lies, sorted. A model's floor
+    with a hole in it (the Champion room's, lent to the Indigo Center) showed black there: the game lays its own floor on these."""
+    todo = {(x + 0.5, z + 0.5) for x, z in cells}
+    for a, b, c in flat:
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-9:
+            continue
+        lo, hi = (min(a[0], b[0], c[0]), min(a[1], b[1], c[1])), (max(a[0], b[0], c[0]), max(a[1], b[1], c[1]))
+        for x, z in [p for p in todo if lo[0] <= p[0] <= hi[0] and lo[1] <= p[1] <= hi[1]]:
+            u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / d
+            v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / d
+            if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                todo.discard((x, z))
+    return sorted((int(x), int(z)) for x, z in todo)
 
 
 def side_cells(box, side):
@@ -147,6 +170,17 @@ def hangs(words):
 # for sign. A kind with no row (every door and doorway, lamps, buttons) is never stood for: FireRed's own piece is kept.
 STANDS_FOR = {"window": {"window"}, "window end": {"window"}, "picture": {"picture"}, "poster": {"poster", "picture"}, "town map": {"map"},
               "blackboard": {"blackboard"}, "notice": {"calendar", "pamphlet"}, "porthole": {"porthole"}, "floor sign": {"plate"}}
+
+
+def joined_spans(spans, gap):
+    """`spans` [(from, to, words)] with those of the same words that meet, or lie nearer than `gap`, as one; by words, then along."""
+    out = []
+    for a, b, words in sorted(spans, key=lambda s: (sorted(s[2]), s[0])):
+        if out and out[-1][2] == words and a <= out[-1][1] + gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b), words)
+        else:
+            out.append((a, b, words))
+    return out
 
 
 def shown_on(kind, cells, spans, box):

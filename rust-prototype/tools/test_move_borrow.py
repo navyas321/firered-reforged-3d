@@ -48,5 +48,17 @@ class Borrowed(unittest.TestCase):
                     self.assertEqual(colour, table[m]['rgb'], m)
 
 
+class OwnLook(unittest.TestCase):
+    def test_no_two_later_moves_call_one_animation_in_one_colour(self):
+        rows = load('move-looks.json')['moves']
+        seen = {}
+        for move, row in rows.items():
+            if row.get('like'):
+                first = row['parts'][0]
+                seen.setdefault((row['like'], json.dumps(first.get('rgb') or first.get('ramp', [0, 0])[1])), []).append(move)
+        left = [m for moves in seen.values() if len(moves) > 1 for m in moves]
+        self.assertEqual(left, [])
+
+
 if __name__ == '__main__':
     unittest.main()

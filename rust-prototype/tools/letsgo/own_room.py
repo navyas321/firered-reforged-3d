@@ -76,6 +76,21 @@ def fit(model_box, firered_box, unit):
     return (sx, sz), lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
 
 
+# Cause 3: how far a room's own walls are stretched along FireRed's where the floors do not fit.
+STRETCH = (0.5, 2.0)
+
+
+def along_walls(model_box, firered_box, unit):
+    """(x, z) of the model -> its place in FireRed's cells with the model's floor box stretched onto FireRed's, for the walls of a room that does not
+    fit; None where one way is stretched past STRETCH."""
+    (mx0, mx1), (mz0, mz1) = model_box
+    (fx0, fx1), (fz0, fz1) = firered_box
+    sx, sz = (fx1 - fx0) / ((mx1 - mx0) / unit), (fz1 - fz0) / ((mz1 - mz0) / unit)
+    if not all(STRETCH[0] - 1e-9 <= s <= STRETCH[1] + 1e-9 for s in (sx, sz)):
+        return None
+    return lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
+
+
 def outlines(model_box, firered_box, unit):
     """O3 and N3: (lay((x0, x1), (z0, z1)) -> a thing's outline in FireRed's cells, whether the room fits). A room that does not fit is laid by its
     corners: the thing keeps its own size and its distance to the nearer wall each way, and in the middle third of a side its share along it."""
@@ -245,6 +260,16 @@ def slide_onto(length, width, at, held):
     return min(spots, key=lambda s: abs(s + width / 2 - at)) + width / 2 if spots else None
 
 
+def under_a_sheet(model, foot, bodies):
+    """rooms-sheets: what became of the thing under a flat top of outline `model` (x0, x1, z0, z1) and height `foot`: (its shift,), (None,) where it is not
+    drawn, or None where no standing thing is under at least half of the top. `bodies`: (outline, foot, shift or None)."""
+    x0, x1, z0, z1 = model
+    area = max(x1 - x0, 1e-6) * max(z1 - z0, 1e-6)
+    over = [(max(min(x1, b) - max(x0, a), 0) * max(min(z1, d) - max(z0, c), 0), shift) for (a, b, c, d), low, shift in bodies if low < foot]
+    best = max(over, key=lambda o: (o[0], o[1] is not None), default=(0, None))
+    return (best[1],) if best[0] >= 0.5 * area else None
+
+
 def stands_on_blocked(box, blocked, held):
     """O7: whether a standing thing of laid outline `box` ((x0, x1), (z0, z1), in cells) may be drawn: every cell under it is blocked
     (`blocked(x, z)`) and holds no piece (`held`: cells)."""
@@ -253,8 +278,34 @@ def stands_on_blocked(box, blocked, held):
     return all(blocked(*c) and c not in held for c in cells)
 
 
+# rooms-read-b: a thing whose foot is this far up (cells) stands on a desk or on a wall shelf, not on the floor: it is none of FireRed's floor furniture.
+OFF_FLOOR = 0.5
+FLOOR_KINDS = ("plant", "cupboard", "bookshelf", "dresser", "display case", "table", "desk", "stool", "seat", "chair", "sofa", "bed")
+
+
+def off_floor(kind, foot):
+    """Whether a thing of Let's Go's whose foot is `foot` cells over the floor cannot stand as FireRed's `kind`: a kitchen jar on a shelf stood as a
+    house's cupboard and plants, a vase on the desk as a cabin's potted plant."""
+    return foot > OFF_FLOOR and kind.endswith(FLOOR_KINDS)
+
+
+def turn_to_run(q, side_turn, size, run):
+    """The quarter turns for a thing of `size` (width, depth, as its model has it) on a run of `run` (width, depth, in its side's frame): `q`, unless that
+    lays the thing's long side across the run's (both clearly long one way: a table a metre wide on three cells); then `side_turn` where that lies along
+    it, else a quarter further."""
+    long = lambda a: a[0] > a[1]
+    oblong = lambda a: max(a) >= 1.25 * max(min(a), 1e-6)
+    lies = lambda t: long(size) == long((run[1], run[0]) if t % 2 else run)
+    if not (oblong(size) and oblong(run)) or lies(q):
+        return q
+    return side_turn if lies(side_turn) else (q + 1) % 4
+
+
 # O4b: a thing rides with what stands on or in it.
 RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must be
+
+
+CROWN = 1.5      # how much wider than its stand a thing crowning it may be (by area)
 
 
 def riders(e, others, unit):
@@ -265,7 +316,14 @@ def riders(e, others, unit):
 
     def inside(o, b):
         return o[0][0] >= b[0][0] - slack and o[0][1] <= b[0][1] + slack and o[2][0] >= b[2][0] - slack and o[2][1] <= b[2][1] + slack
-    got = [i for i, o in others.items() if inside(o, e) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+    area = lambda o: (o[0][1] - o[0][0]) * (o[2][1] - o[2][0])
+
+    def crowns(o, b):
+        """Stands on `b`'s top and sticks out a little past it: a statue's creature on its pillar (the Indigo Center's)."""
+        x, z = (o[0][0] + o[0][1]) / 2, (o[2][0] + o[2][1]) / 2
+        stand = b[1][0] <= slack and b[1][1] - b[1][0] >= unit      # a pillar on the floor, not a hung frame or a low table
+        return stand and abs(o[1][0] - b[1][1]) <= slack and b[0][0] <= x <= b[0][1] and b[2][0] <= z <= b[2][1] and area(o) <= CROWN * area(b)
+    got = [i for i, o in others.items() if (inside(o, e) or crowns(o, e)) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
     for r in got:      # (grows as it goes: a thing on a thing on the thing)
         got += [i for i, o in others.items() if i not in got and inside(o, others[r]) and abs(o[1][0] - others[r][1][1]) <= slack]
     return got
@@ -328,15 +386,96 @@ def things_apart(lumps, unit):
     return got
 
 
-def slide_to_blocked(box, blocked, held):
-    """(b): the least shift (dx, dz), at most a cell each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
+def hanging_together(lumps, unit, pad=3.0):
+    """One part's lumps `lumps` [((x0, x1, z0, z1), (low, high), triangles)]: a flat one that touches a standing one (in all three directions, within
+    `pad` model units) and lies within its outline is put with it: a lamp's caps are of its posts. Everything else stays as it was (tins, stools)."""
+    thin = lambda l: l[1][1] - l[1][0] <= FLAT_HIGH * unit
+    up = list(range(len(lumps)))
+
+    def find(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    order = sorted(range(len(lumps)), key=lambda i: lumps[i][0][0])
+    for n, i in enumerate(order):
+        a, ya = lumps[i][0], lumps[i][1]
+        for j in order[n + 1:]:
+            b, yb = lumps[j][0], lumps[j][1]
+            if b[0] > a[1] + pad:
+                break
+            if a[2] <= b[3] + pad and b[2] <= a[3] + pad and ya[0] <= yb[1] + pad and yb[0] <= ya[1] + pad and thin(lumps[i]) != thin(lumps[j]):
+                f, o = (a, b) if thin(lumps[i]) else (b, a)
+                if f[0] >= o[0] - pad and f[1] <= o[1] + pad and f[2] >= o[2] - pad and f[3] <= o[3] + pad:
+                    up[find(i)] = find(j)
+    groups = {}
+    for i in range(len(lumps)):
+        groups.setdefault(find(i), []).append(lumps[i])
+    return [((min(l[0][0] for l in g), max(l[0][1] for l in g), min(l[0][2] for l in g), max(l[0][3] for l in g)),
+             (min(l[1][0] for l in g), max(l[1][1] for l in g)), [t for l in g for t in l[2]]) for g in groups.values()]
+
+
+def with_flats(things, n, unit, used):
+    """Rule 2 on the walked route: thing `n` of `things` with the flat things off the floor that lie within its outline (a table's top on another part's
+    legs): (the thing, the indexes taken with it). `used`: things already drawn."""
+    t, flat, gap = things[n], FLAT_HIGH * unit, APART * unit
+    mine, a = [], t["model"]
+    for m, o in enumerate(things):
+        b = o["model"]
+        if m != n and m not in used and o["y"][1] - o["y"][0] <= flat and o["y"][0] > flat and b[0] >= a[0] - gap and b[1] <= a[1] + gap and b[2] >= a[2] - gap and b[3] <= a[3] + gap:
+            mine.append(m)
+    if not mine:
+        return t, []
+    return dict(t, tris=t["tris"] + [x for m in mine for x in things[m]["tris"]], parts=sorted(set(t["parts"]).union(*(things[m]["parts"] for m in mine)))), mine
+
+
+CHAIR_SIDE = 1.2
+
+
+def belonging(lumps, unit):
+    """One part's lumps `lumps` [((x0, x1, z0, z1), (low, high), triangles)], those that belong to one another put together: a lump most of whose outline
+    lies within another's is of it (a chair's wheels and back are its seat's). Only a lump of a chair's size (CHAIR_SIDE cells a side) holds others, and
+    only ones within HALF of a cell above or below it: things side by side stay apart, and a rug, a wall or a whole machine holds nothing."""
+    up = list(range(len(lumps)))
+
+    def find(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    area = lambda b: max(b[1] - b[0], 1e-6) * max(b[3] - b[2], 1e-6)
+    on_floor = lambda l: l[1][1] <= FLAT_HIGH * unit
+    small = lambda b: max(b[1] - b[0], b[3] - b[2]) <= CHAIR_SIDE * unit
+    near = lambda p, q: max(p[0], q[0]) - min(p[1], q[1]) <= unit / 2
+    for i, (a, _, _) in enumerate(lumps):
+        for j, (b, _, _) in enumerate(lumps):
+            if i == j or area(a) > area(b) or on_floor(lumps[j]) or not small(b) or not near(lumps[i][1], lumps[j][1]):
+                continue
+            over = max(0.0, min(a[1], b[1]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[2], b[2]))
+            if over >= area(a) / 2:
+                up[find(i)] = find(j)
+    groups = {}
+    for i in range(len(lumps)):
+        groups.setdefault(find(i), []).append(lumps[i])
+    return [((min(l[0][0] for l in g), max(l[0][1] for l in g), min(l[0][2] for l in g), max(l[0][3] for l in g)),
+             (min(l[1][0] for l in g), max(l[1][1] for l in g)), [t for l in g for t in l[2]]) for g in groups.values()]
+
+
+def slide_to_blocked(box, blocked, held, reach=1):
+    """(b): the least shift (dx, dz), at most `reach` cells each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
     blocked and hold nothing; None where there is none. (0, 0) where it stands so already."""
-    steps = [s / 4 for s in range(-4, 5)]
+    steps = [s / 4 for s in range(-4 * reach, 4 * reach + 1)]
     for dx, dz in sorted(((a, b) for a in steps for b in steps), key=lambda d: (d[0] ** 2 + d[1] ** 2, d)):
         (x0, x1), (z0, z1) = box
         if stands_on_blocked(((x0 + dx, x1 + dx), (z0 + dz, z1 + dz)), blocked, held):
             return dx, dz
     return None
+
+
+def like_apart(a, b, unit):
+    """Whether extents `a` and `b` ((x0, x1), (y0, y1), (z0, z1)) are two like things standing apart: of one size, and clear of each other."""
+    same = all(abs((a[i][1] - a[i][0]) - (b[i][1] - b[i][0])) <= 0.1 * unit for i in range(3))
+    return same and any(a[i][0] > b[i][1] + APART * unit or b[i][0] > a[i][1] + APART * unit for i in (0, 2))
 
 
 def takes(runs, things, words):
@@ -352,3 +491,39 @@ def takes(runs, things, words):
     if not got:
         return None
     return [i if i is not None else min(got, key=lambda j: (away(things[j], mid(cells)), j)) for i, cells in zip(out, runs)]
+
+
+def in_the_way(triangles, walkable, sat):
+    """D-1403: whether a standing thing of `triangles` [(material, (three points in cells, height in cells up))] stands on floor RED walks on: something of it
+    between shin and head over the middle of a walked cell that no seat of the plan is on (`sat`). A thin thing (a rail, a screen) and steps keep their place."""
+    import math
+    pts = [p for _, t in triangles for p in t]
+    if not pts or min(max(p[i] for p in pts) - min(p[i] for p in pts) for i in (0, 2)) <= 0.25 or min(p[1] for p in pts) >= 0.4:
+        return False
+    if any(w in m.lower() for m, _ in triangles for w in ("stair", "step", "floor")):
+        return False
+    hits = {}
+    for _, (a, b, c) in triangles:
+        longest = max(math.dist(a, b), math.dist(b, c), math.dist(a, c))
+        n = max(1, min(40, int(longest / 0.12)))
+        for i in range(n + 1):
+            for j in range(n + 1 - i):
+                x, y, z = (a[k] + (b[k] - a[k]) * i / n + (c[k] - a[k]) * j / n for k in range(3))
+                if 0.35 < y < 1.4 and 0.25 < x % 1 < 0.75 and 0.25 < z % 1 < 0.75:
+                    cell = (math.floor(x), math.floor(z))
+                    if cell in walkable and cell not in sat:
+                        hits[cell] = hits.get(cell, 0) + 1
+    return any(n >= 3 for n in hits.values())
+
+
+def lay_on(triangles, bodies):
+    """Whether `triangles` (as in_the_way's) are a flat top in the air whose body is not drawn: under_a_sheet's rule, for what make_rooms leaves out after
+    walked_things. `bodies`: (outline (x0, x1, z0, z1), foot, shift or None where not drawn)."""
+    pts = [p for _, t in triangles for p in t]
+    if not pts:
+        return False
+    low, high = min(p[1] for p in pts), max(p[1] for p in pts)
+    if high - low > FLAT_HIGH or not FLAT_HIGH < low < 1.8:
+        return False
+    box = tuple(f(p[i] for p in pts) for i in (0, 2) for f in (min, max))
+    return under_a_sheet(box, low, bodies) == (None,)

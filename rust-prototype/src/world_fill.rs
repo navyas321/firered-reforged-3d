@@ -450,15 +450,21 @@ pub fn edge_quad_with(m: &Map, cx: f32, cz: f32, step: f32, ledge_ends: bool) ->
     false
 }
 
-/// ledge-ends-torn: whether the quad centred at (`cx`, `cz`) is in a ledge cell within one quad of its run's END, against the walked cell beside it along the run (the ledge side of
-/// `edge_quad`'s kind (a)). The end of a run is a thin wall from the ledge's top down to the ground the way round slopes away on; its quads rise from nothing at the top to the
-/// ledge's full drop, and a threshold on each quad's rise cut the wall in steps with grass squares in it. The wall is one face: every quad of this column that rises at all.
+/// Whether a quad is in the last column of a run beside a walked cell (`ledge_end_dir`).
+#[cfg(test)]
 pub fn ledge_end_side(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
     ledge_end_dir(m, cx, cz, step).is_some()
 }
 
-/// `ledge_end_side`, the way along the run toward the walked cell beside its end (the side the end wall faces).
+/// The way along the run toward the walked cell beside its end (the side the end wall faces).
 pub fn ledge_end_dir(m: &Map, cx: f32, cz: f32, step: f32) -> Option<Cell> {
+    ledge_end_dir_beside(m, &[], cx, cz, step)
+}
+
+/// `ledge_end_dir`, and a blocked cell beside the run that nothing drawn covers (`cover`, the height file's share of each cell the models fill) ends it as a walked cell does:
+/// its lawn is seen, so the ramp there tore the run's end into thin wedges standing out of it (Route 1 by (10,6), beside the bare blocked cells of x 8 and 9).
+fn ledge_end_dir_beside(m: &Map, cover: &[f32], cx: f32, cz: f32, step: f32) -> Option<Cell> {
+    let bare = |x: i32, z: i32| tile(m, x, z) == b'X' && m.in_bounds(Cell(x, z)) && cover.get(z as usize * m.width() as usize + x as usize).is_some_and(|&c| c < BARE_COVER);
     let (x, z) = (cx.round() as i32, cz.round() as i32);
     if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
         return None;
@@ -467,16 +473,18 @@ pub fn ledge_end_dir(m: &Map, cx: f32, cz: f32, step: f32) -> Option<Cell> {
     [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| {
         let along = (cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32;
         let n = (x + d.0, z + d.1);
-        along > 0.5 - step + 1e-4 && q.0 * d.0 + q.1 * d.1 == 0 && !matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L')
+        along > 0.5 - step + 1e-4 && q.0 * d.0 + q.1 * d.1 == 0 && (!matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L') || bare(n.0, n.1))
     })
 }
 
 /// ledge-ends-torn (BUG-3b2498a7): the end direction the ground drawing uses for a quad: on every map, `ledge_end_dir`. On a map drawn by FireRed's cells (`walked_ground`: Route 1,
 /// Pewter) it was left out, so the corners on the gap side read the ramp that eases down in the gap and the end of the ledge was a wedge torn along that ramp; the ledge cell now ends
 /// square in a face at its own edge (its gap-side corners read one quad inward) and the ramp keeps its grass top.
-pub fn ledge_end_dir_drawn(m: &Map, _walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<Cell> {
-    ledge_end_dir(m, cx, cz, step)
+pub fn ledge_end_dir_drawn(m: &Map, cover: &[f32], cx: f32, cz: f32, step: f32) -> Option<Cell> {
+    ledge_end_dir_beside(m, cover, cx, cz, step)
 }
+/// A cell the models fill less than this share of shows its ground.
+const BARE_COVER: f32 = 0.05;
 
 /// battle-lawn-slab: whether a quad corner (`x`, `z`) of the ledge cell (`ex`, `ez`) whose end wall faces `end_dir` lies on that end's cell edge: its height is read one quad inward.
 pub fn on_end_edge(end_dir: Option<Cell>, ex: f32, ez: f32, x: f32, z: f32) -> Option<Cell> {
@@ -1083,6 +1091,12 @@ pub struct FillCell {
 /// current. The pattern, and the kind and jitter of a tree on it, go by the owner's own cells (its border pattern
 /// repeats from its corner, as in FireRed), never by the frame the maps happen to be placed in.
 pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], around: &[(String, bevy::math::Vec3)], modelled: &dyn Fn(&str) -> bool, kinds: usize) -> Vec<FillCell> {
+    border_cells_to(world, drawn, around, modelled, kinds, FILL)
+}
+
+/// `border_cells` out to `reach` past the maps drawn: past `FILL` every cell of the rectangle round them all (the far ground has no notch), with trees only
+/// within `FILL` as before.
+pub fn border_cells_to(world: &firered_native_prototype::World, drawn: &[String], around: &[(String, bevy::math::Vec3)], modelled: &dyn Fn(&str) -> bool, kinds: usize, reach: i32) -> Vec<FillCell> {
     type Rect<'a> = (usize, &'a Map, i32, i32, i32, i32);
     let rects: Vec<Rect> = around
         .iter()
@@ -1098,8 +1112,8 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
     if shown.is_empty() {
         return out;
     }
-    let lo = (shown.iter().map(|r| r.2).min().unwrap() - FILL, shown.iter().map(|r| r.3).min().unwrap() - FILL);
-    let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, shown.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
+    let lo = (shown.iter().map(|r| r.2).min().unwrap() - reach, shown.iter().map(|r| r.3).min().unwrap() - reach);
+    let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + reach, shown.iter().map(|r| r.3 + r.5).max().unwrap() + reach);
     // The drawn maps' rectangles, found once (not a map lookup per cell: #746, the fill is made ahead a slice a frame).
     let drawn_rects: Vec<(i32, i32, i32, i32)> = around
         .iter()
@@ -1121,8 +1135,8 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             }
             // How far the cell is past a map's edge, along each axis (0 inside it).
             let gap = |r: &Rect| ((r.2 - x).max(x - (r.2 + r.4 - 1)).max(0), (r.3 - z).max(z - (r.3 + r.5 - 1)).max(0));
-            // The fill reaches as far as it did: `FILL` past the nearest map drawn.
-            if shown.iter().all(|r| gap(r).0.max(gap(r).1) > FILL) {
+            let close = shown.iter().any(|r| gap(r).0.max(gap(r).1) <= FILL);
+            if !close && reach <= FILL {
                 continue;
             }
             let Some(r) = rects.iter().min_by_key(|r| {
@@ -1135,7 +1149,7 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             let (lx, lz) = (x - ox, z - oz);
             let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
             let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block)) || runs_on_water(m, lx, lz);
-            let tree = (!sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
+            let tree = (close && !sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
             out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree, sea });
         }
     }
@@ -2375,9 +2389,24 @@ mod tests {
             m.behaviors[8 + x] = MB_JUMP_SOUTH;
         }
         let step = 0.25;
-        assert_eq!(ledge_end_dir_drawn(&m, true, 2.375, 0.875, step), Some(Cell(1, 0)), "the end faces the gap on a walked-ground map");
-        assert_eq!(ledge_end_dir_drawn(&m, false, 2.375, 0.875, step), Some(Cell(1, 0)));
-        assert_eq!(ledge_end_dir_drawn(&m, true, 1.0, 0.875, step), None, "a quad inside the run has no end");
+        assert_eq!(ledge_end_dir_drawn(&m, &[], 2.375, 0.875, step), Some(Cell(1, 0)), "the end faces the gap on a walked-ground map");
+        assert_eq!(ledge_end_dir_drawn(&m, &[], 1.0, 0.875, step), None, "a quad inside the run has no end");
+    }
+
+    #[test]
+    fn a_ledge_run_ends_square_beside_a_blocked_cell_nothing_covers() {
+        // Route 1 by (10,6): the run ends against blocked cells of bare lawn, where the ramp tore its end into wedges. A covered blocked cell hides the end as before.
+        let mut m = map(&["XXXXXX", "XXLLXX", "......"], vec![1; 18]);
+        for x in [2usize, 3] {
+            m.behaviors[6 + x] = MB_JUMP_SOUTH;
+        }
+        let step = 0.25;
+        let (west, east) = ((1.625, 0.875), (3.375, 0.875));
+        let cover = |v: f32| vec![v; 18];
+        assert_eq!(ledge_end_dir_drawn(&m, &cover(0.0), west.0, west.1, step), Some(Cell(-1, 0)));
+        assert_eq!(ledge_end_dir_drawn(&m, &cover(0.0), east.0, east.1, step), Some(Cell(1, 0)));
+        assert_eq!(ledge_end_dir_drawn(&m, &cover(0.9), west.0, west.1, step), None);
+        assert_eq!(ledge_end_dir_drawn(&m, &[], west.0, west.1, step), None, "a map with no cover told keeps the old rule");
     }
 
     #[test]

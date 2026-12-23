@@ -37,5 +37,24 @@ def test_oaks_labs_and_silph_co_2fs_machines_are_made_by_rule_as_one_thing(tmp_p
     assert 1.2 < size[0] <= 2.0 and 1.2 < size[2] <= 2.0 and ys == [0.0, 1.17], (size, ys)
 
 
+def test_the_labs_machine_is_a_white_drum_with_a_red_lid_and_a_tray_in_lets_gos_own_colours(tmp_path):
+    from PIL import Image
+    pic = Image.new('RGBA', (64, 64), (240, 240, 244, 255))
+    pic.paste((210, 40, 60, 255), (0, 0, 64, 16))
+    pic.save(str(tmp_path / 'machine01.png'))
+    white, red = rooms.machine_shades(str(tmp_path / 'machine01.png'))
+    assert [round(c * 255) for c in white[:3]] == [240, 240, 244] and [round(c * 255) for c in red[:3]] == [210, 40, 60]
+    assert rooms.machine_shades(None) == (rooms.LAB_DRUM, rooms.LAB_RED)
+    made = {}
+    whole = rooms._made_parts
+    rooms._made_parts = lambda out, parts, *a, **k: made.update({p[0]: (p[1], p[2]) for p in parts}) or whole(out, parts, *a, **k)
+    try:
+        rooms.MAKERS['lab_machine'](str(tmp_path / 'lab.glb'), 2.0, 2.0, shades=(white, red))
+    finally:
+        rooms._made_parts = whole
+    assert made['drum'][0] == white and made['lid'][0] == red and made['drum'][1][0][0] == 'body', 'a round white drum under a red lid'
+    assert 'tray' in made and 'ball_red' in made and 'tank' not in made
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))

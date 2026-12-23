@@ -1,0 +1,11 @@
+{
+  "id": "the-vermilion-houses-bin",
+  "areas": [
+    "VermilionCity_House1",
+    "VermilionCity_House2",
+    "VermilionCity_House3"
+  ],
+  "at": "1.4.0",
+  "changes": "The slim white bin beside the cupboard was missing",
+  "gains": "The bin beside the cupboard in the Vermilion houses"
+}
