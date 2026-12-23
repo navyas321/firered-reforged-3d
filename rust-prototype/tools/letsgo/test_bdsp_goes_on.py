@@ -68,13 +68,14 @@ def test_a_half_written_model_is_made_again(tmp_path, setup_run, damage):
     assert files(out) == files(tmp_path / 'clean')
 
 
-def test_a_model_an_importer_of_other_code_made_is_made_again(tmp_path, setup_run, monkeypatch):
+def test_kept_work_outlives_a_new_version_of_the_importer(tmp_path, setup_run, monkeypatch):
+    """D-1457: which kinds a new version makes again is for its Setup rows to say (goes_on.rs bd_begin), not for a stamp of the importer's code."""
     with pytest.raises(KeyboardInterrupt):
         run(tmp_path, [], stop_at=153)
-    monkeypatch.setattr(bi.st, 'code_stamp', lambda: 'a newer importer')
+    monkeypatch.setattr(bi.st, 'code_stamp', lambda: 'a newer importer', raising=False)
     read = []
     assert run(tmp_path, read) == 0
-    assert set(read) == {152, 153}
+    assert set(read) == {153}
 
 
 def test_without_setups_word_nothing_is_recorded_or_taken(tmp_path, monkeypatch):
