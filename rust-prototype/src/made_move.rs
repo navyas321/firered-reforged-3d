@@ -197,6 +197,9 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Brilliant Diamond: the picture is no colour but an offset map, and the particle bends what is behind it, this strongly
+    /// across and down.
+    pub bend: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
 }
@@ -1932,6 +1935,15 @@ mod tests {
         let looks = m.looks("models/a.glb");
         assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look, look, None));
         assert!(m.looks("models/b.glb").is_empty());
+    }
+
+    #[test]
+    fn an_emitter_that_bends_what_is_behind_it_says_how_strongly() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{"f":[{"count":1,"life":1,"bend":[0.2,0.1]},{"count":1,"life":1}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!((m.files["f"][0].bend, m.files["f"][1].bend), (Some([0.2, 0.1]), None));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! (move_look.rs, battle_stage.rs).
 use super::made_light;
 use super::letsgo_material::LgSeen;
-use super::made_material::{Glow, Glowing, Particle, TwoColour};
+use super::made_material::{Bend, Bending, Glow, Glowing, Particle, TwoColour};
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
@@ -32,6 +32,10 @@ pub(super) struct MadeSprite;
 /// A sprite that wears the two-colour material (beside `MadeSprite`, its own set of entities).
 #[derive(Component)]
 pub(super) struct MadeTwo;
+
+/// A sprite that bends what is behind it (the same way).
+#[derive(Component)]
+pub(super) struct MadeBend;
 
 /// An effect model of a made move's, by the step that holds it.
 #[derive(Component)]
@@ -118,6 +122,7 @@ pub(super) struct Made {
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
     two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend), Handle<TwoColour>>,
+    bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
@@ -158,17 +163,22 @@ pub(super) fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Made>,
-    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeModel>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>)>,
-    mut twos: ResMut<Assets<TwoColour>>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), With<MadeTwo>>,
-    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
+    // In pairs: a system takes sixteen at most.
+    (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
+    (mut live_two, mut live_bend): (
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), With<MadeBend>>,
+    ),
+    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut pokemon: Query<&mut models::Character>,
 ) {
     if !screen.active {
         made.materials.clear();
         made.two.clear();
+        made.bends.clear();
         made.meshes.clear();
     }
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
@@ -179,7 +189,7 @@ pub(super) fn draw(
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
             }
         }
-        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
+        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
             c.entity(e).despawn();
         }
         return;
@@ -273,6 +283,7 @@ pub(super) fn draw(
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
     let mut entities = live.iter_mut();
     let mut entities_two = live_two.iter_mut();
+    let mut entities_bend = live_bend.iter_mut();
     for s in m.sprites(frame, anchor) {
         let Some(emitter) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
@@ -288,6 +299,31 @@ pub(super) fn draw(
             ),
             None => (quad.clone(), Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) }),
         };
+        // What bends the scene behind it shows no colour of its own.
+        if let Some([x, y]) = emitter.bend {
+            let material = made
+                .bends
+                .entry((picture.file.clone(), s.cell, step[3]))
+                .or_insert_with(|| {
+                    let map = image_of(&mut kit, &server, picture);
+                    let (size, corner) = cell_of(picture, s.cell);
+                    let bending = Bending { strength: Vec4::new(x, y, (f32::from(step[3]) / 16.).min(1.), 0.), cell: Vec4::new(corner.x, corner.y, size.x, size.y) };
+                    bends.add(Bend { bending, map })
+                })
+                .clone();
+            match entities_bend.next() {
+                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                    *transform = place;
+                    worn.0 = material;
+                    drawn.0 = shape;
+                    *seen = Visibility::Visible;
+                }
+                None => {
+                    c.spawn((MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                }
+            }
+            continue;
+        }
         // Two colours are laid on by the own material; subtracting and multiplying ones keep their one colour.
         if let Some(second) = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) {
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
@@ -359,6 +395,9 @@ pub(super) fn draw(
         *seen = Visibility::Hidden;
     }
     for (_, _, _, mut seen, _) in entities_two {
+        *seen = Visibility::Hidden;
+    }
+    for (_, _, _, mut seen, _) in entities_bend {
         *seen = Visibility::Hidden;
     }
 }

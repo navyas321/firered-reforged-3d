@@ -220,6 +220,7 @@ def test_a_distorting_material_draws_no_picture_of_its_own():
     assert bd_particles.emitter('made', system(), {'_Distortion': 1.0})['distorts'] is True
     assert 'distorts' not in bd_particles.emitter('made', system(), {'_Distortion': 0.0})
     assert 'distorts' not in bd_particles.emitter('made', system())
+    assert bd_particles.emitter('made', system(), {'_Distortion': 1.0, '_DistortionStrengthX': 0.2, '_DistortionStrengthY': 0.1})['bend'] == [0.2, 0.1]
 
 
 def test_a_mesh_particles_mesh_is_held_in_our_space():

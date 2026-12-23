@@ -1439,6 +1439,7 @@ fn main() {
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
         .add_plugins(made_material::glow_plugin())
+        .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())
         .add_systems(Startup, made_light::setup)
         .add_systems(Update, made_light::apply.after(made_play::draw))
