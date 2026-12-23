@@ -214,6 +214,8 @@ def zone_glb(model, materials, pictures, zone, boxes):
             lg['no_cast'] = 1
         if switches.get('ReceiveShadow') is False:
             lg['no_receive'] = 1
+        if values.get('Priority'):
+            lg['priority'] = int(values['Priority'])      # which of two surfaces in one place is drawn over (letsgo_material::priority_bias)
         if mask and blends(s['name']):
             out['alphaMode'] = 'BLEND'
         elif mask:
