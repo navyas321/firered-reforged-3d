@@ -35,7 +35,7 @@ def lacking(asked, zone):
         if a['behavior'] == 0x80:      # a counter the layers say: Let's Go's own, nothing to make
             continue
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
-        if cell not in theirs and not (theirs and a['behavior'] in acts.HUNG | acts.SMALL):      # a room with its own is not given a second
+        if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
             out.setdefault(cell, a['behavior'])
     # FireRed's hung thing two cells wide is one thing
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
@@ -53,6 +53,30 @@ def open_side(cells, x, z):
         if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] == '.':
             return (dx, dz), turn
     return SIDES[0]
+
+
+def face(behavior, cell, zone):
+    """((dx, dz), turn) of a made piece: what hangs over furniture that stands against the wall hangs on the wall behind it, facing south; anything else
+    faces its open side."""
+    x, z = cell
+    rows = zone.get('cells', [])
+    under = any([x, z] in f['cells'] for f in zone.get('furniture', ()))
+    if behavior in acts.HUNG and under and (z == 0 or rows[z - 1][x] != '.'):
+        return (0, -1), 0
+    return open_side(rows, x, z)
+
+
+def face(behavior, cell, zone):
+    """((dx, dz), turn, z) of a made piece on `cell`: what would hang over furniture hangs on the wall behind it instead, facing south (below the wall's
+    own row); anything else stands on its cell, facing its open side."""
+    x, z = cell
+    rows = zone.get('cells', [])
+    if behavior in acts.HUNG and any([x, z] in f['cells'] for f in zone.get('furniture', ())):
+        top = z
+        while top and rows[top - 1][x] == '#':
+            top -= 1
+        return (0, -1), 0, min(top + 1, z)
+    return (*open_side(rows, x, z), z)
 
 
 def part_of(model, word):
