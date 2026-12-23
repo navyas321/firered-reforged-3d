@@ -47,6 +47,16 @@ def directions(light_set):
     return {'directed': [d['toward'] for d in light_set['directed']], 'shadow': light_set['shadow']['toward']}
 
 
+# The share of full daylight a kind of place is drawn at (`light_level`). Let's Go's three light sets are all white and no file of it dims a cave:
+# no ambient, colour or fog. Its own picture does (Mt. Moon's floor 97,83,64 against ours lit whole, 165,143,111: 0.30 of the light in each channel).
+LEVELS = {'cave': 0.3}
+
+
+def light_keys(kind, sets):
+    """What a zone's file says of its light: the set's name, its directions and how much of full daylight the place has."""
+    return {'light': light_of(kind), 'toward': directions(sets[light_of(kind)]), 'light_level': LEVELS.get(kind, 1.0)}
+
+
 def _write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.part', 'w', encoding='utf-8', newline='\n') as f:
@@ -168,7 +178,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
-            'light': light_of(kind), 'toward': directions(lights['sets'][light_of(kind)]),
+            **light_keys(kind, lights['sets']),
             'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:
