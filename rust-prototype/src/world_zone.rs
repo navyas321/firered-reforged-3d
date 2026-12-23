@@ -851,14 +851,15 @@ mod tests {
         let room = |id: &str, rest: &str| format!(r##"{{"zone": "{id}", "kind": "room", "cells": [".#"], "heights": [[0, 0]]{rest}}}"##);
         let door = |to: &str, x: i32| format!(r#", "doors": [{{"id": "d", "cells": [[1, 0]], "to": "{to}", "arrive": [{x}, 0], "face": "north"}}]"#);
         let zones = [("good", room("good", "")), ("walled", room("walled", &door("good", 0))), ("thrown", room("thrown", &door("good", 9))),
-            ("weedy", room("weedy", r#", "grass": [[5, 0]]"#))];
+            ("weedy", room("weedy", r#", "grass": [[5, 0]]"#)), ("astray", room("astray", &door("celadon", 0)))];
         let made = read(&folder("drawn-anyway", &zones, &[])).unwrap();
-        assert_eq!((made.zones.len(), made.left.len()), (4, 0), "{:#?}", made.left);
+        assert_eq!((made.zones.len(), made.left.len()), (5, 0), "{:#?}", made.left);
         assert_eq!(made.faults, [
             "zone walled drawn with a fault: a door on a blocked cell is opened, Cell(1, 0)",
             "zone thrown drawn with a fault: a door on a blocked cell is opened, Cell(1, 0)",
             "zone thrown drawn with a fault: a door arrives past good and is not taken, Cell(9, 0)",
             "zone weedy drawn with a fault: grass outside it is not taken, Cell(5, 0)",
+            "zone astray drawn with a fault: a door to no zone is dropped, to celadon at Cell(1, 0)",
         ]);
         let world = ZonePlaces(made.zones).world(&|_, _| true).unwrap();
         assert!(world.map("walled").terrain_walkable(Cell(1, 0)) && world.map("walled").warps.len() == 1, "the door is walked");
@@ -872,14 +873,16 @@ mod tests {
         // (a zone with a layers file is one of FireRed's places: the two; `sunk` has none)
         let dir = folder("counted", &zones, &[("one", "{}".into()), ("two", "{}".into())]);
         assert_eq!(coverage(&read(&dir).unwrap(), &dir),
-            "1 of 3 zones FireRed uses are drawn from the made world; 1 not used by FireRed (sunk); not drawn: 2 for no cell is written '?' (one, two)");
+            "1 of 3 zones FireRed uses are drawn from the made world; 1 not used by FireRed (sunk); not drawn: 2 for no cell is written '?' (one, two); 2 faults to mend (2 zone not drawn)");
     }
 
-    /// The one command for a whole made world: FR3D_WORLD_ZONES=<folder> ... -- zones_drawn --nocapture (the kept small world otherwise).
+    /// The one command for a whole made world (nothing is read without it):
+    /// FR3D_WORLD_ZONES=<folder> cargo test --release --no-default-features --lib -- zones_drawn --nocapture
     #[test]
     fn the_zones_drawn_of_the_made_world_are_counted() {
-        let folder = setting(std::env::var_os(SETTING)).unwrap_or_else(|| Path::new(crate::PROJECT_ROOT).join("tests").join("fixtures").join("made-world"));
+        let Some(folder) = setting(std::env::var_os(SETTING)) else { return };
         let made = read(&folder).unwrap();
+        made.left.iter().chain(&made.faults).for_each(|line| eprintln!("{line}"));
         eprintln!("{}", coverage(&made, &folder));
         assert!(!made.zones.is_empty());
     }
