@@ -129,6 +129,9 @@ pub struct Picture {
     /// Brilliant Diamond: the picture's across runs along the quad's length (a stretched particle; a reading).
     #[serde(default)]
     pub quarter: bool,
+    /// Brilliant Diamond, with `quarter`: the cells count from the far end (a reading).
+    #[serde(default)]
+    pub reversed: bool,
     /// Brilliant Diamond: `held` (the cell `first` all its life), `random` (one cell a particle); else once through.
     #[serde(default)]
     pub play: String,
@@ -1400,21 +1403,23 @@ impl Made {
             let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) } * over[3]];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
+                // A quarter-turned sheet's cells count from the far end (a reading).
+                let counted = |cell: u32| if p.reversed { cells - 1 - cell } else { cell };
                 let any = (r(8) * cells as f32) as u32 % cells;
                 let from = p.first_random.map(|[low, high]| low + (high - low) * r(8));
-                if p.fps > 0. {
-                    return ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells;
-                }
-                if !p.frames_at.is_empty() || from.is_some() {
+                counted(if p.fps > 0. {
+                    ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells
+                } else if !p.frames_at.is_empty() || from.is_some() {
                     let at = if p.frames_at.is_empty() { t } else { at_keys(&p.frames_at, t, 1, 0.) };
-                    return ((from.unwrap_or(0.) + at.clamp(0., 0.9999)) * cells as f32) as u32 % cells;
-                }
-                match p.play.as_str() {
-                    "held" => p.first % cells,
-                    "random" => any,
-                    _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
-                    _ => any,
-                }
+                    ((from.unwrap_or(0.) + at.clamp(0., 0.9999)) * cells as f32) as u32 % cells
+                } else {
+                    match p.play.as_str() {
+                        "held" => p.first % cells,
+                        "random" => any,
+                        _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
+                        _ => any,
+                    }
+                })
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;

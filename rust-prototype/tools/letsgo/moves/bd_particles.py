@@ -201,7 +201,7 @@ def sheet_said(e, sheet, picture):
             if not said and not turned:
                 e['unread'].add('sheet grid')
         if swap:
-            across, down, e['quarter'] = down, across, True
+            across, down, e['quarter'], e['reversed'] = down, across, True, True     # its cells count from the far end (a reading)
     e['sheet'] = [across, down]
     cells = across * down
     over, first = sheet.get('frameOverTime'), sheet.get('startFrame')
@@ -554,7 +554,7 @@ def settle(files, grids):
             name, across, down = of
             ways = grids.get((name, across * down))
             if ways == {(down, across)} and 'picture' in e:
-                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True)
+                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
             elif ways != {(across, down)}:
                 continue
             e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
