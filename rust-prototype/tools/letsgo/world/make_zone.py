@@ -2158,9 +2158,14 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
             if only is not None and name not in only:
                 continue
             record = goes_on.read_model(world, name) if goes_on.on() else None
-            if not record or record[0] != held[name]:
+            # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
+            # writes every zone file anew)
+            made_of, rows = record[0] if record and isinstance(record[0], list) else (record[0] if record else None, None)
+            if made_of != held[name]:
                 left.append(name)
             else:
+                if rows and rows != zones[name].get('cells'):
+                    write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zones[name], cells=rows)).encode())
                 count()
         if not left:
             continue
@@ -2177,6 +2182,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 count()
             continue
         for name in left:
+            shut_rows = None
             try:
                 forget_kept(world, name)
                 files = set()
@@ -2271,10 +2277,11 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     rows = undrawn(zone, ground_drawn(own, zone['origin']), [layer] + layer.get('also', []))
                     if rows != zone['cells']:
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zone, cells=rows)).encode())
+                        shut_rows = rows
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
-                    goes_on.record_model(world, name, held[name], files)
+                    goes_on.record_model(world, name, [held[name], shut_rows] if shut_rows else held[name], files)
                 if files:
                     made.append(name)
                     log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))

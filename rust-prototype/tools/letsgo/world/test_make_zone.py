@@ -2063,3 +2063,23 @@ def test_a_sheet_of_pictures_many_places_share_is_decoded_once(tmp_path, monkeyp
     make_zone.sheets_into([b'area', b'own2'], str(two), str(work))
     assert decoded == [b'area', b'own1', b'own2']
     assert {f.name: f.read_bytes() for f in two.iterdir()} == {'area.png': b'area!', 'own2.png': b'own2!'}
+
+
+def test_a_room_that_is_not_made_again_still_has_its_black_cells_shut(tmp_path, monkeypatch):
+    """The reader writes every zone file anew at each run; the maker shuts a room's walked cells over black only while it makes the room.
+    A run that took the finished room from its record left the Cinnabar lab's black walked again."""
+    model, settings, boxes = made_up()
+    reads = []
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: reads.append(source) or (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    raw = json.dumps(dict(kind='room', origin=[0, 0], width=40, height=4, cells=['.' * 40] * 4, source=dict(pack='made/up')))
+    path = tmp_path / 'zones' / 'A.json'
+    path.write_text(raw)
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['A']
+    shut = json.loads(path.read_text())['cells']
+    assert any(' ' in row for row in shut)
+    for _ in range(2):
+        path.write_text(raw)      # the reader, at the next run
+        assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == [] and len(reads) == 1
+        assert json.loads(path.read_text())['cells'] == shut
