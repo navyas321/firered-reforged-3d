@@ -523,12 +523,6 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         let i = index(map, act.cell)?;
         map.behaviors[i] = act.behavior;
     }
-    // FireRed's land that the maker stands up out of the zone's sea: dry ground, before the grass that may stand on it.
-    for &at in &layer.land {
-        let i = index(map, at)?;
-        (map.cells[i], map.behaviors[i], map.encounter_types[i]) = ((u16::from(crate::surf::LAND)) << 12, 0, 0);
-        map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
-    }
     // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
     for &at in &layer.grass {
         let i = index(map, at)?;
@@ -675,7 +669,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).chain(&mut other.land).for_each(|c| moved(c, by));
+    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).for_each(|c| moved(c, by));
     other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut other.pc {
         moved(&mut pc.cell, by);
@@ -707,7 +701,6 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
     layer.grass.extend(other.grass);
-    layer.land.extend(other.land);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
     other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
