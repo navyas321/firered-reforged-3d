@@ -4164,6 +4164,17 @@ mod picture_turn_tests {
         assert!(!block.contains("in.uv)"), "{block}");
     }
 
+    /// trees-glare-mint (BUG seen beside Let's Go): a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here.
+    /// Let's Go's conifers carry rim colours far over 1 (green 6.9): multipliers of a dark leaf. Added alone they painted the firs a pale mint.
+    #[test]
+    fn a_crown_s_rim_is_its_own_colour_times_the_materials_rim_colour() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        let crown = block.split("F_FOLIAGE").nth(1).expect("a branch for foliage");
+        assert!(crown.contains("edge = rim * pbr_input.material.base_color.rgb;"), "times the surface's colour: {crown}");
+        assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
