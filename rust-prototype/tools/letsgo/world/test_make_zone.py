@@ -1045,3 +1045,17 @@ def test_tall_grass_the_layers_lay_where_the_zone_has_none_is_let_s_go_s_clump_o
     stood.clear()
     make_zone.make_things(asked, zone, None, None, None, Grass(), str(tmp_path), said.append)
     assert set(stood) == {'enc_grass02.gfbmdl'}
+
+
+def test_a_zone_whose_model_is_refused_is_still_drawn_from_plain_pieces(tmp_path):
+    # the maker could not read this zone's source: it is not left as an empty void, its floor and walls are pieces, as an added place's
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    zone = dict(zone='isle', kind='room', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'], source=dict(room='no/such'))
+    (world / 'zones' / 'isle.json').write_text(json.dumps(zone))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == []
+    assert sum('refused' in line for line in said) == 1, said
+    pieces = json.loads((world / 'models' / 'isle.json').read_text())['pieces']
+    assert [1.5, 0.0, 1.5] in [p['at'] for p in pieces] and len(pieces) > 1
+    assert all((world / p['model']).is_file() for p in pieces)

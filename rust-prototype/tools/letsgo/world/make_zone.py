@@ -1281,6 +1281,21 @@ def zones_of(world):
     return out
 
 
+def bare(world, name, zone, log):
+    """A zone that cannot be made is not left as an empty void: its floor and walls in the plain pieces (`plain_dress`), as an added place's.
+    Nothing is recorded of it, so a later run makes it."""
+    if not zone.get('cells'):
+        return
+    try:
+        pieces = dressed(zone, plain_dress(world)[0])
+        write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=pieces)).encode())
+        log('world: %s is drawn from plain pieces until it can be made' % name)
+    except Exception as e:
+        if stopped.not_the_maps(e):
+            raise
+        log('world: %s has no plain pieces either: %s: %s' % (name, type(e).__name__, e))
+
+
 def make_world(romfs, world, work, log=print):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
@@ -1311,6 +1326,7 @@ def make_world(romfs, world, work, log=print):
                 raise
             for name in left:
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
+                bare(world, name, zones[name], log)
             continue
         for name in left:
             try:
@@ -1358,6 +1374,8 @@ def make_world(romfs, world, work, log=print):
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)
+                elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
+                    os.remove(os.path.join(world, 'models', name + '.json'))
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
                 gf2glb.clear_caches()
                 if goes_on.on():
@@ -1370,6 +1388,8 @@ def make_world(romfs, world, work, log=print):
                     raise
                 gf2glb.clear_caches()
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
+                if not os.path.isfile(os.path.join(world, 'models', name + '.glb')):
+                    bare(world, name, zones[name], log)
     return made
 
 
