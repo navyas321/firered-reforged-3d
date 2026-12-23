@@ -10,7 +10,7 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
 
-<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Route 1 by day: RED and his Pikachu in the meadow, wild Pokémon flying over the tall grass around them, Viridian City behind">
 
 <sub>Cerulean City, your Pokémon beside you</sub>
 
@@ -24,7 +24,7 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 <table>
 <tr><td width="50%"><img src="docs/screenshots/readme-1.jpg" width="100%" alt="Route 1: wild Pokémon in the tall grass, seen from beside RED"><br><sub>Wild Pokémon out in Route 1's grass</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Viridian Forest: light through the trunks and canopy"><br><sub>Light through Viridian Forest's trees</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="A battle on Route 24's Nugget Bridge, the trainers watching"><br><sub>A battle on the spot, people watching</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="RED surfing on LAPRAS across the open sea"><br><sub>Surfing LAPRAS across the open sea</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="RED riding ARCANINE along Route 4"><br><sub>Riding ARCANINE along Route 4</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="Route 4 at night"><br><sub>Night falls on Route 4</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="RED riding ARCANINE along Route 4"><br><sub>Riding ARCANINE along Route 4</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="Pallet Town at night: RED and Pikachu under the stars, in front of the houses"><br><sub>Night falls on Pallet Town</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/readme-7.jpg" width="100%" alt="Inside Viridian City's Pokémon Center: the nurse, the machine, the counter"><br><sub>Inside Viridian City's Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/readme-8.jpg" width="100%" alt="The S.S. ANNE at Vermilion's pier"><br><sub>The S.S. ANNE at Vermilion's pier</sub></td></tr>
 </table>
 
@@ -99,7 +99,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **Saving:** F5 writes the save you last used; **SAVE** in the start menu lets you choose one of your three saves.
 - **Start screen:** **NEW GAME** starts the story, **CONTINUE** plays your newest save, **LOAD GAME** shows your three saves and the autosave. Delete (X on a controller) deletes a save there after one question, for good.
 - **Autosave:** on with the Modern rules. The game keeps its own copy after each battle, heal and new area and never touches your three saves. Turn it off under OPTION, RULES.
-- **Help:** press F (RT on a controller), or choose HELP in the start menu, for FireRed's own questions and answers for the place you stand in.
+- **Help:** press F (RT on a controller) in the field and on most screens (F1 or LT on your team's list, the OPTION panel and the naming screen), or choose HELP in the start menu, for FireRed's own questions and answers for where you are.
 - **Fullscreen:** F12, or hold View. If Steam takes F12, use F11. The game remembers it; setup's last page has a *Play in fullscreen* tick too.
 - **Stuck and can't move:** open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U). You go back to the last place you healed, at no cost.
 - **Report a problem:** press F8 (hold both sticks in for a second), or OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture, the details and the game's state, and asks what kind of problem it is. **SEND IT** opens this project's report page with everything filled in: press Submit (you need a GitHub account; Ctrl+V in **Anything to add** attaches the picture, if you like). **OPEN THE FOLDER** shows the files. Nothing leaves your PC until you submit, and your Windows user name and PC name are left out.
@@ -199,7 +199,6 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 
 **What doesn't work yet?**
 
-- The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

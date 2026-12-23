@@ -2093,6 +2093,7 @@ pub(super) fn sync(
         state.decided = true;
         state.world = world_frame(&p, &s, &scenery, &screen, &field);
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
+        battle_strip::set_back_room(state.world.map_or(f32::MAX, |frame| back_room_for(&s, &p, &scenery, &screen, frame)));
         battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
     }
     // The row is laid on the world once the opening's transition has covered the screen: before it the field shows, RED where he stands, so
@@ -2111,6 +2112,13 @@ fn arc_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, scre
     let range = arc_range(layout);
     let eye_at = |degrees: f32| frame.from_stage(arc_eye(layout, degrees, range));
     strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::arc_room_of(&eye_at, frame.from_stage(layout.aim()), range, g))
+}
+
+/// The free ground behind the foe's battlers (the least of them).
+fn back_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> f32 {
+    let Some(map) = s.world.maps.iter().find(|m| m.id == s.game.map) else { return f32::MAX };
+    let foes: &[Vec3] = if screen.battle.double { &[DOUBLE_SPOTS[1], DOUBLE_SPOTS[3]] } else { &[SINGLE_SPOTS[1]] };
+    strip_ground(map, p.letsgo_scenery, scenery, |g| foes.iter().map(|&at| battle_strip::free_behind(frame, at, g)).fold(f32::MAX, f32::min))
 }
 
 /// How far the ground under each place of the strip lies above the frame's origin (battlers 0 to 3, people 0 to 3), within a metre

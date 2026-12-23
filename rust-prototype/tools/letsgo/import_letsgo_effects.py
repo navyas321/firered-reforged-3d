@@ -35,6 +35,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lg_particle
 import lg_timeline
+import goes_on
+import model_records
 
 WAZA = os.path.join('bin', 'battle', 'waza')
 MANIFEST_VERSION = 2   # 2: each part also lists the cameras its timeline names (O4)
@@ -149,10 +151,16 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
         files[(name, form)] = stem
         if stem in saved:
             continue
+        held = model_records.kept(os.path.dirname(out_dir), 'lg-picture-' + stem)
+        if held:
+            saved[stem] = held
+            continue
         if data is None:
             data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
         try:
-            img = bntx.to_image(dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+            img = model_records.alone('effect picture ' + stem, bntx.to_image, dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+        except MemoryError:
+            raise
         except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
             saved[stem] = None
             print('  picture not made:', name, hex(info['fmt']), e)
@@ -161,6 +169,7 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
             img = shown(img, form)
         img.save(os.path.join(out_dir, stem + '.png'), compress_level=3)
         saved[stem] = dict(w=info['w'], h=info['h'])
+        model_records.keep(os.path.dirname(out_dir), 'lg-picture-' + stem, saved[stem], [os.path.basename(out_dir) + '/' + stem + '.png'])
     return files
 
 
@@ -253,12 +262,19 @@ def build(romfs, out_dir):
             for md in s['models']:
                 stem = os.path.splitext(os.path.basename(md['file']))[0]
                 if stem not in models and stem not in failed_models:
+                    held = model_records.kept(out_dir, 'lg-' + stem)
+                    if held:
+                        models[stem] = held
+                        continue
                     try:
-                        _info, gaps = convert_model(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
+                        _info, gaps = model_records.alone('effect model ' + stem, convert_model, romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
                         # `textures_not_made` lists the pictures the model names that the .glb lacks: a model with any is
                         # incomplete (`complete` false) and the game must not draw it as if it were whole.
                         models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
                                             complete=not gaps, textures_not_made=gaps)
+                        model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
+                    except MemoryError:
+                        raise
                     except Exception as e:
                         failed_models.append(stem)
                         print('  model not made:', stem, type(e).__name__, e)
@@ -279,6 +295,14 @@ def build(romfs, out_dir):
     with open(os.path.join(out_dir, 'effects.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(manifest, f, separators=(',', ':'))
     return manifest, time.time() - started, timelines
+
+
+def clear(out):
+    """The pictures and models of an earlier run go before a build, but for a run that goes on from a stopped one (their records)."""
+    if not goes_on.on():
+        for stale in ('pictures', 'models'):
+            shutil.rmtree(os.path.join(out, stale), ignore_errors=True)
+    os.makedirs(out, exist_ok=True)
 
 
 def folder_size(path):
@@ -355,9 +379,7 @@ if __name__ == '__main__':
     romfs, out = args
     if not os.path.isdir(os.path.join(romfs, WAZA)):
         raise SystemExit(f'{romfs} has no {WAZA}: not a Let\'s Go RomFS root')
-    for stale in ('pictures', 'models'):
-        shutil.rmtree(os.path.join(out, stale), ignore_errors=True)
-    os.makedirs(out, exist_ok=True)
+    clear(out)
     if '--report' in sys.argv:
         report(romfs, out)
     else:

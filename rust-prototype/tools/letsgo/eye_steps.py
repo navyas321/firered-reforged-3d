@@ -67,5 +67,7 @@ def closed_steps(files, hashes):
             if name and steps and any(steps):
                 out[name] = tuple(steps)
         return out
+    except MemoryError:
+        raise
     except Exception:
         return {}

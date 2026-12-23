@@ -118,6 +118,7 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     for (what, src, path, d) in [
         ("battle_start", crate::battle_start::WGSL, "battle_start.wgsl", &none[..]),
         ("darkness", crate::darkness::WGSL, "darkness.wgsl", &none[..]),
+        ("recap_gray", crate::recap::GRAY_WGSL, "recap_gray.wgsl", &none[..]),
         ("mosaic", crate::mosaic::WGSL, "mosaic.wgsl", &none[..]),
         ("weather_screen", crate::weather_screen::WGSL, "weather.wgsl", &none[..]),
         ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),

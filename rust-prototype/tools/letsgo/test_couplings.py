@@ -144,8 +144,9 @@ def test_what_a_map_kept_is_read_back_from_its_file_as_it_was():
         assert open(os.path.join(out, 'route1_kept.json'), 'rb').read() == first
 
 
-def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills():
-    from test_area_rules import made_map, part as tree_part
+def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills(monkeypatch):
+    from test_area_rules import made_map, part as tree_part, walk_blocked_above
+    walk_blocked_above(monkeypatch)
     asked = []
 
     def more(things):
@@ -154,8 +155,8 @@ def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills():
             return [('far', things)], []
         return read
     narrow = dict(kind='tree', parts=[tree_part('tree', (9, 9), size=0.4)], centre=(9, 9))     # stands on its own cell only
-    lopsided = dict(kind='tree', parts=[tree_part('tree', (6.0, 5), size=0.4)], centre=(5, 5))     # clears the path only at 0.75
-    hopeless = dict(kind='tree', parts=[tree_part('tree', (6.5, 5), size=0.74)], centre=(5, 5))     # clears the path at no scale
+    lopsided = dict(kind='tree', parts=[tree_part('tree', (5, 5), size=0.4)], centre=(5, 5), clears=0.75)     # clears the path only at 0.75
+    hopeless = dict(kind='tree', parts=[tree_part('tree', (5, 5), size=0.74)], centre=(5, 5), clears=0.0)     # clears the path at no scale
     fm = made_map(['X.'], tree_metatiles=[5])
     fm['cells'] = [5, 0]
     # A thing of the map fits: the further models are never read.

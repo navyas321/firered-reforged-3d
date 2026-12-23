@@ -296,7 +296,7 @@ def apply(out, entry, fm, maps, log=print, mid=''):
         glb_stage.again(os.replace, hpath + '.part', hpath)
     if not got:
         return 0
-    total = 0
+    total, emptied = 0, []
     for e in entry.get('scenes', []):
         f = os.path.join(out, os.path.basename(e['path']))
         if f not in files:
@@ -304,8 +304,15 @@ def apply(out, entry, fm, maps, log=print, mid=''):
         n = drop_file(f, carrier=f.endswith('_water.glb'), stays=got[1])
         if n:
             total += n
+            if not any(True for _ in low_over_walked._nodes(harbour_rules._read(f)[0])):
+                emptied.append((e, f))      # BUG-2eb0e4f3: the game never fits a scene that draws nothing and waits for it without end
+                continue
             with open(f, 'rb') as fh:
                 e['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+    for e, f in emptied:
+        entry['scenes'].remove(e)
+        glb_stage.again(os.remove, f)
+        log('%s: %s held nothing but the sea: no scene listed' % (mid, os.path.basename(f)))
     trimmed = _trim_shores(entry, out, fm, got[0])
     if trimmed:
         log('%s: shore: %d ground triangle(s) in the bank\'s material end at the bank' % (mid, trimmed))

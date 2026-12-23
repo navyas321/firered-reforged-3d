@@ -1,0 +1,7 @@
+{
+  "id": "effects-models-coloured",
+  "areas": "all",
+  "changes": "Let's Go's move effect models (the whips of VINE WHIP and POWER WHIP, the hand of KARATE CHOP, the coins of PAY DAY and the rest) were drawn plain white: their colour is kept in a place Setup did not read. Setup now hands each its colour or its own picture",
+  "gains": "green whips, gold coins and the other effects of moves in their colours",
+  "at": "1.4.2"
+}
