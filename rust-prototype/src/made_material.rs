@@ -63,13 +63,28 @@ pub(super) struct Particle {
     pub added: Vec4,
 }
 
+/// What a two-colour particle's pipeline depends on: whether it is laid over everything.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TwoKey {
+    through: bool,
+}
+
+impl From<&TwoColour> for TwoKey {
+    fn from(m: &TwoColour) -> Self {
+        TwoKey { through: m.through }
+    }
+}
+
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(TwoKey)]
 pub(super) struct TwoColour {
     #[uniform(0)]
     pub particle: Particle,
     #[texture(1)]
     #[sampler(2)]
     pub picture: Handle<Image>,
+    /// No depth test.
+    pub through: bool,
 }
 
 impl Material for TwoColour {
@@ -86,9 +101,12 @@ impl Material for TwoColour {
         }
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides.
         descriptor.primitive.cull_mode = None;
+        if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+        }
         Ok(())
     }
 }

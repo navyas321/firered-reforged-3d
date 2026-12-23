@@ -77,6 +77,8 @@ def emitter(name, block):
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
     e.update(_motion(block))
+    if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
+        e['through'] = True
     if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
         e['turn_random'] = abs(_f(block, 0x718))
     if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
