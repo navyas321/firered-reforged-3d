@@ -268,26 +268,70 @@ pub(super) fn press(
 pub(super) const KINDS: [&str; 6] = ["LOOKS WRONG", "STUCK OR CANNOT GO ON", "WRONG TEXT OR NUMBER", "SOUND", "CONTROLS", "SOMETHING ELSE"];
 /// The longest line a player may add (RP-7).
 pub(super) const LINE_MAX: usize = 80;
-/// DONE's buttons (RP-8, RP-11).
-pub(super) const DONE_CHOICES: [&str; 3] = ["SEND IT", "OPEN THE FOLDER", "CLOSE"];
+/// The buttons under the line (RP-8, RP-11): F8, the kind, SEND IT are three presses.
+pub(super) const SEND_CHOICES: [&str; 3] = ["SEND IT", "OPEN THE FOLDER", "CLOSE"];
 /// The project's page for a new report (RP-11): a form in the repository, `.github/ISSUE_TEMPLATE/problem.yml`.
 pub(super) const SEND_PAGE: &str = "https://github.com/navyas321/firered-reforged-3d/issues/new";
 
-/// The address SEND IT opens (RP-11): the form with its title and four facts filled in, and nothing else. No
-/// name, path or line of the player goes into an address; the report's text travels on the clipboard.
-pub(super) fn send_address(kind: Option<usize>, version: &str, build: &str, map: &str) -> String {
-    fn enc(s: &str) -> String {
-        s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
-    }
+/// The longest address opened: Windows cuts one near 2,083 letters.
+pub(super) const ADDRESS_MAX: usize = 2000;
+
+/// A value in the address: spaces as "+" (shorter), everything else but letters, digits and - _ . ~ escaped.
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b' ' => "+".to_string(),
+            b if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The address SEND IT opens (RP-11): the form with its title, four facts and the report filled in, so that it can
+/// be submitted as it opens. The report is `head` (cut at its end when it is too long by itself) and then as many of `newest`, from the
+/// last one back, as fit.
+pub(super) fn send_address(kind: Option<usize>, version: &str, build: &str, map: &str, head: &str, newest: &[&str]) -> String {
+    // The form asks for the report: it is never left empty.
+    let head = if head.is_empty() { "No report text was saved." } else { head };
     let kind = kind.and_then(|k| KINDS.get(k)).copied().unwrap_or("SOMETHING ELSE");
-    format!(
-        "{SEND_PAGE}?template=problem.yml&title={}&kind={}&version={}&build={}&place={}",
+    let mut out = format!(
+        "{SEND_PAGE}?template=problem.yml&title={}&kind={}&version={}&build={}&place={}&report=",
         enc(&format!("{kind}: {map}")),
         enc(kind),
         enc(version),
         enc(build),
         enc(map)
-    )
+    );
+    for c in head.chars() {
+        let one = enc(c.encode_utf8(&mut [0; 4]));
+        if out.len() + one.len() > ADDRESS_MAX {
+            return out;
+        }
+        out.push_str(&one);
+    }
+    let mut room = ADDRESS_MAX.saturating_sub(out.len());
+    let mut fit = Vec::new();
+    for line in newest.iter().rev() {
+        let one = format!("%0A{}", enc(line));
+        if one.len() > room {
+            break;
+        }
+        room -= one.len();
+        fit.push(one);
+    }
+    out.extend(fit.into_iter().rev());
+    out
+}
+
+/// The address for a report's text as report.txt holds it, scrubbed again (the player's own line was typed after
+/// the first scrub): the kind, the line, version, when, where, open, rules, controls, screen, then the newest lines.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn report_address(kind: Option<usize>, version: &str, build: &str, map: &str, report: &str, game: &Path, user_folder: Option<&str>, user: Option<&str>, pc: Option<&str>) -> String {
+    const HEAD: [&str; 9] = ["Kind: ", "The player's line: ", "Version: ", "When: ", "Where: ", "Open: ", "Rules: ", "Controls: ", "Screen: "];
+    let report = scrub(report, game, user_folder, user, pc);
+    let head: Vec<&str> = report.lines().take_while(|l| !l.starts_with("Game files brought in")).filter(|l| HEAD.iter().any(|h| l.starts_with(h))).collect();
+    let newest: Vec<&str> = report.lines().skip_while(|l| !l.starts_with("The game's last ")).collect();
+    send_address(kind, version, build, map, &head.join("\n"), &newest.get(1..).unwrap_or_default())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -316,22 +360,22 @@ pub(super) enum Then {
     Send,
 }
 
-/// The screen's rule (RP-7, RP-8): on the kinds, A picks one and goes to the line; on the line, A goes on
-/// to DONE; on DONE, A takes the highlighted button. B at any point closes, keeping the report as it is.
+/// The screen's rule (RP-7, RP-8): on the kinds, A picks one and goes to the line; under the line, A takes the
+/// highlighted button, SEND IT first; on the last page A closes. B at any point closes, keeping the report.
 pub(super) fn step(page: Page, cursor: usize, p: Press) -> (Page, usize, Then) {
     let n = match page {
         Page::Kind => KINDS.len(),
-        Page::Line => 1,
-        Page::Done => DONE_CHOICES.len(),
+        Page::Line => SEND_CHOICES.len(),
+        Page::Done => 1,
     };
     match (page, p) {
         (_, Press::Back) => (page, cursor, Then::Close),
         (_, Press::Up) => (page, (cursor + n - 1) % n, Then::Stay),
         (_, Press::Down) => (page, (cursor + 1) % n, Then::Stay),
         (Page::Kind, Press::Choose) => (Page::Line, 0, Then::Stay),
-        (Page::Line, Press::Choose) => (Page::Done, 0, Then::Stay),
-        (Page::Done, Press::Choose) if cursor == 0 => (Page::Done, cursor, Then::Send),
-        (Page::Done, Press::Choose) if cursor == 1 => (Page::Done, cursor, Then::OpenFolder),
+        (Page::Line, Press::Choose) if cursor == 0 => (Page::Done, 0, Then::Send),
+        (Page::Line, Press::Choose) if cursor == 1 => (Page::Line, cursor, Then::OpenFolder),
+        (Page::Line, Press::Choose) => (Page::Line, cursor, Then::Close),
         (Page::Done, Press::Choose) => (Page::Done, cursor, Then::Close),
     }
 }
@@ -365,8 +409,8 @@ pub(super) struct ReportScreen {
     pub map: String,
     /// The addresses "sent to" in a test run, where no browser is ever opened (RP test 7).
     pub sent: Vec<String>,
-    /// SEND IT was pressed: the page says what to do in the browser.
-    pub sending: bool,
+    /// SEND IT put picture.png and report.txt on the clipboard: the last page says Ctrl+V attaches them.
+    pub files: bool,
     /// Frames until OPTION's REPORT A PROBLEM makes the report (0: none asked).
     pub pending: u8,
 }
@@ -404,63 +448,101 @@ pub(super) fn set_send_seam(dir: PathBuf) {
     let _ = SEND_SEAM.set(dir);
 }
 
-/// With a seam set: the address and the text go to `report-smoke-<who>-address.txt` and `-text.txt` in its folder, and nothing is opened or copied.
-/// True when it took them.
-fn deliver_to_seam(who: &str, address: &str, text: &str) -> bool {
+/// With a seam set: the address, the text and the files' names go to `report-smoke-<who>-*` in its folder, and
+/// nothing is opened or copied. True when it took them.
+fn deliver_to_seam(who: &str, address: &str, text: &str, files: &[PathBuf]) -> bool {
     let Some(dir) = SEND_SEAM.get() else { return false };
-    let _ = std::fs::write(dir.join(format!("report-smoke-{who}-address.txt")), address);
-    let _ = std::fs::write(dir.join(format!("report-smoke-{who}-text.txt")), text);
+    let names: Vec<String> = files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+    for (what, holds) in [("address", address.to_string()), ("text", text.to_string()), ("files", names.join("\n"))] {
+        let _ = std::fs::write(dir.join(format!("report-smoke-{who}-{what}.txt")), holds);
+    }
     true
 }
 
-/// SEND IT (RP-11): puts report.txt's text on the clipboard and opens the project's form in the browser, with
-/// the title and four facts in the address. The game itself makes no network call (RP-12): the player sends
-/// the report from the browser, or does not. A test run only records the address.
-fn send(screen: &mut ReportScreen) {
-    let address = send_address(screen.kind, env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"), &screen.map);
-    screen.sending = true;
-    let text = std::fs::read_to_string(screen.dir.join(FILES[1])).ok();
-    if deliver_to_seam("ingame", &address, text.as_deref().unwrap_or_default()) {
-        screen.sent.push(address);
-        return;
-    }
-    if test_run(&std::env::args().collect::<Vec<_>>()) {
-        screen.sent.push(address);
-        return;
-    }
-    if let Some(text) = text {
-        copy_text(&text);
-    }
-    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
+fn version_and_build() -> (&'static str, &'static str) {
+    (env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"))
 }
 
-/// REPORT A PROBLEM on the launcher after a run that did not end by itself: the crash log's newest entries (nothing personal, RP-6) go on the
-/// clipboard and the project's form opens, with the title and facts in the address. The game makes no network call (RP-12); a test run only
-/// returns the address. Returns the address.
+/// The files (else the text) on the clipboard and the form in the browser. True when the files got there.
+fn open_form(address: &str, files: &[PathBuf], text: &str) -> bool {
+    let copied = copy_files(files);
+    if !copied {
+        copy_text(text);
+    }
+    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", address]).spawn();
+    copied
+}
+
+/// SEND IT (RP-11): opens the project's form in the browser with everything filled in, and puts picture.png and
+/// report.txt on the clipboard for a player who wants them attached. The state file is never copied. The game
+/// itself sends nothing (RP-12): the player submits in the browser, or does not. A test run only records.
+fn send(screen: &mut ReportScreen) {
+    let (version, build) = version_and_build();
+    let game = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let dir = std::path::absolute(&screen.dir).unwrap_or_else(|_| screen.dir.clone());
+    let text = std::fs::read_to_string(dir.join(FILES[1])).unwrap_or_default();
+    let env = |name| std::env::var(name).ok();
+    let address = report_address(screen.kind, version, build, &screen.map, &text, &game, env("USERPROFILE").as_deref(), env("USERNAME").as_deref(), env("COMPUTERNAME").as_deref());
+    let files: Vec<PathBuf> = FILES[..2].iter().map(|f| dir.join(f)).filter(|f| f.exists()).collect();
+    if deliver_to_seam("ingame", &address, &text, &files) || test_run(&std::env::args().collect::<Vec<_>>()) {
+        screen.files = true;
+        screen.sent.push(address);
+        return;
+    }
+    screen.files = open_form(&address, &files, &text);
+}
+
+/// REPORT A PROBLEM on the launcher after a run that did not end by itself: the project's form opens with the crash
+/// log's newest entry filled in (nothing personal, RP-6), and the crash text's file goes on the clipboard. The game
+/// makes no network call (RP-12); a test run only records. Returns the address.
 pub(super) fn send_crash(game_folder: &Path) -> Option<String> {
-    let address = send_address(None, env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"), "the game closed unexpectedly");
-    let user_folder = std::env::var("USERPROFILE").ok();
-    let text = scrub(
-        &firered_native_prototype::crash_log::latest_entries(game_folder, 2),
-        game_folder,
-        user_folder.as_deref(),
-        std::env::var("USERNAME").ok().as_deref(),
-        std::env::var("COMPUTERNAME").ok().as_deref(),
-    );
-    if deliver_to_seam("launcher", &address, &text) {
+    const WHERE: &str = "the game closed unexpectedly";
+    let (version, build) = version_and_build();
+    let latest = |n| {
+        scrub(
+            &firered_native_prototype::crash_log::latest_entries(game_folder, n),
+            game_folder,
+            std::env::var("USERPROFILE").ok().as_deref(),
+            std::env::var("USERNAME").ok().as_deref(),
+            std::env::var("COMPUTERNAME").ok().as_deref(),
+        )
+    };
+    let text = latest(2);
+    let address = send_address(None, version, build, WHERE, latest(1).trim(), &[]);
+    let dir = std::path::absolute(game_folder).unwrap_or_else(|_| game_folder.to_path_buf());
+    let file = dir.join("crash-report.txt");
+    let files = if std::fs::write(&file, &text).is_ok() { vec![file] } else { Vec::new() };
+    if deliver_to_seam("launcher", &address, &text, &files) || test_run(&std::env::args().collect::<Vec<_>>()) {
         return Some(address);
     }
-    if test_run(&std::env::args().collect::<Vec<_>>()) {
-        return Some(address);
-    }
-    copy_text(&text);
-    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
+    open_form(&address, &files, &text);
     Some(address)
 }
 
-/// Text onto the Windows clipboard (CF_UNICODETEXT). Says whether it got there.
-#[cfg(windows)]
+/// The clipboard's list of files (CF_HDROP): DROPFILES (where the names start, a point, two yes/no words, the last
+/// saying the names are wide), each name ended by a zero, and one zero more.
+fn drop_list(files: &[PathBuf]) -> Vec<u8> {
+    let mut out: Vec<u8> = [20u32, 0, 0, 0, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
+    for f in files {
+        out.extend(f.to_string_lossy().encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    out.extend([0, 0]);
+    out
+}
+
+fn copy_files(files: &[PathBuf]) -> bool {
+    const FILE_DROP: u32 = 15;
+    !files.is_empty() && set_clipboard(FILE_DROP, &drop_list(files))
+}
+
 fn copy_text(text: &str) -> bool {
+    const UNICODE_TEXT: u32 = 13;
+    set_clipboard(UNICODE_TEXT, &text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>())
+}
+
+/// Bytes onto the Windows clipboard in a format. Says whether they got there.
+#[cfg(windows)]
+fn set_clipboard(format: u32, bytes: &[u8]) -> bool {
     use std::ffi::c_void;
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -477,28 +559,26 @@ fn copy_text(text: &str) -> bool {
         fn GlobalFree(memory: *mut c_void) -> *mut c_void;
     }
     const MOVEABLE: u32 = 0x0002;
-    const UNICODE_TEXT: u32 = 13;
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: the block is as long as `wide`, is written while locked, and belongs to the clipboard once
+    // SAFETY: the block is as long as `bytes`, is written while locked, and belongs to the clipboard once
     // SetClipboardData has taken it; it is freed here only when it was not taken.
     unsafe {
-        let memory = GlobalAlloc(MOVEABLE, wide.len() * 2);
+        let memory = GlobalAlloc(MOVEABLE, bytes.len());
         if memory.is_null() {
             return false;
         }
-        let to = GlobalLock(memory) as *mut u16;
+        let to = GlobalLock(memory) as *mut u8;
         if to.is_null() {
             GlobalFree(memory);
             return false;
         }
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
         GlobalUnlock(memory);
         if OpenClipboard(std::ptr::null_mut()) == 0 {
             GlobalFree(memory);
             return false;
         }
         EmptyClipboard();
-        let taken = !SetClipboardData(UNICODE_TEXT, memory).is_null();
+        let taken = !SetClipboardData(format, memory).is_null();
         CloseClipboard();
         if !taken {
             GlobalFree(memory);
@@ -507,7 +587,7 @@ fn copy_text(text: &str) -> bool {
     }
 }
 #[cfg(not(windows))]
-fn copy_text(_text: &str) -> bool {
+fn set_clipboard(_format: u32, _bytes: &[u8]) -> bool {
     false
 }
 
@@ -530,8 +610,8 @@ pub(super) fn controls(mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: Messag
         return;
     }
     let screen = &mut *screen;
-    // On the line the keyboard types; Enter goes on and Esc keeps it as it is. A controller's A (Space with no
-    // letter typed) goes on, its B (Backspace with no key typed) keeps it as it is.
+    // Under the line the keyboard types and the arrows pick the button; Enter presses it and Esc keeps the report as
+    // it is. A controller's A (Space with no letter typed) presses it, its B (Backspace with no key typed) keeps it.
     if screen.page == Page::Line {
         use bevy::input::keyboard::Key;
         let mut typed_space = false;
@@ -558,19 +638,22 @@ pub(super) fn controls(mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: Messag
                 _ => {}
             }
         }
-        let went_on = keys.just_pressed(KeyCode::Enter) || (keys.just_pressed(KeyCode::Space) && !typed_space);
+        let choose = keys.just_pressed(KeyCode::Enter) || (keys.just_pressed(KeyCode::Space) && !typed_space);
         let close = keys.just_pressed(KeyCode::Escape) || (keys.just_pressed(KeyCode::Backspace) && !typed_backspace);
+        let pressed = if close {
+            Some(Press::Back)
+        } else if choose {
+            Some(Press::Choose)
+        } else if keys.just_pressed(KeyCode::ArrowUp) {
+            Some(Press::Up)
+        } else if keys.just_pressed(KeyCode::ArrowDown) {
+            Some(Press::Down)
+        } else {
+            None
+        };
         keys.reset_all();
-        if went_on || close {
-            screen.save_answers();
-            if close {
-                screen.open = false;
-                screen.just_changed = true;
-            } else {
-                let (page, cursor, _) = step(screen.page, screen.cursor, Press::Choose);
-                screen.page = page;
-                screen.cursor = cursor;
-            }
+        if let Some(p) = pressed {
+            act(screen, p);
         }
         return;
     }
@@ -593,13 +676,21 @@ pub(super) fn controls(mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: Messag
         screen.kind = Some(screen.cursor);
         screen.save_answers();
     }
+    act(screen, p);
+}
+
+/// One press: the screen's rule and what it leads to.
+fn act(screen: &mut ReportScreen, p: Press) {
     let (page, cursor, then) = step(screen.page, screen.cursor, p);
     screen.page = page;
     screen.cursor = cursor;
     match then {
         Then::Stay => {}
         Then::OpenFolder => open_folder(screen),
-        Then::Send => send(screen),
+        Then::Send => {
+            screen.save_answers();
+            send(screen);
+        }
         Then::Close => {
             screen.save_answers();
             screen.open = false;
@@ -622,7 +713,7 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let pad_ui = pad.shows_pad();
-    let state = format!("{:?} {} {:?} {} {pad_ui} {}", screen.page, screen.cursor, screen.kind, screen.line, screen.sending);
+    let state = format!("{:?} {} {:?} {} {pad_ui} {}", screen.page, screen.cursor, screen.kind, screen.line, screen.files);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -637,17 +728,16 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
         Page::Kind => ("WHAT KIND OF PROBLEM?", format!("Saved in reports\\{}. Nothing is sent by itself.", screen.stamp), vec![(ok, "OK"), (back, "KEEP AS IT IS")]),
         Page::Line => (
             "ADD A LINE (YOU MAY LEAVE IT EMPTY)",
-            if pad_ui { "Type on the keyboard if you like, or go on.".to_string() } else { format!("Type what happened, up to {LINE_MAX} letters.") },
-            if pad_ui { vec![(ok, "GO ON"), (back, "KEEP AS IT IS")] } else { vec![("Enter", "GO ON"), ("Esc", "KEEP AS IT IS")] },
-        ),
-        Page::Done if screen.sending => (
-            "IN YOUR BROWSER: PASTE, THEN SEND",
-            "The report's text is copied. Paste it into THE REPORT, and drag picture.png onto ANYTHING TO ADD.".to_string(),
-            vec![(ok, "OK"), (back, "CLOSE")],
+            "SEND IT opens the project's report page with everything filled in. Nothing is sent before you press Submit there.".to_string(),
+            if pad_ui { vec![(ok, "OK"), (back, "KEEP AS IT IS")] } else { vec![("Enter", "OK"), ("Esc", "KEEP AS IT IS")] },
         ),
         Page::Done => (
-            "THE REPORT IS SAVED",
-            format!("In reports\\{} beside your saves. SEND IT opens the project's page in your browser; nothing is sent by itself.", screen.stamp),
+            "IN YOUR BROWSER: PRESS SUBMIT",
+            if screen.files {
+                "You need a GitHub account. Ctrl+V in ANYTHING TO ADD attaches the picture, if you like.".to_string()
+            } else {
+                "You need a GitHub account. You may drag picture.png onto ANYTHING TO ADD.".to_string()
+            },
             vec![(ok, "OK"), (back, "CLOSE")],
         ),
     };
@@ -669,11 +759,12 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
                     }
                     Page::Line => {
                         b.spawn(kit.text(t::BODY, shown.clone(), t::INK));
-                    }
-                    Page::Done => {
-                        for (i, k) in DONE_CHOICES.iter().enumerate() {
+                        for (i, k) in SEND_CHOICES.iter().enumerate() {
                             parts::panel_button(b, &kit, k, i == cursor, t::Accent::Flame);
                         }
+                    }
+                    Page::Done => {
+                        parts::panel_button(b, &kit, "CLOSE", true, t::Accent::Flame);
                     }
                 }
             });
@@ -780,44 +871,84 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// RP-7, RP-8: A walks kinds -> line -> DONE; DONE's A opens the folder or closes; B closes anywhere.
+    /// RP-7, RP-8: A walks kinds -> line, where SEND IT is under the cursor; its A sends; B closes anywhere.
     #[test]
     fn the_screen_goes_kind_line_done_and_b_always_closes() {
         assert_eq!(step(Page::Kind, 0, Press::Up), (Page::Kind, KINDS.len() - 1, Then::Stay));
         assert_eq!(step(Page::Kind, 2, Press::Choose), (Page::Line, 0, Then::Stay));
-        assert_eq!(step(Page::Line, 0, Press::Choose), (Page::Done, 0, Then::Stay));
-        assert_eq!(step(Page::Done, 0, Press::Choose), (Page::Done, 0, Then::Send));
-        assert_eq!(step(Page::Done, 1, Press::Choose), (Page::Done, 1, Then::OpenFolder));
-        assert_eq!(step(Page::Done, 2, Press::Choose), (Page::Done, 2, Then::Close));
+        assert_eq!(step(Page::Line, 0, Press::Choose), (Page::Done, 0, Then::Send));
+        assert_eq!(step(Page::Line, 1, Press::Choose), (Page::Line, 1, Then::OpenFolder));
+        assert_eq!(step(Page::Line, 2, Press::Choose), (Page::Line, 2, Then::Close));
+        assert_eq!(step(Page::Line, 0, Press::Up), (Page::Line, 2, Then::Stay));
+        assert_eq!(step(Page::Done, 0, Press::Choose), (Page::Done, 0, Then::Close));
         for page in [Page::Kind, Page::Line, Page::Done] {
             assert_eq!(step(page, 0, Press::Back).2, Then::Close);
         }
-        assert!(KINDS.iter().chain(DONE_CHOICES.iter()).all(|k| !k.chars().any(|c| c.is_ascii_lowercase())), "choices in capitals (D-185)");
+        assert!(KINDS.iter().chain(SEND_CHOICES.iter()).all(|k| !k.chars().any(|c| c.is_ascii_lowercase())), "choices in capitals (D-185)");
         let text = "FireRed Reforged 3D: a report of a problem\n\nKind: not chosen yet\n\nVersion: 0.8.0\n";
         let out = with_answers(text, Some(1), "  fell through the bridge ");
         assert!(out.contains("Kind: STUCK OR CANNOT GO ON\nThe player's line: fell through the bridge\n"), "{out}");
         assert!(with_answers(text, None, "").contains("Kind: not chosen\n"));
     }
 
-    /// RP-11 and RP test 3: SEND IT's address holds the form, a title and the four facts, escaped, and nothing
-    /// a player typed or any path; the worst case stays well under 2,000 letters.
+    /// A made-up report.txt as `press` and `save_answers` leave it.
+    fn made_report(lines: usize) -> String {
+        let facts = Facts {
+            version: "1.4.1 (build abc123)".into(),
+            when: "2026-12-22 20.00.00".into(),
+            place: "ROUTE 1 (Route1), tile 3, 4, facing north".into(),
+            open: "the field".into(),
+            rules: "MODERN".into(),
+            settings: "volume = 5\n".into(),
+            device: "keyboard and mouse".into(),
+            screen: "1920 x 1080".into(),
+            imports: vec![("FireRed".into(), true)],
+            lines: (0..lines).map(|i| format!("log line {i} of the game")).collect(),
+        };
+        with_answers(&text(&facts), Some(1), "fell through C:\\Users\\Somebody by Somebody")
+    }
+
+    /// RP-11 (changed on purpose 12-22: the address now holds the report itself, so the form can be submitted as it
+    /// opens; it used to hold four facts alone, in `the_address_holds_four_facts_and_nothing_personal`). The address holds the form, a title, the four facts and the report:
+    /// kind, the player's line, version, when, where, open, rules, controls, screen and the game's newest lines, as many
+    /// as fit in 2,000 letters; spaces are "+"; nothing personal.
     #[test]
-    fn the_address_holds_four_facts_and_nothing_personal() {
-        let a = send_address(Some(1), "0.7.4", "abc123", "Route 1 & VIRIDIAN CITY/Pok\u{e9}mon Center 1F");
+    fn the_address_holds_the_report_and_nothing_personal() {
+        let game = Path::new(r"C:\Users\Somebody\Games\FireRed");
+        let a = report_address(Some(1), "0.7.4", "abc123", "Route 1 & VIRIDIAN CITY/Pok\u{e9}mon Center 1F", &made_report(200), game, Some(r"C:\Users\Somebody"), Some("Somebody"), None);
         assert!(a.starts_with("https://github.com/navyas321/firered-reforged-3d/issues/new?template=problem.yml&title="), "{a}");
         let query = a.split('?').nth(1).unwrap();
         let names: Vec<&str> = query.split('&').map(|p| p.split('=').next().unwrap()).collect();
-        assert_eq!(names, ["template", "title", "kind", "version", "build", "place"], "{a}");
-        assert!(query.contains("kind=STUCK%20OR%20CANNOT%20GO%20ON") && query.contains("version=0.7.4") && query.contains("build=abc123"), "{a}");
-        assert!(query.contains("place=Route%201%20%26%20VIRIDIAN%20CITY%2FPok%C3%A9mon%20Center%201F"), "{a}");
-        // Only letters, digits, - _ . ~ and % escapes after the "=" of each part: no space, quote, & or # slips in.
+        assert_eq!(names, ["template", "title", "kind", "version", "build", "place", "report"], "{a}");
+        assert!(query.contains("kind=STUCK+OR+CANNOT+GO+ON&version=0.7.4&build=abc123&place=Route+1+%26+VIRIDIAN+CITY%2FPok%C3%A9mon+Center+1F&"), "{a}");
         for part in query.split('&') {
             let value = part.split_once('=').unwrap().1;
-            assert!(value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)), "{part}");
+            assert!(value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~%+".contains(&b)), "{part}");
         }
-        let longest = send_address(Some(1), "10.20.30", &"f".repeat(40), &"W".repeat(120));
-        assert!(longest.len() < 2000, "{}", longest.len());
-        assert_eq!(send_address(None, "1", "b", "X"), send_address(Some(5), "1", "b", "X"), "no kind chosen reads as SOMETHING ELSE");
+        assert!(a.len() <= ADDRESS_MAX && a.len() > ADDRESS_MAX - 80, "{}", a.len());
+        let report = query.split_once("&report=").unwrap().1;
+        for want in ["Kind%3A+STUCK", "The+player%27s+line%3A+fell+through+%3Cuser+folder%3E", "Version%3A+1.4.1", "When%3A+2026", "Where%3A+ROUTE+1", "Open%3A+the+field", "Rules%3A+MODERN", "Controls%3A+keyboard", "Screen%3A+1920", "log+line+199+of"] {
+            assert!(report.contains(want), "{want} is not in {report}");
+        }
+        assert!(!a.contains("Somebody"), "{a}");
+        assert!(!report.contains("log+line+0+of") && !report.contains("volume"), "{report}");
+        assert!(report.find("log+line+198+of").unwrap() < report.find("log+line+199+of").unwrap(), "oldest first");
+        // The longest names, and a crash entry longer than the room for it: still within the limit, cut at the end.
+        let longest = send_address(Some(1), "10.20.30", &"f".repeat(40), &"W".repeat(120), &"long line\n".repeat(400), &[]);
+        assert!(longest.len() <= ADDRESS_MAX, "{}", longest.len());
+        assert!(longest.contains("&report=long+line%0A"), "{longest}");
+        assert_eq!(send_address(None, "1", "b", "X", "r", &[]), send_address(Some(5), "1", "b", "X", "r", &[]), "no kind chosen reads as SOMETHING ELSE");
+    }
+
+    /// The clipboard's file list (CF_HDROP): a 20-byte header that says the names are wide, each name ended by a zero,
+    /// one more zero at the end.
+    #[test]
+    fn the_clipboard_gets_a_list_of_files() {
+        let bytes = drop_list(&[PathBuf::from(r"C:\a\picture.png"), PathBuf::from(r"C:\a\report.txt")]);
+        assert_eq!(&bytes[..4], &20u32.to_le_bytes());
+        assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
+        let wide: Vec<u16> = bytes[20..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(String::from_utf16(&wide).unwrap(), "C:\\a\\picture.png\0C:\\a\\report.txt\0\0");
     }
 
     /// The address SEND IT and REPORT A PROBLEM open names the issue form by its file and fills fields of it: every query name is `template` (the
@@ -828,7 +959,7 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let form_path = &std::path::Path::new(firered_native_prototype::REPO_ROOT).join(".github/ISSUE_TEMPLATE/problem.yml");
         let form = std::fs::read_to_string(form_path).expect("the issue form .github/ISSUE_TEMPLATE/problem.yml");
         let ids: Vec<&str> = form.lines().filter_map(|l| l.trim().strip_prefix("id: ")).collect();
-        let a = send_address(Some(0), "1.2.3", "abc", "ROUTE 1");
+        let a = send_address(Some(0), "1.2.3", "abc", "ROUTE 1", "Kind: SOUND", &[]);
         let query = a.split('?').nth(1).unwrap();
         for part in query.split('&') {
             let (name, value) = part.split_once('=').unwrap();
@@ -839,6 +970,22 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
             }
         }
         assert!(a.starts_with(SEND_PAGE));
+        // Every box the form requires is filled, so that it submits as it opens; also with no report text at all.
+        let mut id = "";
+        let mut required = Vec::new();
+        for l in form.lines().map(str::trim) {
+            if let Some(i) = l.strip_prefix("id: ") {
+                id = i;
+            } else if l == "required: true" {
+                required.push(id);
+            }
+        }
+        assert!(required.contains(&"report"), "{required:?}");
+        let empty = send_address(None, "1.2.3", "abc", "ROUTE 1", "", &[]);
+        for name in required {
+            let value = empty.split_once(&format!("&{name}=")).map(|(_, v)| v.split('&').next().unwrap_or_default());
+            assert!(value.is_some_and(|v| !v.is_empty()), "the required box {name} is not filled: {empty}");
+        }
     }
 
     /// RP-4: the rules in plain words, as OPTION names them.
