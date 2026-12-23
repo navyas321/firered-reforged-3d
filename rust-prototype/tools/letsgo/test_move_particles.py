@@ -655,3 +655,13 @@ def test_a_colour_the_file_holds_no_number_for_holds_its_move():
 def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
     """How a flipbook's cell and the picture's scale meet is not read."""
     assert 'picture scale' in bd_particles.HOLDS
+
+
+def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_said():
+    """Two moves stopped being read: what an emitter left unread is a sorted list by then, not a set."""
+    e = {'unread': ['sheet time']}
+    bd_particles.also_unread(e, 'picture scale')
+    assert e['unread'] == ['picture scale', 'sheet time']
+    e = {}
+    bd_particles.also_unread(e, 'picture scale')
+    assert e['unread'] == ['picture scale']
