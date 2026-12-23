@@ -649,7 +649,8 @@ class GLB:
     def material(self, key, texpath, mask, double, color=None, extras=None, cutoff=0.5, blend=False):
         if key not in self.mat_index:
             pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
-            if color: pbr['baseColorFactor'] = list(color)
+            # cave-rock-five-numbers: four numbers, always. A file with a fifth is refused whole by the game (51 cave files of 1.4.0).
+            if color: pbr['baseColorFactor'] = list(color)[:4] + [1.0] * (4 - len(color))
             if texpath and os.path.exists(texpath):
                 pbr['baseColorTexture'] = dict(index=self.image(texpath))
             mat = dict(name=key, pbrMetallicRoughness=pbr, doubleSided=double)
