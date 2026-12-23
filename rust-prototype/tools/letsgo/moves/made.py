@@ -128,6 +128,9 @@ def lacks(move, files, models):
                 out.add('fires as it travels, spacing unknown')
             if e.get('shape') in ('mesh', 'donut'):
                 out.add('born on a ' + e['shape'])
+    shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
+    if shown and not any(shown) and not models:
+        out.add('none of its effects are in the game')
     return sorted(out)
 
 
@@ -181,7 +184,12 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
                 wwise.give_waves(move, *sounds, out_dir, 'bd')
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in files:
-                    files[step['file']] = system(step['file'].rsplit('.', 1)[0], images)
+                    stem = step['file'].rsplit('.', 1)[0]
+                    try:
+                        files[step['file']] = system(stem, images)
+                    except FileNotFoundError:       # the move names a system the game does not hold: the game shows nothing for it
+                        print('  not in the game, shows nothing:', stem)
+                        files[step['file']] = []
             os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
             for emitters in files.values():
                 for i, e in enumerate(emitters):

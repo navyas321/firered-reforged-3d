@@ -87,6 +87,27 @@ def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_
     assert made.make_bd(broken, system, str(tmp_path), moves=(6,)) == []
 
 
+def test_a_system_brilliant_diamonds_move_names_and_the_game_does_not_hold_shows_nothing(tmp_path):
+    def command(name, group):
+        return {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': [name]}]},
+                'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': group}
+
+    def system(stem, images):
+        if stem == 'gone':
+            raise FileNotFoundError(stem)
+        return [{'name': 'a'}]
+
+    assert made.make_bd(lambda n: [command('a/held.ptcl', 1), command('a/gone.ptcl', 2)], system, str(tmp_path), moves=(5,)) == [5]
+    held = json.load(open(tmp_path / 'made' / '5.json'))
+    assert held['files'] == {'held.ptcl': [{'name': 'a'}], 'gone.ptcl': []}
+    assert made.lacks(held['move'], held['files'], {}) == []
+    # A move none of whose effects are in the game keeps our look.
+    assert made.make_bd(lambda n: [command('a/gone.ptcl', 1)], system, str(tmp_path), moves=(6,)) == [6]
+    bare = json.load(open(tmp_path / 'made' / '6.json'))
+    assert made.lacks(bare['move'], bare['files'], {}) == ['none of its effects are in the game']
+    assert made.lacks(bare['move'], bare['files'], {'m': 'made/models/bd-m.glb'}) == []
+
+
 def test_every_move_is_given_to_one_game_or_keeps_ours_and_lets_gos_comes_first():
     numbers = range(1, 11)
     lets_go, diamond = {1, 2, 3, 4}, {3, 4, 5, 6, 7}
