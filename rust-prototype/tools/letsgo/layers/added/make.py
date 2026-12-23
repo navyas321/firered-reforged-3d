@@ -6,6 +6,7 @@ import json
 import os
 
 import anchors
+from added import copy
 import checks
 import walks
 import zone_form
@@ -15,7 +16,7 @@ KINDS = {"MAP_TYPE_TOWN": "town", "MAP_TYPE_CITY": "town", "MAP_TYPE_ROUTE": "ro
 ARROWS = {0x62: "east", 0x63: "west", 0x64: "north", 0x65: "south"}
 LEDGES = {(1, 0): ">", (-1, 0): "<", (0, -1): "^", (0, 1): "v"}
 SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
-WAY_CODES = {kind: {way: code for code, way in ways.items()} for kind, ways in (("arrow", zone_form.ARROW_WAYS), ("current", zone_form.CURRENT_WAYS))}
+WAY_CODES = {kind: {way: code for code, way in ways.items()} for kind, ways in (("arrow", zone_form.ARROW_WAYS), ("current", zone_form.CURRENT_WAYS), ("ice", {0: None}))}
 TALL_GRASS = 0x02  # MB_TALL_GRASS
 SPOTS = {"person": "person", "trainer": "trainer", "item": "item", "sign": "a", "trigger": "step", "cut_tree": "object", "boulder": "object"}
 MODELS = {"cut_tree": "iaigiri_tree", "boulder": "kairiki_rock"}
@@ -71,7 +72,7 @@ def _spots(place, name):
     movers = zone_form.fr_grid(place)[1].movers
     for n, (cell, (way, kind)) in enumerate(sorted(movers.items(), key=lambda m: (m[0][1], m[0][0]))):
         out.append({"id": "%s:mover:%d" % (name, n), "kind": "mover", "cell": list(cell), "at": [cell[0] + 0.5, 0.0, cell[1] + 0.5],
-                    "way": WAY_CODES[kind][way], "type": 1 if kind == "current" else 0})
+                    "way": WAY_CODES[kind][way], "type": {"arrow": 0, "current": 1, "ice": 2}[kind]})
     return out
 
 
@@ -137,23 +138,32 @@ def faults(place, made, field=None):
     return found + [f for f in _scripted(place, made, field).faults if "cannot be reached" not in f]
 
 
-def write(folder, places, dress, field=None):
-    """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only."""
+def write(folder, places, dress, field=None, rooms=()):
+    """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only.
+    `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to."""
+    rooms = dict(rooms)
     sizes = {p["id"]: size(p) for p in places}
     with open(os.path.join(folder, "index.json"), encoding="utf-8") as f:
         index = json.load(f)
-    found = {}
+    inside = {name: copy.inside(source) for name, source in rooms.items()}
+    found, written = {}, {}
     for sub in ("zones", "layers"):
         os.makedirs(os.path.join(folder, sub), exist_ok=True)
-    for place in places:
-        made = zone(place, dress, sizes)
-        for sub, data in (("zones", made), ("layers", layer(place, made, field))):
+    for place in sorted(places, key=lambda p: p["id"] in rooms):
+        if place["id"] in rooms:
+            made, laid, wrong = copy.lay(rooms[place["id"]], place, written, field or {})
+        else:
+            made = zone(place, dress, sizes, inside)
+            laid, wrong = layer(place, made, field), faults(place, made, field)
+        written[place["id"]] = made
+        for sub, data in (("zones", made), ("layers", laid)):
+            if data is None:
+                continue
             with open(os.path.join(folder, sub, place["id"] + ".json"), "w", encoding="utf-8") as f:
                 json.dump(data, f)
         if place["id"] not in index["zones"]:
             index["zones"].append(place["id"])
             index["areas"][place["id"]] = [place["id"]]
-        wrong = faults(place, made, field)
         if wrong:
             found[place["id"]] = wrong
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:

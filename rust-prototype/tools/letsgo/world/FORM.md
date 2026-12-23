@@ -138,7 +138,7 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `floor_kinds`, `floor`, `heights`, `grass` | the dress's floor kind by FireRed's behaviour; heights 0; grass where FireRed rolls land encounters on tall grass |
 | `doors` | one for each of FireRed's warps (cells touching and leading to one place are one), `to` the zone of that place |
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
-| `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell |
+| `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.

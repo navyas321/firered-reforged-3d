@@ -16,14 +16,14 @@ ARROW_WAYS = {0: _N, 1: _S, 2: _W, 3: _E, 4: None}
 CURRENT_WAYS = {0: None, 1: _N, 2: _W, 3: _E, 4: _S}
 # FireRed's forced floors: MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT, MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING.
 FR_MOVERS = {0x50: (_E, "current"), 0x51: (_W, "current"), 0x52: (_N, "current"), 0x53: (_S, "current"),
-             0x54: (_E, "arrow"), 0x55: (_W, "arrow"), 0x56: (_N, "arrow"), 0x57: (_S, "arrow"), 0x58: (None, "arrow")}
+             0x54: (_E, "arrow"), 0x55: (_W, "arrow"), 0x56: (_N, "arrow"), 0x57: (_S, "arrow"), 0x58: (None, "arrow"), 0x23: (None, "ice")}  # MB_ICE
 FR_SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
 
 
 def movers(spots):
     """The zone's moving floors and currents (FORM.md, "mover"), for anchors.distances."""
     out = anchors.Ledges()
-    out.movers = {tuple(s["cell"]): (CURRENT_WAYS[s["way"]], "current") if s.get("type") == 1 else (ARROW_WAYS[s["way"]], "arrow") for s in spots if s["kind"] == "mover"}
+    out.movers = {tuple(s["cell"]): (None, "ice") if s.get("type") == 2 else (CURRENT_WAYS[s["way"]], "current") if s.get("type") == 1 else (ARROW_WAYS[s["way"]], "arrow") for s in spots if s["kind"] == "mover"}
     return out
 
 

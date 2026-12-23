@@ -207,3 +207,12 @@ def test_a_thing_placed_by_its_offset_stays_on_the_side_firered_reaches_it_from(
     z = zone([spot("d0", "warp", (6, 3), to="up"), spot("d1", "warp", (4, 3), to="down")], walked=two)
     made = anchors.anchor(fr, z, (9, 0), (6, 3), {c for c in room(10, 4) if c[0] != 5}, alias={"made_up": "up", "made_down": "down"})
     assert made.cells["npc:1"][0] > 5, made.cells
+
+
+def test_ice_carries_one_the_way_one_stepped_and_puts_one_down_past_it():
+    pond = {(x, y) for x in range(6) for y in range(2)}
+    movers = {(x, 0): (None, "ice") for x in (1, 2, 3)}
+    far = _moved(pond - {(x, 1) for x in (1, 2, 3, 5)} | {(2, 1)}, movers)
+    assert far[(4, 0)] == 1 and (2, 0) not in far, "one step on the ice slides to the floor past it, not stopping half way"
+    far = anchors.distances({(x, 0) for x in range(3)}, (0, 0), _ledges(movers))
+    assert (2, 0) in far and far[(2, 0)] == 1, "a wall ends the slide"

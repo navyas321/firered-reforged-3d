@@ -51,7 +51,7 @@ def events(place):
 
 class Ledges(dict):
     """A place's ledges {cell: way}, with `walls`: the (cell, way) steps a cell's one-way wall shuts (from either side), and
-    `movers`: {cell: (way or None for a stop tile, "arrow" or "current")}."""
+    `movers`: {cell: (way or None for a stop tile, "arrow" or "current"; None, "ice")}."""
     walls = frozenset()
     movers = {}
 
@@ -61,7 +61,10 @@ def _ride(walked, movers, walls, cell, way):
     a current carries only along its own cells and lets go on the first one past them."""
     seen, kind = set(), movers[cell][1]
     while True:
-        if cell in movers:
+        if kind == "ice":  # no way of its own: one slides on as one stepped, and off the ice is put down
+            if movers.get(cell, (None, ""))[1] != "ice":
+                return cell
+        elif cell in movers:
             if movers[cell][0] is None:
                 return cell
             way, kind = movers[cell]
