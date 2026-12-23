@@ -528,6 +528,26 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_made_moves_clips_go_to_its_two_battlers_and_in_a_double_battle_the_others_are_left_alone() {
+        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        // Side 0's move at battler 3: the user waits (step 0), the target is hurt (step 1).
+        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
+        assert_eq!(clip, [(1, false), (0, false), (0, false), (1, true)]);
+        // The same step is handed on once; the next hurt again.
+        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, true));
+        hand_clips(0, 3, false, [Some((0, false)), Some((4, true))], &mut last, &mut clip);
+        assert_eq!((clip[3], clip[1], clip[2]), ((2, true), (0, false), (0, false)));
+        // A look on the user alone has one Pokemon.
+        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        hand_clips(2, 2, true, [None, Some((3, true))], &mut last, &mut clip);
+        assert_eq!(clip, [(0, false); 4]);
+        // Only the target's battle hurt stands down: a second target of a spread move keeps the battle's own.
+        assert_eq!(hurt_stood_down(3, true), [false, false, false, true]);
+        assert_eq!(hurt_stood_down(3, false), [false; 4]);
+    }
     #[test]
     fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
         let (pos, forward, at) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
