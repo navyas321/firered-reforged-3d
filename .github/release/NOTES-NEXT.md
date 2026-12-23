@@ -35,7 +35,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
 - Setup no longer leaves its working folder in Windows' Temp folder.
-- Setup stopped part way goes on from the maps and rooms it had finished.
+- Setup stopped while making maps or rooms goes on from the finished ones, unless it stopped in the last passes over the maps.
 
 **Game**
 
