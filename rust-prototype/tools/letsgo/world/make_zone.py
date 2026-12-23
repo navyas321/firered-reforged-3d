@@ -40,6 +40,7 @@ import made_water  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
+from world import stood  # noqa: E402
 from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
@@ -1756,7 +1757,9 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
-    cannot be made is named in a line ('refused', with its cause) and the rest go on."""
+    cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
+    layers have run, so FireRed's cells are known."""
+    stood.stand(world, log)
     zones = zones_of(world)
     asked = {name: asked_of(world, name) for name in zones}
     held = {name: hashlib.sha256(json.dumps([MADE, zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
