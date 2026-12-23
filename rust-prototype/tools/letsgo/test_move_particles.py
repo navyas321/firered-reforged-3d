@@ -655,9 +655,22 @@ def test_a_colour_the_file_holds_no_number_for_holds_its_move():
     json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
 
 
-def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
-    """How a flipbook's cell and the picture's scale meet is not read."""
-    assert 'picture scale' in bd_particles.HOLDS
+def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_part_of_the_placed_picture():
+    """(This test first held such a move: how the frame and the scale meet was taken for unread. It is Unity's order: the frame is
+    cut first and the material's scale applied after, so the placed picture cut into the emitter's grid is what each frame shows.)
+    A grid of 2 with a scale of 2 is no flipbook: each frame shows the whole picture."""
+    from PIL import Image
+    one = Image.new('L', (2, 1))
+    one.putpixel((1, 0), 255)
+    sheet = bd_particles.placed(one, (2.0, 1.0), (0.0, 0.0), (0, 0))
+    assert [list(sheet.crop((x, 0, x + 2, 1)).getdata()) for x in (0, 2)] == [[0, 255], [0, 255]]
+    assert 'picture scale' not in bd_particles.HOLDS
+
+
+def test_a_placed_picture_grows_no_wider_than_a_card_needs():
+    from PIL import Image
+    wide = bd_particles.placed(Image.new('L', (512, 64)), (8.0, 1.0), (0.0, 0.0), (0, 0))
+    assert wide.size == (2048, 64)
 
 
 def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_said():
