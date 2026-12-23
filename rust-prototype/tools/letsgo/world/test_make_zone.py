@@ -2295,3 +2295,21 @@ def test_a_cut_edge_lets_its_whole_source_model_go(tmp_path, monkeypatch):
         assert not [got for got in gf2glb._DECODED.values() if got[0] is model['meshes'][0]]
     assert len(cuts) >= 2      # both did cut
 
+
+def test_a_zone_s_pictures_are_packed_on_other_threads_and_come_out_the_same(tmp_path, monkeypatch):
+    """Deflating the pictures one after another was the model step's next largest part (11 of 89 s)."""
+    import threading
+    maps = [('GrassTex01', 'grass'), ('GroundTex01', 'soil')]
+    packed, real = [], make_zone.mips.picture
+    monkeypatch.setattr(make_zone.mips, 'picture', lambda data, name='': packed.append((name, threading.current_thread())) or real(data, name))
+
+    def made(folder_name):
+        make_zone.WRITTEN.clear()
+        (tmp_path / folder_name).mkdir()
+        j, _ = draws(tmp_path / folder_name, 'FieldGroundShader01', maps)
+        return j, {f.name: f.read_bytes() for f in (tmp_path / folder_name / make_zone.PICTURES).iterdir()}
+    together = made('ahead')
+    assert sorted(n for n, _ in packed) == ['grass', 'soil'], 'each once'
+    assert all(t is not threading.main_thread() for _, t in packed)
+    monkeypatch.setattr(make_zone.Pictures, 'ahead', lambda self, names: None)
+    assert made('alone') == together

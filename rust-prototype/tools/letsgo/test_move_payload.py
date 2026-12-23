@@ -1,6 +1,7 @@
 """Setup carries the move modules, in their own folder, beside the other import tools (installer/make_payload.py)."""
 import importlib.util
 import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAYLOAD = os.path.abspath(os.path.join(HERE, '..', '..', '..', 'installer', 'make_payload.py'))
@@ -9,7 +10,11 @@ PAYLOAD = os.path.abspath(os.path.join(HERE, '..', '..', '..', 'installer', 'mak
 def payload():
     spec = importlib.util.spec_from_file_location('make_payload', PAYLOAD)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    path = list(sys.path)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path[:] = path      # it puts the tools' folders first, and the worker processes of a later test take the path they are given
     return module
 
 

@@ -19,6 +19,7 @@ import shutil
 import struct
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bntx  # noqa: E402
@@ -116,6 +117,9 @@ def stood_all(bones, bone, vertices, direction=False):
 # (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
 # encoding one (its chain, deflated) took most of the minutes the models are made in
 WRITTEN = {}
+# the pictures already handed to the packers, and the packers: deflating releases the interpreter's lock, so four are packed at once
+PACKED = set()
+PACKERS = ThreadPoolExecutor(4)
 
 
 class Pictures:
@@ -123,6 +127,16 @@ class Pictures:
 
     def __init__(self, world, texdir):
         self.world, self.texdir, self.made = world, texdir, {}      # texdir: the source's pictures as <name>.png
+        self.packing = {}      # name -> the picture being packed
+
+    def ahead(self, names):
+        """Starts packing each picture of `names` that no place has packed yet; `uri` takes what comes out."""
+        for name in names:
+            data = name not in self.packing and self.source(name)
+            seen = data and (self.world, hashlib.sha256(data).digest())
+            if data and seen not in PACKED:
+                PACKED.add(seen)
+                self.packing[name] = PACKERS.submit(mips.picture, data, name)
 
     def source(self, name):
         path = os.path.join(self.texdir, name + '.png')
@@ -141,7 +155,7 @@ class Pictures:
             elif seen in WRITTEN and os.path.isfile(os.path.join(self.world, WRITTEN[seen])):
                 self.made[key] = WRITTEN[seen]
             else:
-                data = mips.picture(data, name)
+                data = self.packing[name].result() if name in self.packing else mips.picture(data, name)
                 uri = '%s/%s.ktx2' % (PICTURES, hashlib.sha256(data + key[1].encode()).hexdigest()[:24])
                 into = os.path.join(self.world, uri)
                 if not os.path.isfile(into):
@@ -241,6 +255,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
     binary, missing, textures, made = bytearray(), [], {}, {}
+    worn_ = {poly['material'] for group in model['groups'] for poly in model['meshes'][group['mesh']]['polys'] if poly['faces']}
+    pictures.ahead(m['picture'] for i in sorted(worn_) for m in materials[i]['maps'] if m['picture'])
 
     def acc(values, width, comp=5126, target=None, minmax=False):
         flat = [v for row in values for v in row] if width > 1 else list(values)
