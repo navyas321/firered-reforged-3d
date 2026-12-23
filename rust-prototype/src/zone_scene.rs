@@ -297,6 +297,10 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    /// A test that keeps hold of one drawn thing (its player, its motion) asks for no further redraw: each would make the zone anew.
+    #[derive(Resource)]
+    struct HeldStill;
+
     /// The game's own drawing systems on Pallet as a zone, run five frames with a redraw asked for in each.
     fn five_frames_of_pallet_as_a_zone(scenery: super::super::models::Scenery) -> (App, firered_native_prototype::TestPath) {
         five_frames_of_pallet_shaped(scenery, |_, _| {})
@@ -369,7 +373,7 @@ mod tests {
             .init_resource::<fade::Fade>()
             .add_systems(Startup, presentation::setup)
             // the field's own updates stand before the rebuild and ask for a redraw
-            .add_systems(Update, (presentation::keep_scenes, |mut s: ResMut<Simulation>| s.dirty = true, presentation::rebuild).chain());
+            .add_systems(Update, (presentation::keep_scenes, |mut s: ResMut<Simulation>, still: Option<Res<HeldStill>>| s.dirty |= still.is_none(), presentation::rebuild).chain());
         let server = app.world().resource::<AssetServer>().clone();
         app.insert_resource(models::Catalog::empty(server));
         for _ in 0..5 {
@@ -424,7 +428,7 @@ mod tests {
             std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
             std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/swing.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}]}"#).unwrap();
         });
-        app.add_systems(PostUpdate, open_doors);
+        app.add_systems(PostUpdate, open_doors).insert_resource(HeldStill);
         let w = app.world_mut();
         let leaf = w.query_filtered::<Entity, With<ZoneLeaf>>().single(w).unwrap();
         // The player and its motion are what the loaded model brings (no model loads in a test).
@@ -768,7 +772,7 @@ mod tests {
             std::fs::write(world.join("pieces").join("gym.glb"), glb).unwrap();
             std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/gym.glb", "at": [3.5, 0, 4.5], "gate": [[3, 4]]}]}"#).unwrap();
         });
-        app.add_systems(PostUpdate, show_gates);
+        app.add_systems(PostUpdate, show_gates).insert_resource(HeldStill);
         let w = app.world_mut();
         let gate = w.query_filtered::<Entity, With<ZoneGate>>().single(w).unwrap();
         // The player and its motion are what the loaded model brings (no model loads in a test).
