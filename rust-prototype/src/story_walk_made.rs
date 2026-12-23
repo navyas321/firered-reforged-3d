@@ -152,3 +152,24 @@ fn the_story_walks_over_the_loaded_world() {
     eprintln!("{} steps, {} did not walk", story.steps.len(), faults.len());
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// By hand: what the game's collision says between two named cells ("place:x,y:x,y;..." in FR3D_PAIRS), for a push across a step.
+#[test]
+fn the_collision_between_named_cells() {
+    let Ok(pairs) = std::env::var("FR3D_PAIRS") else { return };
+    let data = crate::game_data("world.json");
+    let world = world_zone::places(world_zone::setting(std::env::var_os(world_zone::SETTING)).as_deref(), &data, &|_, _| true).unwrap();
+    let cell = |text: &str| {
+        let (x, y) = text.split_once(',').unwrap();
+        crate::Cell(x.parse().unwrap(), y.parse().unwrap())
+    };
+    for pair in pairs.split(';') {
+        let mut parts = pair.split(':');
+        let (place, a, b) = (parts.next().unwrap(), cell(parts.next().unwrap()), cell(parts.next().unwrap()));
+        let map = world.map(place);
+        for (from, to) in [(a, b), (b, a)] {
+            let d = crate::Cell(to.0 - from.0, to.1 - from.1);
+            eprintln!("PAIR {place} {from:?}->{to:?}: elevation {}->{}, walkable {}->{}, {:?}", map.elevation(from), map.elevation(to), map.terrain_walkable(from), map.terrain_walkable(to), crate::collision(&world, place, from, map.elevation(from), d));
+        }
+    }
+}
