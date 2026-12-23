@@ -500,9 +500,10 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         map.behaviors[i] = act.behavior;
     }
     // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
+    // A door in the grass keeps its own behaviour: that is what makes it fire.
     for &at in &layer.grass {
         let i = index(map, at)?;
-        if map.cells[i] & BLOCKED == 0 {
+        if map.cells[i] & BLOCKED == 0 && !map.warps.iter().any(|w| w.at == at) {
             (map.behaviors[i], map.encounter_types[i]) = (MB_TALL_GRASS, 1);
         }
     }
