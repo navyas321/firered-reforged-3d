@@ -52,12 +52,9 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
     let Some((folder, name)) = &zones.0 else { return };
-    for gate in laid.into_iter().flat_map(|l| l.gates(&m.id)) {
-        let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", gate.model)));
-        let [x, y, z] = firered_native_prototype::world_zone::placed(gate.at);
-        let at = Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(gate.turn.to_radians()));
-        c.spawn((super::presentation::geo(), SceneRoot(scene), at, ZoneGate(gate.cells.clone())));
-    }
+    // A gate with a model is the zone's own object, which stands there as a piece.
+    let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
+        .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
     let mut shown = vec![(m.id.clone(), Cell::default())];
     shown.extend(m.joined.iter().cloned());
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
@@ -87,6 +84,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    if let Some((_, cells)) = gates.iter().find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
+                        root.insert(ZoneGate(cells.clone()));
+                    }
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }

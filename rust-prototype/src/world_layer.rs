@@ -61,7 +61,9 @@ pub struct Shut {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Gate {
     pub cells: Vec<Cell>,
-    pub model: String,
+    /// The zone object's model name; none where no object stands there (the gate is part of the zone's model, or has no look yet).
+    #[serde(default)]
+    pub model: Option<String>,
     pub at: [f32; 3],
     #[serde(default)]
     pub turn: f32,
