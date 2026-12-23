@@ -340,7 +340,9 @@ def widen_one(case):
         if _touches(at, region) and not _touches(at, elsewhere) and at not in more:
             continue
         standing = at in case["floor"]
-        fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)]
+        ledges = case.get("ledges", set())  # one who stands is not put where only ledges lie around
+        fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)
+                and not (standing and ledges and (c in ledges or not any((c[0] + dx, c[1] + dy) in region - ledges - _shut(case, layer) for dx, dy in STEPS)))]
         if not fits:
             left.append("%s has no cell on its own side" % ident)
         else:
