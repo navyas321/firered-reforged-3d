@@ -426,3 +426,15 @@ def test_a_boulder_stands_where_it_can_be_pushed_as_fire_red_s_can_and_a_tree_on
     x, y = cells["npc:1"]
     assert {(x, y), (x, y - 1), (x, y + 1), (x - 1, y), (x + 1, y)} <= walked, "every way FireRed's is pushed"
     assert cells["npc:2"] in walked and cells["npc:2"] != cells["npc:1"]
+
+
+def test_a_boulder_that_parts_a_thing_off_goes_on_parting_it_where_it_can_be_pushed():
+    """The Safari Warden's boulder went where it could be pushed and the Rare Candy behind it was there for the taking."""
+    grid = ["#######", "##.####", "##.####", "#.....#", "#.....#", "#######"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    boulder = dict(npc(1, (3, 3)), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")  # FireRed's is pushed east and west: the passage's cells are not
+    item = dict(npc(2, (1, 1)), graphics="OBJ_EVENT_GFX_ITEM_BALL")
+    fr = dict(place(npcs=[boulder, item], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    cells = {"npc:1": (2, 2), "npc:2": (2, 1)}
+    anchors.workable(fr, cells, walked, (1, 4), (), ())
+    assert cells["npc:1"] == (2, 3), "pushed east and west at the passage's mouth, and the item still behind it"

@@ -339,9 +339,16 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
         if serves(tuple(here)):
             continue
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
+        others = [tuple(c) for i, c in cells.items() if i != ident]
+
+        def parted(c):  # what cannot be walked to with it there
+            far = set(distances(walked - {c}, entrance))
+            return {t for t in others if not any(n in far for n in [t] + [(t[0] + dx, t[1] + dy) for dx, dy in STEPS])}
+
+        was = parted(tuple(here)) - parted(None)  # one that parts something off stays parting it
         reached = set(distances(walked - taken, entrance))
         near = sorted((c for c in walked - taken if serves(c)), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
-        cell = next((c for c in near if len(set(distances(walked - taken - {c}, entrance))) >= len(reached) - 1), None)
+        cell = next((c for c in near if (parted(c) - parted(None) == was if was else len(set(distances(walked - taken - {c}, entrance))) >= len(reached) - 1)), None)
         if cell is not None:
             cells[ident] = cell
             out.append(ident)
