@@ -1,0 +1,9 @@
+{
+  "id": "a-stream-down-a-rock-face-is-water",
+  "areas": [
+    "kindle_road_ember_spa"
+  ],
+  "changes": "Ember Spa's two streams fall down the rock into the spa",
+  "gains": "The streams can be seen",
+  "at": "1.4.1"
+}

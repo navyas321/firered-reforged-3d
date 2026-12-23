@@ -770,8 +770,10 @@ def read_map(out, mid, entry, fm):
     return m, Looks(faces_of, meta), list(faces_of)
 
 
-def _border_faces_of(out, mid, fm, m, maps, log):
-    """`border_faces` for one map of `out`: the made neighbours are those before it in the table (`maps`' order), read from their height files."""
+def _border_faces_of(out, mid, fm, m, maps, log, beside=None):
+    """`border_faces` for one map of `out`: the made neighbours are those before it in the table (`maps`' order), read from their height files.
+    `beside` ({map: height file as parsed}, the water pass's): the neighbours as they stood when the wet rules began. Their own wet rules raise cells of
+    those files while this map's run, so a read from disk would give whichever of the two the workers' timing left."""
     if not maps or mid not in maps or getattr(m, 'seams_only', False):      # a cave has no border faces (vr3f-crack: only the small step between floor pieces)
         return []
     order = list(maps)
@@ -779,8 +781,8 @@ def _border_faces_of(out, mid, fm, m, maps, log):
     for c in fm.get('connections', ()):
         nid = c['map']
         path = os.path.join(out, nid + '_height.json')
-        if nid in maps and order.index(nid) < order.index(mid) and nid not in made and os.path.exists(path):
-            h = json.load(open(path, encoding='utf-8'))
+        if nid in maps and order.index(nid) < order.index(mid) and nid not in made and (nid in beside if beside is not None else os.path.exists(path)):
+            h = beside[nid] if beside is not None else json.load(open(path, encoding='utf-8'))
             made[nid] = dict(res=h['res'], grid=h['grid'], holes=h.get('holes'))
     if not made:
         return []
@@ -793,7 +795,7 @@ def _border_faces_of(out, mid, fm, m, maps, log):
     return faces
 
 
-def apply(out, mid, fm, log=print, maps=None):
+def apply(out, mid, fm, log=print, maps=None, beside=None):
     """The step on one map of `out`: `<map>_skirt.glb` and its scenery.json entry (wet_rules.MANIFEST, the map's own file in a worker). A cave, a map on
     FireRed's own ground and a map that already names its skirt are left. True when a file was written."""
     mpath = os.path.join(out, wet_rules.MANIFEST)
@@ -809,7 +811,7 @@ def apply(out, mid, fm, log=print, maps=None):
     returns = [] if m.seams_only else cut_returns(m.cliffs, got)
     if returns:
         log('%s: %d side face(s) from a cut cliff back to its skirt' % (mid, len(returns)))
-    got = got + returns + _border_faces_of(out, mid, fm, m, maps, log)
+    got = got + returns + _border_faces_of(out, mid, fm, m, maps, log, beside)
     if not got:
         return False
     fallback = bank_pick_by_level(files, os.path.join(out, wet_rules.BANK_FILE % mid))      # import clock 1.3.1: the map's bank material is read from every file once for a level, not once for every face
