@@ -61,6 +61,7 @@ def lay(theirs, pairs, walked, own, entrance, things, ways=()):
         ledged.walls, ledged.movers = getattr(own, "walls", set()), getattr(own, "movers", {})
         ground = walked - set(laid)
         taken = set(things) | {entrance}
+        taken |= {(x + dx, y + dy) for x, y in things if (x, y) not in ground for dx, dy in anchors.STEPS}  # what is on a shut cell is met from beside it
         found = []
         for dx, dy in SHIFTS:  # where it lay, else the nearest ground that takes the most of it
             cells = {(x + dx, y + dy) for x, y in there}

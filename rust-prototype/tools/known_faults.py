@@ -50,7 +50,8 @@ def notes_section(faults=None):
     faults = load() if faults is None else faults
     out = ['### Known problems', '']
     for kind in (k for k in KINDS if k != 'left-out'):   # owner 12-22: no page prints what is left out on purpose
-        rows = [f for f in faults if f['kind'] == kind]
+        # (`mended`: closed on the line; the published `versions` still have it, the notes of the next one do not)
+        rows = [f for f in faults if f['kind'] == kind and not f.get('mended')]
         if not rows:
             continue
         out.append('**%s:**' % KIND_TITLE[kind])

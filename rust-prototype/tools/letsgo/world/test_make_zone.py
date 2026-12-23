@@ -1161,14 +1161,20 @@ def test_an_added_room_s_low_wall_wears_the_wall_s_skirting_and_top_on_the_sides
 def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     """A Center, a Mart, a gym, a cave room and a home all wore one house's wall: FireRed's second tileset says which room it is."""
     of = lambda tileset, kind='room', name='x': make_zone.dress_kind(dict(zone=name, kind=kind, **({'tileset': tileset} if tileset else {})))
-    assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('seafoam_islands'), of('cave'), of('generic_building_2'), of(None)] == [
-        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'cave', 'room', 'room']
+    assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('cave'), of('generic_building_2'), of(None)] == [
+        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'room', 'room']
+    # the Seven Island house is the one room with the Seafoam pictures (FireRed's shut door): a home, not a cave
+    assert of('seafoam_islands', name='seven_island_house_room1') == 'room'
     assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     for kind, own in (('room_center', 't002pc01'), ('room_mart', 't002fs01'), ('room_gym', 't002gym01')):
         entry = table['kinds'][kind]
         assert kind in table['made'] and entry['from'] == entry['rock']['from'] == own and entry['rock']['faces'] == [0, 90, 270]
+    # the nine harbour halls wore the Viridian house: the design's row is Let's Go's dock room (the S.S. Anne's quay), once for all of them
+    harbor = table['kinds'].get('room_harbor', {})
+    assert of('island_harbor') == 'room_harbor' and 'room_harbor' in table['made'] and (harbor['from'], harbor['floor'], harbor['wall']) == (
+        't006r0301', 'asphalt01_area02', 'tile03_01_area09')
 
 
 def test_the_maker_counts_every_place_it_passes_kept_ones_too(tmp_path, monkeypatch):
@@ -1513,3 +1519,24 @@ def test_a_building_whose_door_is_shut_until_later_has_its_door_where_fire_red_s
     rows, files, _ = make_zone.buildings(zone, {'isle': zone}, Houses(), warps=[[2, 2], [9, 3]])
     assert [r['model'] for r in rows] == ['pieces/house.glb', 'pieces/leaf.glb'] and 'pieces/leaf.glb' in files
     assert rows[1]['at'][0] == 2.5 and 2.0 <= rows[1]['at'][2] <= 3.5 and 'door' not in rows[1]
+
+
+def test_a_place_the_design_names_a_set_for_wears_it_on_floor_and_shut_cells():
+    """Mt. Ember's outside wore Route 1's grass and Rock Tunnel's rock, Icefall's back cave Rock Tunnel's, the Rocket Warehouse a house: the
+    design's rows name Victory Road, Seafoam and the Rocket Hideout."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    rows = (('mt_ember_exterior', 'route', 'r023d0101'), ('icefall_cave_back', 'cave', 'r020d0101'), ('rocket_warehouse', 'room', 't007r0801'))
+    for name, kind, own in rows:
+        worn = make_zone.dress_kind(dict(zone=name, kind=kind, tileset='x'))
+        entry = table['kinds'].get(worn, {})
+        assert worn in table['made'] and entry.get('from') == entry.get('rock', {}).get('from') == own, (name, worn)
+
+    class Pieces:
+        made = {('dress', k): (dict(wall='pieces/%s.glb' % k), []) for k in ('cave', 'town', table['places']['mt_ember_exterior'])}
+
+        def piece(self, name, parts=None, opens=False):
+            return None
+
+    out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='boulder_bank')], dict(zone='mt_ember_exterior', kind='route'), Pieces(), print)
+    assert [r['model'] for r in out] == ['pieces/%s.glb' % table['places']['mt_ember_exterior']]

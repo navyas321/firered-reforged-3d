@@ -270,3 +270,19 @@ def test_a_thing_drawn_off_its_cell_leaves_that_cell_s_floor_open(tmp_path):
                 house=[{"local_id": i, "at": [i, 1], "graphics": ball} for i in (1, 2, 3)],
                 furniture=[{"name": "made/ball_DUP%d" % i, "cells": [[i, 1]], "at": [x, 0.5, 1.5]} for i, x in enumerate((1.6, 2.2, 2.8), 1)])
     assert {tuple(b["cell"]) for b in got.places["made_house"].blocked} == {(1, 1), (2, 1)}
+
+
+def test_a_guard_in_a_booth_nobody_can_enter_stands_behind_lets_gos_counter(tmp_path):
+    """Route 6's gate: his booth is floor, walled off behind a counter; he was laid in the aisle, off his check line."""
+    fr = firered("made_house", "made_town", [{"local_id": 1, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_POLICEMAN"}])
+    for i in (2, 7, 12, 18, 19):  # the booth east of column 2, shut from the floor
+        fr["cells"][i] = 0x3400
+    fr["behaviors"][7] = 0x80
+    world(tmp_path, furniture=())
+    zone = made_zone("made002", "made_town", [2, 2], [{"id": "made002:person:0", "kind": "person", "cell": [1, 2], "facing": "south"}])
+    zone.update(cells=["#####", "#.#.#", "#...#", "##.##"], furniture=[{"name": "made/counter_set/counter_01", "cells": [[2, 1]]}])
+    put(tmp_path / "lg" / "zones" / "made002.json", zone)
+    town = firered("made_town", "made_house")
+    got = plan.run(str(tmp_path / "lg"), {m["id"]: m for m in (town, fr)}, str(tmp_path / "rows"), None)
+    at = got.places["made_house"].anchored.cells["npc:1"]
+    assert at in ((1, 1), (3, 1)), "behind the counter, not %s" % (at,)

@@ -222,6 +222,18 @@ PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos cam
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
 STOOD_IN = frozenset(('damage',))
+# What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
+# sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
+DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
+                   'colour_2_low', 'alpha_2_low', 'colour_pick',
+                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
+ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
+        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied')
+# Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
+PLAYS_CHILDREN = True
+# Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
+# tail, line and stripe; which of their words is the length is a reading and no word is known for the width or the colours.
+TRAIL_PARTS_SETTLED = False
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
@@ -304,10 +316,35 @@ def lacks(move, files, models, states=None):
                 out.add('fires as it travels, spacing unknown')
             if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
+            out |= not_drawn(e)
+            if 'born_of' in e and not PLAYS_CHILDREN:
+                out.add('a child emitter is not played')
+            if 'trail_part' in e and not TRAIL_PARTS_SETTLED:
+                out.add('a trail\'s length and width are not settled')
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:
         out.add('none of its effects are in the game')
     return sorted(out)
+
+
+def not_drawn(e):
+    """What the player would leave out of one emitter."""
+    from . import bd_particles
+    out = {"an emitter's %s is not read" % name for name in e.get('unread', ()) if name in bd_particles.HOLDS}
+    if e.get('draw') and e['draw'] not in DRAWN:
+        out.add('an emitter drawn %s is not drawn' % e['draw'])
+    if e.get('combine') and e['combine'] not in DRAWN:
+        out.add('combined %s is not drawn' % e['combine'])
+    picture = e.get('picture') or e                     # the made file's picture, or the reader's own record
+    out.update('%s is not played' % key for key in ASKS if key in e and key not in DRAWN)
+    if picture.get('quarter') and 'quarter' not in DRAWN:
+        out.add('quarter is not played')
+    out.update('a sheet\'s %s is not played' % key for key in ('frames_at', 'first_random', 'fps') if key in picture and key not in DRAWN)
+    if 'trail' in e and 'trail' not in DRAWN:
+        out.add('a drawn trail is not played')
+    if picture.get('play') and picture['play'] not in DRAWN:
+        out.add('a sheet %s is not played' % picture['play'])
+    return out
 
 
 def whole_list(numbers, lets_go_has, diamond_has, read):
@@ -327,12 +364,12 @@ def whole_list(numbers, lets_go_has, diamond_has, read):
     return tuple(out)
 
 
-def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False):
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
-    done, absent = [], set()
+    done, absent, read = [], set(), []
     for number in moves:
         try:
             commands = sequence(number)
@@ -377,15 +414,22 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
                     linear = e.pop('linear', False)
+                    cells = {k: e.pop(k) for k in ('quarter', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
                         images[name].save(os.path.join(out_dir, rel))
-                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down}
+                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                         if linear:
                             e['picture']['linear'] = True
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        read.append((number, move, files, models, animated))
+    # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
+    for number, move, files, models, animated in read:
+        if grids is not None:
+            from . import bd_particles
+            bd_particles.settle(files, grids)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -409,9 +453,11 @@ def make_bd_from(romfs, out_dir, moves=None):
         with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
             return bd.load(f.read())
 
+    grids = {}
+
     def system(stem, images):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
-        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images)
+        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images, grids)
 
     def model(stem):
         from . import bd_model
@@ -429,7 +475,7 @@ def make_bd_from(romfs, out_dir, moves=None):
         folder = os.path.join(romfs, *SEQUENCES.split('/'))
         moves = bd_numbers(os.listdir(folder) if os.path.isdir(folder) else (), lets_go)
     done = make_bd(sequence, system, out_dir, moves, model=model, gated=setups and SETUP_MOVES == 'gated',
-                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
+                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"), grids=grids)
     if setups:
         prune(out_dir, 'bdsp', set(done))
     return done

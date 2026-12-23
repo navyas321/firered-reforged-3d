@@ -89,6 +89,38 @@ def emitter(name, block):
     return e
 
 
+# A child emitter (an `EMTR` under another): the share of its parent particle's life, in hundredths, at which it starts, and what
+# it takes over from that particle. Read against Brilliant Diamond's sub-emitters of the same files and names (135 pairs): the
+# start is 0 to 60 where Diamond's is born with its parent, 90 to 100 where it is born at the parent's death; the byte at 0x7da goes
+# with Diamond's "takes the rotation" (123 of 135) and 0x7de with "takes the colour" (120 of 135). Both are readings.
+CHILD_AT = 0x7f8
+TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
+
+
+# The plugin parts that are taken for trails, and where each says how many frames its trail holds (a reading of the parts'
+# values over the game's files)
+TRAILS = {'EP02': 0x14, 'EP03': 0x18}
+
+
+def trail(e, tag, body):
+    """Adds the trail a plugin part gives the particles (`trail`, moves/FORM.md): as long as the frames it says, a share of
+    their life; as wide as they are, of their own colour (readings)."""
+    at = TRAILS.get(tag)
+    frames = struct.unpack_from('<I', body, at)[0] if at is not None and len(body) >= at + 4 else 0
+    if frames:
+        e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
+                      'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+        e['trail_part'] = tag
+
+
+def child(e, block, parent, life):
+    """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
+    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each."""
+    e['born_of'] = {'emitter': parent, 'at': round(min(max(_i(block, CHILD_AT), 0), 100) / 100, 4),
+                    'inherit': [what for at, what in TAKES if block[at]]}
+    e['duration'] = life
+
+
 def path_of(held):
     """[[frame, x, y, z]] of an emitter's own movement (its `EAET` part: three words, the second the number of keys, then a
     position and its frame each, the frames from the emitter's start); empty where the bytes are not that."""
@@ -190,6 +222,8 @@ def read(data):
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
     out = []
     meshes = _meshes(data, flat)
+    parents = {k['at']: e['at'] for e in flat if e['tag'] == 'EMTR' for k in e['kids'] if k['tag'] == 'EMTR'}
+    placed = {}                                             # an emitter's place in `out`, by its section's
     for es in (s for s in flat if s['tag'] == 'ESET'):
         for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
             cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
@@ -201,8 +235,12 @@ def read(data):
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
                 if path:
                     made['path'] = path
+                trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
             mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
             if mesh:
                 made['mesh'] = flattened(mesh, made['size'])
+            if parents.get(e['at']) in placed:
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
+            placed[e['at']] = len(out)
             out.append(made)
     return out

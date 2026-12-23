@@ -370,3 +370,24 @@ def test_a_gym_leader_stands_on_let_s_go_s_leader_spot_and_no_one_stands_in_a_se
     fr = place(npcs=[npc(2, (0, 3))], tiles=[[0] * 8] * 6)
     cells = {"npc:2": (1, 3)}
     assert anchors.off_furniture(fr, cells, floor, grid, [], (3, 4), spots=spots) == ["npc:2"] and cells["npc:2"] != (1, 3)
+
+
+def test_a_new_game_starts_beside_let_s_go_s_console_as_fire_red_s_starts_beside_its_own():
+    """BUG-1e540b76: the words speak of the console and the player stood by the desk. FireRed: one cell south of the console."""
+    furniture = [{"name": "made_obj/switch_mesh_01", "cells": [[5, 2], [5, 3]]}]
+    walked = {(x, y) for x in range(1, 8) for y in range(1, 6)} - {(5, 2), (5, 3)}
+    cells = {"sign:6,5": (3, 1), "sign:1,1": (5, 3)}
+    assert anchors.console(cells, furniture, walked, (6, 6), (6, 5)) == [6, 6, 5, 4]
+    assert cells == {"sign:6,5": (5, 3), "sign:1,1": (3, 1)}, "the console's sign on the console; who held it takes its old place"
+    assert anchors.console({"sign:6,5": (3, 1)}, [], walked, (6, 6), (6, 5)) is None
+
+
+def test_fire_red_s_fossils_go_onto_let_s_go_s_fossil_pieces_and_miguel_beside_them_as_fire_red_has_him():
+    """Mt. Moon: Miguel stood on the helix fossil piece and FireRed's two fossils lay across the cave."""
+    fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_FOSSIL"), npc(2, (4, 1), graphics="OBJ_EVENT_GFX_FOSSIL"), npc(3, (3, 5), graphics="OBJ_EVENT_GFX_SCIENTIST")])
+    spots = [{"kind": "object", "model": "obj_fossil02.gfbmdl", "cell": [7, 2]}, {"kind": "object", "model": "obj_fossil01.gfbmdl", "cell": [6, 2]}]
+    walked = {(x, y) for x in range(10) for y in range(10)}
+    cells = {"npc:1": (0, 8), "npc:2": (0, 7), "npc:3": (7, 2)}
+    assert anchors.fossils(fr, cells, spots, walked) == ["npc:1", "npc:2", "npc:3"]
+    assert cells == {"npc:1": (6, 2), "npc:2": (7, 2), "npc:3": (6, 6)}
+    assert anchors.fossils(fr, dict(cells), [], walked) == []
