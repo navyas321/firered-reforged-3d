@@ -657,6 +657,21 @@ mod tests {
         assert_eq!((there.map.as_str(), there.position), ("east", Cell(3, 2)));
     }
 
+    /// D-1543: a door may lie on water (the way out of the Seafoam Islands' lowest floor): a surfer takes it, one on foot is stopped.
+    #[test]
+    fn a_door_on_water_is_taken_surfing_and_not_on_foot() {
+        let mut cave = zone("cave", &[".~~", "..."]);
+        let far = zone("far", &["..."]);
+        cave.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "far".into(), arrive: Cell(1, 0), face: Side::East }];
+        let world = ZonePlaces(vec![cave, far]).world(&|_, _| true).unwrap();
+        assert_eq!(collision(&world, "cave", Cell(2, 1), 3, crate::NORTH), Collision::Elevation, "not walked onto");
+        assert!(world.map("cave").water_door(Cell(2, 0)) && !world.map("cave").water_door(Cell(1, 0)));
+        let mut game = Game::new(&world, "cave");
+        (game.position, game.previous, game.elevation) = (Cell(1, 0), ("cave".into(), Cell(1, 0)), 1);
+        walk(&mut game, &world, EAST);
+        assert_eq!(game.map, "far");
+    }
+
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.
     #[test]
     fn a_step_between_two_heights_is_walked_and_a_model_stands_half_a_cell_off() {
