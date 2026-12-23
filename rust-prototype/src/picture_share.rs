@@ -25,7 +25,7 @@ pub(super) fn hash_of(image: &Image) -> Option<u128> {
     for &b in blocks.remainder() {
         lanes[0] = mix(lanes[0], u64::from(b) + 1);
     }
-    for word in [data.len() as u64, u64::from(d.size.width), u64::from(d.size.height), u64::from(d.size.depth_or_array_layers), u64::from(d.mip_level_count), d.format as u64] {
+    for word in [data.len() as u64, u64::from(d.size.width), u64::from(d.size.height), u64::from(d.size.depth_or_array_layers), u64::from(d.mip_level_count), std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default(), d.format)] {
         for lane in &mut lanes {
             *lane = mix(*lane, word);
         }
