@@ -608,34 +608,29 @@ fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32), beyon
         }
         None
     };
-    search(spots(x0, z0, x1, z1), &|_, _, _, _| true).or_else(|| {
-        if !beyond {
-            return None;
+    // Nearly every row asked for cannot stand: each is first asked, from one count of the shut cells, whether the cells well inside its
+    // footprint are all free. What that turns away, `fits_pass` would too, after up to some 80 asks of the ground.
+    let (w, h) = (size.0.max(0) as usize, size.1.max(0) as usize);
+    let mut shut = vec![0u32; (w + 1) * (h + 1)];
+    for z in 0..h {
+        for x in 0..w {
+            shut[(z + 1) * (w + 1) + x + 1] = u32::from(!free(x as i32, z as i32)) + shut[z * (w + 1) + x + 1] + shut[(z + 1) * (w + 1) + x] - shut[z * (w + 1) + x];
         }
-        // The whole room is many spots, and nearly all of them cannot hold a row: each is first asked, from one count of the shut cells,
-        // whether the cells well inside the row's footprint are all free. What that turns away, `fits_pass` would too.
-        let (w, h) = (size.0.max(0) as usize, size.1.max(0) as usize);
-        let mut shut = vec![0u32; (w + 1) * (h + 1)];
-        for z in 0..h {
-            for x in 0..w {
-                shut[(z + 1) * (w + 1) + x + 1] = u32::from(!free(x as i32, z as i32)) + shut[z * (w + 1) + x + 1] + shut[(z + 1) * (w + 1) + x] - shut[z * (w + 1) + x];
-            }
+    }
+    let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH };
+    let could = |x: f32, z: f32, yaw: f32, scale: f32| {
+        // Half a cell inside the footprint's sides and ends.
+        let across = (half * scale - 0.5).max(0.);
+        let along = ((REACH_BACK - REACH_FRONT) / 2. * scale - 0.5).max(0.);
+        let (ex, ez) = if yaw.sin().abs() > 0.5 { (along, across) } else { (across, along) };
+        let (a, b, c, d) = ((x - ex).round() as i64, (z - ez).round() as i64, (x + ex).round() as i64, (z + ez).round() as i64);
+        if a < 0 || b < 0 || c >= w as i64 || d >= h as i64 {
+            return false;
         }
-        let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH };
-        let could = |x: f32, z: f32, yaw: f32, scale: f32| {
-            // Half a cell inside the footprint's sides and ends.
-            let across = (half * scale - 0.5).max(0.);
-            let along = ((REACH_BACK - REACH_FRONT) / 2. * scale - 0.5).max(0.);
-            let (ex, ez) = if yaw.sin().abs() > 0.5 { (along, across) } else { (across, along) };
-            let (a, b, c, d) = ((x - ex).round() as i64, (z - ez).round() as i64, (x + ex).round() as i64, (z + ez).round() as i64);
-            if a < 0 || b < 0 || c >= w as i64 || d >= h as i64 {
-                return false;
-            }
-            let at = |x: i64, z: i64| shut[z as usize * (w + 1) + x as usize];
-            at(c + 1, d + 1) + at(a, b) == at(a, d + 1) + at(c + 1, b)
-        };
-        search(spots(0, 0, size.0 - 1, size.1 - 1), &could)
-    })
+        let at = |x: i64, z: i64| shut[z as usize * (w + 1) + x as usize];
+        at(c + 1, d + 1) + at(a, b) == at(a, d + 1) + at(c + 1, b)
+    };
+    search(spots(x0, z0, x1, z1), &could).or_else(|| if beyond { search(spots(0, 0, size.0 - 1, size.1 - 1), &could) } else { None })
 }
 
 #[cfg(test)]
