@@ -229,3 +229,15 @@ def test_a_boulder_puzzle_one_cannot_solve_is_a_leak_by_its_own_name():
     layer = {"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0], "warp:0,0": [0, 0]}, "acts": [{"cell": [5, 0], "behavior": 0x66}]}
     assert held.puzzles({"a": fr}, {"z": zone("z", ["......", "######"])}, [layer]) == []
     assert held.puzzles({"a": fr}, {"z": zone("z", ["....#.", "######"])}, [layer]) == [("a", 1, 0)]
+
+
+def test_a_puzzle_s_boulders_are_no_things_a_gate_moves():
+    """Seafoam B3F: the current's gate, widened, carried all six boulders off their push ways."""
+    stone = thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")
+    holed = place("a", ["......"], npcs=[stone])
+    holed["behaviors"][5] = 0x66
+    assert held.puzzle_stones(holed) == {"npc:1"}
+    switched = place("a", ["......"], npcs=[stone])
+    switched["coords"] = [{"at": [1, 0], "script": "X_FloorSwitch"}]
+    assert held.puzzle_stones(switched) == {"npc:1"}
+    assert held.puzzle_stones(place("a", ["......"], npcs=[stone])) == set(), "a boulder in the way of a road is a gate's own thing"
