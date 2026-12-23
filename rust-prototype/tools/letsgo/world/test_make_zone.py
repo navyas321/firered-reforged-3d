@@ -1734,3 +1734,20 @@ def test_a_placed_thing_whose_model_is_not_found_refuses_its_zone():
         make_zone.place(zone, Pieces(), said.append)
         hit = re.match(r'^world: (\S+) refused: (.*)$', said[0])      # the stage's own rule of a refusal (import_letsgo_world.REFUSED)
         assert hit and hit.group(1) == 'z' and 'nothing' in hit.group(2), said
+
+
+def test_a_tree_s_crown_keeps_the_normals_the_file_stores(tmp_path):
+    """BUG-557b7d3c: Let's Go's leaf normals already point out from the crown; bending them toward a centre of our own put the light table on other numbers."""
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200)):
+        data += struct.pack('<3f3f2f', x, 0.0, z, 0.6, 0.8, 0.0, 0.25, 0.75)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    source = dict(name='crown', shader='FieldTreeShader04', maps=[('Texture01', 0)], switches={}, values={}, colors={})
+    model = dict(textures=['leaf'], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='crown', shader='FieldTreeShader04', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', leaf=(10, 90, 9, 255)))
+    j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])
+    prim, = j['meshes'][0]['primitives']
+    assert [tuple(round(c, 3) for c in n) for n in rows(prim['attributes']['NORMAL'])] == [(0.6, 0.8, 0.0)] * 3
