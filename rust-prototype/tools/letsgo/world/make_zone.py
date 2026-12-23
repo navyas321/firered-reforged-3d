@@ -874,6 +874,11 @@ def dressed(zone, dress, taken=()):
     for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
         kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
+        if kind == 'path' and dress.get('path_sides'):      # its strips on the sides that meet grass: a neighbour in the zone that is no path and no water
+            sides = sum(1 << i for i, (dx, dz) in enumerate(made_land.PATH_SIDES)
+                        if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] != '~'
+                        and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
+            model = dress['path_sides'].get(sides, model)
         out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
@@ -1089,6 +1094,19 @@ def kind_dress(romfs, world, work, kind):
         uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris[part]), data)
         files |= {uris[part], *worn(data)}
+    road = index[entry['floor']]
+    source = model['materials'][road]
+    if 'path' in uris and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
+            and source['values'].get('UV_tex02') == 2:      # the path's edges: the floor's own two layers, the soil opened along each grass side
+        k = repeat_of(triangles(model, (0, 0)), road)
+        sides = {}
+        for mask in range(1, 16):
+            tile = made_land.path_tile(road, model['textures'], model['materials'], mask, k)
+            data, _ = zone_glb(tile, settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+            sides[mask] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(world, sides[mask]), data)
+            files |= {sides[mask], *worn(data)}
+        extra['path_sides'] = sides
     if 'tree' in entry:
         found = one_tree(model, entry['tree']['trunk'], entry['tree']['crown'])
         if not found:
@@ -1100,7 +1118,7 @@ def kind_dress(romfs, world, work, kind):
         files |= {uris['wall'], *worn(data)}
         wide = footprint(tree)
         scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
-        extra = dict(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
         edges = {}
         for letter, asked in table.get('edges', {}).items():
             if 'from' not in asked:      # ground alone: what stands there is another rule's (a building's front)
