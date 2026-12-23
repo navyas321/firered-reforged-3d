@@ -122,8 +122,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
                         if let Some((_, cells)) = gate {
-                            let cells = cells.clone();
-                            root.entry::<ZoneGate>().and_modify(move |mut gate| gate.0 = cells);
+                            // (the cells alone: its motion, if it has one, goes on as it was)
+                            root.insert(ZoneGate(cells.clone()));
                         }
                         if let Some((_, cells)) = door {
                             let cells = cells.clone();
@@ -742,10 +742,11 @@ mod tests {
     #[test]
     fn a_zone_s_model_plays_its_material_animation() {
         use crate::scene_anim::SceneAnimRoot;
-        let (mut app, dir) = five_frames_of_pallet_as_a_zone(Default::default());
-        let clip = r#"{"frames":100,"fps":30,"materials":{"wave":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,1.0]]}}}}"#;
-        std::fs::write(dir.join("world").join("models").join("pallet.anim.json"), clip).unwrap();
-        app.update();
+        // (written before the zone is drawn: a redraw keeps what stands, and no file of a made world appears during play)
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            let clip = r#"{"frames":100,"fps":30,"materials":{"wave":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,1.0]]}}}}"#;
+            std::fs::write(world.join("models").join("pallet.anim.json"), clip).unwrap();
+        });
         let w = app.world_mut();
         let playing: Vec<usize> = w.query::<(&SceneRoot, &SceneAnimRoot)>().iter(w).map(|(_, a)| a.data.materials.len()).collect();
         assert_eq!(playing, [1], "the model, once, with its one moving material");
