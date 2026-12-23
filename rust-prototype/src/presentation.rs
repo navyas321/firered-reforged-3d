@@ -6988,8 +6988,22 @@ pub(super) fn rebuild(
             let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
-            let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            let mut shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+            // D-1539: on a made zone a thing whose cell holds furniture stands on the model's top there; a layer's `shown` point says
+            // where that rule cannot place it.
+            let mut rest = rest;
+            if zone {
+                let laid = s.world.laid.as_deref();
+                if let Some([x, y, z]) = laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                    (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
+                } else if !m.terrain_walkable(n.at) {
+                    let made = laid.and_then(|l| l.zone_of(&m.id)).unwrap_or(&m.id);
+                    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, n.at, ground));
+                    rest = top.map_or(rest, |t| t - ground);
+                }
+            }
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);

@@ -105,6 +105,10 @@ pub struct Layer {
     pub also: Vec<Layer>,
     #[serde(default)]
     pub gates: Vec<Gate>,
+    /// Where a thing is drawn (`npc:<local id>`, a point of the zone) when its cell's middle is not the place; it is reached from its
+    /// cell all the same (D-1539).
+    #[serde(default)]
+    pub shown: HashMap<String, [f32; 3]>,
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -198,6 +202,11 @@ impl Laid {
             // (a shared zone's two places are drawn by the zone's one model)
             None => vec![(self.zone_of(place).unwrap_or(place).split('/').next().unwrap_or(place).to_owned(), offset)],
         }
+    }
+
+    /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
+    pub fn shown(&self, place: &str, id: u16) -> Option<[f32; 3]> {
+        self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.get(&format!("npc:{id}")).copied())
     }
 
     /// The place a zone is in this world.
@@ -1278,5 +1287,13 @@ mod tests {
         cells.sort_by_key(|c| (c.1, c.0));
         assert_eq!(cells, [Cell(1, 0), Cell(2, 0), Cell(3, 0)], "each cell of the line once, and none of FireRed's");
         assert!(town.coords.iter().all(|c| c.script == "Line"));
+    }
+
+    #[test]
+    fn a_layer_names_where_a_thing_is_drawn() {
+        let layer: Layer = serde_json::from_str(r#"{"zone": "mr", "firered": "lab", "shown": {"npc:7": [16.8, 0.49, 11.5]}}"#).unwrap();
+        let laid = Laid { layers: vec![layer], ..Default::default() };
+        assert_eq!(laid.shown("lab", 7), Some([16.8, 0.49, 11.5]));
+        assert_eq!((laid.shown("lab", 6), laid.shown("mr", 7)), (None, None));
     }
 }
