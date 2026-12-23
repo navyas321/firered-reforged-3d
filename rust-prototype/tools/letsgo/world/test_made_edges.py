@@ -62,7 +62,8 @@ def test_a_fence_or_a_hedge_runs_through_the_middle_of_its_cells_along_the_way_t
 
 def test_the_table_has_a_length_of_let_s_go_s_own_for_each_kind_that_is_no_tree():
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        assert sorted(json.load(f)['edges']) == ['b', 'f', 'g', 'h', 'r', 's', 'w']
+        # 'l' is no wall letter of FireRed's: Let's Go's ledge lip, laid at a hop where its ground has no step (BUG-4e661329)
+        assert sorted(json.load(f)['edges']) == ['b', 'f', 'g', 'h', 'l', 'r', 's', 'w']
 
 
 def test_a_tile_in_no_list_is_told_by_what_it_does_or_by_its_tileset_s_own_number():

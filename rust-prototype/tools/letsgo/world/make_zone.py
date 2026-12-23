@@ -2025,7 +2025,21 @@ def wall_material(world, name):
     return max(sorted(faces), key=faces.get) if faces else None
 
 
-def made_blocked(rows, zone, pieces, log):
+HOPS = {0x3B: ((0, 1), 0), 0x38: ((1, 0), 90), 0x3A: ((0, -1), 180), 0x39: ((-1, 0), 270)}      # MB_JUMP_*: (the way hopped, a piece's turn)
+STEP = 25      # hundredths of a cell: ground this much lower across a hop is a step one sees
+
+
+def steps_down(zone, cell, way):
+    """Whether Let's Go's own ground is lower beyond `cell` than before it, going `way` (the zone's `heights`, two cells either side)."""
+    heights = zone.get('heights')
+    if not heights:
+        return False
+    sides = [[heights[z][x] for k in (1, 2) for x, z in [(cell[0] + side * k * way[0], cell[1] + side * k * way[1])]
+              if 0 <= z < len(heights) and 0 <= x < len(heights[z]) and heights[z][x] is not None] for side in (-1, 1)]
+    return bool(sides[0] and sides[1]) and max(sides[0]) - min(sides[1]) >= STEP
+
+
+def made_blocked(rows, zone, pieces, log, hops=None):
     """(pieces, files) for the layers' `blocked` rows: nothing blocks unseen. In a town or on a route a tree is the town's tree and a fence, rock,
     bush or wall Let's Go's own length of it, joined in runs; in a room or a cave each is that kind's wall block (a fence keeps its own length).
     Another `what` is that model; what cannot be had is a wall block, never nothing."""
@@ -2045,6 +2059,15 @@ def made_blocked(rows, zone, pieces, log):
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
+        hop = what == 'fence' and HOPS.get((hops or {}).get((x, z)))
+        if hop:      # BUG-4e661329: a ledge's hop: Let's Go's own step where its ground has one, else its own ledge lip, never our fence
+            way, turn = hop
+            if steps_down(zone, (x, z), way):
+                continue
+            lip = outdoor and dress('town').get('edges', {}).get('l', {})
+            if lip and lip.get('model'):
+                out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                continue
         letter = SHUT_EDGES.get(what)
         if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
             lines.setdefault(letter, []).append((x, z))
@@ -2098,7 +2121,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
-    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
+    blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log,
+                                   {tuple(row['cell']): row['behavior'] for what, row in asked if what == 'act'})
     out += blocked
     files.update(theirs)
     land = [tuple(cell) for what, cell in asked if what == 'land']
