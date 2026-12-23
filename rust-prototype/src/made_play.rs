@@ -141,11 +141,8 @@ pub(super) struct Made {
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
 pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
-    image_as(kit, server, picture, picture.linear)
-}
-
-/// The same, its stored values as they are when `linear` (a mask's, and every picture whose colours are screen values).
-fn image_as(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture, linear: bool) -> Handle<Image> {
+    // Its stored values as they are: a mask's, and every picture whose colours are screen values.
+    let linear = picture.linear || picture.screen;
     let path = format!("letsgo_effects/{}", picture.file);
     kit.external
         .entry(format!("made:{}", picture.file))
@@ -405,7 +402,7 @@ pub(super) fn draw(
                 .two
                 .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen))
                 .or_insert_with(|| {
-                    let image = image_as(&mut kit, &server, picture, picture.linear || s.screen);
+                    let image = image_of(&mut kit, &server, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);

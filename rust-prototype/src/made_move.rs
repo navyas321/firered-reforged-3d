@@ -134,6 +134,9 @@ pub struct Picture {
     pub play: String,
     #[serde(default)]
     pub first: u32,
+    /// Its move's colours are screen values: the picture is taken as it is stored, whoever loads it first. Set as the move reads.
+    #[serde(skip)]
+    pub screen: bool,
 }
 
 /// How a particle's picture is laid on what is behind it.
@@ -660,7 +663,11 @@ impl Made {
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
         steps.retain(|s| s.user.is_none_or(|u| u == user));
-        Ok(Made { screen: game == "bdsp", rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
+        let (screen, mut files) = (game == "bdsp", file.files);
+        for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
+            picture.screen = screen;
+        }
+        Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -2460,6 +2467,8 @@ mod tests {
         )
         .expect("the made-up move reads");
         let born = m.sprites(0., anchor);
+        // Its pictures are taken as stored, by whoever loads them first.
+        assert!(m.files_drawn().0.iter().all(|p| p.screen));
         assert_eq!((born[0].second, born[0].combine), (Some([1., 1., 0.]), Combine::Add));
         assert_eq!((born[1].second, born[1].combine), (None, Combine::Product));
         // A colour said as two: between them, the particle's own.
