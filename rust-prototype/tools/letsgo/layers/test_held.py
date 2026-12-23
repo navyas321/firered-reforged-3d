@@ -297,3 +297,27 @@ def test_a_guard_reached_is_no_leak_in_himself_only_what_lies_behind_him():
     zones = {"z": zone("z", ["....."])}
     layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "npc:1": [2, 0]}}
     assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_thing_behind_a_tree_is_parted_from_the_only_way_when_let_s_go_is_wider():
+    """Celadon Gym: one door, the tree fills FireRed's aisle and not Let's Go's, so the Leader was walked to past it."""
+    tree = thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE")
+    maps = {"a": place("a", ["....."], npcs=[tree, thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}
+    cases = []
+    assert held.leaks(maps, zones, [layer], {}, cases) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}
+    assert close.widen(cases) == []
+    assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_thing_one_hops_to_round_the_tree_is_parted_too():
+    """Celadon Gym: Let's Go's ledge took one down to the Leader without the tree."""
+    tree = thing(1, 1, 0, "OBJ_EVENT_GFX_CUT_TREE")
+    maps = {"a": place("a", ["....."], npcs=[tree, thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": zone("z", [".....", "v###.", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [1, 0], "npc:2": [4, 0]}}
+    cases = []
+    assert held.leaks(maps, zones, [layer], {}, cases) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}
+    close.widen(cases)
+    assert held.leaks(maps, zones, [layer], {}) == {}

@@ -530,7 +530,8 @@ def leaks(maps, zones, layers, gates, cases=None):
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
-                    "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground],
+                    "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground]
+                    + [((c[0] - d[0], c[1] - d[1]), (c[0] + d[0], c[1] + d[1])) for c, d in plan_ledges.items()],  # a ledge hopped is a way through too
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
                     "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
                     "people": holders(place, kind, layer["cells"]),
