@@ -12,6 +12,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
 use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
 
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
@@ -404,5 +405,27 @@ pub(super) fn draw(
     }
     for (_, _, _, mut seen, _) in entities_bend {
         *seen = Visibility::Hidden;
+    }
+}
+
+/// How much a luminance of 50, the most a move asks, adds to the bloom's strength. A stand-in: the game's scale is not read.
+const GLARE_AT_50: f32 = 0.4;
+
+/// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
+/// settings there is none to change.
+pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res<super::battle_screen::Screen>, mut cameras: Query<&mut Bloom>, mut own: Local<Option<Bloom>>) {
+    let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
+    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| m.seen_by(l.side).glare(m.frame(l.turn, l.t))));
+    for mut bloom in &mut cameras {
+        let Some((share, luminance, threshold)) = set else {
+            if let Some(was) = own.take() {
+                *bloom = was;
+            }
+            continue;
+        };
+        let was = own.get_or_insert_with(|| bloom.clone()).clone();
+        bloom.intensity = was.intensity + share * (luminance / 50. * GLARE_AT_50 - was.intensity);
+        bloom.prefilter.threshold = was.prefilter.threshold + share * (threshold - was.prefilter.threshold);
+        bloom.composite_mode = BloomCompositeMode::Additive;
     }
 }

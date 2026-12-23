@@ -33,6 +33,8 @@ pub struct Step {
     pub variant: u32,
     /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
     pub user: Option<u32>,
+    pub luminance: f32,
+    pub threshold: f32,
     pub srate: f32,
     pub erate: f32,
     pub on: u32,
@@ -698,6 +700,24 @@ impl Made {
         on.then_some(now)
     }
 
+    /// The screen's glow at `frame` as a move sets it: (how much of the move's setting stands over the game's own, its luminance,
+    /// its threshold). A setting holds until the next one and glides over its frames; a reset glides back (a reading).
+    pub fn glare(&self, frame: f32) -> Option<(f32, f32, f32)> {
+        let (mut share, mut set) = (0., (0., 0.));
+        for s in self.steps.iter().filter(|s| s.what == "glare" && s.at <= frame) {
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            if s.reset != 0 {
+                share *= 1. - k;
+            } else if share == 0. {
+                (share, set) = (k, (s.luminance, s.threshold));
+            } else {
+                let mix = |a: f32, b: f32| a + (b - a) * k;
+                (share, set) = (mix(share, 1.), (mix(set.0, s.luminance), mix(set.1, s.threshold)));
+            }
+        }
+        (share > 0.).then_some((share, set.0, set.1))
+    }
+
     /// The radial blur at `frame`: (the point it spreads from, across and down the picture; how strongly; over how many takes).
     /// None while it is off or does nothing. A setting glides from what stood before it over its frames (a reading, as is the
     /// file's point being counted from the bottom).
@@ -1210,6 +1230,21 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screens_glow_holds_until_the_next_setting_and_a_reset_gives_it_back() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+                {"at":10,"to":20,"do":"glare","luminance":20,"threshold":0.8},
+                {"at":50,"to":60,"do":"glare","reset":1}]},"files":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(made.glare(9.), None);
+        assert_eq!(made.glare(15.), Some((0.5, 20., 0.8)));
+        assert_eq!(made.glare(40.), Some((1., 20., 0.8)));
+        assert_eq!(made.glare(55.), Some((0.5, 20., 0.8)));
+        assert_eq!(made.glare(60.), None);
+    }
 
     #[test]
     fn a_step_said_for_one_side_plays_only_when_that_side_uses_the_move() {
