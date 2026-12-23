@@ -30,6 +30,9 @@ def test_a_sound_world_has_none_and_a_meadow_its_layer_opens_is_walked(tmp_path)
     put(tmp_path, 'meadow', ['##'], layer=dict(open=[[0, 0], [1, 0]]), shut=[[0, 0], [1, 0]])
     put(tmp_path, 'pen', ['##'], shut=[[0, 0]])      # no place of FireRed's: the game takes its start as it is
     assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 0']
+    # a zone no place of FireRed's holds is left out by the game and costs nothing: named, not counted
+    put(tmp_path, 'closed', ['##'])
+    assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 0; left out and no place of FireRed\'s: 1 (closed)']
 
 
 def test_each_fault_is_named_by_its_zone(tmp_path):

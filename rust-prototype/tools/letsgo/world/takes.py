@@ -94,8 +94,13 @@ def report(world, say):
         faults = _tried(lambda z, all_: _faults(z, all_, _read(path) if os.path.isfile(path) else None), zone, zones)
         if faults:
             found[name] = faults if isinstance(faults, list) else [faults]
-    say('world: zones the game would refuse or choke on: %d%s' % (
-        len(found), ' (%s)' % '; '.join('%s: %s' % (n, ', '.join(found[n])) for n in sorted(found)) if found else ''))
+    # (a zone with no layers file holds no place of FireRed's: left out, the game loses nothing by it, as its own count says)
+    apart = sorted(n for n, f in found.items() if f[0].startswith('left out') and not os.path.isfile(os.path.join(world, 'layers', n + '.json')))
+    for name in apart:
+        del found[name]
+    say('world: zones the game would refuse or choke on: %d%s%s' % (
+        len(found), ' (%s)' % '; '.join('%s: %s' % (n, ', '.join(found[n])) for n in sorted(found)) if found else '',
+        "; left out and no place of FireRed's: %d (%s)" % (len(apart), ', '.join(apart)) if apart else ''))
     return found
 
 
