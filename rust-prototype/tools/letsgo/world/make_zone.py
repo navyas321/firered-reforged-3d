@@ -36,7 +36,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 6
+MADE = 7
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -549,8 +549,18 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
-    doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
+    parts = [layer] + layer.get('also', [])
+    doors = [('door', d['cell']) for d in layer.get('doors_made', [])] + [('leaf', d) for part in parts for d in part.get('leaves', [])]
     return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc
+
+
+def made_doors(world, zone):
+    """{cell: warp event} of the doors layers/<zone>.json asks to be made."""
+    path = os.path.join(world, 'layers', zone + '.json')
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return {tuple(d['cell']): d['event'] for d in json.load(f).get('doors_made', []) if d.get('event')}
 
 
 def footprint(model):
@@ -559,10 +569,30 @@ def footprint(model):
     return max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) if points else 0.0
 
 
-def make_things(asked, zone, model, materials, pictures, pieces, world, log):
+def leaf_stands(way, floor):
+    """(at, turn) of a leaf on the zone's way: on the edge of its cells on the side it leads to, turned as Let's Go turns its own leaves there."""
+    xs, zs = [c[0] for c in way['cells']], [c[1] for c in way['cells']]
+    mx, mz = (min(xs) + max(xs) + 1) / 2, (min(zs) + max(zs) + 1) / 2
+    side = way.get('dir') or 'north'
+    at = {'north': (mx, min(zs)), 'south': (mx, max(zs) + 1), 'west': (min(xs), mz), 'east': (max(xs) + 1, mz)}[side]
+    return [at[0], floor, at[1]], {'north': 0, 'east': -90, 'south': 180, 'west': 90}[side]
+
+
+def make_things(asked, zone, model, materials, pictures, pieces, world, log, events=None):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     for what, cell in asked:
+        if what == 'leaf':      # not a cell: the layers' {"door", "model"}
+            way = next((d for d in zone.get('doors', []) if d['id'] == cell['door']), None)
+            made = way and pieces.piece(cell['model'], opens=True)
+            if not made:
+                log('world: %s: no leaf is made (%s)' % (cell['door'], cell['model']))
+                continue
+            files.update([made[0]], made[1])
+            x, z = way['cells'][0]
+            at, turn = leaf_stands(way, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0)
+            out.append(dict(model=made[0], at=at, turn=turn, scale=[1, 1, 1], door=way['id']))
+            continue
         x, z = cell
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         scale = 1
@@ -581,7 +611,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             used = worn(data)
         else:
             name, parts = THINGS[what]
-            made = pieces.piece(name, parts)
+            made = pieces.piece(name, parts, opens=what == 'door')
             if made is None:
                 log('world: no model %s for the %s at %s' % (name, what, cell))
                 continue
@@ -591,6 +621,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         files.update([uri], used)
         # A thing stands on the cell's middle; a door in the wall north of the cell, on that edge.
         out.append(dict(model=uri, at=[x + 0.5, floor, z + (0 if what == 'door' else 0.5)], turn=0, scale=[scale, scale, scale]))
+        if what == 'door' and events and (x, z) in events:
+            out[-1]['door'] = events[x, z]      # the layers' own name of this way, so that the game opens it
     return out, files
 
 
@@ -681,7 +713,7 @@ def make_world(romfs, world, work, log=print):
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
                 placed_, used = place(zones[name], pieces, log)
                 things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
-                                             pictures if key else None, pieces, world, log)
+                                             pictures if key else None, pieces, world, log, made_doors(world, name))
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
                 tops = stand.tops(triangles(model, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []

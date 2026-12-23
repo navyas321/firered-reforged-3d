@@ -427,3 +427,18 @@ def test_a_room_s_own_moving_part_turns_about_its_joint_in_the_zone_s_cells(tmp_
     assert node['name'] == 'fan' and node['translation'] == [1.0, 0.0, 1.0]      # the joint, in the zone's own cells
     assert rows(j['meshes'][0]['primitives'][0]['attributes']['POSITION'])[0] == (0.0, 0.0, 0.0)
     assert [a['name'] for a in j['animations']] == ['loop'] and not [line for line in said if 'not written' in line]
+
+
+def test_a_leaf_the_layers_ask_for_stands_on_its_way_s_side_and_a_made_door_opens(tmp_path, monkeypatch):
+    class Stood(make_zone.Pieces):
+        def piece(self, name, parts=None, opens=False):
+            asked.append((name, opens))
+            self.wide[name, parts] = 1.0
+            return 'pieces/x.glb', set(), []
+
+    asked = []
+    zone = dict(origin=[0, 0], width=4, height=4, doors=[dict(id='A:door:0', cells=[[1, 2], [2, 2]], dir='east')])
+    wanted = [('leaf', dict(door='A:door:0', model='made_door01.gfbmdl')), ('door', [3, 1])]
+    out, _ = make_zone.make_things(wanted, zone, None, None, None, Stood('', str(tmp_path), str(tmp_path)), str(tmp_path), print, {(3, 1): 'warp:4,5'})
+    assert out[0] == dict(model='pieces/x.glb', at=[3, 0.0, 2.5], turn=-90, scale=[1, 1, 1], door='A:door:0')
+    assert out[1]['door'] == 'warp:4,5' and asked == [('made_door01.gfbmdl', True), ('town008_door03.gfbmdl', True)]
