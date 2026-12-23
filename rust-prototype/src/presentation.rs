@@ -6346,6 +6346,21 @@ fn the_cameras_own_angle_is_written_once() {
     }
 }
 
+/// design-fade: a made zone's camera looks 33 degrees down, and the player's own turn is kept; the old maps keep their angle.
+#[cfg(test)]
+#[test]
+fn a_made_zone_s_camera_looks_33_degrees_down() {
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_BOOM_MADE, CAMERA_FOV, CAMERA_FOV_MADE, CAMERA_PITCH, CAMERA_PITCH_MADE, camera_boom, camera_fov, camera_pitch};
+    // The three numbers of a made zone's camera (Let's Go's, as measured; until then ours but for the pitch).
+    assert_eq!((CAMERA_PITCH_MADE, CAMERA_BOOM_MADE, CAMERA_FOV_MADE), (0.576, 4.6, CAMERA_FOV));
+    assert_eq!((camera_boom(CAMERA_BOOM, true), camera_fov(true)), (CAMERA_BOOM_MADE, CAMERA_FOV_MADE));
+    assert_eq!((camera_boom(CAMERA_BOOM, false), camera_fov(false)), (CAMERA_BOOM, CAMERA_FOV), "the old maps keep ours");
+    for turn in [0., 0.1] {
+        assert!((camera_pitch(CAMERA_PITCH + turn, true) - (0.576 + turn)).abs() < 1e-5);
+        assert!((camera_pitch(CAMERA_PITCH + turn, false) - (0.42 + turn)).abs() < 1e-5);
+    }
+}
+
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -7100,7 +7115,9 @@ pub(super) fn animate(
     // further down (flight.rs, FL-7).
     let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
-    let pitch = p.pitch + sky_pitch;
+    let made = !s.world.map(&s.game.map).heights.is_empty();
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, made) + sky_pitch;
+    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, made);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -7264,7 +7281,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: 60_f32.to_radians(),
+            fov: firered_native_prototype::riding::camera_fov(made),
             near: 0.05,
             ..default()
         });
@@ -7272,7 +7289,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            60_f32.to_radians(),
+            firered_native_prototype::riding::camera_fov(made),
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));
