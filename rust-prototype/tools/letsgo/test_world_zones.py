@@ -161,3 +161,14 @@ def test_a_door_that_stands_past_its_own_zones_box_is_made_in_the_zone_that_hold
     origins = {k: v['origin'] for k, v in boxes.items()}
     out = zones.doors(['gate', 'road', 'room'], warps, origins, lambda n, x, z: on(grids[n])(x, z), boxes)
     assert out['gate'] == [] and out['road'][0]['id'] == 'gate:door:0' and out['road'][0]['cells'] == [[1, 2]]
+
+
+def test_a_way_that_lies_in_the_water_is_still_a_way():
+    warps = {'cave': [dict(at=(150.0, 120.0), size=(100.0, 50.0), yaw=0.0, to='below', arrive=(150.0, 150.0), face=0.0)]}
+    frames = {'cave': [0, 0], 'below': [0, 0]}
+    dry = lambda n, x, z: False  # noqa: E731
+    wet = lambda n, x, z: 0 <= x < 3 and 0 <= z < 3  # noqa: E731
+    with pytest.raises(zones.WorldError):
+        zones.doors(['cave'], warps, frames, dry)
+    way = zones.doors(['cave'], warps, frames, dry, surfed=wet)['cave'][0]
+    assert way['cells'] == [[1, 0], [1, 1]] and way['dir'] is None and way['arrive'] == [1, 1]

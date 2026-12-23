@@ -15,7 +15,7 @@ from .zones import CELL
 SAMPLE = CELL / 4
 BLOCKING = ('col_wall', 'col_sky', 'col_water', 'col_sekichiku')
 NOT_FLOOR = BLOCKING + ('col_jump', 'col_safety', 'col_zone')
-SEA = ('col_sea',)
+SEA = ('col_sea', 'col_poolhanada', 'col_poolice')     # the sea, and the pools of Cerulean's cave and of Seafoam
 LEDGES = {(0, -1): '^', (0, 1): 'v', (-1, 0): '<', (1, 0): '>'}
 
 

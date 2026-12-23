@@ -155,3 +155,8 @@ def test_a_cell_the_zones_own_pack_has_no_floor_on_takes_a_neighbours():
     assert g['floor'][0] == ['grass', 'grass', 'ground', 'ground'] and g['heights'][0] == [50, 50, 0, 0], 'its own floor stays its own'
     seen = grid.reach({'town': g}, frames(town=(10, -4)), [('town', 3.5, 0.5)])['town']
     assert (0, 0) in seen and (1, 3) in seen
+
+
+def test_a_caves_pool_is_water_too():
+    g = made([('col_ore', tris(whole())), ('col_poolhanada', tris(flat(*at(0, 3), *at(4, 4), -50.0)))], [])
+    assert rows(g)[3] == '~~~~'

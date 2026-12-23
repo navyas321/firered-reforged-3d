@@ -131,8 +131,11 @@ def _strings(b, t, depth=0):
 
 
 def _is_place(b, t):
-    """A transform: three scales in fields 6 to 8."""
+    """A transform: a number (its x) in field 0, three scales in fields 6 to 8. A row's record can carry numbers in 6 to 8 too, but
+    its field 0 is the table that holds the transform."""
     f = flat.table(b, t)
+    if 0 in f and f[0] + 4 <= len(b) and 0 < flat.u32(b, f[0]) < len(b) and flat.is_table(b, flat.ref(b, f[0])):
+        return False
     return all(k in f and 0.001 < abs(flat.number(b, f, k)) < 1000 for k in (6, 7, 8))
 
 
@@ -163,6 +166,9 @@ def rows(b, record, number):
             continue
         holder, place = found
         here = transform(b, place)
+        if here['at'] == (0.0, 0.0, 0.0):                   # never put anywhere: a script places it
+            out.append(None)
+            continue
         here['strings'] = _strings(b, row)
         here['size'], here['turn'] = None, 0.0
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort

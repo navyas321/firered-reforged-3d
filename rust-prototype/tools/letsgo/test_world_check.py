@@ -70,3 +70,17 @@ def test_a_sea_join_is_a_way_since_water_is_surfed():
     zones = good()
     zones['road']['cells'] = ['~~~', '~~~']
     assert check.faults(zones, 'house') == []
+
+
+def test_a_cell_is_in_one_zone_of_an_area_and_a_join_is_listed_from_both_sides():
+    def outdoor(cells, origin, joins):
+        return dict(zone(cells, origin, joins=joins), area='a', source=dict(pack='a/x'))
+
+    zones = {'w': outdoor(['..  '], (0, 0), [dict(to='e', offset=[2, 0])]), 'e': outdoor(['..'], (2, 0), [dict(to='w', offset=[-2, 0])])}
+    assert check.shared(zones) == []
+    zones['e']['origin'] = [1, 0]
+    zones['w']['joins'] = [dict(to='e', offset=[1, 0])]
+    zones['e']['joins'] = []
+    assert check.shared(zones) == ['e and w: 1 cells are not blank in both', 'w: its join to e is not listed the same way back']
+    rooms = {n: dict(z, source=dict(room='a/x'), joins=[]) for n, z in zones.items()}
+    assert check.shared(rooms) == []

@@ -166,7 +166,7 @@ def _refuse(say, what):
     say('LEFT OUT ' + what)
 
 
-def doors(names, warps, frames, walked, boxes=None, say=None):
+def doors(names, warps, frames, walked, boxes=None, say=None, surfed=None):
     """{zone: [door]} for the zones `names`. `warps` is source.warps(), of all zones; `frames` {zone: origin}; `walked(zone, x, z)`.
     A warp to a zone that is not being made is left out. A door stands in the zone whose grid holds it and has walked ground before
     it, which need not be the zone the file lists it under; its id keeps that zone's name. `boxes` {zone: dict(area, origin, width,
@@ -187,13 +187,19 @@ def doors(names, warps, frames, walked, boxes=None, say=None):
                 found = door_cells([w['at'][0] / CELL - ox, w['at'][1] / CELL - oz], size, lambda x, z: walked(host, x, z), front)
                 if found:
                     break
+            if not found and surfed:                        # a way in the water: a current carries one through it
+                for host in (holders(name, w['at'], boxes) if boxes else [name]):
+                    ox, oz = frames[host]
+                    found = door_cells([w['at'][0] / CELL - ox, w['at'][1] / CELL - oz], size, lambda x, z: surfed(host, x, z), front)
+                    if found:
+                        break
             if not found:
                 _refuse(say, '%s: door %d to %s has no walked cell before it' % (name, n, w['to']))
                 continue
             for to in (holders(w['to'], w['arrive'], boxes) if boxes else [w['to']]):
                 tx, tz = frames[to]
                 there = [math.floor(w['arrive'][0] / CELL) - tx, math.floor(w['arrive'][1] / CELL) - tz]
-                made = nearest_walked(there, lambda x, z: walked(to, x, z), reach=4)
+                made = there if surfed and surfed(to, *there) else nearest_walked(there, lambda x, z: walked(to, x, z), reach=4)
                 if made:
                     break
             if not made:
