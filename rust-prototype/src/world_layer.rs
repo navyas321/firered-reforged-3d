@@ -1096,7 +1096,7 @@ mod tests {
         assert_eq!((pressed(Cell(0, 1), EAST), pressed(Cell(2, 1), WEST)), (None, None), "from its sides it says nothing");
         let mut first = Layer::default();
         absorb(&mut first, row, Cell(0, 5));
-        assert_eq!(world.laid.as_deref().unwrap().pc_from("town", Cell(1, 1)), Some(Cell(1, 2)));
+        assert_eq!(first.pc.map(|pc| (pc.cell, pc.from)), Some((Cell(1, 6), Some(Cell(1, 7)))), "a cut place's second grid moves both");
     }
 
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
