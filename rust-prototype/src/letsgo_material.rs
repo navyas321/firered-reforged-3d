@@ -813,7 +813,15 @@ pub(super) fn held_files<'a>(residency: &'a crate::models::SceneResidency, roots
 }
 
 /// A picture whose file failed to load: something is put in its place to draw with.
-pub(super) fn stand_in_for_lost_pictures() {}
+pub(super) fn stand_in_for_lost_pictures(mut failed: MessageReader<bevy::asset::AssetLoadFailedEvent<Image>>, mut images: ResMut<Assets<Image>>) {
+    // A material waits for each of its pictures before it is drawn at all: one that never comes left its meshes out for good.
+    for lost in failed.read() {
+        if images.get(lost.id).is_none() {
+            eprintln!("[TEXTURE] {}: failed to load: drawn white", lost.path);
+            let _ = images.insert(lost.id, Image::default());
+        }
+    }
+}
 
 /// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
 /// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
