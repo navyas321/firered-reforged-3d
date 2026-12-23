@@ -32,9 +32,9 @@ def parts(kind, length):
         return [(kind + '_stone', (-0.14, 0.14, 0.86, 1.14, 0.46, 0.6))]
     if kind == 'lit_screen':      # a screen's light on the machine's front
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
-    if kind == 'ladder_down':      # a dark opening on the north part of its cell, a ladder's two rails and rungs in it
+    if kind in ('ladder_down', 'ladder_up'):      # a ladder's two rails and rungs on the north part of its cell, going down in a dark opening
         rails = [('ladder_wood', (x - 0.04, x + 0.04, 0.0, 0.75, -0.46, -0.38)) for x in (-0.2, 0.2)]
-        return [('hole_dark', (-0.3, 0.3, 0.0, 0.014, -0.48, -0.08))] + rails + [('ladder_wood', (-0.2, 0.2, y, y + 0.05, -0.44, -0.4)) for y in (0.18, 0.4, 0.62)]
+        return ([('hole_dark', (-0.3, 0.3, 0.0, 0.014, -0.48, -0.08))] if kind == 'ladder_down' else []) + rails + [('ladder_wood', (-0.2, 0.2, y, y + 0.05, -0.44, -0.4)) for y in (0.18, 0.4, 0.62)]
     if kind == 'ice_whole':      # thin ice's three states (FORM.md `shown`): the sheet, the sheet with its cracks, the floor hole
         return [('thin_ice', (-0.48, 0.48, 0.0, 0.016, -0.48, 0.48))]
     if kind == 'ice_cracked':
