@@ -378,6 +378,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // people and Pokemon).
     let level = l.full / lg.light_ref * FOLIAGE_GAIN;
     var seen = (col * lit + sdw * (1.0 - lit)) * level;
+    if (lg.kind == KIND_TREE && (lg.flags & (F_T3 | F_T4)) != 0u) {
+        // Let's Go's crown light: the material's own table (lightToonTable, else ShadowToonTable) read by the half-lambert, which a cast
+        // shadow holds in the shade band; where the table says shade the leaf is multiplied by the material's Shadow_Color.
+        let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
+        var high: f32;
+        if ((lg.flags & F_T4) != 0u) {
+            high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, at, 0.0).rgb).r;
+        } else {
+            high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
+        }
+        seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
+    }
     if ((lg.flags & F_HEDGE) != 0u) {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
         // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
@@ -727,6 +739,13 @@ fn fire(in: VertexOutput) -> vec4<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+#ifdef VERTEX_UVS_B
+    // An object's second picture (a wall's trim) over its first, by its own alpha, on the second coordinates, counted from the picture's bottom.
+    if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
+        let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.a);
+    }
+#endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).
     // Lit by its own normal on both faces it takes the ground's light, as the ground under it does.
     if ((lg.flags & F_CARD) != 0u) {
@@ -755,6 +774,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let band = textureSample(t5_tex, t5_smp, in.uv_b);
         pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * band.rgb, band.a);
     }
+    // 2.0.0: Let's Go's object materials lay a second picture over the first by its own alpha, at the second coordinates, counted from the picture's
+    // bottom as the first is (white.w 3; make_zone `mix`: the Center counter's gold ball).
+    if (lg.kind == 0u && lg.white.w > 2.5) {
+        let over = textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
+        var tint = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+        tint = in.color.rgb;
+#endif
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb * tint, over.a), pbr_input.material.base_color.a);
+    }
+#endif
+#ifdef VERTEX_UVS_B
     // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
     if (lg.kind == 1u && lg.rim.w > 0.5) {
         pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;
@@ -958,7 +989,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var edge = rim;
         // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour
         // is far over 1 (green 6.9): added alone it painted the firs a pale mint. Trees and hedges; the encounter grass keeps its rim.
-        if ((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) {
+        // The same for a made world's plants (their leaves under Let's Go's object shading) and for the grass cards, whose rim colour is a teal.
+        let plant = ((lg.flags & F_LEAVES) != 0u && lg.kind == 0u && lg.rim.w > 1.5) || (lg.flags & F_CARD) != 0u;
+        if (((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) || plant) {
             edge = rim * pbr_input.material.base_color.rgb;
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {

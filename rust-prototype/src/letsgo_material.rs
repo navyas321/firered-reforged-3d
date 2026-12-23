@@ -1661,11 +1661,13 @@ fn glint_slot(lg: &serde_json::Value) -> Option<usize> {
 }
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
-/// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
+/// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3), and an object material with a see-through second picture 3
+/// (slot 1) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
 fn ground_mix(lg: &serde_json::Value) -> f32 {
     match lg["mix"].as_u64() {
         Some(1) => 1.,
         Some(2) => 2.,
+        Some(3) => 3.,
         _ => 0.,
     }
 }
@@ -4366,7 +4368,8 @@ mod picture_turn_tests {
         assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
         assert_eq!(gleam_of(&serde_json::json!({})), Vec4::ZERO);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert_eq!(shader.matches("+ gleam(in, pbr_input)").count(), 2, "on object shading and on the standard lighting");
+        // A flat shadow ramp (material-parts e) has a way of its own, and it keeps the highlight.
+        assert_eq!(shader.matches("+ gleam(in, pbr_input)").count(), 3, "on object shading, on a flat ramp's way and on the standard lighting");
         let body = shader.split("fn gleam(").nth(1).expect("gleam").split("\n}\n").next().unwrap();
         assert!(body.contains("lg.gleam.rgb * lg.gleam.w") && body.contains("t3_tex") && body.contains("t5_tex") && body.contains("l.open"), "{body}");
     }
@@ -4405,6 +4408,27 @@ mod picture_turn_tests {
         assert!(body.contains("textureSampleLevel(t2_tex, t2_smp") && body.contains("1.0 - l.turn") && body.contains("col * lg.deep.rgb * high * l.open"), "{body}");
     }
 
+    /// The Center counter's gold ball is its material's second picture, laid over the first at the second coordinates.
+    #[test]
+    fn a_made_world_s_second_picture_is_laid_over_the_first() {
+        assert_eq!(super::ground_mix(&serde_json::json!({"mix": 3})), 3.);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("if (lg.kind == 0u && lg.white.w > 2.5) {").nth(1).expect("the second picture").split("\n    }").next().unwrap();
+        assert!(block.contains("textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y))"), "{block}");
+        assert!(block.contains("over.a"), "laid by its own alpha: {block}");
+    }
+
+    /// A plant's rim colour (green) and a grass card's (teal) were added alone, as the firs' was.
+    #[test]
+    fn a_plant_s_and_a_grass_card_s_rim_is_their_own_colour_times_the_materials() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        let plant = block.split("let plant =").nth(1).expect("what a plant is").split(';').next().unwrap();
+        assert!(plant.contains("F_LEAVES") && plant.contains("lg.rim.w > 1.5"), "the made world's leaves, not every object: {plant}");
+        assert!(plant.contains("F_CARD"), "the grass cards: {plant}");
+        assert!(block.contains("|| plant)"), "takes the crown's way: {block}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
@@ -4424,6 +4448,31 @@ mod picture_turn_tests {
         assert!(rim.contains("level"), "at the leaf's own level: {rim}");
         let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
+    }
+
+    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's) is laid over its first by its own alpha, on the second coordinates.
+    #[test]
+    fn an_objects_second_picture_is_laid_over_its_first() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read");
+        assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
+        assert!(rest.split("\n    }\n").next().unwrap().contains("mix(pbr_input.material.base_color.rgb, over.rgb, over.a)"), "by its alpha");
+    }
+
+    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
+    /// half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    #[test]
+    fn a_crown_is_lit_by_its_materials_own_light_table_and_shaded_by_its_shadow_colour() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
+        let (head, rest) = body.split_once("(F_T3 | F_T4)").expect("a branch for a crown with a light table");
+        assert!(head.rsplit('\n').next().unwrap().contains("KIND_TREE"), "a tree only, not the grass or the hedge");
+        let crown = rest.split("\n    }\n").next().unwrap();
+        assert!(crown.contains("1.0 - l.turn"), "read by the half-lambert, a cast shadow included: {crown}");
+        let (first, second) = (crown.find("t4_tex").expect("the light table"), crown.find("t3_tex").expect("the shadow table"));
+        assert!(first < second, "the material's light table where it has one, else its shadow table: {crown}");
+        assert!(crown.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), high)"), "shade is the file's Shadow_Color times the leaf: {crown}");
+        assert!(crown.contains("level"), "in the scene's light: {crown}");
     }
 }
 
@@ -5002,7 +5051,8 @@ mod ground_mix_tests {
         let of = |v: serde_json::Value| ground_mix(&v);
         assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("if (lg.kind == 1u && lg.white.w > 0.5) {"), "only a ground that says so");
+        // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
         assert!(shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
     }
