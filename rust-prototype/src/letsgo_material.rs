@@ -4352,6 +4352,17 @@ mod picture_turn_tests {
         assert!(body.contains("lg.gleam.rgb * lg.gleam.w") && body.contains("t3_tex") && body.contains("t5_tex") && body.contains("l.open"), "{body}");
     }
 
+    /// material-parts (d): a cliff's top takes its second ground as the lawn does (make_zone: `mix` on a cliff), and the edge band's own
+    /// layer (`edge`) is the ground times BorderTex, as far as its alpha says, at the second coordinates.
+    #[test]
+    fn a_cliff_takes_its_second_ground_and_its_edge_band() {
+        assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "the second ground on a cliff's top");
+        let band = shader.split("if (lg.deep.w > 1.5) {").nth(1).expect("the edge band").split('}').next().unwrap();
+        assert!(band.contains("textureSample(t5_tex, t5_smp, in.uv_b)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
