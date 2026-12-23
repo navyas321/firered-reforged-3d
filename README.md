@@ -99,7 +99,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **Saving:** F5 writes the save you last used; **SAVE** in the start menu lets you choose one of your three saves.
 - **Start screen:** **NEW GAME** starts the story, **CONTINUE** plays your newest save, **LOAD GAME** shows your three saves and the autosave. Delete (X on a controller) deletes a save there after one question, for good.
 - **Autosave:** on with the Modern rules. The game keeps its own copy after each battle, heal and new area and never touches your three saves. Turn it off under OPTION, RULES.
-- **Help:** press F (RT on a controller), or choose HELP in the start menu, for FireRed's own questions and answers for the place you stand in.
+- **Help:** press F (RT on a controller) in the field and on most screens (F1 or LT on your team's list, the OPTION panel and the naming screen), or choose HELP in the start menu, for FireRed's own questions and answers for where you are.
 - **Fullscreen:** F12, or hold View. If Steam takes F12, use F11. The game remembers it; setup's last page has a *Play in fullscreen* tick too.
 - **Stuck and can't move:** open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U). You go back to the last place you healed, at no cost.
 - **Report a problem:** press F8 (hold both sticks in for a second), or OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture, the details and the game's state, and asks what kind of problem it is. **SEND IT** opens this project's report page with everything filled in: press Submit (you need a GitHub account; Ctrl+V in **Anything to add** attaches the picture, if you like). **OPEN THE FOLDER** shows the files. Nothing leaves your PC until you submit, and your Windows user name and PC name are left out.
@@ -199,7 +199,6 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 
 **What doesn't work yet?**
 
-- The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

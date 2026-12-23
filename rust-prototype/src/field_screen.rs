@@ -4761,7 +4761,8 @@ pub(super) fn update(
     // The quest log (6c): the item uses the screens queued are told where the player stands.
     if !session.state.quest_events.is_empty() {
         let observed = super::quest_observed(&simulation);
-        super::quest_tell::told_items(&mut session, &observed);
+        let section = super::quest_tell::map_sec(&simulation);
+        super::quest_tell::told_items(&mut session, &observed, section);
     }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {

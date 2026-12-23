@@ -45,6 +45,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Walking onto a new map pauses less.
 - SEND IT opens the report page with everything already filled in: you only press Submit. If no browser opens, it says so, and says where the report is saved and where to find the page's address.
 - Outdoors, small things far from you cast no shadow until you come near.
+- PREVIOUSLY ON YOUR QUEST also tells of a new party order, Pokémon moved at a PC, story items, first arrivals and field moves.
+- The HELP system opens over the BAG, a team member's menu and pages, the Pokédex, the TRAINER CARD, SAVE, the PC and a battle's choice; F1 (LT) also on your team's list, the OPTION panel and the naming screen.
 
 **Battles**
 
@@ -276,7 +278,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Not built yet:**
 
 - Sevii Islands: Let's Go has no Sevii Islands, so they are built from its other pieces. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, and some have a ceiling picture on top. Outdoors, ground you cannot walk on are tall cliff walls with flat tops.
-- Game: The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 - Maps: In Cerulean City, Pewter City, Viridian City, Saffron City and on Route 24, bare tan earth lies where grass should be.
 - Maps: Loose stone blocks, boards and boulders lie on lawns, paving and open ground, as in Cerulean City, Saffron City, Lavender Town and the Safari Zone.
 - Maps: In Celadon City a paved walk is drawn as dark lawn with a raised brown border round it.
