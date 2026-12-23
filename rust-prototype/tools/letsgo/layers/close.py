@@ -137,7 +137,8 @@ def widen_one(case):
         joined = [g for g in members if g & linked]
         members = [g for g in members if not g & linked] + [set().union(*joined)]
     members = sorted(sorted(g) for g in members)
-    cells = [set().union(*(ways[w] for w in g)) for g in members]
+    stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
+    cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways

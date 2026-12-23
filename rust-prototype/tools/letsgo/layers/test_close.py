@@ -172,3 +172,12 @@ def test_an_actor_whose_scripts_only_keep_him_still_moves_like_anyone():
     one = case("cardkey", ROOM, {"gates": [{"cells": [[3, 0]], "model": None, "make": "barrier"}], "cells": {"npc:1": [1, 1]}, "walks": [{"actor": 1, "kind": "still"}]},
                {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:1": ["warp:6,0"]}, gate="cardkey")
     assert close.widen([one]) == [] and one["layer"]["cells"]["npc:1"] != [1, 1]
+
+
+def test_a_door_cell_no_one_stands_on_is_parted_by_the_cells_before_it():
+    room = floor("#.....#",
+                 "......."[:7])
+    one = case("cardkey", room, {"gates": [{"cells": [[3, 1]], "model": None, "make": "barrier"}], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(room - shut, {(0, 1)}) & {(6, 1)}
