@@ -95,6 +95,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     def met(e):
         return (_met(here, e["at"]), e["at"][1], e["at"][0])
 
+    held = {cells[i] for i in cells}  # one thing a cell: two of Let's Go's spots may share one
     free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
     open_events = sorted((e for e in all_events if e["id"] not in cells and e["id"] not in {r["event"] for r in beside}), key=met)
     for door in sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d))):
@@ -107,8 +108,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
     for e in open_events:
         if e["kind"] != "warp":
-            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used), None)
+            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held), None)
             if spot:
+                held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
     landmarks = [e for e in all_events if e["id"] in cells]

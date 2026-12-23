@@ -190,6 +190,9 @@ def _after(start, moved):
     return (x, z)
 
 
+CAMERA = 127  # the actor that is the screen itself: it pans from where it is, no start to lay
+
+
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
     events, walked, faults = anchors.events(place), zone["walked"], []
@@ -197,7 +200,7 @@ def lay(found, place, zone, plan, rows=()):
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
         pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"]] or walk["ends"]
-        if walk["steps"] and not pairs:
+        if walk["steps"] and not pairs and walk["actor"] != CAMERA:
             faults.append(label + " has no start: a hand row")
         for start, end in pairs:
             a = _laid(start, events, plan, walked)

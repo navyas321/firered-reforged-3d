@@ -73,3 +73,22 @@ def test_one_behind_a_counter_in_firered_is_met_across_it_on_the_zone():
     assert run(fr, z, made({"npc:1": (1, 3)}), fr_walked=shop, entrance=(7, 7)) == []
     assert run(fr, z, made({"npc:1": (0, 3)}), fr_walked=shop, entrance=(7, 7)) == ["npc:1 at (0, 3) cannot be reached from the entrance"]
     assert run(fr, z, made({"npc:1": (1, 3)}), fr_walked=room(), entrance=(7, 7)) == ["npc:1 at (1, 3) cannot be reached from the entrance"], "FireRed walks up to him"
+
+
+def test_a_part_of_a_floor_reached_by_its_own_ladder_is_no_fault():
+    """Mt. Moon's lower floors: sections joined only through other floors; FireRed cannot walk there from the one entrance either."""
+    fr = place(npcs=[npc(1, (6, 1))], warps=[{"at": [7, 1], "map": "made_above"}])
+    two = {c for c in room() if c[0] != 3}
+    plan = made({"npc:1": (6, 1), "warp:7,1": (7, 1)})
+    assert run(fr, zone([], walked=two), plan, fr_walked=two) == []
+    plan = made({"npc:1": (6, 1), "warp:7,1": (1, 1)})
+    assert run(fr, zone([], walked=two), plan, fr_walked=two) == ["npc:1 at (6, 1) cannot be reached from the entrance"], "its ladder's side is the one it must be on"
+
+
+def test_a_trainer_who_looks_about_or_faces_a_wall_in_firered_too_is_no_fault():
+    z = zone([], walked=room() - {(2, 4)})
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="3")])
+    assert run(fr, z, made({"npc:1": (2, 3)}), fr_walked=room() - {(2, 4)}) == []
+    fr["npcs"][0]["movement"] = "MOVEMENT_TYPE_LOOK_AROUND"
+    z = zone([spot("s", "trainer", (2, 3), facing=(0, 1))], walked=room() - {(2, 4)})
+    assert run(fr, z, made({"npc:1": (2, 3)}, spot_of={"npc:1": "s"})) == []

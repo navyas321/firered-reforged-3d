@@ -101,3 +101,11 @@ def test_a_mat_cell_cornering_the_mat_is_of_the_same_door():
     z = zone([spot("d", "warp", (2, 7), to="made002")])
     made = anchors.anchor(fr, z, fr_entrance=(4, 6), zone_entrance=(2, 7), fr_walked=room(), alias={"made_town": "made002"})
     assert made.cells == {"warp:4,6": (2, 7), "warp:5,6": (2, 7), "warp:3,7": (2, 7)} and made.unplaced == []
+
+
+def test_two_spots_on_one_cell_take_one_thing():
+    """Wave 2's real towns: two of Let's Go's people stand on one cell (two times of the game)."""
+    fr = place(npcs=[npc(1, (1, 1)), npc(2, (3, 3))])
+    z = zone([spot("a", "person", (2, 2)), spot("b", "person", (2, 2))])
+    got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
+    assert len({got.cells["npc:1"], got.cells["npc:2"]}) == 2
