@@ -172,7 +172,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     made.trees.extend(c for c in trees if c not in made.trees)
     hand = {r.get("event") for r in file["rows"]}
     served = anchors.across_counters(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells,
-                                     data[zone_id]["spots"], set(anchors.distances(zone["walked"], tuple(zone_from), zone.get("ledges"))), data[zone_id]["cells"], data[zone_id].get("furniture", ()), walked)
+                                     data[zone_id]["spots"], set(anchors.distances(zone["walked"], tuple(zone_from), zone.get("ledges"))), data[zone_id]["cells"], data[zone_id].get("furniture", ()),
+                                     set(anchors.distances(walked, tuple(fr_from), ledges)) if fr_from else walked)  # what FireRed lets one walk to, not every floor cell
     counters = []  # another than a clerk or nurse behind a counter: the layer says the counter, the game reaches across it for those two alone
     for ident, side in sorted(served.items()):
         if not str(next(n for n in place["npcs"] if "npc:%d" % n["local_id"] == ident).get("graphics", "")).endswith(("_CLERK", "_NURSE")):
