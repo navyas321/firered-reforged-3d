@@ -1053,7 +1053,7 @@ impl Field {
         // FireRed's order (field_control_avatar.c ProcessPlayerFieldInput 209-227): CheckForTrainersWantingBattle first, then the OnFrame
         // table (TryRunOnFrameMapScript), then the step's coord events (TryStartStepBasedScript): a trainer who sees the player on a
         // trigger's cell has him before the trigger's scene does (FL-11: nothing on the ground happens to a high flyer).
-        let fresh = address.is_none() && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
+        let fresh = address.is_none() && !self.title_up && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
         if fresh {
             if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
                 let trainer = &self.actors.actors[i];
@@ -4506,6 +4506,7 @@ pub(super) fn update(
         field.encounters.reset_modifiers();
         return;
     }
+    field.title_up = prefs.title;
     if let Err(e) = field.scene(
         &mut simulation,
         &mut session,
