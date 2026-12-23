@@ -3,7 +3,7 @@
   "areas": [
     "battle"
   ],
-  "changes": "Between moves the battle's camera stood at one place of our own with a slow arc. Let's Go's own waiting cameras are read from your files now, and the arena's battles play them.",
-  "gains": "Let's Go's own views of the battle between moves",
+  "changes": "Between moves the battle's camera stood at one place of our own with a slow arc, and a send-out kept that view. Let's Go's own waiting, send-out and legendary cameras are read from your files now, and the arena's battles play them.",
+  "gains": "Let's Go's own views of the battle: between moves, as a Pokemon comes out, and as a legendary arrives",
   "at": "2.0.0"
 }
