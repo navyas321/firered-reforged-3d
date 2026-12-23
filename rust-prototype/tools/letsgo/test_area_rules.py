@@ -254,11 +254,18 @@ def test_fill_kind_reads_firered_tiles():
                                                                             parts=[[0, 300]], low=0.0))]
 
 
-def test_a_tree_cell_takes_the_maps_own_tree_at_three_quarters_before_another_models():
+def walk_blocked_above(monkeypatch):
+    """A made thing with `clears` stands on a walked cell, at any scale over it, on the two cells by the path (x 0 and 1). (A tree moved off its trunk's middle is planted on its own middle, so a
+    lopsided box no longer makes a fill that must shrink.)"""
+    monkeypatch.setattr(area_rules, 'blocks_walk', lambda fm, t, x, z, k, *rest: x <= 1 and k > t.get('clears', 9.0))
+
+
+def test_a_tree_cell_takes_the_maps_own_tree_at_three_quarters_before_another_models(monkeypatch):
     """row T (maps one by one): 13 maps took another model's tree though their own model has one."""
+    walk_blocked_above(monkeypatch)
     fm = made_map(['X.'], tree_metatiles=[5])
     fm['cells'] = [5, 0]
-    own = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))      # over the path at its size, clear at 0.75
+    own = dict(kind='tree', parts=[part('tree', (5, 5), size=0.4)], centre=(5, 5), clears=0.75)      # over the path at its size, clear at 0.75
     other = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
     models = [('mine', [own]), ('next_door', [other])]
     out = area_rules.fill(dict(fm, own_models={'mine'}), [[0.0, 0.0]], models, [])
@@ -1488,7 +1495,7 @@ def test_a_grove_is_planted_by_its_single_trees_and_a_tree_too_wide_gives_way_to
     fm = made_map(['X..'], tree_metatiles=[5])
     fm['cells'] = [5, 0, 0]
     ground = lambda x, z: 0.0
-    one = lambda x: [part('tree', (x, 5), ('a_tree_miki',), size=0.1), part('tree', (x + 0.02, 5), size=0.6)]
+    one = lambda x: [part('tree', (x, 5), ('a_tree_miki',), size=0.1), part('tree', (x + 0.02, 5), size=0.75)]
     grove = dict(kind='tree', parts=one(3.0) + one(4.6) + one(6.2), centre=(4.6, 5))
     got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [grove])], [], ground)[0]
     assert got['scale'] == 1.0 and len(got['source']['parts']) == 2 and 'stretch' not in got, got
@@ -1501,7 +1508,7 @@ def test_a_grove_is_planted_by_its_single_trees_and_a_tree_too_wide_gives_way_to
 def test_a_fill_tree_that_fits_stands_on_its_trunk_as_before_and_a_shadow_is_not_measured():
     fm = made_map(['X..'], tree_metatiles=[5])
     fm['cells'] = [5, 0, 0]
-    shadow = dict(part('walk', (5, 5), ('tree_shadow',), size=1.3), key=(9, 9))
+    shadow = dict(part('walk', (5, 5), ('shadow01_x',), size=1.3), key=(9, 9))
     tree = dict(kind='tree', parts=[part('tree', (5.1, 5), size=0.6), shadow], centre=(5, 5))
     got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [tree])], [], lambda x, z: 0.0)[0]
     assert got['scale'] == 1.0 and got['source']['at'] == [5, 5], got
