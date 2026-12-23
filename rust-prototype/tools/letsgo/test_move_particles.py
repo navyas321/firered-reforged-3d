@@ -625,3 +625,36 @@ def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
         return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
     assert draw((5.0, 5.0, 5.0)) is None
     assert draw((1.0, 8.0, 1.0)) == 'stretched'
+
+
+def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
+    """Unity's sampling: the point uv * scale + offset, up from the bottom, wrapped (0 repeat, 1 clamp, 2 mirror). A quarter of a
+    round glow, twice over and mirrored, is the whole glow: laid as it is, its bright corner and two straight edges show (seen: a red
+    square and a fan of straight edges)."""
+    from PIL import Image
+    quarter = Image.new('RGBA', (2, 2), (0, 0, 0, 0))
+    quarter.putpixel((1, 1), (255, 255, 255, 255))                                  # bright at the bottom right
+    whole = bd_particles.placed(quarter, (2.0, 2.0), (0.0, 1.0), (2, 2))
+    assert whole.size == (4, 4)
+    assert [[whole.getpixel((x, y))[3] for x in range(4)] for y in range(4)] == [[0, 0, 0, 0], [0, 255, 255, 0], [0, 255, 255, 0], [0, 0, 0, 0]]
+    half = Image.new('L', (2, 1))
+    half.putpixel((1, 0), 255)
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (2, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 0]
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (0, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (1, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 255]
+    assert bd_particles.placed(quarter, (1.0, 1.0), (0.0, 0.0), (2, 2)) is quarter
+
+
+def test_a_colour_the_file_holds_no_number_for_holds_its_move():
+    """Two of Brilliant Diamond's emitters hold "not a number" for one channel of the second colour: the made file held it too and
+    the game could not read the file (number 440). No number is made up: the move keeps our look, and the maker writes none."""
+    import json
+    broken = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': float('nan'), 'b': 1.0, 'a': 1.0}}
+    e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': broken}))
+    assert 'colour state' in e['unread']
+    json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
+
+
+def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
+    """How a flipbook's cell and the picture's scale meet is not read."""
+    assert 'picture scale' in bd_particles.HOLDS

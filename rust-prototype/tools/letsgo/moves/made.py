@@ -44,6 +44,9 @@ def merge(move, records, manifest):
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
+                # A sheet that repeats both ways is a grain: what shapes a mesh that wears it is in its further pictures.
+                if first.get('wrap') == ['repeat', 'repeat'] and sum(1 for s in slots if s.get('file')) > 1:
+                    e['picture']['tiles'] = True
                 mask = shaper(slots)
                 if mask:
                     e['picture']['mask'] = mask
@@ -254,6 +257,33 @@ def square_ends(files, out_dir):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
 
 
+def open_cards(files, out_dir):
+    """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
+    (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
+    from PIL import Image, ImageChops
+    for emitters in files.values():
+        for e in emitters:
+            picture = e.get('picture')
+            if not picture or 'mesh' in e or 'trail' in e:
+                continue
+            with Image.open(os.path.join(out_dir, picture['file'])) as img:
+                red, green, blue, alpha = img.convert('RGBA').split()
+            # added or taken light: black shows nothing, where the picture's own colour is the one drawn
+            if e.get('blend') in ('add', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
+                alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+            across, down = picture.get('across', 1), picture.get('down', 1)
+            if picture.get('quarter'):                  # its cells are the picture's own, turned
+                across, down = down, across
+            width, height = alpha.width // across, alpha.height // down
+            shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            for x in range(across):
+                for y in range(down):
+                    cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
+                    if any(cell.crop(side).getextrema()[1] > shows for side in sides):
+                        e['open_card'] = True
+
+
 def split(numbers, lets_go_has, diamond_has):
     """(Let's Go's, Brilliant Diamond's, ours) of the game's move `numbers`: a move Let's Go made is Let's Go's, any other that
     Brilliant Diamond made is its, the rest keep our look (the owner's rule)."""
@@ -387,6 +417,10 @@ def lacks(move, files, models, states=None):
                 out.add('fires as it travels, spacing unknown')
             if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
+            if e.get('open_card'):
+                out.add('a card open at its edge')
+            if 'mesh' in e and e.get('picture', {}).get('tiles'):
+                out.add('a mesh whose picture tiles')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
@@ -504,6 +538,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
             from . import bd_particles
             bd_particles.settle(files, grids)
         square_ends(files, out_dir)
+        open_cards(files, out_dir)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -654,6 +689,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             square_ends(made['files'], out_dir)
+            open_cards(made['files'], out_dir)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
