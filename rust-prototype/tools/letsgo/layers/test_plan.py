@@ -343,3 +343,28 @@ def test_a_gym_s_lay_that_reaches_everything_is_taken_though_a_place_is_a_tuple(
         return laid._replace(opened=data["g"].get("shut", []))
 
     assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay).opened == []
+
+
+def test_a_gym_s_shut_cells_follow_the_person_as_the_lay_without_them_stands_him():
+    """Celadon Gym: the cells opened were for where he stood with the whole room open; laid again he stood elsewhere and was never reached."""
+    import anchors
+    import plan
+    zone = {"zone": "g", "cells": ["#####", "#.#.#", "#####", "#...#", "##.##"], "shut": [[1, 2], [3, 2]], "doors": [{"cells": [[2, 4]]}]}
+
+    def lay(spots):
+        def one(key, place, table, zone_id, data, firered, field):
+            empty = {name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}
+            made = anchors.Anchored({"npc:1": spots.pop(0) if len(spots) > 1 else spots[0]}, {}, [])
+            return plan.Place(**dict(empty, anchored=made, opened=data["g"].get("shut", [])))
+        return one
+
+    assert plan.opened_where_needed("p", {}, None, "g", {"g": zone}, {}, None, lay([(1, 1), (3, 1)])).opened == [[1, 2], [3, 2]]
+
+
+def test_a_ledge_of_a_gym_s_own_is_walked_its_one_way_only():
+    import anchors
+    import plan
+    made = plan.Place(**dict({name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}, anchored=anchors.Anchored({"npc:1": (1, 1)}, {}, [])))
+    zone = {"cells": ["#####", "#...#", "#^###", "#...#", "##.##"], "shut": [[3, 2]], "doors": [{"cells": [[2, 4]]}]}
+    assert plan.needed(made, zone) == [], "up the ledge he is reached"
+    assert plan.needed(made, dict(zone, cells=[row.replace("^", "v") for row in zone["cells"]])) == [(3, 2)], "a ledge jumped down is no way up"

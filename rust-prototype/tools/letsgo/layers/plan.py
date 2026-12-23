@@ -268,10 +268,15 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  acts.currents_stopped(place, data[zone_id]["cells"], part))
 
 
+LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
+
+
 def needed(laid, zone):
     """The fewest of the zone's `shut` cells that bring every person, trigger, warp and door of a lay within walking of the zone's doors."""
     shut = {tuple(c) for c in zone.get("shut", ())}
-    floor = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c == "."} - shut
+    grid = zone.get("cells", ())
+    ledge = {(x, z): LEDGE[c] for z, row in enumerate(grid) for x, c in enumerate(row) if c in LEDGE}  # walked its one way
+    floor = ({(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."} | set(ledge)) - shut
     around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS]
     doors = [tuple(c) for d in zone.get("doors", []) for c in d["cells"]]
     cost, back = {}, {}
@@ -283,6 +288,9 @@ def needed(laid, zone):
         at = queue.popleft()
         for c in around(at):
             step = 1 if c in shut else 0
+            way = (c[0] - at[0], c[1] - at[1])
+            if ledge.get(at, way) != way or ledge.get(c, way) != way:
+                continue
             if (c in floor or c in shut) and cost[at] + step < cost.get(c, len(shut) + 1):
                 cost[c], back[c] = cost[at] + step, at
                 queue.append(c) if step else queue.appendleft(c)
@@ -306,9 +314,14 @@ def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=No
     got = lay(key, place, table, zone_id, data, firered, field)
     if not zone.get("shut") or not isinstance(got, Place):
         return got
-    opened = [list(c) for c in needed(got, zone)]
     rest = {k: v for k, v in zone.items() if k != "shut"}
-    return lay(key, place, table, zone_id, dict(data, **{zone_id: dict(rest, shut=opened) if opened else rest}), firered, field)
+    opened = set(needed(got, zone))
+    while True:  # laid with fewer cells a person may stand elsewhere: until what he needs is open (it only grows)
+        cells = [list(c) for c in sorted(opened)]
+        got = lay(key, place, table, zone_id, dict(data, **{zone_id: dict(rest, shut=cells) if cells else rest}), firered, field)
+        if not isinstance(got, Place) or set(needed(got, zone)) <= opened:
+            return got
+        opened |= set(needed(got, zone))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
