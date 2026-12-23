@@ -1529,8 +1529,8 @@ mod tests {
         let layers = read(&folder).unwrap();
         let present = crate::world_zone::PresentPlaces(crate::game_data("world.json"));
         let present = PlaceSource::world(&present, &|_, n| n.always_there()).unwrap();
-        let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
-        let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
+        let heal: HashMap<String, Cell> = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
+        let facing: HashMap<String, Side> = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
         let zones = PlaceSource::world(&ZonePlaces(made.zones), &|_, n| n.always_there()).unwrap_or_else(|e| panic!("the zones alone do not load: {e}"));
         let mut faults: Vec<String> = layers.iter()
             .filter_map(|layer| lay(zones.clone(), vec![layer.clone()], &present, &heal, &facing).err().map(|e| format!("{} ({}): {e}", layer.firered, layer.zone)))
@@ -1596,7 +1596,7 @@ mod tests {
     fn served(world: &World, place: &str, at: Cell) -> bool {
         let map = world.map(place);
         let Some(door) = map.warps.first() else { return false };
-        // One comes in on the door.s own cell.
+        // One comes in on the door's own cell.
         let inside = door.at;
         let from = route::At { map: place.to_owned(), cell: inside, elevation: map.elevation(inside) };
         [NORTH, SOUTH, WEST, EAST].into_iter().any(|d| {
