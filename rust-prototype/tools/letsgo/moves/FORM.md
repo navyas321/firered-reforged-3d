@@ -135,6 +135,7 @@ not give, or the reader does not know in that game, is left out.
 | `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`) |
 | `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
+| `slide` | Let's Go: `[[times across, times down, across a frame, down a frame]]` of the first two pictures, where either lies more than once or moves (a reading). Not played yet: a mesh is to wear the two multiplied, each laid that often and sliding by its own steps with the particle's age |
 | `turn3` | Brilliant Diamond, a mesh: the start turn `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
 | `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |

@@ -1551,6 +1551,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_picture_that_slides_lies_as_often_as_it_says_and_moves_by_its_age() {
+        // Two pictures, each [times across, times down, across a frame, down a frame]: the second slides up and back.
+        let slide = [[1., 3., 0., 0.], [2., 1., -0.005, -0.025]];
+        let [first, second] = laid(&slide, 60.);
+        assert_eq!(first, [1., 3., 0., 0.]);
+        assert_eq!([second[0], second[1]], [2., 1.]);
+        // the slide is kept within two pictures, so a mirrored wrap comes round as well as a repeated one
+        assert!((second[2] - 1.7).abs() < 1e-4 && (second[3] - 0.5).abs() < 1e-4, "{second:?}");
+        // nothing said: once, standing
+        assert_eq!(laid(&[], 9.), [[1., 1., 0., 0.]; 2]);
+    }
+
+    #[test]
     fn of_the_two_cameras_numbered_112_and_113_the_nearer_one_plays() {
         let made = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
