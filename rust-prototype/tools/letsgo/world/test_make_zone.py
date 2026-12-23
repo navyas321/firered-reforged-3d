@@ -1538,3 +1538,35 @@ def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_
     assert out['ball']['emissiveFactor'] == [1.0, 0.44, 0.0] and 'emissiveTexture' in out['ball']
     assert out['dark']['emissiveFactor'] == [0.25, 0.25, 0.25]
     assert 'emissiveFactor' not in out['plain'] and 'emissiveTexture' not in out['plain']
+
+
+def test_a_second_picture_with_a_clear_part_is_laid_over_the_first_at_the_second_coordinates(tmp_path, monkeypatch):
+    """The Center counter's gold ball is its Texture02 (TextureBlend, type 0, the second coordinates), and it was not laid. A second picture with
+    no clear part, a material with the switch off and another kind of blend stay as they are."""
+    from PIL import Image
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f4f', x, 0, z, 0, 0, 0, 0) for x, z in ((100, 100), (200, 100), (100, 200)))
+    names = ('counter', 'opaque', 'off', 'multiply')
+    shader = 'FieldObjectShader_Emission'
+    model = dict(textures=['wood'], materials=[dict(name=n, shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=i, faces=[0, 1, 2]) for i in range(4)], attrs=attrs, data=data)])
+    second = dict(counter='ball', opaque='wood', off='ball', multiply='ball')
+    common = {n: dict(switches=dict(TextureBlend=n != 'off'), values=dict(TextureBlendType=2 if n == 'multiply' else 0, Tex02_UV=1)) for n in names}
+    settings = [dict(name=n, shader=shader, switches={}, values={}, colors={}, common=common[n], render={},
+                     maps=[dict(slot='Texture01', picture='wood', sampler={}), dict(slot='Texture02', picture=second[n], sampler={})]) for n in names]
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255), ball=(230, 180, 40, 255))
+    ball = Image.open(os.path.join(tex, 'ball.png')).convert('RGBA')
+    ball.paste((0, 0, 0, 0), (0, 0, ball.width // 2, ball.height))
+    ball.save(os.path.join(tex, 'ball.png'))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'), spots=[])))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['z'], said
+    j, _ = read((world / 'models' / 'z.glb').read_bytes())
+    lg = {m['name']: m['extras']['lg'] for m in j['materials']}
+    assert lg['counter'].get('mix') == 3 and j['images'][j['textures'][lg['counter']['tex'][1]]['source']]['name'] == 'ball', lg['counter']
+    for n in ('opaque', 'off', 'multiply'):
+        assert 'mix' not in lg[n], (n, lg[n])
+    assert all('TEXCOORD_1' in p['attributes'] for p in j['meshes'][0]['primitives'])

@@ -20,7 +20,7 @@ MAPS = {
     **_each('WaterNetTex01 WaterNetTex02', PART, 'water only, its own look'),
     **_each('WaterLightTex01 sky_tex', NOT, 'bound for water, never sampled: flecks and sky reflection in water_surface'),
     **_each('WaterLightTex02', NOT, 'no slot: a second fleck picture'),
-    **_each('Texture02', PART, 'a tree\'s ramp (04, 05); elsewhere the second picture by TextureBlend is not laid: blend it by TextureBlendType'),
+    **_each('Texture02', PART, 'a tree\'s ramp (04, 05); on objects a see-through one with TextureBlendType 0 is laid over the first; the other kinds of blend are not'),
     **_each('Texture03 ShadowToonTable lightToonTable', NOT, 'bound for trees, not sampled: shade by the two ramps; places need them too'),
     **_each('GrassTex02 GroundTex02 GrassBlendTex', PART, 'laid over the first grass and soil by the blend picture, read at the place in the world at our own scale'),
     **_each('BlendTex', PART, 'its alpha opens the soil layer (make_zone: soil_mask); its colour tint not'),

@@ -144,6 +144,15 @@ def blends(name):
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
 
 
+def has_clear_part(path):
+    """Whether the picture at `path` is see-through somewhere: only such a second picture says by itself where it covers the first."""
+    from PIL import Image
+    if not os.path.isfile(path):
+        return False
+    with Image.open(path) as image:
+        return image.convert('RGBA').getchannel('A').getextrema()[0] < 16
+
+
 # The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
 RENDER_NAMES = {2: 'Priority', 3: 'DepthWrite', 4: 'DepthTest', 5: 'LightSetNo', 6: 'BlendMode', 7: 'CullMode', 8: 'shader numbers',
                 9: 'shader numbers', 10: 'shader numbers', 15: 'ReceiveShadow', 16: 'CastShadow', 18: 'TextureAlphaTestEnable'}
@@ -272,6 +281,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
                 strength = min(1.0, values.get('Emissive_Intensity', 1.0))
                 out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
+        second = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
+        if (second and lg['kind'] == gf2glb.KIND_PLAIN and shader.startswith('FieldObjectShader') and switches.get('TextureBlend')
+                and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
+            lg['tex'][1] = texture(second['picture'], wraps_of(second['sampler']))
+            lg['mix'] = 3      # laid over the first by its own alpha at the second coordinates (the Center counter's gold ball)
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)

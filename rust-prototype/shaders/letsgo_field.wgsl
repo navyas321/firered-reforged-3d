@@ -705,6 +705,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 #endif
 #ifdef VERTEX_UVS_B
+    // 2.0.0: Let's Go's object materials lay a second picture over the first by its own alpha, at the second coordinates, counted from the picture's
+    // bottom as the first is (white.w 3; make_zone `mix`: the Center counter's gold ball).
+    if (lg.kind == 0u && lg.white.w > 2.5) {
+        let over = textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
+        var tint = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+        tint = in.color.rgb;
+#endif
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb * tint, over.a), pbr_input.material.base_color.a);
+    }
+#endif
+#ifdef VERTEX_UVS_B
     // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
     if (lg.kind == 1u && lg.rim.w > 0.5) {
         pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;
