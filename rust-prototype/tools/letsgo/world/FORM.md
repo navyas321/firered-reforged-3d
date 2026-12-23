@@ -46,6 +46,9 @@ walk of the world alone begins (the bedroom).
 | `origin`, `width`, `height` | as above |
 | `cells` | `height` strings of `width` characters: what may be walked (table below) |
 | `floor_kinds` | `{"<character>": "<kind>"}`: Let's Go's floor kinds used here (`ground`, `grass`, `sand`, `woodenfloor`, `carpet`, ...) |
+| `arenas` | `{"<floor kind>": "btl_N_..."}`, a value of `floor_kinds` to Let's Go's own arena for a battle on that ground (the player's ground attribute table), and `"~"` for a battle on its water (`arenas.py`) |
+| `arena` | the arena of the ground most of the place is walked on, else of its kind of place: for a cell whose floor kind `arenas` does not name. Both are absent when the ground table is not in the files |
+| `water_kind` | `"sea"`, `"poolhanada"` (Cerulean Cave) or `"poolice"` (Seafoam): Let's Go's name of the place's water, where its files name one; `arenas["~"]` is already chosen by it |
 | `floor` | `height` strings of `width` characters, keys of `floor_kinds`; a blank where no floor lies |
 | `heights` | `height` lists of `width` whole numbers: the floor's height at the cell's centre, in hundredths of a cell (0 where no floor) |
 | `walls` | only an added town or route: `height` strings, what FireRed draws on each blocked cell, from its metatile lists (`layers/wall_kinds.py`): `t` tree, `b` bush, `f` fence, `s` sign, `r` stone, `h` a building's front, `m` `o` `n` `i` a market stall's crates, pots, flower tub and poles, `w` rocky shore or a rock in water, `g` a path's sand edge, `?` none of these; a blank where the cell is not blocked. The maker stands `dress.json`'s `edges` for the letters it has them for |
