@@ -474,11 +474,17 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
 // direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
-// object_shading with a flat ramp; the light ramp these name is not drawn here.
+// object_shading with a flat ramp. A rock or a cliff that names a light ramp has it in slot 2 and its light colour in `deep` (black where
+// there is none), added where the ramp says: on faces turned almost straight at the light.
 fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
-    return col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open) * (l.full / lg.light_ref);
+    var high = 0.0;
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u) {
+        high = srgb_encode(textureSampleLevel(t2_tex, t2_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open);
+    return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
@@ -547,7 +553,8 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     }
     var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
-        let crest = textureSample(t2_tex, t2_smp, uv + s1 * t).r * textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t).r;
+        // The second read at twice the repeat: at one place the two are the net itself, thick lines in large cells; apart, short flecks. A reading.
+        let crest = textureSample(t2_tex, t2_smp, uv + s1 * t).r * textureSample(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t).r;
         col = col + lg.rim_color.rgb * smoothstep(lg.rim.x, lg.rim.y, crest) * lg.rim.z;
     }
     if ((lg.flags & F_T3) != 0u) {
@@ -978,7 +985,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     } else if (own_water) {
         let water = own_water_colour(in, pbr_input);
-        out.color = vec4<f32>(water.rgb * char_light(pbr_input).full, water.a);
+        // (The same level as every other surface: divided by the scene's white and given the overall gain; without it the sea stood
+        // 1.3 times brighter than its own colours, near its lighter blue.)
+        out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {

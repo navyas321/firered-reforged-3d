@@ -577,6 +577,13 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
                 and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
             lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
+            # A rock's or cliff's light ramp goes in slot 2 and its light colour in `deep`: black where the file adds none.
+            glow = next((m for m in s['maps'] if m['slot'] == 'lightToonTable' and m['picture']), None)
+            light = s['colors'].get('lightColor') if said(s, 'switches').get('LightDir_Hilight') else None
+            lg['deep_color'] = [0.0, 0.0, 0.0]
+            if glow and light and lg['kind'] == gf2glb.KIND_CLIFF:
+                lg['tex'][2] = texture(glow['picture'], (mips.CLAMP_TO_EDGE,) * 2)
+                lg['deep_color'] = list(light[:3])
         shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
         light = s['colors'].get('lightColor')
         # With the highlight from the light's direction on, its colour lies where the light catches (no light ramp: nowhere to say).
