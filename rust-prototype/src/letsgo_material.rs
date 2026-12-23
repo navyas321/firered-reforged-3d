@@ -2036,8 +2036,15 @@ pub(super) fn images(
     mut queued: Local<std::collections::VecDeque<AssetId<Image>>>,
     mut jobs: Local<Vec<MipJob>>,
     work: Option<ResMut<MipWork>>,
+    mut standard: Option<ResMut<Assets<StandardMaterial>>>,
+    mut field: Option<ResMut<Assets<FieldMaterial>>>,
+    mut last: Local<HashSet<AssetId<Image>>>,
 ) {
     let _slow = Timed::new("letsgo_images");
+    // The pictures this frame gives the render world anew: the materials that hold them are marked changed in the next frame (`last`). Bevy
+    // does not order the materials' preparation after the pictures' (`ErasedRenderAssetPlugin`, AFTER = ()), so marked in this frame a
+    // material could be bound to the texture that is about to be replaced; a frame later the card holds the new one, or none yet and the material waits.
+    let mut anew: HashSet<AssetId<Image>> = HashSet::new();
     // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
     // image is given back with its clamp then).
     let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().filter(|id| !jobs.iter().any(|j| j.id == *id)).collect();
@@ -2059,12 +2066,15 @@ pub(super) fn images(
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
             note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
+            anew.insert(id);
         }
     }
     let mut ids: Vec<AssetId<Image>> = Vec::new();
     for e in events.read() {
         match e {
-            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => ids.push(*id),
+            // `Added` alone, never `LoadedWithDependencies`: that one is sent in PreUpdate of the frame the file lands, `Added` in its PostUpdate,
+            // so a chain started on it took the pixels before the render world had cloned them, and the card got an empty picture (BUG-b68869bf).
+            AssetEvent::Added { id } => ids.push(*id),
             // A picture the render world took out of the main world (its extraction, `Assets::remove`) is gone with what was done for it:
             // if its file is read again the fresh copy arrives as an `Added` of the same id, and when it has one level (a .glb written
             // before its pictures carried their chains) it is to be mipped, clamped and made GPU-only again, not skipped as done.
@@ -2129,6 +2139,7 @@ pub(super) fn images(
         }
         image.sampler = ImageSampler::Descriptor(d);
         lg_images.done.insert(id);
+        anew.insert(id);
         // Held by a material (or registered by its file) and its clamp settled: the pixels go in this same change, so the render world
         // is given the chain once (it was given it again the frame after, when `ready` made the image GPU-only).
         if lg_images.seen.contains(&id) && (!lg_images.clamp.contains(&id) || lg_images.clamped.contains(&id)) {
@@ -2140,6 +2151,28 @@ pub(super) fn images(
     if let Some(mut work) = work {
         work.0 = queued.len() + jobs.len();
     }
+    let anew = std::mem::replace(&mut *last, anew);
+    if !anew.is_empty() {
+        if let Some(materials) = standard.as_mut() {
+            rebind(materials, |m| standard_pictures(m).any(|h| anew.contains(&h.id())));
+        }
+        if let Some(materials) = field.as_mut() {
+            rebind(materials, |m| standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| anew.contains(&h.id())));
+        }
+    }
+}
+
+/// A material is bound to the texture its picture had on the card when the material was made, and Bevy makes it again only when the material
+/// itself changes: each one `holds` names is marked changed (share-black-rooms: a room's walls and floor, made at the door, keep the first binding).
+fn rebind<M: Asset>(materials: &mut Assets<M>, holds: impl Fn(&M) -> bool) {
+    let held: Vec<AssetId<M>> = materials.iter().filter(|(_, m)| holds(m)).map(|(id, _)| id).collect();
+    for id in held {
+        materials.get_mut(id);
+    }
+}
+
+fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+    [&m.base_color_texture, &m.emissive_texture, &m.metallic_roughness_texture, &m.normal_map_texture, &m.occlusion_texture].into_iter().flatten()
 }
 
 /// Box-filtered mip chain; alpha is rescaled per level to keep the >=0.5 coverage of level 0.
@@ -3261,8 +3294,18 @@ mod chain_tests {
     /// Whether `images` runs (a test that must see a picture as its file wrote it, before any chain is built, starts it itself).
     #[derive(Resource)]
     struct ImagesOn(bool);
-    fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
-        sent.0.extend(events.read().cloned());
+    /// Pictures announced as new whose pixels were already gone at the end of that frame.
+    #[derive(Resource, Default)]
+    struct Bare(Vec<AssetId<Image>>);
+    fn record(mut events: MessageReader<AssetEvent<Image>>, images: Res<Assets<Image>>, mut sent: ResMut<Sent>, mut bare: ResMut<Bare>) {
+        for e in events.read() {
+            if let AssetEvent::Added { id } = e {
+                if images.get(*id).is_some_and(|i| i.data.is_none()) {
+                    bare.0.push(*id);
+                }
+            }
+            sent.0.push(e.clone());
+        }
     }
 
     /// The file's two pictures (leaf, ramp), each held from inside the read that makes it.
@@ -3343,6 +3386,7 @@ mod chain_tests {
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
+            .init_resource::<Bare>()
             .insert_resource(ImagesOn(images_on))
             .add_systems(Update, images.run_if(|on: Res<ImagesOn>| on.0))
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
@@ -3361,6 +3405,50 @@ mod chain_tests {
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
+    }
+
+    #[test]
+    fn a_picture_the_chain_is_built_for_has_its_pixels_when_the_render_world_first_takes_it() {
+        // BUG-b68869bf: the render world clones a picture at the end of the frame its `Added` is sent. `images` took the pixels of one
+        // without a chain on `LoadedWithDependencies`, sent earlier in that same frame: the card got an empty picture, drawn black.
+        let (mut app, _dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id } if *id == leaf.id())), "the leaf was announced");
+        assert!(app.world().resource::<Bare>().0.is_empty(), "pictures announced with no pixels: {:?}", app.world().resource::<Bare>().0);
+    }
+
+    /// share-black-rooms: a material made before its picture's chain is built is marked changed in the frame after the chain is given back, so that
+    /// it is bound to the picture the card then holds. One that holds no such picture is left alone.
+    #[test]
+    fn a_material_is_marked_changed_when_its_picture_gets_its_chain() {
+        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", true);
+        let (held, other) = {
+            let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+            (materials.add(StandardMaterial { base_color_texture: Some(leaf.clone()), ..default() }), materials.add(StandardMaterial::default()))
+        };
+        app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
+        app.update();
+        let (mut for_held, mut for_other, mut chained) = (false, false, false);
+        for _ in 0..600 {
+            app.update();
+            let first_with_chain = !chained && app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
+            chained |= first_with_chain;
+            let seen: Vec<AssetEvent<StandardMaterial>> = app.world_mut().resource_mut::<bevy::ecs::message::Messages<AssetEvent<StandardMaterial>>>().drain().collect();
+            for_held |= seen.iter().any(|e| *e == AssetEvent::Modified { id: held.id() });
+            for_other |= seen.iter().any(|e| *e == AssetEvent::Modified { id: other.id() });
+            assert!(!(first_with_chain && for_held), "not in the frame the chain is given back: the card may not hold it yet");
+            if for_held {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(for_held, "the material that holds the leaf is marked changed once the leaf has its chain");
+        assert!(chained, "it was marked for the chain, which the leaf has");
+        assert!(!for_other, "a material with no picture is not");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&*dir);
     }
 
     /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is
