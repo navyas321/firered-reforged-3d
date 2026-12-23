@@ -88,6 +88,8 @@ KINDS = [
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),
     K('particle_turn_to', 0x40, 'ParticleRotatePoke', [('toward', 'i', 0, 'dirPoke')]),
+    # A reading for Let's Go: its 0x47 stands where Brilliant Diamond's same move has this (ABSORB, FLASH: the same moment).
+    K('particle_auto_turn', 0x47, 'ParticleSetAutoRotate', [('on', 'i', 0, 'isEnable')], True),
     K('particle_follow', 0x45, 'ParticleFollowPoke', [('on', 'i', 0, 'isEnable'), ('node', 'i', 2, 'node'), ('offset', '3', 3, 'posOfs')], True),
     K('particle_shake', 0x4b, 'ParticleSpMoveShake', shaken()),
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),

@@ -715,6 +715,15 @@ impl Made {
                     let size = (q.srate + (q.erate - q.srate) * k) * if (f / 2.) as u32 % 2 == 0 { 1. } else { -1. };
                     world = Anchor { pos: world, yaw }.place(swing(q.axis, size, [1., 0., 0.]));
                 }
+                // Told to turn itself, it faces the way it is travelling (a reading of what "auto rotate" means).
+                if held("particle_auto_turn").is_some_and(|p| p.on != 0) {
+                    let was = self.placed("particle", s.handle, f - 1., &anchor).0;
+                    let now = self.placed("particle", s.handle, f, &anchor).0;
+                    let [x, z] = [now[0] - was[0], now[2] - was[2]];
+                    if x * x + z * z > 1e-8 {
+                        return (world, x.atan2(z));
+                    }
+                }
                 (world, yaw)
             };
             // Stopped, it fires no more; what is in the air lives on.
