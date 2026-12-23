@@ -129,6 +129,18 @@ def _lifts(edges, floors, held):
             edges.setdefault(lift, []).extend([([c], floor, at) for c, _, _ in edges.get(lift, [])][:1])
 
 
+def _flow(ledges, layers, climbs):
+    """A zone's one-way cells with its currents as the game carries them: the layers' `currents` (FireRed's own), not the zone's unconfirmed
+    movers. A waterfall pushes south until it can be climbed."""
+    out = anchors.Ledges(ledges)
+    out.walls = getattr(ledges, "walls", set())
+    out.movers = {c: v for c, v in getattr(ledges, "movers", {}).items() if v[1] != "current"}
+    for x, z, way in (c for layer in layers for c in layer.get("currents", [])):
+        if way != "waterfall" or not climbs:
+            out.movers[(x, z)] = ({"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0), "waterfall": (0, 1)}[way], "current")
+    return out
+
+
 def plan_world(maps, zones, layers, held):
     """The plan's zones by what is held. `zones`: id -> made file; `layers`: [layer, its `also` among them], each with `zone` and `firered`."""
     grids, edges, events, lift_floors = {}, {}, {}, {}
@@ -168,7 +180,7 @@ def plan_world(maps, zones, layers, held):
             for ident, script in scripts.items():
                 if line_needs(script) and line_needs(script) not in held and ident in layer["cells"]:
                     shut.add(tuple(layer["cells"][ident]))
-        grids[name] = (walked - shut, z["ledges"])
+        grids[name] = (walked - shut, _flow(z["ledges"], by_zone.get(name, []), "waterfall" in held))
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
     for layer in layers:  # the game fires a line's cell k with event k * events // cells (world_layer.rs lay_actors): met on its own share

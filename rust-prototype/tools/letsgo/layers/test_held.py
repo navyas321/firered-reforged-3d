@@ -156,3 +156,17 @@ def test_a_counter_is_talked_across_when_the_side_cell_of_the_keeper_is_shut_in(
     zones = {"z": zone("z", [".#..#"])}
     layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
     assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_current_the_layer_lays_carries_one_way_on_the_plan():
+    """Seafoam's B4F: with no current on the plan, one surfed down to the lower ladders against FireRed's."""
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", ["~~~."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"npc:1": [3, 0]}, "currents": [[1, 0, "west"]]}
+    grids = held.plan_world(maps, zones, [layer], {"surf"})[0]["z"]
+    assert (3, 0) not in held.anchors.distances(grids[0], (0, 0), grids[1])
+    assert (0, 0) in held.anchors.distances(grids[0], (3, 0), grids[1])
+    falls = dict(layer, currents=[[1, 0, "waterfall"]])
+    for have, up in (({"surf"}, False), ({"surf", "waterfall"}, True)):
+        grids = held.plan_world(maps, {"z": zone("z", [".", "~", "~"])}, [dict(falls, currents=[[0, 1, "waterfall"]])], have)[0]["z"]
+        assert ((0, 0) in held.anchors.distances(grids[0], (0, 2), grids[1])) is up
