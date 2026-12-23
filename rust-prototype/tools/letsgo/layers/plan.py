@@ -215,6 +215,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
         if row:
             made.spot_of.pop("sign:%d,%d" % STARTS[place["id"]][1], None)
             laid.named[:] = [n for n in laid.named if n[:2] != row[:2]] + [row]
+    for ident in anchors.fossils(place, made.cells, data[zone_id]["spots"], zone["walked"]):
+        made.spot_of.pop(ident, None)
     led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
     made.spot_of.update(led)
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
