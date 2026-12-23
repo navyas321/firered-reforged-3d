@@ -1,0 +1,141 @@
+"""Both games' particle emitters read into one record (moves/FORM.md, "Particle files"), on made-up emitters: nothing here is from
+either game."""
+import struct
+
+from moves import bd_particles, lg_particles
+
+
+def block(floats=(), ints=(), bytes_=()):
+    b = bytearray(lg_particles.BLOCK)
+    for at, v in floats:
+        struct.pack_into('<f', b, at, v)
+    for at, v in ints:
+        struct.pack_into('<i', b, at, v)
+    for at, v in bytes_:
+        b[at] = v
+    return bytes(b)
+
+
+def test_when_how_many_and_how_long_a_lets_go_emitter_fires():
+    e = lg_particles.emitter('made', block(floats=[(0x800, 5.0)], ints=[(0x7f4, 12), (0x7fc, 40), (0x808, 3), (0x8b8, 24), (0x8bc, 50)]))
+    assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 12, 40, 5.0, 4, 24, 0.5)
+
+
+def test_size_speed_and_direction():
+    e = lg_particles.emitter('made', block(floats=[(0x9c0, 120.0), (0x9c4, 100.0), (0x9c8, 80.0), (0x9cc, 20.0), (0x9d0, 20.0), (0x9d4, 0.0),
+                                                   (0x964, 2.5), (0x968, 0.5), (0x970, 1.0), (0x85c, 10.0), (0x860, 0.0), (0x864, 10.0),
+                                                   (0x810, 3.0)], bytes_=[(0x753, 1)]))
+    assert e['size'] == [120.0, 100.0, 80.0] and e['size_random'] == [0.2, 0.2, 0.0]
+    assert (e['speed'], e['push'], e['direction']) == (2.5, 0.5, [0.0, 1.0, 0.0])
+    assert (e['radius'], e['position_random'], e['follows']) == ([10.0, 0.0, 10.0], 3.0, True)
+
+
+def test_the_tables_over_a_life_are_as_long_as_their_counts_say():
+    floats = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 0.5, 0.0, 0.0, 0.2, 0.2, 0.2, 1.0))]
+    floats += [(0x440 + 4 * i, v) for i, v in enumerate((0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.25))]
+    floats += [(0x600 + 4 * i, v) for i, v in enumerate((0.5, 0.5, 0.5, 0.0))]
+    e = lg_particles.emitter('made', block(floats=floats, ints=[(0x60, 2), (0x64, 2), (0x70, 1)]))
+    assert e['colour'] == [[0.0, 1.0, 0.5, 0.0], [1.0, 0.2, 0.2, 0.2]]
+    assert e['alpha'] == [[0.0, 0.0], [0.25, 1.0]]
+    assert e['grow'] == [[0.0, 0.5, 0.5, 0.5]]
+    assert 'colour_2' not in e and 'alpha_2' not in e
+
+
+def constant(v):
+    return {'minMaxState': 0, 'scalar': v, 'minScalar': v}
+
+
+def system(**over):
+    t = {'lengthInSec': 1.0, 'looping': False, 'startDelay': constant(0.5), 'moveWithTransform': True,
+         'InitialModule': {'startLifetime': {'minMaxState': 3, 'scalar': 0.2, 'minScalar': 0.4}, 'startSpeed': constant(0.6),
+                           'startSize': constant(1.2), 'startSizeY': constant(1.0), 'startSizeZ': constant(0.8), 'size3D': True,
+                           'startRotation': constant(0.0), 'gravityModifier': constant(0.0)},
+         'EmissionModule': {'enabled': True, 'rateOverTime': constant(0.0),
+                            'm_Bursts': [{'time': 0.0, 'countCurve': constant(5.0), 'cycleCount': 0, 'repeatInterval': 0.1}]},
+         'SizeModule': {'enabled': False}, 'ColorModule': {'enabled': False}, 'CustomDataModule': {'enabled': False},
+         'ShapeModule': {'enabled': False}}
+    t.update(over)
+    return t
+
+
+def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
+    e = bd_particles.emitter('made', system())
+    assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 15, 30, 5.0, 3, 12, 0.5)
+    assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
+
+
+def test_gravity_and_a_gradient_are_read_where_the_system_has_them():
+    gradient = {'m_NumColorKeys': 2, 'm_NumAlphaKeys': 2, 'key0': {'r': 1.0, 'g': 0.0, 'b': 0.0, 'a': 0.0},
+                'key1': {'r': 0.0, 'g': 0.0, 'b': 1.0, 'a': 1.0}, 'ctime0': 0, 'ctime1': 65535, 'atime0': 0, 'atime1': 65535}
+    t = system(ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': gradient}}, looping=True)
+    t['InitialModule']['gravityModifier'] = constant(1.0)
+    e = bd_particles.emitter('made', t)
+    assert e['colour'] == [[0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0]] and e['alpha'] == [[0.0, 0.0], [1.0, 1.0]]
+    assert e['fall'] == [0.0, -1.09, 0.0] and e['loop'] is True
+
+
+def test_an_emitter_that_fires_as_it_travels_is_kept_and_marked_in_both():
+    assert lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)]))['travels'] is True
+    assert 'travels' not in lg_particles.emitter('made', block())
+    t = system(EmissionModule={'enabled': True, 'rateOverTime': constant(0.0), 'rateOverDistance': constant(5.0), 'm_Bursts': []},
+               RotationModule={'enabled': True, 'curve': constant(0.0)})
+    e = bd_particles.emitter('made', t)
+    assert e['travels'] is True and e['per_unit'] == 0.05 and 'spin' not in e and bd_particles.fires(e)
+    assert not bd_particles.fires(bd_particles.emitter('made', system(EmissionModule={'enabled': False, 'rateOverTime': constant(0.0)})))
+
+
+def test_every_key_an_emitter_can_have_stands_on_the_page():
+    import os
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'moves', 'FORM.md'), encoding='utf-8') as f:
+        page = f.read()
+    full = system(EmissionModule={'enabled': True, 'rateOverTime': constant(3.0), 'rateOverDistance': constant(5.0),
+                                  'm_Bursts': [{'time': 0.0, 'countCurve': constant(1.0), 'cycleCount': 1, 'repeatInterval': 0.1}] * 2},
+                  RotationModule={'enabled': True, 'curve': constant(1.0)}, looping=True,
+                  SizeModule={'enabled': True, 'curve': {'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 1.0}]}}},
+                  ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+    full['InitialModule'].update(gravityModifier=constant(1.0), startRotation=constant(1.0))
+    full['ForceModule'] = {'enabled': True, 'x': constant(1.0), 'y': constant(1.0), 'z': constant(1.0)}
+    full['ShapeModule'].update(type=10, arc={'value': 90.0})
+    keys = set(bd_particles.emitter('made', full, {'_DestColor': 1.0, '_ColorScale': 2.0})) | set(lg_particles.emitter('made', block(floats=[(0x718, 1.0), (0xb4, 1.0), (0xbc, 1.0), (0xc0, 0.5), (0x728, 1.0), (0x72c, 0.5), (0x3b0, 2.0), (0x840, 1.0)], bytes_=[(0x7f2, 1)], ints=[(0x60, 1), (0x64, 1), (0x68, 1), (0x6c, 1), (0x70, 1)])))
+    assert sorted(k for k in keys if '`%s`' % k not in page) == []
+
+
+def test_lets_gos_random_turn_at_birth():
+    assert lg_particles.emitter('made', block(floats=[(0x718, -6.2832)]))['turn_random'] == 6.2832
+    assert 'turn_random' not in lg_particles.emitter('made', block())
+
+
+def test_lets_gos_falling_and_drag():
+    e = lg_particles.emitter('made', block(floats=[(0xb0, 0.0), (0xb4, -1.0), (0xb8, 0.0), (0xbc, 0.05), (0xc0, 0.95)]))
+    assert e['fall'] == [0.0, -0.05, 0.0] and e['drag'] == 0.95
+    still = lg_particles.emitter('made', block(floats=[(0xb4, -1.0), (0xc0, 1.0)]))
+    assert 'fall' not in still and 'drag' not in still
+
+
+def test_lets_gos_turning_over_a_life():
+    e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
+
+
+def test_how_the_picture_is_laid_on_and_how_bright():
+    e = lg_particles.emitter('made', block(floats=[(0x3b0, 2.0)], bytes_=[(0x89e, 1)]))
+    assert (e['blend'], e['bright']) == ('add', 2.0)
+    plain = lg_particles.emitter('made', block(floats=[(0x3b0, 1.0)]))
+    assert plain['blend'] == 'over' and 'bright' not in plain
+
+
+def test_the_shape_particles_are_born_in():
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 3)], floats=[(0x840, 6.2832)]))['shape'] == 'disc'
+    part = lg_particles.emitter('made', block(bytes_=[(0x838, 1)], floats=[(0x840, 1.5708)]))
+    assert (part['shape'], part['arc']) == ('circle', 1.5708)
+    assert 'arc' not in lg_particles.emitter('made', block(floats=[(0x840, 6.2832)]))
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 11)]))['shape'] == 'block'
+
+
+def test_brilliant_diamonds_falling_shape_and_blend():
+    t = system(ForceModule={'enabled': True, 'x': constant(0.0), 'y': constant(9.0), 'z': constant(0.0)},
+               ShapeModule={'enabled': True, 'type': 10, 'arc': {'value': 90.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+    e = bd_particles.emitter('made', t, {'_DestColor': 1.0, '_ColorScale': 1.5})
+    assert e['fall'] == [0.0, 1.0, 0.0] and (e['shape'], e['arc'], e['blend'], e['bright']) == ('circle', 1.5708, 'add', 1.5)
+    assert bd_particles.emitter('made', system(), {'_DestColor': 10.0})['blend'] == 'over'

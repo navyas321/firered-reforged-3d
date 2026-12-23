@@ -143,3 +143,13 @@ def test_a_guides_long_walk_ends_by_the_anchor_it_leads_to():
     z = {"walked": {(x, y) for x in range(20) for y in range(20)}, "spots": []}
     got = walks.lay(walks.Found([walk], []), fr, z, anchors.Anchored({"npc:9": (0, 2)}, {}, []))
     assert got.faults == [] and got.walks[0]["ends"] == [{"from": [0, 2], "to": [12, 2]}]
+
+
+def test_a_ride_on_a_current_is_walked_over_the_water():
+    behaviors = [0x53 if i % 8 == 3 and 1 <= i // 8 <= 4 else 0 for i in range(64)]
+    fr = place(warps=[{"at": [3, 0], "map": "a"}], behaviors=behaviors)
+    plan = anchors.Anchored({"warp:3,0": (3, 0)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(8) for z in (0, 6, 7)}, "water": {(3, z) for z in range(1, 6)}, "spots": []}
+    walk = {"actor": 255, "movement": 0, "label": "M", "kind": "turn", "steps": ["down"] * 6, "ends": [((3, 0), (3, 6))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
+    assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [3, 0], "to": [3, 6]}]

@@ -28,8 +28,11 @@ import make_materials  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
 import stand  # noqa: E402
+import stopped  # noqa: E402
 
 PICTURES = 'pictures'
+# What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
+MADE = 1
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -192,6 +195,8 @@ def zone_glb(model, materials, pictures, zone, boxes):
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
             if at >= 0:
                 out['normalTexture'] = dict(index=at)
+        if lg['kind'] == gf2glb.KIND_WATER and {'Base_Color1', 'Base_Color2'} <= set(s['colors']):
+            lg['water_own'] = 1      # the shader draws the deep and the shallow water in these two (letsgo_material::own_water)
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
         if s['switches'].get('CastShadow') is False:
             lg['no_cast'] = 1
@@ -473,7 +478,7 @@ def make_world(romfs, world, work, log=print):
     cannot be made is named in a line ('refused', with its cause) and the rest go on."""
     zones = zones_of(world)
     asked = {name: asked_of(world, name) for name in zones}
-    held = {name: hashlib.sha256(json.dumps([zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
+    held = {name: hashlib.sha256(json.dumps([MADE, zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
     sources = {}
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
@@ -492,6 +497,8 @@ def make_world(romfs, world, work, log=print):
                 model, materials, texdir = read_source(romfs, json.loads(key), work)
                 pictures = Pictures(world, texdir)
         except Exception as e:      # the source of these zones cannot be read: each is named, the others are made
+            if stopped.not_the_maps(e):      # no memory, no disk: no zone's own fault, the run stops
+                raise
             for name in left:
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
             continue
@@ -517,6 +524,8 @@ def make_world(romfs, world, work, log=print):
                     made.append(name)
                     log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
             except Exception as e:
+                if stopped.not_the_maps(e):
+                    raise
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
     return made
 
