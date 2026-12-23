@@ -63,3 +63,11 @@ def test_a_way_lets_go_leaves_wider_takes_more_trees_across_it():
     made = lines.lay(fr, z, plan, wall({3}), (0, 7), (0, 7))
     across = {plan.cells["npc:2"]} | set(plan.trees)
     assert len(across) == 2 and lines._parted(z["walked"], None, across, (0, 7), {"npc:1": (6, 1)}) == {"npc:1"} and made == []
+
+
+def test_a_line_shuts_the_water_beside_the_way_too():
+    """Wave 3's real Route 23: the checks surf round a line laid on land alone."""
+    fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3, 4)])
+    z = zone([], walked=wall({4}), water={(5, 3)})
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (4, 3), "trigger:3,3": (4, 3), "trigger:4,3": (4, 3)}, {}, [])
+    assert set(lines.lay(fr, z, plan, wall({2, 3, 4}), (0, 7), (0, 7))[0]["cells"]) == {(4, 3), (5, 3)}

@@ -134,3 +134,12 @@ def test_a_straight_walk_that_ends_away_from_everything_keeps_its_steps():
     z = {"walked": {(x, y) for x in range(12) for y in range(12)}, "spots": []}
     got = walks.lay(walks.Found([walk], []), fr, z, anchors.Anchored({"npc:9": (3, 2)}, {}, []))
     assert got.walks[0]["ends"] == [{"from": [3, 2], "to": [3, 9]}] and got.faults == []
+
+
+def test_a_guides_long_walk_ends_by_the_anchor_it_leads_to():
+    """Pewter: the guide leads ten cells past the last thing near him."""
+    fr = place(cells=[0x3000] * 400, behaviors=[0] * 400, tiles=["a" * 20] * 20, npcs=[{"local_id": 9, "at": [0, 0]}])
+    walk = {"label": "Made_Movement_Lead", "actor": 1, "steps": ["right"] * 12, "kind": "turn", "ends": [((0, 0), (12, 0))]}
+    z = {"walked": {(x, y) for x in range(20) for y in range(20)}, "spots": []}
+    got = walks.lay(walks.Found([walk], []), fr, z, anchors.Anchored({"npc:9": (0, 2)}, {}, []))
+    assert got.faults == [] and got.walks[0]["ends"] == [{"from": [0, 2], "to": [12, 2]}]
