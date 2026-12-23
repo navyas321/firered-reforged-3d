@@ -2519,6 +2519,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sheets_cell_follows_its_curve_and_its_own_first_frame() {
+        let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"picture":{{"file":"p","across":8,"down":1,"frames":8{more}}}}}"#)).sprites(frame, anchor)[0].cell;
+        let falls = r#","frames_at":[[0,1],[1,0]]"#;
+        assert_eq!((of(falls, 0.), of(falls, 19.)), (7, 0));
+        // By a frame rate: a cell every two frames at 15 a second.
+        assert_eq!((of(r#","fps":15"#, 0.), of(r#","fps":15"#, 6.), of(r#","fps":15"#, 18.)), (0, 3, 1));
+        let own = of(r#","first_random":[0.5,0.5]"#, 0.);
+        assert_eq!(own, 4);
+    }
+
+    #[test]
     fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[

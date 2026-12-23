@@ -375,3 +375,16 @@ def test_a_grid_that_is_not_stretched_is_as_said_whatever_its_cells_shape():
     t = system(UVModule={'enabled': True, 'tilesX': 8, 'tilesY': 1})
     e = bd_particles.emitter('made', t, picture=(512, 256))
     assert e['sheet'] == [8, 1] and 'unread' not in e and 'quarter' not in e
+
+
+def test_the_frame_over_time_is_read_as_its_curve_and_the_start_frame_as_a_range():
+    def of(**more):
+        return bd_particles.emitter('made', system(UVModule=dict({'enabled': True, 'tilesX': 8, 'tilesY': 1}, **more)))
+    def curve(*keys):
+        return {'minMaxState': 1, 'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}}
+    assert of(frameOverTime=curve((0.0, 1.0), (1.0, 0.0)))['frames_at'] == [[0.0, 1.0], [1.0, 0.0]]
+    assert 'frames_at' not in of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)))
+    e = of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)), startFrame={'minMaxState': 3, 'scalar': 0.5, 'minScalar': 0.0})
+    assert e['first_random'] == [0.0, 0.5]
+    assert of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)), timeMode=2, fps=15.0)['fps'] == 15.0
+    assert 'sheet time' in of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)), timeMode=1)['unread']
