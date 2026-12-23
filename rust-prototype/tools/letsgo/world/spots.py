@@ -32,9 +32,10 @@ def covered(at, size, turn):
     return [[x, z] for z in zs for x in xs]
 
 
-def spots(zone, lists, origin, width, height):
+def spots(zone, lists, origin, width, height, grass_of=None):
     """`lists` {list number: rows}. The number <n> of an id counts the rows of the kind in the file's order, those left out included, so
-    an id stays the same however much of a zone is read. A row with no place, or outside the zone's grid, is left out."""
+    an id stays the same however much of a zone is read. A row with no place, or outside the zone's grid, is left out. A patch of tall grass is
+    one row with one clump's model: with `grass_of(row)`, its spot names the cells the patch covers, and the clump stands on each."""
     out, count = [], {}
     for number in sorted(KINDS):
         kind = KINDS[number]
@@ -65,6 +66,8 @@ def spots(zone, lists, origin, width, height):
                 if model is None:
                     continue
                 s.update(model=model, turn=round(row['yaw'], 3), scale=[round(v, 4) for v in row['scale']])
+                if grass_of and patch_of(row['strings']):
+                    s['cells'] = grass_of(row)
             out.append(s)
     return out
 

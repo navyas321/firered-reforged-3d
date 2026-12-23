@@ -13,9 +13,9 @@ import re
 import shutil
 import sys
 
-import stopped
-
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
+import stopped  # noqa: E402
 for folder in ('layers', 'world'):
     sys.path.append(os.path.join(HERE, folder))
 

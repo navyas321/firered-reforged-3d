@@ -4589,4 +4589,11 @@ mod own_water_tests {
         assert!(shader.contains(&format!("const F_OWN_WATER: u32 = {}u;", super::F_OWN_WATER)));
         assert!(shader.contains("deep = lg.deep.rgb;") && shader.contains("shallow = lg.base.rgb;"));
     }
+
+    #[test]
+    fn a_made_world_s_water_shows_its_flecks_from_the_third_slot() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("(lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u"), "the made world's water alone, and only with a picture");
+        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t)"));
+    }
 }
