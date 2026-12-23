@@ -92,3 +92,13 @@ def test_a_trainer_who_looks_about_or_faces_a_wall_in_firered_too_is_no_fault():
     fr["npcs"][0]["movement"] = "MOVEMENT_TYPE_LOOK_AROUND"
     z = zone([spot("s", "trainer", (2, 3), facing=(0, 1))], walked=room() - {(2, 4)})
     assert run(fr, z, made({"npc:1": (2, 3)}, spot_of={"npc:1": "s"})) == []
+
+
+def test_a_trainer_lets_gos_facing_turns_to_a_wall_faces_as_in_firered():
+    z = zone([spot("s", "trainer", (2, 3), facing=(0, 1))], walked=room() - {(2, 4)})
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_UP", trainer_sight="3")])
+    plan = made({"npc:1": (2, 3)}, spot_of={"npc:1": "s"})
+    assert checks.faces(fr, z, plan, room()) == {"npc:1": "north"}
+    assert run(fr, z, plan) == []
+    z["spots"][0]["facing"] = (1, 0)
+    assert checks.faces(fr, z, plan, room()) == {}, "Let's Go's own facing sees something: kept"

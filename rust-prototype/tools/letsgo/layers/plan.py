@@ -23,6 +23,7 @@ class Place(NamedTuple):
     walks: list
     named: list
     stands: list  # cells a row puts a made stand on (seat 2 makes it): blocked, with a thing on it
+    faces: dict  # trainers turned: event -> side
 
 
 class Plan(NamedTuple):
@@ -89,7 +90,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
     laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands)
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -128,7 +129,7 @@ def write(got, folder):
         made = {"format": 1, "zone": p.zone, "firered": name.split("@")[0], "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
-                "stands": [list(c) for c in p.stands]}
+                "stands": [list(c) for c in p.stands], "faces": p.faces}
         with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
 

@@ -49,7 +49,7 @@ def test_the_anchored_cells_are_written_a_file_a_zone(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": [],
-                    "triggers": [], "walks": [], "named": [], "stands": []}
+                    "triggers": [], "walks": [], "named": [], "stands": [], "faces": {}}
 
 
 def test_the_walks_and_the_lines_are_laid_with_the_places(tmp_path):
