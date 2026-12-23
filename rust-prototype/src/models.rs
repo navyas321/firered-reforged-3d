@@ -110,6 +110,8 @@ pub(super) struct Character {
     bows_seen: u32,
     /// When the hit that blinks this Pokemon began (the game's seconds), for the 32 frames of FireRed's blink.
     hit_at: Option<f32>,
+    /// The last clip asking of a made move that was taken up (`Player::made_clip`).
+    clip_seen: u32,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
@@ -3825,7 +3827,7 @@ pub(super) fn update(
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
-                    Some(battle_director::Act::Hit { side }) if *side == i => {
+                    Some(battle_director::Act::Hit { side }) if *side == i && !director.player.made_hurt[i] => {
                         root.action = Some((4, now + HURT_SECS));
                         root.acting = true;
                         root.hit_at = Some(now);
@@ -3835,6 +3837,18 @@ pub(super) fn update(
                         root.acting = true;
                     }
                     _ => {}
+                }
+                // A made move's own clips, each as its step comes (made_move.rs).
+                let (asked, hurt) = director.player.made_clip[i];
+                if directed && asked != root.clip_seen {
+                    root.clip_seen = asked;
+                    if hurt {
+                        root.action = Some((4, now + HURT_SECS));
+                        root.acting = true;
+                    } else if root.action.is_some_and(|(m, _)| m == 4) {
+                        root.action = None;
+                        root.acting = false;
+                    }
                 }
                 if directed && director.player.gone[i] && !root.acting {
                     root.action = None;
@@ -4549,7 +4563,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {

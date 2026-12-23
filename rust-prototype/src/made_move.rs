@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 /// The file's lengths are the game's units, 100 to a metre.
 const UNIT: f32 = 0.01;
+/// The games' number for a Pokemon's hurt clip.
+const HURT_MOTION: u32 = 16;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
 const MOST: usize = 200;
 
@@ -40,6 +42,8 @@ pub struct Step {
     pub power_from: f32,
     pub power_to: f32,
     pub toward: usize,
+    /// A Pokemon's clip by the game's number.
+    pub motion: u32,
     pub offset: [f32; 3],
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
@@ -463,11 +467,35 @@ impl Made {
         (to - from) / self.rate
     }
 
-    /// When the move lands: its first knock back, else its damage.
+    /// When the move lands: the target's own hurt clip, else its first knock back, else its damage.
     pub fn hit_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
         let first = |what: &str| self.steps.iter().find(|s| s.what == what && s.at >= from && s.at <= to).map(|s| s.at);
-        first("knock_back").or_else(|| first("damage")).map_or(self.secs(turn) * 0.6, |f| (f - from) / self.rate)
+        let hurt = self.steps.iter().find(|s| s.what == "motion" && s.who == 1 && s.motion == HURT_MOTION && s.at >= from && s.at <= to).map(|s| s.at);
+        hurt.or_else(|| first("knock_back")).or_else(|| first("damage")).map_or(self.secs(turn) * 0.6, |f| (f - from) / self.rate)
+    }
+
+    /// The clip the move last asked of the user and of the target at a frame of hit `turn`, as (which step, hurt or not): the game's
+    /// clip 16 and a knock back are the hurt, clip 0 the wait. Other clips by number are not played.
+    pub fn clips(&self, turn: u8, frame: f32) -> [Option<(usize, bool)>; 2] {
+        let (from, _) = self.span(turn);
+        let mut out = [None; 2];
+        for (n, s) in self.steps.iter().enumerate().filter(|(_, s)| s.at >= from && s.at <= frame) {
+            let hurt = match s.what.as_str() {
+                "knock_back" => true,
+                "motion" if s.motion == HURT_MOTION => true,
+                "motion" if s.motion == 0 => false,
+                _ => continue,
+            };
+            out[s.who.min(1)] = Some((n, hurt));
+        }
+        out
+    }
+
+    /// Whether the move itself shows the target hurt, so the battle's own hurt clip and blink stand down.
+    pub fn hurts_target(&self, turn: u8) -> bool {
+        let (from, to) = self.span(turn);
+        self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.

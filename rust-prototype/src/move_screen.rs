@@ -95,6 +95,8 @@ pub(super) struct Last {
     backdrop_key: Option<(move_tasks::Backdrop, Vec3, Quat)>,
     tint_key: Option<([f32; 4], Vec3, Quat, f32)>,
     ground_key: Option<[f32; 3]>,
+    /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
+    clips: [Option<usize>; 2],
 }
 
 /// The metres one pixel of FireRed's screen is: on the stage's ground, and at the camera's distance.
@@ -150,6 +152,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let rest = held.map(|h| if h { move_tasks::Pose::GONE } else { move_tasks::Pose::REST });
         player.mon_pose = rest;
         player.boxes_hidden = [false; move_tasks::SIDES];
+        player.made_hurt = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -177,6 +180,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         last.side = look.side;
         last.charging = look.charging;
         last.ends_hidden = move_tasks::ends_hidden(&look.move_id, turn, &ctx);
+        last.clips = [None; 2];
     }
     // A charge turn begins with its user on the stage; every other look begins gone only for a user the engine says is away.
     let held = !look.charging && player.held_gone[look.side];
@@ -189,7 +193,19 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     }
     // A move played as its game made it does with the screen and the Pokemon what its own file says, none of FireRed's.
     if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
-        out = made_out(m, m.frame(look.turn, look.t), [look.side, target_side], heights, &m_spots);
+        let frame = m.frame(look.turn, look.t);
+        out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
+        player.made_hurt = [false; move_tasks::SIDES];
+        player.made_hurt[target_side] = m.hurts_target(look.turn);
+        // A clip the move asks for is handed on once, as its step comes; a look on the user alone has one Pokemon.
+        for (who, asked) in m.clips(look.turn, frame).into_iter().enumerate().take(if look.at_self { 1 } else { 2 }) {
+            let Some((step, hurt)) = asked else { continue };
+            if last.clips[who] != Some(step) {
+                last.clips[who] = Some(step);
+                let b = [look.side, target_side][who];
+                player.made_clip[b] = (player.made_clip[b].0.wrapping_add(1), hurt);
+            }
+        }
     }
     player.mon_pose = out.pose;
     player.boxes_hidden = out.boxes_hidden;

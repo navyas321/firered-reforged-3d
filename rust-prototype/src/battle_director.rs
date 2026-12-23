@@ -1446,6 +1446,10 @@ pub(super) struct Player {
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
     /// The health boxes a made move has put out of sight, set by move_screen.rs like `mon_pose`.
     pub boxes_hidden: [bool; 4],
+    /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
+    /// move itself shows, so the battle's own hurt clip and blink stand down.
+    pub made_clip: [(u32, bool); 4],
+    pub made_hurt: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
