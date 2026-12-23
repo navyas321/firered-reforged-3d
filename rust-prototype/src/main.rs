@@ -44,6 +44,7 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_light;
 mod made_material;
 mod made_play;
 mod move_screen;
@@ -129,6 +130,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod feedback;
 mod darkness;
 mod battle_start;
 mod versus_backdrop;
@@ -1436,6 +1438,10 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(made_light::plugin())
+        .add_systems(Startup, made_light::setup)
+        .add_systems(Update, made_light::apply.after(made_play::draw))
+        .add_systems(Update, made_light::shadows.after(made_play::draw))
         .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
@@ -1641,6 +1647,11 @@ fn main() {
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
         .add_systems(Update, made_play::pose.after(made_play::draw))
+        // The screen's feedback of a made move (feedback.rs).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
+        .add_systems(Startup, feedback::setup)
+        .add_systems(Update, feedback::update.after(made_play::draw))
+        .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
@@ -3145,7 +3156,7 @@ mod font_safe_tests {
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the
 /// 3D scene shows. The scene itself is a full-window UI image, so that one root stays visible.
 /// Only for that one run; normal play always shows the text box.
-fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>)>) {
+fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<feedback::FeedbackPass>)>) {
     for (mut visibility, is_scene) in &mut roots {
         let want = if is_scene { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {

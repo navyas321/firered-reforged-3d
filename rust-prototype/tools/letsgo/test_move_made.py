@@ -87,6 +87,27 @@ def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_
     assert made.make_bd(broken, system, str(tmp_path), moves=(6,)) == []
 
 
+def test_a_system_brilliant_diamonds_move_names_and_the_game_does_not_hold_shows_nothing(tmp_path):
+    def command(name, group):
+        return {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': [name]}]},
+                'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': group}
+
+    def system(stem, images):
+        if stem == 'gone':
+            raise FileNotFoundError(stem)
+        return [{'name': 'a'}]
+
+    assert made.make_bd(lambda n: [command('a/held.ptcl', 1), command('a/gone.ptcl', 2)], system, str(tmp_path), moves=(5,)) == [5]
+    held = json.load(open(tmp_path / 'made' / '5.json'))
+    assert held['files'] == {'held.ptcl': [{'name': 'a'}], 'gone.ptcl': []}
+    assert made.lacks(held['move'], held['files'], {}) == []
+    # A move none of whose effects are in the game keeps our look.
+    assert made.make_bd(lambda n: [command('a/gone.ptcl', 1)], system, str(tmp_path), moves=(6,)) == [6]
+    bare = json.load(open(tmp_path / 'made' / '6.json'))
+    assert made.lacks(bare['move'], bare['files'], {}) == ['none of its effects are in the game']
+    assert made.lacks(bare['move'], bare['files'], {'m': 'made/models/bd-m.glb'}) == []
+
+
 def test_every_move_is_given_to_one_game_or_keeps_ours_and_lets_gos_comes_first():
     numbers = range(1, 11)
     lets_go, diamond = {1, 2, 3, 4}, {3, 4, 5, 6, 7}
@@ -114,12 +135,22 @@ def test_only_a_whole_move_goes_on_the_widened_list():
            ('sound', {'waves': ['made/sounds/lg-1.wav']})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
-    assert made.lacks(move(('turn_to', {}), ('float', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
-        'a model not made', 'step float', 'step motion', 'unread 0x37x']
+    assert made.lacks(move(('turn_to', {}), ('camera_twist', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
     # A move's own sound counts only once its wave is made.
     assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
+    # The user's clip by an attack's number is its attack clip, where no other step starts that one.
+    assert made.lacks(move(('motion', {'who': 0, 'motion': 31})), {}, {}) == []
+    assert made.lacks(move(('attack_motion', {'who': 0, 'motion': 31}), ('motion', {'who': 0, 'motion': 31})), {}, {}) == ['step motion']
+    assert made.lacks(move(('motion', {'who': 1, 'motion': 31})), {}, {}) == ['step motion']
+    assert made.lacks(move(('visible_all', {'visible': 0})), {}, {}) == []
+    assert made.lacks(move(('particle_follow_model', {'model': 3, 'on_pos': 1})), {}, {}) == []      # drawn (made_move.rs)
+    assert made.lacks(move(('feedback_on', {'visible': 1}), ('feedback', {'weight': 0.5})), {}, {}) == []      # drawn (feedback.rs)
+    # A turn to a special spot is played for spot 1 alone (the other side's middle); another spot's place is not known.
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 1})), {}, {}) == []
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == ['step turn_special']
 
     # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
     def read(number, game):
@@ -128,3 +159,99 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         return move(*hit, unread=['0x99'] if number == 2 else []), files, {}
 
     assert made.whole_list(range(1, 6), {1, 2}.__contains__, {2, 3, 4}.__contains__, read) == ([1], [3])
+
+
+def test_a_models_animation_steps_pass_when_they_name_its_own_clip_from_its_start():
+    def move(*more):
+        steps = [{'do': 'model', 'at': 33, 'to': 50, 'handle': 4, 'file': 'made_hand.gfbmdl'}]
+        return {'steps': steps + [dict(at=33, to=50, handle=4, **m) for m in more], 'unread': []}
+
+    models = {'made_hand.gfbmdl': 'made/models/made_hand.glb'}
+    own = [{'do': 'model_clip', 'file': 'made_hand.gfbanmcfg'}, {'do': 'model_state', 'state': 'made_hand'}]
+    assert made.lacks(move(*own), {}, models) == []
+    assert made.lacks(move({'do': 'model_clip', 'index': 0}), {}, models) == []         # Brilliant Diamond's: the first
+    for other in ({'do': 'model_clip', 'file': 'made_foot.gfbanmcfg'}, {'do': 'model_clip', 'index': 1},
+                  {'do': 'model_state', 'state': 'made_open'}, {'do': 'model_state'}):
+        assert made.lacks(move(other), {}, models) == ['step ' + other['do']]
+    late = {'steps': move()['steps'] + [{'do': 'model_clip', 'at': 40, 'to': 50, 'handle': 4, 'file': 'made_hand.gfbanmcfg'}], 'unread': []}
+    assert made.lacks(late, {}, models) == ['step model_clip']
+    stray = {'steps': move()['steps'] + [{'do': 'model_clip', 'at': 33, 'to': 50, 'handle': 9, 'file': 'made_hand.gfbanmcfg'}], 'unread': []}
+    assert made.lacks(stray, {}, models) == ['step model_clip']
+
+
+def test_a_pokemons_cry_is_played_and_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'cry', 'at': 5, 'to': 5}], 'unread': []}, {}, {}) == []
+
+
+def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_the_gate_passes(tmp_path, monkeypatch):
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    whole = timeline(record(30, 30, 10, 0x14, (0, 41)))
+    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):     # 0x1b: a record nobody reads
+        (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
+    manifest = {'particles': {}, 'models': {}, 'moves': {'26': {}, '45': {}, '46': {}}}
+    out = tmp_path / 'out'
+    (out / 'made').mkdir(parents=True)
+
+    def left(name, game):
+        (out / 'made' / name).write_text('{"move":{"game":"%s"}}' % game)
+
+    def held():
+        return sorted(p.name for p in (out / 'made').glob('*.json'))
+
+    assert made.SETUP_MOVES == 'three'
+    left('99.json', 'letsgo')
+    left('172.json', 'bdsp')
+    assert made.make(str(waza), str(out), manifest) == [26]            # of the three, those there are
+    assert held() == ['172.json', '26.json']                           # an older run's file of this game's goes, the other game's stays
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    left('46.json', 'letsgo')
+    assert made.make(str(waza), str(out), manifest) == [26, 45]        # 46 keeps our look: something would be left out
+    assert held() == ['172.json', '26.json', '45.json']
+    # Moves named by hand are written as they are, and nothing else is touched.
+    assert made.make(str(waza), str(out), manifest, moves=(46,)) == [46]
+    assert held() == ['172.json', '26.json', '45.json', '46.json']
+
+
+def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeypatch):
+    names = ['ew001', 'ew005', 'ew005_turn', 'ew172', 'readme']
+    assert made.bd_numbers(names, lets_go={1}) == made.BD_MOVES
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    assert made.bd_numbers(names, lets_go={1}) == (5, 172)
+    command = {'Macro': {'Name': 'MadeUpCommand', 'Values': []}, 'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+    assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,), gated=True) == []
+    assert not (tmp_path / 'made' / '5.json').exists()
+    assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,)) == [5]
+
+
+def test_a_pokemon_let_off_the_ground_is_moved_in_height_and_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'float', 'at': 5, 'to': 5, 'who': 0, 'on': 1}], 'unread': []}, {}, {}) == []
+
+
+def test_the_radial_blur_and_the_backdrops_switch_leave_nothing_out():
+    steps = [{'do': 'blur_on', 'at': 1, 'to': 1, 'visible': 1}, {'do': 'blur', 'at': 2, 'to': 4}, {'do': 'background', 'at': 5, 'to': 5, 'visible': 0}]
+    assert made.lacks({'steps': steps, 'unread': []}, {}, {}) == []
+
+
+def test_a_model_asked_for_a_state_it_has_is_whole():
+    steps = [{'do': 'model', 'at': 1, 'to': 50, 'handle': 3, 'file': 'x/made.gfbmdl'},
+             {'do': 'model_state', 'at': 9, 'to': 9, 'handle': 3, 'state': 'made_open'}]
+    move, models = {'steps': steps, 'unread': []}, {'x/made.gfbmdl': 'models/made.glb'}
+    assert made.lacks(move, {}, models, {'x/made.gfbmdl': ['Play', 'made_open']}) == []
+    assert made.lacks(move, {}, models, {'x/made.gfbmdl': ['Play', 'made_shut']}) == ['step model_state']
+    held = {'made': {'file': 'models/made.glb', 'complete': True, 'clips': ['Play', 'made_open']}}
+    assert made.states_of(models, held) == {'x/made.gfbmdl': ['Play', 'made_open']}
+
+
+def test_a_models_light_leaves_nothing_out():
+    steps = [{'do': 'model_light', 'at': 5, 'to': 5, 'handle': 3, 'dir': [0.0, -1.0, 0.0]}]
+    assert made.lacks({'steps': steps, 'unread': []}, {}, {}) == []
+
+
+def test_the_particles_tint_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'tint_particles', 'at': 1, 'to': 1}], 'unread': []}, {}, {}) == []
+
+
+def test_a_pokemons_shadow_taken_away_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'shadow_visible', 'at': 1, 'to': 1, 'who': 0, 'visible': 0}], 'unread': []}, {}, {}) == []

@@ -701,7 +701,8 @@ pub(super) fn setup(
         bevy::render::view::Hdr,
         Transform::default(),
     ));
-    c.spawn((Camera2d, IsDefaultUiCamera));
+    // Order 1: the feedback's composing camera (feedback.rs) stands between the scene's (-1) and this one.
+    c.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     c.spawn((
         ImageNode::new(image),
         GlobalZIndex(-100),
