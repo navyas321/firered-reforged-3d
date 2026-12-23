@@ -120,3 +120,19 @@ def test_no_land_is_made_of_ground_bare_land_or_the_shore():
     assert acts.land(bare, ["~" * 8] * 6, {}) == ([], [])
     place = sea({(1, 1): 0x02})
     assert acts.land(place, ["." * 8] * 6, {}) == ([], [])
+
+
+def test_an_islet_that_would_reach_past_the_zone_is_brought_inside_it_whole():
+    """Route 21 north: 14 of its 36 grass cells fell off the zone's edge. Every one is laid."""
+    place = sea({(0, 1): 0x02, (1, 1): 0x02, (2, 1): 0x02}, [{"local_id": 1, "at": [2, 1]}])
+    land, grass = acts.land(place, ["~" * 8] * 6, {"npc:1": (0, 3)})
+    assert sorted(grass) == [[0, 3], [1, 3], [2, 3]] == sorted(land)
+
+
+def test_a_thing_firered_has_on_dry_land_never_stands_on_water():
+    """Route 12: a fisher anchored onto the sea beside his pier goes to the nearest free walked cell; a swimmer stays."""
+    place = sea({(1, 1): 0, (2, 1): 0}, [{"local_id": 1, "at": [1, 1]}, {"local_id": 2, "at": [5, 5]}, {"local_id": 3, "at": [2, 1]}])
+    rows = ["~" * 8] * 5 + [".." + "~" * 6]
+    cells = {"npc:1": (4, 4), "npc:2": (6, 5), "npc:3": (1, 5)}
+    acts.ashore(place, cells, rows, {(0, 5), (1, 5)})
+    assert cells == {"npc:1": (0, 5), "npc:2": (6, 5), "npc:3": (1, 5)}
