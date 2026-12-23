@@ -10,6 +10,7 @@ import anchors
 ACTS = frozenset(range(0x81, 0x84)) | frozenset(range(0x85, 0xA4)) - {0x9C, 0x9D}
 FACING_NORTH = frozenset((0x86, 0x87, 0x88, 0x8D, 0x8E))  # answer only one who faces north
 PC = 0x83
+FALL, TALL_GRASS = 0x66, 0x02  # MB_FALL_WARP, MB_TALL_GRASS
 # FireRed's behaviour -> the words of Let's Go's part names that are that kind (a name's words: `bm_shelf05_1` holds bm and shelf)
 KINDS = {0x81: "bookshelf books shelf woodshelf", 0x82: "shelf showcase shelfglass", 0x83: "pc", 0x85: "map", 0x86: "tv", 0x89: "shelf woodshelf kitchenset",
          0x8A: "kitchen kitchenset cookware microwave", 0x8B: "shelf woodshelf", 0x8C: "dish plate", 0x8D: "moniter tv", 0x8E: "board whiteboard",
@@ -40,6 +41,37 @@ def _pieces(place):
                     del cells[(x + dx, y + dy)]
                     piece.append((x + dx, y + dy))
         out.append((behavior, sorted(piece, key=lambda c: (c[1], c[0]))))
+    return out
+
+
+def falls(place, cells):
+    """The acts rows of FireRed's holes: a made cell has no behaviour, so each hole's warp, on the cell it is laid on, says it is one."""
+    width = len(place["tiles"][0])
+    out = []
+    for w in place.get("warps", []):
+        x, y = w["at"]
+        at = cells.get("warp:%d,%d" % (x, y))
+        if at and place["behaviors"][y * width + x] == FALL and {"cell": list(at), "behavior": FALL} not in out:
+            out.append({"cell": list(at), "behavior": FALL})
+    return out
+
+
+def grass(place, zone, walked, pairs):
+    """FireRed's tall grass on a zone where Let's Go has none: each cell moved as its nearest anchored thing was (`pairs`: (FireRed's cell,
+    the plan's)), then the nearest walked cell no grass lies on yet. -> [[x, z]]."""
+    width = len(place["tiles"][0])
+    theirs = [(i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == TALL_GRASS]
+    if zone.get("grass") or not pairs:
+        return []
+    free, out = set(walked), []
+    for x, y in theirs:
+        fr, to = min(pairs, key=lambda p: (abs(p[0][0] - x) + abs(p[0][1] - y), p))
+        want = (to[0] + x - fr[0], to[1] + y - fr[1])
+        if not free:
+            break
+        cell = min(free, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]))
+        free.remove(cell)
+        out.append(list(cell))
     return out
 
 
