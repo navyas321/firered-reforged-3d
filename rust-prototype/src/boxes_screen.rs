@@ -299,6 +299,8 @@ fn put_down(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<
     let Some((from_box, from)) = screen.held.take() else { return Ok(()) };
     let (to_box, to) = (screen.box_id, screen.cursor);
     let party_len = state.party.len();
+    // what the quest log is told of it: read before anything moves
+    let told = quest_told(state, (from_box, from), (to_box, to));
     let refused = match (from, to) {
         (Place::Party(a), Place::Party(b)) => {
             if a < party_len && party_len > 0 {
@@ -314,8 +316,27 @@ fn put_down(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<
     if let Some(r) = refused {
         super::sound_device::ask("menu.refuse");
         screen.line = Some(refusal_line(r).to_string());
+    } else {
+        state.quest_events.extend(told);
     }
     Ok(())
+}
+
+/// The species at a place of the box screen: `None` for an empty one.
+fn species_at(state: &State, box_id: usize, at: Place) -> Option<u16> {
+    match at {
+        Place::Party(i) => state.party.get(i).map(|m| m.species),
+        Place::Box(k) => state.storage.boxes.get(box_id).and_then(|b| b.get(k)).and_then(Option::as_ref).map(|b| b.species),
+    }
+    .filter(|s| *s != 0)
+}
+
+/// What the quest log is told of the held Pokémon going from one place to another (`quest_log_uses::box_event`).
+fn quest_told(state: &State, from: (usize, Place), to: (usize, Place)) -> Option<(u16, Vec<u16>)> {
+    let side = |(box_id, at): (usize, Place)| matches!(at, Place::Box(_)).then_some(box_id as u8);
+    let moved = species_at(state, from.0, from.1)?;
+    let there = if from == to { return None } else { species_at(state, to.0, to.1) };
+    firered_native_prototype::quest_log_uses::box_event(side(from), side(to), moved, there)
 }
 
 /// A boxed Pokémon's name as the screen shows it.
@@ -578,6 +599,17 @@ pub(super) fn open_summary(screen: &mut BoxesScreen, session: &mut Session, team
 fn press_a(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(), String> {
     if let Some(sel) = screen.actions.take() {
         let (box_id, at) = (screen.box_id, screen.cursor);
+        // STORE and WITHDRAW: what the quest log is told of them, read before anything moves
+        let told = (sel == STORE)
+            .then(|| species_at(state, box_id, at))
+            .flatten()
+            .and_then(|moved| {
+                let (from, to) = match at {
+                    Place::Party(_) => (None, Some(box_id as u8)),
+                    Place::Box(_) => (Some(box_id as u8), None),
+                };
+                firered_native_prototype::quest_log_uses::box_event(from, to, moved, None)
+            });
         let result = match (sel, at) {
             (MOVE, _) => {
                 screen.held = Some((box_id, at));
@@ -611,6 +643,8 @@ fn press_a(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(
         if let Some(r) = result? {
             super::sound_device::ask("menu.refuse");
             screen.line = Some(refusal_line(r).to_string());
+        } else {
+            state.quest_events.extend(told);
         }
         return Ok(());
     }
@@ -837,6 +871,38 @@ pub(crate) mod tests {
         assert_eq!(refusal_line(BoxRefusal::LastFighter), "That's your last POKéMON!");
         assert_eq!(refusal_line(BoxRefusal::MailStore), "MAIL can't be stored!");
     }
+    /// Every way a Pokemon moves through the PC is queued for the quest log (BUG-60070986).
+    #[test]
+    fn what_the_pc_does_with_a_pokemon_is_queued_for_the_quest_log() {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        use firered_native_prototype::quest_log::ev;
+        let data = Data::source();
+        let mut st = State::new(&data, 3, 1);
+        for _ in 0..3 {
+            let m = Pokemon::create(&data, &mut st.rng, data.ids["SPECIES_PIDGEY"], 5, 31, None, OtId::Player, st.trainer_id).unwrap();
+            st.party.push(m);
+        }
+        let mut s = BoxesScreen::default();
+        s.open_keeping(true);
+        // DEPOSIT from the card's list, then MOVE it to another place of the same box
+        s.cursor = Place::Party(2);
+        s.actions = Some(STORE);
+        press_a(&mut s, &data, &mut st).unwrap();
+        let at = st.storage.boxes[s.box_id].iter().position(Option::is_some).unwrap();
+        (s.cursor, s.line) = (Place::Box(at), None);
+        s.actions = Some(MOVE);
+        press_a(&mut s, &data, &mut st).unwrap();
+        s.cursor = Place::Box(at + 3);
+        press_a(&mut s, &data, &mut st).unwrap();
+        // MOVE it onto a party member: the two change places
+        s.actions = Some(MOVE);
+        press_a(&mut s, &data, &mut st).unwrap();
+        s.cursor = Place::Party(1);
+        press_a(&mut s, &data, &mut st).unwrap();
+        let ids: Vec<u16> = st.quest_events.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [ev::DEPOSITED_MON_PC, ev::MOVED_MON_WITHIN_BOX, ev::SWITCHED_PARTY_MON_FOR_PC_MON]);
+    }
+
     fn total(st: &State) -> usize {
         st.party.len() + st.storage.boxes.iter().flatten().flatten().count()
     }

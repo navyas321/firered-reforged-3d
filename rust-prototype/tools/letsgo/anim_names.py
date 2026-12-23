@@ -68,6 +68,8 @@ def resolve(files, hashes):
             continue
         try:
             a = gfbanm.load(d)
+        except MemoryError:
+            raise
         except Exception:
             continue
         if a['frames'] > 0 and a['bones']:
