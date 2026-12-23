@@ -132,7 +132,7 @@ const TRIES: u8 = 3;
 
 /// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
 /// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
-pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
+pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, _plain: &super::scenery_loaded::UnswappedMeshes, _parents: &Query<&ChildOf>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
     let mut mine = pieces.iter().filter(|(piece, ..)| piece.0 == tag).peekable();
     if mine.peek().is_none() {
         return 1;
@@ -1255,7 +1255,7 @@ mod tests {
             assert_eq!(app.world().get::<GivenUp>(root).is_some(), bad == 99, "given up only when every try failed");
             if bad == 99 {
                 let left = app.world_mut()
-                    .run_system_once(|pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, 7))
+                    .run_system_once(|pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, plain: crate::scenery_loaded::UnswappedMeshes, parents: Query<&ChildOf>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &plain, &parents, &spawner, 7))
                     .unwrap();
                 assert_eq!(left, 0, "nothing waits for what was given up");
             }
@@ -1279,7 +1279,7 @@ mod tests {
         let tag = crate::presentation::map_tag("pallet");
         let left = |app: &mut App, tag: u64| {
             app.world_mut()
-                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
+                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, plain: crate::scenery_loaded::UnswappedMeshes, parents: Query<&ChildOf>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &plain, &parents, &spawner, tag))
                 .unwrap()
         };
         assert_eq!((left(&mut app, tag), left(&mut app, tag ^ 1)), (1, 1), "the model on its way; a place with nothing spawned");
@@ -1288,6 +1288,16 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(left(&mut app, 7), 0, "a placed piece is not waited for");
+        // One whose mesh still wears the file's plain material is (a hedge without its leaves, a tree torn): until the swap has dressed it.
+        let piece = app.world_mut().spawn(ZonePiece(8)).id();
+        let placed = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+        app.world_mut().entity_mut(piece).insert(SceneRoot(placed));
+        let mesh = app.world_mut().spawn((ChildOf(piece), MeshMaterial3d(Handle::<StandardMaterial>::default()), bevy::gltf::GltfMaterialExtras { value: "{}".into() })).id();
+        app.update();
+        app.update();
+        assert_eq!(left(&mut app, 8), 1, "its mesh is still plain");
+        app.world_mut().entity_mut(mesh).insert(crate::letsgo_material::LgSeen);
+        assert_eq!(left(&mut app, 8), 0, "dressed");
     }
 
     /// The word on a long darkness is in the game's own type, as every other word on the screen.

@@ -235,7 +235,7 @@ pub(super) fn lost_line(map: &str, i: usize, file: &str, l: &Lost) -> String {
 }
 
 /// The glTF meshes that carry Let's Go extras and have not been given their field material (no marker yet), with their material.
-type UnswappedMeshes<'w, 's> = Query<
+pub(super) type UnswappedMeshes<'w, 's> = Query<
     'w,
     's,
     (Entity, Option<&'static bevy::gltf::GltfMaterialName>, &'static MeshMaterial3d<StandardMaterial>),
@@ -1029,6 +1029,11 @@ mod tests {
     /// The game's own drawing systems and the signal on `map` as a made zone, the old map file of the place lying beside the made world
     /// (a player's folder holds both). Returns what the signal says before anything of the zone can be drawn, and after.
     fn a_made_zone_s_signal(map: &str) -> (bool, bool, Vec<String>) {
+        a_made_zone_s_signal_with(map, &|_| {})
+    }
+
+    /// The same, with `meanwhile` done to the world once the zone stands.
+    fn a_made_zone_s_signal_with(map: &str, meanwhile: &dyn Fn(&mut App)) -> (bool, bool, Vec<String>) {
         use crate::zone_scene::ZoneScenes;
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-zone-scenery-{map}-{}", firered_native_prototype::test_run_id()));
         for f in [format!("world/models/{map}.glb"), format!("fx/{map}_0.glb")] {
@@ -1113,6 +1118,8 @@ mod tests {
         app.world_mut().insert_resource(ZoneScenes(Some((dir.join("world"), "world".into()))));
         app.world_mut().resource_mut::<Simulation>().dirty = true;
         settle(&mut app);
+        meanwhile(&mut app);
+        app.update();
         let loaded = app.world().resource::<SceneryLoaded>();
         (before, loaded.is(map), loaded.waiting.clone())
     }
@@ -1126,6 +1133,22 @@ mod tests {
             assert!(!before || map == "pallet", "{map}: loaded with nothing of the zone drawn");
             assert!(after, "{map}: the zone is drawn and the signal stays false: {waiting:?}");
         }
+    }
+
+    /// A made zone whose mesh still wears the file's plain material is not loaded: a picture taken then shows a hedge without its leaves.
+    #[test]
+    fn a_made_zone_s_plain_mesh_is_not_loaded() {
+        let dress = |app: &mut App, seen: bool| {
+            let piece = app.world_mut().query_filtered::<Entity, With<crate::zone_scene::ZonePiece>>().iter(app.world()).next().expect("a piece stands");
+            let mut mesh = app.world_mut().spawn((ChildOf(piece), MeshMaterial3d(Handle::<StandardMaterial>::default()), bevy::gltf::GltfMaterialExtras { value: "{}".into() }, bevy::gltf::GltfMaterialName("hedge".into())));
+            if seen {
+                mesh.insert(letsgo_material::LgSeen);
+            }
+        };
+        let (_, plain, waiting) = a_made_zone_s_signal_with("pallet", &|app| dress(app, false));
+        assert!(!plain && waiting.iter().any(|w| w.contains("hedge")), "loaded with a plain mesh: {waiting:?}");
+        let (_, dressed, waiting) = a_made_zone_s_signal_with("pallet", &|app| dress(app, true));
+        assert!(dressed, "dressed: {waiting:?}");
     }
 
     #[test]
