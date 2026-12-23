@@ -169,3 +169,33 @@ def test_a_normal_map_switched_on_is_the_materials_and_a_shadow_switched_off_is_
     assert m['extras']['lg']['no_cast'] == 1 and 'no_receive' not in m['extras']['lg']
     k, _ = draws(tmp_path, 'FieldObjectShader', maps, switches={'ReceiveShadow': False})
     assert 'normalTexture' not in k['materials'][0] and k['materials'][0]['extras']['lg']['no_receive'] == 1 and 'no_cast' not in k['materials'][0]['extras']['lg']
+
+
+def test_an_object_a_spot_names_is_one_piece_placed_for_each_spot(tmp_path, monkeypatch):
+    attrs = [dict(type=0, fmt=0, count=3)]
+    data = struct.pack('<9f', 0, 0, 0, 100, 0, 0, 0, 0, 100)
+    model = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    asked = []
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: asked.append(name) or ((model, settings) if name == 'sign' else None), tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = lambda n, model, **more: dict(id='A:object:%d' % n, kind='object', cell=[1, 1], at=[n, 0, 1], model=model, **more)
+    zone = dict(origin=[0, 0], width=4, height=4, spots=[spot(0, 'sign', turn=90, scale=[2, 2, 2]), spot(1, 'sign'), spot(2, 'gone'), dict(id='A:person:0', kind='person')])
+    (world / 'zones' / 'A.json').write_text(json.dumps(zone))
+    said = []
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['A']
+    placed = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    assert [(p['at'], p['turn'], p['scale']) for p in placed] == [([0, 0, 1], 90, [2, 2, 2]), ([1, 0, 1], 0, [1, 1, 1])]
+    assert placed[0]['model'] == placed[1]['model'] and asked == ['sign', 'gone'] and [p.name for p in (world / 'pieces').iterdir()] == [placed[0]['model'][7:]]
+    j, rows = read((world / placed[0]['model']).read_bytes())
+    assert sorted(rows(j['meshes'][0]['primitives'][0]['attributes']['POSITION'])) == [(0, 0, 0), (0, 0, 1), (1, 0, 0)]
+    assert any('gone' in line for line in said)
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == []
+    zone['spots'] = zone['spots'][:1]      # the zone file changed: made again
+    (world / 'zones' / 'A.json').write_text(json.dumps(zone))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['A']
+    assert len(json.loads((world / 'models' / 'A.json').read_text())['pieces']) == 1

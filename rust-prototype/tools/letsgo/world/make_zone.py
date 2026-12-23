@@ -300,6 +300,78 @@ def read_source(romfs, source, work):
     return gfbmdl.load(data), make_materials.settings(data), out
 
 
+def read_placed(romfs, work):
+    """The placed objects' models (bin/archive/field/buildmodel.gfpak): `get(name)` -> (model, materials) or None, and the folder of their pictures."""
+    path = os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')
+    files, keys = gfpak.read(path), gfpak.name_hashes(path)
+    out = tempfile.mkdtemp(dir=work)
+    for _, d in files:
+        if d[:4] == b'BNTX':
+            bntx.export(d, out)
+
+    def get(name):
+        k = keys.get(gfpak.fnv1a64(name))
+        return None if k is None else (gfbmdl.load(files[k][1]), make_materials.settings(files[k][1]))
+
+    return get, out
+
+
+class Pieces:
+    """Every placed object's model once, as pieces/<its content>.glb: its own frame, in cells, its pictures in the folder all models share."""
+
+    def __init__(self, romfs, world, work):
+        self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
+
+    def piece(self, name):
+        """(the piece's path in the world folder, the pictures it names), or None when the files hold no model `name`."""
+        if name in self.made:
+            return self.made[name]
+        if self.source is None:      # read when the first zone places something
+            get, texdir = read_placed(self.romfs, self.work)
+            self.source = get, Pictures(self.world, texdir)
+        get, pictures = self.source
+        found = get(name)
+        if found is None:
+            self.made[name] = None
+            return None
+        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(self.world, uri), data)
+        self.made[name] = uri, worn(data), missing
+        return self.made[name]
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
+
+
+def worn(data):
+    """The pictures a made model names, as paths in the world folder."""
+    n = struct.unpack_from('<I', data, 12)[0]
+    return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
+
+
+def place(zone, pieces, log):
+    """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
+    out, files = [], set()
+    for spot in zone.get('spots', []):
+        if not spot.get('model'):
+            continue
+        made = pieces.piece(spot['model'])
+        if made is None:
+            log('world: %s: no model %s, not placed' % (spot['id'], spot['model']))
+            continue
+        uri, pictures, missing = made
+        if missing:
+            log('world: %s names picture(s) its files do not hold: %s' % (spot['model'], ', '.join(missing)))
+        files.update([uri], pictures)
+        out.append(dict(model=uri, at=spot['at'], turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])))
+    return out, files
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -312,33 +384,42 @@ def zones_of(world):
 
 
 def make_world(romfs, world, work, log=print):
-    """models/<zone>.glb for every zone file that has a `source`. A zone a stopped run finished (its record in `.made`, every file at its size) is
-    taken as it is (goes_on). Returns the zones made now."""
+    """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
+    pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
+    Returns the zones made now."""
     zones = zones_of(world)
+    held = {name: hashlib.sha256(json.dumps(zone, sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
     sources = {}
     for name, zone in zones.items():
-        if zone.get('source'):
-            sources.setdefault(json.dumps(zone['source'], sort_keys=True), {})[name] = (*zone['origin'], zone['width'], zone['height'])
-    made = []
-    os.makedirs(os.path.join(world, 'models'), exist_ok=True)
+        source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
+        sources.setdefault(source, {})[name] = (*zone['origin'], zone['width'], zone['height'])
+    made, pieces = [], Pieces(romfs, world, work)
     for key, boxes in sources.items():
-        left = [z for z in boxes if not (goes_on.on() and goes_on.read_model(world, z))]
+        left = []
+        for name in boxes:
+            record = goes_on.read_model(world, name) if goes_on.on() else None
+            if not record or record[0] != held[name]:
+                left.append(name)
         if not left:
             continue
-        model, materials, texdir = read_source(romfs, json.loads(key), work)
-        pictures = Pictures(world, texdir)
+        if key:
+            model, materials, texdir = read_source(romfs, json.loads(key), work)
+            pictures = Pictures(world, texdir)
         for name in left:
-            data, missing = zone_glb(model, materials, pictures, name, boxes)
-            path = os.path.join(world, 'models', name + '.glb')
-            with open(path + '.part', 'wb') as f:
-                f.write(data)
-            os.replace(path + '.part', path)
-            n = struct.unpack_from('<I', data, 12)[0]
-            worn = [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
-            if missing:
-                log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
+            files = set()
+            if key:
+                data, missing = zone_glb(model, materials, pictures, name, boxes)
+                write(os.path.join(world, 'models', name + '.glb'), data)
+                files.update(['models/%s.glb' % name], worn(data))
+                if missing:
+                    log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
+            placed_, used = place(zones[name], pieces, log)
+            if placed_:
+                write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
+                files.update(['models/%s.json' % name], used)
             if goes_on.on():
-                goes_on.record_model(world, name, {}, ['models/%s.glb' % name] + worn)
-            made.append(name)
-            log('world: %s made (%d pictures)' % (name, len(worn)))
+                goes_on.record_model(world, name, held[name], files)
+            if files:
+                made.append(name)
+                log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
     return made
