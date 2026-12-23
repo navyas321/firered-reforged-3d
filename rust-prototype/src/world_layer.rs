@@ -1698,6 +1698,27 @@ mod tests {
     }
 
     #[test]
+    fn the_itemfinder_does_not_point_across_two_grids_that_stand_apart() {
+        // Two zones that do not walk into each other stand a few rows apart in one map: an item in the other one is nowhere near.
+        let (zones, mut layers, present) = made();
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut actors = crate::actors::Data::source();
+        let forest = actors.maps["viridian_forest"].clone();
+        let hidden = |at: Cell| {
+            let mut item = forest.hidden.iter().find(|h| !h.underfoot).cloned().unwrap();
+            item.at = at;
+            item
+        };
+        let (near, apart) = (hidden(Cell(1, 2)), hidden(Cell(0, 6)));
+        let town = actors.maps.entry("town".into()).or_insert_with(|| forest.clone());
+        town.hidden = vec![apart];
+        assert_eq!(crate::itemfinder::search(&world, &actors, "town", Cell(0, 3), &|_| false), crate::itemfinder::Response::None);
+        actors.maps.get_mut("town").unwrap().hidden.push(near);
+        assert_eq!(crate::itemfinder::search(&world, &actors, "town", Cell(0, 2), &|_| false), crate::itemfinder::Response::Near { dx: 1, dy: 0, dings: 4 });
+    }
+
+    #[test]
     fn a_script_turns_an_arrow_on_a_made_zone() {
         // The Rocket Warehouse's two arrows are turned by its own script once the admin is beaten; a zone only took the blocking.
         let (zones, layers, mut present) = made();
