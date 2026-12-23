@@ -4343,6 +4343,17 @@ mod picture_turn_tests {
         assert!(!block.contains("in.uv)"), "{block}");
     }
 
+    /// trees-glare-mint (BUG seen beside Let's Go): a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here.
+    /// Let's Go's conifers carry rim colours far over 1 (green 6.9): multipliers of a dark leaf. Added alone they painted the firs a pale mint.
+    #[test]
+    fn a_crown_s_rim_is_its_own_colour_times_the_materials_rim_colour() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        let crown = block.split("F_FOLIAGE").nth(1).expect("a branch for foliage");
+        assert!(crown.contains("edge = rim * pbr_input.material.base_color.rgb;"), "times the surface's colour: {crown}");
+        assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
@@ -4881,14 +4892,18 @@ mod own_water_tests {
         assert_eq!(super::own_water(&lg(r#"{"kind":5}"#)), 0, "the scenery's water stays as it is");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains(&format!("const F_OWN_WATER: u32 = {}u;", super::F_OWN_WATER)));
-        assert!(shader.contains("deep = lg.deep.rgb;") && shader.contains("shallow = lg.base.rgb;"));
+        // (Changed with the water drawn by its own function: the two colours are mixed there, no longer handed to the older water.)
+        assert!(shader.contains("let own_water = lg.kind == KIND_WATER && (lg.flags & F_OWN_WATER) != 0u;"));
+        assert!(shader.contains("mix(lg.deep.rgb, lg.base.rgb, n1)"));
     }
 
     #[test]
     fn a_made_world_s_water_shows_its_flecks_from_the_third_slot() {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("(lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u"), "the made world's water alone, and only with a picture");
-        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t)"));
+        // (Changed with the water drawn by its own function: the third slot is its crests, two slides of it, read by this water alone.)
+        assert!(shader.contains("if (lg.kind == KIND_WATER && !own_water)"), "the made world's water alone");
+        assert!(shader.contains("if ((lg.flags & F_T2) != 0u)"), "and only with a picture");
+        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t)"));
     }
 }
 

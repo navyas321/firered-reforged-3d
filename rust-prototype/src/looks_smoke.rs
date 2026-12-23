@@ -1344,6 +1344,8 @@ pub(super) fn drive(
                     if still_due(sm.since, &sm.times, sm.times_done) {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
                         crate::flat_check::shoot(&mut c, path.with_file_name(&name));
+                        // The move's own clock beside the still's time: a still that shows the move late says which of the two it is.
+                        println!("[looks] {name}: {:.3} s since the first look began, the look's own clock {:.3} s", sm.since, l.t);
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }

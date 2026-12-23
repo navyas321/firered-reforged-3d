@@ -47,6 +47,16 @@ def locate(romfs, zone):
     return folder, where
 
 
+def area_packs(romfs, area):
+    """The names of the packs in an area's folder that are no zone's own (nor a zone's further part, <zone>_2_00): where Let's Go keeps the
+    area's sea and rivers, among others."""
+    found = glob.glob(os.path.join(glob.escape(romfs), 'bin', 'archive', 'field', area, '*.gfpak'))
+    zones = set(zone_names(romfs).values()) if found else set()
+    names = (os.path.basename(p)[:-len('.gfpak')] for p in found)
+    stems = lambda n: {n, re.sub(r'_00$', '', n), re.sub(r'_\d+_00$', '', n)}      # <zone>, <zone>_00 (the zone's own), <zone>_2_00
+    return sorted(n for n in names if not stems(n) & zones)
+
+
 def box(romfs, zone, folder, where):
     """(x0, z0, x1, z1) in units: the ground outline of the zone's box."""
     model = next(iter(where.values())).split('/')[1]
@@ -177,6 +187,8 @@ def rows(b, record, number):
         # A row's version mark (field 10 of its transform): a condition's hash, of which spots.EEVEE_ONLY is the other game's.
         here['mark'] = struct.unpack_from('<Q', b, place[10])[0] if 10 in place else None
         here['size'], here['turn'] = None, 0.0
+        if number == 1:                                     # who stands: the sort's and the one's hashes (a person, or one of Let's Go's Pokemon)
+            here['who'] = tuple(struct.unpack_from('<Q', b, holder[k])[0] if k in holder else None for k in (1, 2))
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
             here['type'] = flat.u32(b, holder[6]) if 6 in holder else 0
