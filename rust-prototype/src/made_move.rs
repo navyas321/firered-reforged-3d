@@ -2,7 +2,7 @@
 //! moves/FORM.md and each particle emitter's record) read, and what it shows at a frame: the camera, the sprites of its particles.
 //! Plain numbers: places are metres in the world, a Pokemon's `Anchor` turns the game's own places (x, y up, z ahead) into them.
 //! What of the game's move is not shown yet: the Pokemon's own motions and hiding, the effect models, the screen's colour, tints,
-//! falling and drag, turning over a life, and the shape particles are born in beyond its radius.
+//! turning over a life, and the shape particles are born in beyond its radius.
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -75,6 +75,10 @@ pub struct Emitter {
     pub blend: Blend,
     /// The colour is multiplied by this (0: not said).
     pub bright: f32,
+    /// Added to a particle's speed each frame.
+    pub fall: [f32; 3],
+    /// The share of its speed a particle keeps each frame (0: not said, all of it).
+    pub drag: f32,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
@@ -160,6 +164,16 @@ fn roll(a: u32, b: u32, c: u32, d: u32) -> f32 {
     x = x.wrapping_mul(0x2C1B_3C6D);
     x ^= x >> 12;
     (x >> 8) as f32 / 16_777_216.
+}
+
+/// How far `age` frames carry a particle that keeps `keep` of its speed each frame: per unit of the speed it starts with, and per
+/// unit added to its speed each frame.
+fn travel(keep: f32, age: f32) -> (f32, f32) {
+    if keep <= 0. || keep >= 1. {
+        return (age, (age * (age - 1.) * 0.5).max(0.));
+    }
+    let run = (1. - keep.powf(age)) / (1. - keep);
+    (run, (age - run) / (1. - keep))
 }
 
 /// The value of keys `[time, value..]` at `t`, held before the first and after the last.
@@ -287,18 +301,22 @@ impl Made {
                 let flat = (1. - up * up).max(0.).sqrt();
                 let way = [flat * round.cos(), up, flat * round.sin()];
                 let within = r(3).cbrt();
+                let (run, fell) = travel(e.drag, age);
                 let local: [f32; 3] = std::array::from_fn(|a| {
-                    scale[a] * (way[a] * (e.radius[a] * within + e.speed * age) + (r(4 + a as u32) - 0.5) * e.position_random + e.direction[a] * e.push * age)
+                    let speed = way[a] * e.speed + e.direction[a] * e.push;
+                    scale[a] * (way[a] * e.radius[a] * within + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
                 });
                 let (world, yaw) = origin(if e.follows { frame } else { born });
                 let pos = Anchor { pos: world, yaw }.place(local);
                 let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
-                let rgba = [at_keys(&e.colour, t, 1, 1.), at_keys(&e.colour, t, 2, 1.), at_keys(&e.colour, t, 3, 1.), at_keys(&e.alpha, t, 1, 1.)];
+                let bright = if e.bright > 0. { e.bright } else { 1. };
+                let colour = |a: usize| at_keys(&e.colour, t, a, 1.) * bright;
+                let rgba = [colour(1), colour(2), colour(3), at_keys(&e.alpha, t, 1, 1.)];
                 let cell = e.picture.as_ref().map_or(0, |p| {
                     let cells = (p.across * p.down).max(1);
                     if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
                 });
-                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn: e.turn_random * r(9), blend: Blend::Add });
+                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn: e.turn_random * r(9), blend: e.blend });
             }
         }
     }
@@ -449,6 +467,44 @@ mod tests {
         // Nothing, then 2, then 4 units a frame down.
         near(m.sprites(3., anchor)[1].pos[1], 1. - 0.06);
         near(m.sprites(2., anchor)[2].pos[1], 1. - 0.02);
+    }
+
+    #[test]
+    fn particles_are_born_on_their_emitters_shape_and_fly_out_of_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"circle","radius":[10,10,10],"speed":5},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"cylinder","radius":[10,50,10],"speed":5},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"point","radius":[10,10,10]},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"disc","radius":[10,10,10]},
+                  {"count":16,"life":100,"size":[50,50,50],"shape":"circle","radius":[10,10,10],"arc":1.0}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let from = anchor(0, 0);
+        let of = |frame: f32, n: usize| -> Vec<[f32; 3]> {
+            m.sprites(frame, anchor).iter().filter(|s| s.emitter == n).map(|s| std::array::from_fn(|a| s.pos[a] - from.pos[a])).collect()
+        };
+        let out = |p: &[f32; 3]| p[0].hypot(p[2]);
+        assert!(of(2., 0).iter().all(|p| p[1].abs() < 1e-4 && (out(p) - 0.2).abs() < 1e-4), "{:?}", of(2., 0));
+        assert!(of(2., 1).iter().all(|p| p[1].abs() <= 0.5 && (out(p) - 0.2).abs() < 1e-4) && of(2., 1).iter().any(|p| p[1].abs() > 0.1));
+        assert!(of(0., 2).iter().all(|p| out(p) < 1e-4 && p[1].abs() < 1e-4));
+        assert!(of(0., 3).iter().all(|p| p[1].abs() < 1e-4 && out(p) <= 0.1001) && of(0., 3).iter().any(|p| out(p) < 0.08));
+        // An arc of one radian from straight ahead (the user's ahead is -z), towards its -x.
+        assert!(of(0., 4).iter().all(|p| p[2] < -0.05 && p[0] <= 1e-4), "{:?}", of(0., 4));
+    }
+
+    #[test]
+    fn a_particle_turns_as_its_emitter_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"made.ptcl"}]},
+              "files":{"made.ptcl":[
+                  {"count":1,"life":100,"size":[50,50,50],"spin":0.1,"spin_drag":0.5},
+                  {"count":1,"life":100,"size":[50,50,50],"rotation":1.0,"spin":0.1}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let turned = m.sprites(2., anchor);
+        assert!((turned[0].turn - 0.15).abs() < 1e-4 && (turned[1].turn - 1.2).abs() < 1e-4, "{turned:?}");
     }
 
     #[test]
