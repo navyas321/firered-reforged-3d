@@ -396,14 +396,15 @@ mod tests {
         piece(&made.join("letsgo_effects"), "lg-ember", &[("ember.png", "fire")]);
         fs::create_dir_all(made.join("letsgo_items")).unwrap();
         fs::write(made.join("letsgo_items/x.png"), "no records at all").unwrap();
-        begin(&work, &install, "s");
+        let s = stamp("game", &[], None, None);
+        begin(&work, &install, &s);
         keep(&work);
         assert!(!kept(&install).join("letsgo_items").exists(), "a folder with no record is not kept");
 
         let next = t.path().join("next");
         fs::create_dir_all(next.join("models")).unwrap();
         fs::write(next.join("models/slice-models.json"), "the game's list").unwrap();
-        assert!(take(&install, "s", &next));
+        assert!(take(&install, &s, &next));
         assert_eq!(fs::read(next.join("models/a/a.glb")).unwrap(), b"pokemon a");
         assert!(next.join("models/.made/lg-a.json").is_file() && next.join("letsgo_effects/ember.png").is_file());
         assert!(!next.join("models/b").exists() && !next.join("models/.made/lg-b.json").exists(), "half written: made again");
@@ -418,10 +419,11 @@ mod tests {
         let (install, work) = (t.path().join("install"), t.path().join("work"));
         fs::create_dir_all(install.join(crate::romfs_cache::FOLDER)).unwrap();
         piece(&assets(&work).join("models"), "lg-a", &[("a/a.glb", "a")]);
-        begin(&work, &install, "s");
+        let s = stamp("game", &[], None, None);
+        begin(&work, &install, &s);
         keep(&work);
-        assert!(!has_scenery(&install, "s"));
-        assert!(take(&install, "s", &t.path().join("next")));
+        assert!(!has_scenery(&install, &s));
+        assert!(take(&install, &s, &t.path().join("next")));
         assert!(t.path().join("next/models/a/a.glb").is_file() && !t.path().join("next/letsgo").exists());
     }
 
