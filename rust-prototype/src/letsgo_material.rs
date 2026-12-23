@@ -1840,16 +1840,20 @@ pub(super) fn fade(
 ) {
     // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
     let in_battle = battle.active && !super::battle_stage::world_battle();
-    // D-1539: a made zone's room is one model with its walls (no wall to cut away as in a built room), so the line thins there too.
+    // D-1550: on a made zone nothing is faded, thinned or cut for the player's sake: everything stays solid, and at once.
     let map = s.world.map(&s.game.map);
-    let outdoors = p.third_person && !in_battle && (!map.heights.is_empty() || p.letsgo_scenery && !map.indoor);
+    let made = !map.heights.is_empty();
+    let outdoors = p.third_person && !in_battle && !made && p.letsgo_scenery && !map.indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let before = *strength;
     let step = time.delta_secs() / FADE_SECONDS;
+    if made {
+        *strength = 0.;
+    }
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    let clearing = battle.active && super::battle_stage::world_battle();
+    let clearing = !made && battle.active && super::battle_stage::world_battle();
     if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
@@ -1871,9 +1875,7 @@ pub(super) fn fade(
         (Vec4::ZERO, Vec4::ZERO)
     };
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
-    // A made zone is one model: it gives way in a round window about him (cutaway::window), never all the way.
-    let made = !s.world.map(&s.game.map).heights.is_empty();
-    let most = fade_most(!made && s.world.map(&s.game.map).closed_over());
+    let most = fade_most(s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
     // BUG-da09eb6a: and the building he stands under is cleared the same way.
     let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye) || super::presentation::stands_under(&scenery, &s.game.map, head);
@@ -1889,7 +1891,7 @@ pub(super) fn fade(
     for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
         *slot = Vec3::from_array(head_).extend(1.);
     }
-    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, if made { 1. } else { 0. }) };
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }
@@ -2661,24 +2663,24 @@ mod tests {
         }
     }
 
-    /// D-1539: a made zone's room is one model with its walls, so the camera's line thins what stands between it and RED there too. The
-    /// bedroom's south wall lies 0.46 past its last walked row's middle and stands up to 3.0.
+    /// D-1550 (the owner: "Remove it completely. Everything stays solid"): on a made zone nothing is faded, thinned or cut for the player's
+    /// sake, whatever he stands behind: a room's walls and furniture (the lab's cells by the balls, the bedroom's south row), a roof (behind
+    /// Pallet's lab), or a person between him and the camera. The old maps fade as before.
     #[test]
-    fn a_made_rooms_south_wall_gives_way_to_the_camera() {
+    fn a_made_zone_is_never_faded_whatever_the_player_stands_behind() {
         use super::*;
         let present = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let line_of = |zone: bool| {
+        let line_of = |map: &str, zone: bool, at: (f32, f32)| {
             let mut world = present.clone();
-            let room = world.maps.iter_mut().find(|m| m.id == "bedroom").unwrap();
-            assert!(room.indoor);
             if zone {
-                room.heights = vec![0.; room.width() * room.height()];
+                let m = world.maps.iter_mut().find(|m| m.id == map).unwrap();
+                m.heights = vec![0.; m.width() * m.height()];
             }
-            let game = firered_native_prototype::Game::new(&world, "bedroom");
+            let game = firered_native_prototype::Game::new(&world, map);
             let mut prefs = crate::Preferences::load(Default::default());
             prefs.letsgo_scenery = true;
             prefs.third_person = true;
-            let red = Vec3::new(6., 0., 7.);
+            let red = Vec3::new(at.0, 0., at.1);
             let mut app = App::new();
             app.insert_resource(crate::Simulation {
                 went_through: false,
@@ -2704,8 +2706,7 @@ mod tests {
             .init_resource::<super::FadeBuffer>()
             .init_resource::<crate::models::Scenery>()
             .add_systems(Update, super::fade);
-            // the camera where the game's own view puts it in a room: 4.6 from his head, 0.42 down
-            let eye = red + Vec3::Y * 1.15 + Vec3::new(0., 0.42_f32.sin(), 0.42_f32.cos()) * 4.6;
+            let eye = red + Vec3::Y * 1.15 + Vec3::new(0., 0.576_f32.sin(), 0.576_f32.cos()) * 4.6;
             app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(eye)));
             for _ in 0..3 {
                 app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
@@ -2713,17 +2714,15 @@ mod tests {
             }
             app.world().resource::<super::FadeLine>().0
         };
-        let line = line_of(true);
-        assert_eq!(line.a.w, 1., "in a made room the fade is on");
-        let (eye, head) = (line.a.truncate().to_array(), line.b.truncate().to_array());
-        // where the line from the eye to his head passes through the wall's plane
-        let t = (eye[2] - 8.46) / (eye[2] - head[2]);
-        let y = eye[1] + (head[1] - eye[1]) * t;
-        assert!(y < 2.6, "the wall stands in the way: {y}");
-        let taken = |x: f32| firered_native_prototype::cutaway::amount(eye, head, [x, y, 8.46], line.a.w, false, false);
-        assert!(taken(6.) > 0.5, "the wall in front of him thins: {}", taken(6.));
-        assert!(taken(9.) < 0.01, "the wall three tiles aside stands whole: {}", taken(9.));
-        assert_eq!(line_of(false).a.w, 0., "FireRed's own rooms keep their wall cuts and no fade");
+        for (map, at) in [("lab", (8., 4.)), ("lab", (10., 4.)), ("bedroom", (6., 7.)), ("pallet", (16., 9.))] {
+            let line = line_of(map, true, at);
+            assert_eq!((line.a.w, line.c.w, line.d.w, line.f.w), (0., 0., 0., 0.), "{map} {at:?}: nothing is thinned");
+            assert!(line.others.iter().all(|o| o.w == 0.), "{map} {at:?}: nor before anyone else");
+        }
+        assert_eq!(line_of("pallet", false, (16., 9.)).a.w, 1., "an old map out of doors fades as before");
+        assert_eq!(line_of("bedroom", false, (6., 7.)).a.w, 0., "and its rooms do not, as before");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(!shader.contains("fade_data.f.w") && !shader.contains("fn window("), "no rule of a made zone's own is left in the shader");
     }
 
     /// 0.17.0 camera-foliage fade, through the real path: RED walks behind a scenery piece (the camera, RED and the piece in the
