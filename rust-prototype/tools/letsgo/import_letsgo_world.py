@@ -42,7 +42,7 @@ NEEDS = 3 << 30
 def room():
     free = par.free_commit()
     if free < NEEDS:
-        raise SystemExit('world: not enough memory to go on (about %.1f GB can still be given, %d GB is needed): '
+        raise SystemExit('world: the PC ran out of memory to go on (about %.1f GB can still be given, %d GB is needed): '
                          'close other programs (a browser, a game) and run Setup again' % (free / (1 << 30), NEEDS >> 30))
 
 
