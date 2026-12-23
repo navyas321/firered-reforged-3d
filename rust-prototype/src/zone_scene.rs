@@ -61,11 +61,9 @@ use firered_native_prototype::Cell;
 mod tests {
     use super::*;
 
-    /// #1798's tests of the drawing passed while the game drew FireRed's blocks: they asked the helpers for names and places, and no
-    /// system ran. A test of the drawing runs the game's own systems together, over frames in which the field asks for a redraw.
-    #[test]
-    fn a_zone_stays_drawn_by_its_model_however_often_the_field_asks_for_a_redraw() {
-        use crate::{PlayerPart, Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
+    /// The game's own drawing systems on Pallet as a zone, run five frames with a redraw asked for in each.
+    fn five_frames_of_pallet_as_a_zone(scenery: super::super::models::Scenery) -> (App, firered_native_prototype::TestPath) {
+        use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
         use bevy::scene::ScenePlugin;
         let dir = firered_native_prototype::TestPath::new(format!("zone-draw-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
@@ -103,7 +101,7 @@ mod tests {
             .insert_resource(session)
             .insert_resource(prefs)
             .insert_resource(ZoneScenes(Some((dir.join("world"), "world".into()))))
-            .insert_resource(models::Scenery::default())
+            .insert_resource(scenery)
             .insert_resource(models::Kit { ready: true })
             .insert_resource(field_screen::Field::new(0))
             .init_resource::<Time<Real>>()
@@ -126,12 +124,33 @@ mod tests {
         for _ in 0..5 {
             app.update();
         }
+        (app, dir)
+    }
+
+    /// #1798's tests of the drawing passed while the game drew FireRed's blocks: they asked the helpers for names and places, and no
+    /// system ran. A test of the drawing runs the game's own systems together, over frames in which the field asks for a redraw.
+    #[test]
+    fn a_zone_stays_drawn_by_its_model_however_often_the_field_asks_for_a_redraw() {
+        use crate::{PlayerPart, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
         let w = app.world_mut();
         let models = w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w).filter(|r| r.0.path().is_some_and(|p| p.to_string().contains("pallet.glb"))).count();
         assert_eq!(models, 1, "the zone's model stands, once");
         let blocks = w.query_filtered::<(), (With<presentation::Geometry>, With<Mesh3d>, Without<PlayerPart>, Without<presentation::NpcPart>)>().iter(w).count();
         assert_eq!(blocks, 0, "nothing is built from FireRed's cells on a zone");
         assert!(w.query::<&PlayerPart>().iter(w).next().is_some(), "the player stands in it");
+    }
+
+    /// A player's folder holds the old map files beside the made world: for a place both hold, the made zone is drawn and none of the old.
+    #[test]
+    fn the_made_zone_is_drawn_where_the_old_map_files_hold_the_place_too() {
+        let mut scenery = super::super::models::Scenery::default();
+        scenery.scenes.insert("pallet".into(), vec!["old/pallet.glb".into()]);
+        scenery.own_ground.insert("pallet".into());
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(scenery);
+        let w = app.world_mut();
+        let standing: Vec<String> = w.query::<&SceneRoot>().iter(w).filter_map(|r| r.0.path().map(|p| p.to_string())).collect();
+        assert_eq!(standing, ["world/models/pallet.glb"]);
     }
 
     #[test]
