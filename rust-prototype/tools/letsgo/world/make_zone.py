@@ -892,6 +892,22 @@ def dressed(zone, dress, taken=()):
     return out
 
 
+def goods(zone, pieces, log):
+    """(pieces, files, cells taken) for a market stall's goods (`walls` 'm'): Let's Go's own Mart display case on each cell (R15). Without the
+    part the cells stay to dressed()'s wall block."""
+    cells = [(x, z) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == 'm']
+    made = cells and pieces.part(*made_furniture.FROM[0x82])
+    if not made:
+        if cells:
+            log('world: %s: no display case for the stall\'s goods' % zone.get('zone'))
+        return [], set(), set()
+    uri, used, wide, _ = made
+    scale = min(1, round(1 / wide, 4)) if wide else 1
+    height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    out = [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
+    return out, {uri, *used}, set(cells)
+
+
 def plain_dress(world):
     """(the dress made by rule, its files): a flat floor tile and a wall block of one cell in colours of ours, until a kind's dress names Let's Go's."""
     uris, files = {}, set()
@@ -1390,7 +1406,8 @@ def make_world(romfs, world, work, log=print):
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
                     houses, their_files, taken = buildings(zone, zones, pieces, log)
-                    placed_, worn_dress = placed_ + houses, worn_dress | their_files
+                    stall, stall_files, stocked = goods(zone, pieces, log)
+                    placed_, worn_dress, taken = placed_ + houses + stall, worn_dress | their_files | stall_files, set(taken) | stocked
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=other['cells']), dress, taken) + placed_
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())
