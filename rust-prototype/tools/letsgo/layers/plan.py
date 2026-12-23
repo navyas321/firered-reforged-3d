@@ -45,6 +45,12 @@ def _door_faults(zones):
     return faults
 
 
+def come_from(place, zone_of):
+    """Where a place's entrance is come from when its rows file does not say: its first door, else its first edge, to a place of the table."""
+    ways = [w["map"] for w in place.get("warps", [])] + [c["map"] for c in place.get("connections", [])]
+    return next((w for w in ways if w in zone_of), None)
+
+
 def run(folder, firered, rows=alias.ROWS, field=None):
     """`firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
     table = alias.read(rows)
@@ -56,10 +62,11 @@ def run(folder, firered, rows=alias.ROWS, field=None):
     for name, zone_id in table.zone_of.items():
         place, zone, file = firered[name], zone_form.zone(data[zone_id]), table.files[zone_id]
         walked, ledges = zone_form.fr_grid(place)
-        fr_from = zone_form.fr_entrance(place, file["from"], walked)
-        zone_from = zone_form.entrance(zone, table.zone_of[file["from"]])
+        source = file.get("from") or come_from(place, table.zone_of)
+        fr_from = zone_form.fr_entrance(place, source, walked)
+        zone_from = zone_form.entrance(zone, table.zone_of.get(source))
         if fr_from is None or zone_from is None:
-            raise ValueError("%s: no way from %s on %s" % (name, file["from"], "FireRed's side" if fr_from is None else zone_id))
+            raise ValueError("%s: no way from %s on %s" % (name, source, "FireRed's side" if fr_from is None else zone_id))
         made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zone_of, ledges)
         triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
         faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)

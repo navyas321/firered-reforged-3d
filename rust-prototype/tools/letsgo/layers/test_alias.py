@@ -34,8 +34,9 @@ def test_a_place_named_twice_or_a_file_under_another_name_is_refused(tmp_path):
 
 def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
-    assert sorted(table.zone_of) == ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
-    assert all(f["from"] in table.zone_of for f in table.files.values())
+    six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
+    assert all(table.files[table.zone_of[name]]["from"] in table.zone_of for name in six), "wave 0's six say where they are entered from"
+    assert len(table.zone_of) == 212, "every place the rule decides (make_rows.py)"
 
 
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
