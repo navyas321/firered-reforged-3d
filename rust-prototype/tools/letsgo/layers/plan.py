@@ -31,6 +31,7 @@ class Place(NamedTuple):
     pc: object  # a Center's made PC {"cell", "from"}, else None
     blocked: list  # [{"cell", "what"}]: cells a block row shuts, and what seat 2 stands there
     entrance: tuple  # FireRed's cell the place was walked from
+    opened: list  # the zone's `shut` cells: ground where FireRed's layer is on (its story opens the walls before them)
     part: object  # of a zone that holds two places, this one's cells [x0, z0, x1, z1] (half open), else None
 
 
@@ -95,6 +96,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
         outside = next((r for r in file["rows"] if "cell" in r and not inside(r["cell"])), None)
         if outside:
             raise ValueError("%s: a row's cell is outside %s's part %s: %s" % (zone_id, name, part, outside))
+    opened = [tuple(c) for c in data[zone_id].get("shut", ()) if part is None or inside(c)]
+    zone["walked"] |= set(opened)
     stands = sorted(tuple(r["cell"]) for r in file["rows"] if r.get("stand"))
     zone["walked"] -= set(stands)
     blocks = [r for r in file["rows"] if "block" in r]
@@ -151,7 +154,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), part)
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -192,6 +195,8 @@ def write(got, folder):
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
+        if p.opened:
+            made["open"] = p.opened
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:
