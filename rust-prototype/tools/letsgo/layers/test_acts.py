@@ -193,3 +193,12 @@ def test_the_stopped_layout_keeps_its_own_currents_and_waterfall():
     assert acts.currents_stopped(place, rows) == [[0, 0, "north"]]
     assert acts.currents(place, rows) == [[0, 0, "east"], [1, 0, "east"]]
     assert acts.currents_stopped(dict(place, alt_layouts=[]), rows) == []
+
+
+def test_with_no_bare_wall_a_hung_thing_goes_over_a_shelf_not_over_a_window_or_a_fridge():
+    """The town maps over a window (Lavender's houses) and over the icebox (Celadon): every face covered, the low piece is taken."""
+    grid = ["#######", "#.#.#.#", "#.....#", "#.....#", "###.###"]
+    furniture = [{"name": "made_obj/bm_window01", "cells": [[2, 1]]}, {"name": "made_obj/bm_shelf06", "cells": [[4, 1]]},
+                 {"name": "made_obj/icebox02", "cells": [[c, 0] for c in range(7)]}]
+    got, _ = acts.lay(room({(2, 0): 0x85}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got == [{"cell": [4, 1], "behavior": 0x85}]

@@ -157,7 +157,8 @@ def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
     field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("end",)]})
     fr = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/cave"])
     layer = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}), field)
-    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier"}]
+    # "shut" since the gate rule of 12-23: a gate says whether it stands at a new game, an added place's too
+    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier", "shut": False}]
     assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
 
 

@@ -47,3 +47,10 @@ def test_a_laid_ledge_shuts_no_ground_that_was_reached_though_nothing_of_firered
     corridor = {(3, y) for y in range(8)}
     assert ledges.lay(fr({(3, 4)}), [((0, 0), (0, 0))], corridor, {}, (3, 0), []) == ({}, 1), "the only way on is never a drop"
     assert ledges.lay(fr({(3, 4)}), [((0, 0), (0, 0))], corridor, {}, (3, 0), [], [(3, 7)]) == ({}, 1), "from the far door neither"
+
+
+def test_no_ledge_takes_the_only_cell_a_thing_on_a_shut_cell_is_reached_from():
+    """Mt. Moon's B2F: two people stood on shut cells; the drop took the floor before them and the plan never reached them."""
+    one_side = ROOM - {(4, 1), (4, 2), (4, 3), (5, 2)}  # the thing on (4, 2) has floor west of it alone
+    got, _ = ledges.lay(fr({(2, 2), (3, 2)}), [((0, 0), (0, 0))], one_side, {}, (0, 0), [(4, 2)])
+    assert got and (3, 2) not in got, "the cell a thing on a shut cell is met from stays floor"

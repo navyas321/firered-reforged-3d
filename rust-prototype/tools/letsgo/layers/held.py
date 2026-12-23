@@ -4,6 +4,7 @@ thing FireRed reaches that the plan does not are both faults."""
 import re
 
 import anchors
+import gates as gates_of
 import checks
 import zone_form
 
@@ -279,6 +280,26 @@ def walk(fr, plan, seeds_of):
     theirs, ours = first
     earlier = {k: (n, theirs.get(k)) for k, n in ours.items() if n < theirs.get(k, len(STAGES))}
     later = {k: (n, ours.get(k)) for k, n in theirs.items() if n < ours.get(k, len(STAGES))}
+    return earlier, later
+
+
+def starts(maps, layers):
+    """Each laid gate's state at a new game against FireRed's: ([(place, FireRed cell)] open on the plan where FireRed's stands (EARLIER),
+    those the plan shuts where FireRed's is open (LATER)). A layer's gate with no `shut` stands open."""
+    earlier, later = [], []
+    for layer in layers:
+        place = maps.get(layer["firered"])
+        if not place or not layer.get("gates"):
+            continue
+        walked = zone_form.fr_grid(place)[0]
+        back = {(x[2], x[3]): (x[0], x[1]) for x in layer.get("named", [])}
+        for gate in layer["gates"]:
+            theirs = [back[tuple(c)] for c in gate["cells"] if tuple(c) in back]
+            if not theirs:
+                continue
+            fr = gates_of.starts_shut(gate.get("opens"), any(c not in walked for c in theirs))
+            if fr != bool(gate.get("shut")):
+                (earlier if fr else later).append((layer["firered"], theirs[0]))
     return earlier, later
 
 

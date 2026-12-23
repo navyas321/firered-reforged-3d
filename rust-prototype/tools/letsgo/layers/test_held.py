@@ -178,3 +178,11 @@ def test_a_ledge_the_layer_lays_is_jumped_one_way_on_the_plan():
     layer = {"zone": "z", "firered": "a", "cells": {}, "blocked": [{"cell": [0, 1], "what": "fence"}], "acts": [{"cell": [0, 1], "behavior": 0x3B}]}
     grids = held.plan_world(maps, zones, [layer], set())[0]["z"]
     assert (0, 2) in held.anchors.distances(grids[0], (0, 0), grids[1]) and (0, 0) not in held.anchors.distances(grids[0], (0, 2), grids[1])
+
+
+def test_a_gate_whose_starting_state_is_not_firered_s_is_counted():
+    maps = {"a": place("a", [".#.."])}
+    layer = {"zone": "z", "firered": "a", "named": [[1, 0, 1, 0], [2, 0, 2, 0]], "gates": [{"cells": [[1, 0]]}, {"cells": [[2, 0]], "shut": True}]}
+    assert held.starts(maps, [layer]) == ([("a", (1, 0))], [("a", (2, 0))]), "open where FireRed's is shut; shut where it is open"
+    layer["gates"] = [{"cells": [[1, 0]], "shut": True}, {"cells": [[2, 0]], "shut": False}]
+    assert held.starts(maps, [layer]) == ([], [])
