@@ -916,6 +916,8 @@ mod default_folder_tests {
         std::fs::create_dir_all(&world).unwrap();
         assert_eq!(folder(None, &dir), None, "no world made: the old maps");
         std::fs::write(world.join("index.json"), "{}").unwrap();
+        assert_eq!(folder(None, &dir), None, "Setup stopped before the models: the old maps");
+        std::fs::write(world.join("whole"), "").unwrap();
         assert_eq!(folder(None, &dir), Some(world.clone()));
         for off in ["0", ""] {
             assert_eq!(folder(Some(off.into()), &dir), None, "{off:?}");
