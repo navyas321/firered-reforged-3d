@@ -86,6 +86,12 @@ pub struct Layer {
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
     pub pc: Option<Pc>,
+    /// The zone's cells that are this place's, `[x0, z0, x1, z1]` (x1, z1 out), where the zone holds two places.
+    #[serde(default)]
+    pub part: Option<[i32; 4]>,
+    /// The zone's other FireRed places.
+    #[serde(default)]
+    pub also: Vec<Layer>,
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -158,6 +164,11 @@ impl Laid {
     /// The place a zone is in this world.
     pub fn place_of<'a>(&'a self, zone: &'a str) -> &'a str {
         self.layers.iter().find(|l| l.zone == zone).map_or(zone, |l| &l.firered)
+    }
+
+    /// The place the zone's cell `at` belongs to: a wake, a save or a walk to a cell of a zone that holds two goes there.
+    pub fn place_at<'a>(&'a self, zone: &'a str, _at: Cell) -> &'a str {
+        self.place_of(zone)
     }
 
     /// FireRed's cell `at` of `place` on its zone as it is, walked or not (a floor change, a door); `at` for a place that is not laid.
@@ -549,7 +560,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world_zone::{Door, Zone, ZonePlaces, PlaceSource};
+    use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
     use serde_json::json;
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
@@ -686,6 +697,44 @@ mod tests {
         let mut first = Layer::default();
         absorb(&mut first, shut, Cell(0, 5));
         assert_eq!(first.blocked.iter().map(|b| b.cell).collect::<Vec<_>>(), [Cell(1, 6)]);
+    }
+
+    /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
+    #[test]
+    fn a_zone_that_holds_two_places_is_a_map_for_each() {
+        let (mut top, mut both, mut house) = (zone("mu", &["...."]), zone("mr", &["....", "....", "....", "...."]), zone("mh", &["..."]));
+        top.joins = vec![Join { to: "mr".into(), side: Side::South, offset: [0, 1] }];
+        both.joins = vec![Join { to: "mu".into(), side: Side::North, offset: [0, -1] }];
+        house.doors = vec![Door { cells: vec![Cell(0, 0)], dir: None, to: "mr".into(), arrive: Cell(1, 3), face: Side::North }];
+        both.doors = vec![Door { cells: vec![Cell(3, 3)], dir: None, to: "mh".into(), arrive: Cell(1, 0), face: Side::North }];
+        let zones = ZonePlaces(vec![top, both, house]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mu", "firered": "top"},
+            {"zone": "mh", "firered": "house"},
+            {"zone": "mr", "firered": "north", "part": [0, 0, 4, 2], "cells": {"npc:1": [1, 1]},
+             "also": [{"zone": "mr", "firered": "south", "part": [0, 2, 4, 4], "cells": {"npc:1": [2, 2]}}]}
+        ])).unwrap();
+        let present: World = serde_json::from_value(json!({
+            "maps": [place("top", json!([]), json!([])), place("house", json!([]), json!([])), place("north", json!([npc(1, 2, 0)]), json!([])),
+                     place("south", json!([npc(1, 3, 0)]), json!([]))],
+            "respawns": [{"map": "south", "x": 0, "y": 0}]
+        })).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::from([("mr".to_owned(), Cell(2, 3))]), &HashMap::new()).unwrap();
+        let (north, south) = (world.map("north"), world.map("south"));
+        let people = |m: &Map| m.npcs.iter().map(|n| (n.local_id, n.at)).collect::<Vec<_>>();
+        assert_eq!((people(north), people(south)), (vec![(1, Cell(1, 1))], vec![(1, Cell(2, 2))]));
+        assert!(north.holds(Cell(0, 1)) && !north.holds(Cell(0, 2)) && south.holds(Cell(0, 2)) && !south.holds(Cell(0, 1)));
+        assert_eq!(world.destination("north", Cell(1, 2)), Some(("south".into(), Cell(1, 2))), "over the line between them");
+        assert_eq!(world.destination("south", Cell(1, 1)), Some(("north".into(), Cell(1, 1))));
+        assert_eq!(world.destination("north", Cell(1, -1)), Some(("top".into(), Cell(1, 0))), "the zone's join is the north place's");
+        assert_eq!(world.destination("top", Cell(1, 1)), Some(("north".into(), Cell(1, 0))));
+        assert_eq!(world.map("house").warps[0].map, "south", "a door arrives in the place whose cells it lands on");
+        assert!(north.warps.is_empty() && south.warps.len() == 1, "a door is its own cells' place's");
+        assert_eq!(world.respawns[0].map.as_deref(), Some("south"));
+        assert_eq!((world.respawns[0].x, world.respawns[0].y), (2, 3));
+        let laid = world.laid.as_ref().unwrap();
+        assert_eq!((laid.place_at("mr", Cell(1, 0)), laid.place_at("mr", Cell(1, 3)), laid.place_at("mu", Cell(0, 0))), ("north", "south", "top"));
+        assert_eq!(laid.drawn("south", Cell(0, 0)), [("mr".to_owned(), Cell(0, 0))], "the one model");
     }
 
     #[test]
