@@ -1,6 +1,6 @@
 """What a made world draws under the cells one walks: for every place a line with the walked cells (`.` and `~`) that have nothing drawn under
 them: the place's own model and pieces (its water among them) and the ground of a neighbour, Let's Go's black backdrop not counted; and the
-land cells (`.`) that have only the water's sheet under them. The
+cells Let's Go's own floor data calls land, walked or not, that have only the water's sheet under them. The
 collision and the walk read cells; only this reads what is drawn (Route 12's middle was missing and nothing said so)."""
 import json
 import os
@@ -9,6 +9,8 @@ import struct
 import numpy as np
 
 import stopped
+
+from . import grid
 
 BACKDROP = 'bm_combg'
 WATER = 'FieldWaterShader'
@@ -110,6 +112,15 @@ def drawn(world, name, pieces):
     return every, land
 
 
+def floored(zone):
+    """{(x, z)}: the cells Let's Go's own data calls land, walked or not: a floor of a kind that is no water (grid.py SEA), or a walked
+    cell that is no water cell."""
+    water = {key for key, kind in (zone.get('floor_kinds') or {}).items() if 'col_' + kind in grid.SEA}
+    under = zone.get('floor') or []
+    return {(x, z) for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row)
+            if c == '.' or c != '~' and z < len(under) and x < len(under[z]) and under[z][x] != ' ' and under[z][x] not in water}
+
+
 def report(world, say):
     """Says a line for every place and one for all, then one for the land over water; returns {place: its count of bare cells} of those above
     0."""
@@ -129,8 +140,8 @@ def report(world, say):
     for name, zone in zones.items():
         try:
             walked = {(x, z): c for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row) if c in '.~'}
-            every, land = of(name) if walked else (set(), set())
-            left, dry = set(walked) - every, {at for at, c in walked.items() if c == '.'} - land
+            every, land = of(name) if walked or zone.get('floor') else (set(), set())
+            left, dry = set(walked) - every, floored(zone) - land
             near = {}
             if (left or dry) and 'origin' in zone:
                 near = {other: [o['origin'][0] - zone['origin'][0], o['origin'][1] - zone['origin'][1]]
@@ -152,6 +163,6 @@ def report(world, say):
             bare[name] = len(left)
         if dry - left:
             flooded[name] = len(dry - left)
-    for text, found in (('walked cells with nothing drawn under them', bare), ('land walked with only water under it', flooded)):
+    for text, found in (('walked cells with nothing drawn under them', bare), ('land walked or not with only water under it', flooded)):
         say('world: %s: %d in all%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else ''))
     return bare

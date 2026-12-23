@@ -26,7 +26,7 @@ def test_each_place_s_walked_cells_with_nothing_drawn_under_them_are_counted_and
     said = []
     assert bare.report(str(world), said.append) == {'here': 1}
     assert said == ['world: here: walked cells with nothing drawn under them: 1', 'world: there: walked cells with nothing drawn under them: 0',
-                    'world: walked cells with nothing drawn under them: 1 in all (here 1)', 'world: land walked with only water under it: 0 in all']
+                    'world: walked cells with nothing drawn under them: 1 in all (here 1)', 'world: land walked or not with only water under it: 0 in all']
 
 
 def flat(x0, z0, x1, z1):
@@ -48,7 +48,7 @@ def test_land_that_has_only_the_water_s_sheet_under_it_is_counted(tmp_path, monk
     said = []
     assert bare.report(str(world), said.append) == {}
     assert said[-2:] == ['world: walked cells with nothing drawn under them: 0 in all',
-                         'world: land walked with only water under it: 1 in all (sea 1)']
+                         'world: land walked or not with only water under it: 1 in all (sea 1)']
 
 
 def test_water_is_told_from_land_by_the_material_s_shader(tmp_path):
@@ -63,3 +63,18 @@ def test_water_is_told_from_land_by_the_material_s_shader(tmp_path):
                      + struct.pack('<II', 36, 0x004E4942) + binary)
     every, wet = bare.triangles(str(path))
     assert len(every) == 2 and wet.tolist() == [True, False]
+
+
+def test_land_is_where_let_s_go_s_own_floor_says_it_is_walked_or_not(tmp_path, monkeypatch):
+    """Route 12's missing land was mostly ground no one walks: its floor kind is in the zone's file all the same. A sea or pool floor is
+    water, a blank is no floor."""
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'sea.json').write_text(json.dumps(dict(zone='sea', area='a', origin=[0, 0], cells=['#.# #'],
+                                                             floor_kinds={'g': 'grass', 's': 'sea', 'p': 'poolice'}, floor=['ggs p'])))
+    everywhere = {(x, 0) for x in range(5)}
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (everywhere, set()))
+    said = []
+    bare.report(str(world), said.append)
+    assert said[-1] == 'world: land walked or not with only water under it: 2 in all (sea 2)'
+
