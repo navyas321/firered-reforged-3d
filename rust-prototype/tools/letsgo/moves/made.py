@@ -166,7 +166,7 @@ def lacks(move, files, models, states=None):
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
+        elif do in ('model_clip', 'model_state', 'model_config') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'turn_special' and step.get('spot') == 1) and not (

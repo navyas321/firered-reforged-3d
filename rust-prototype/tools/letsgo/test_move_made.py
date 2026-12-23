@@ -255,3 +255,12 @@ def test_the_particles_tint_leaves_nothing_out():
 
 def test_a_pokemons_shadow_taken_away_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'shadow_visible', 'at': 1, 'to': 1, 'who': 0, 'visible': 0}], 'unread': []}, {}, {}) == []
+
+
+def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
+    model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}
+    left = lambda step: made.lacks({'steps': [model, step], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
+    assert left(settings(2, 'made_hand')) == []
+    assert left(settings(5, 'made_hand')) == ['step model_config']     # set again later: it may start the motion over
+    assert left(settings(2, 'made_other')) == ['step model_config']

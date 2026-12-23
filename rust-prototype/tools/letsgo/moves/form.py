@@ -106,6 +106,8 @@ KINDS = [
     K('model_visible', 0x5a, 'ModelVisible', [('visible', 'i', 0, 'visible')], True),
     K('model_state', 0x6a, 'ModelCahngeAnimationState', [('state', 's', None, 'state')], True),
     K('model_clip', 0x67, 'DprModelAnimationPlayIndex', [('index', 'i', None, 'index')]),
+    # Which animation settings a model uses (Brilliant Diamond's alone): the file's name is the model's own in all but 3 of 61.
+    K('model_config', None, 'ModelSetAnimationConfig', [('file', 's', None, 'file')]),
     # The screen's feedback, the last picture kept and laid back over the new one (Brilliant Diamond's alone: no opcode). What `move`
     # (here `way`: 0 to 9) picks is not known.
     K('feedback_on', None, 'EffFeedbackEffectFlg', [('visible', 'i', None, 'enable')]),
