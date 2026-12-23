@@ -1541,6 +1541,48 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
     }
 }
 
+/// A made world's water (`water_own`), from Let's Go's own numbers: `scroll_b` = the third scroll speed (u, v) and the two net
+/// colours; `rim.xyz` = the crest band's Min, Max and Strength; `rim_color` = the light colour. A made file from before these keys
+/// keeps about today's look: its third slide runs against the first, the nets add no light, and the crests are faint.
+pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3]) {
+    let _ = lg;
+    (Vec4::ZERO, [0.; 3], [0.; 3])
+}
+
+/// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
+#[allow(dead_code)]
+pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
+    let _ = (speed, t);
+    uv
+}
+
+/// The shader's water colour (`water_surface`, F_OWN_WATER): the two blues by the first net, each net's colour as light, white
+/// where the two sliding crest samples' product passes Min to Max, the sky picture by its weight, all times the vertex colour; the
+/// see-through is the vertex's. How these are put together is a reading (Let's Go's compiled shader is not text).
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_colours: [f32; 2], crests: [f32; 2], fleck: [f32; 3],
+                           light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4]) -> [f32; 4] {
+    let _ = (base, nets, net_colours, crests, fleck, light, sky, sky_weight, deep);
+    vertex
+}
+
+/// Where the white band's picture is read `t` seconds on: its two layers, each by its own speed.
+#[allow(dead_code)]
+pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
+    let _ = (speeds, t);
+    (uv, uv)
+}
+
+/// The white band's see-through: the stronger of its two layers, times the vertex's own.
+#[allow(dead_code)]
+pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
+    let _ = (a1, a2);
+    vertex * 0.8
+}
+
+/// Let's Go's scroll speeds, taken as picture widths a second (a reading: their unit is not in its files).
+const WATER_RATE: f32 = 1.0;
+
 /// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
 /// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
 const F_OWN_WATER: u32 = 128;
@@ -2488,6 +2530,54 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    #[test]
+    fn a_water_material_s_own_numbers_reach_the_shader() {
+        let lg = serde_json::json!({"water_own": 1, "net_color": [0.871, 0.776], "fleck": [0.4, 1.0, 1.0], "light_color": [1.0, 0.9, 0.8],
+                                    "scroll": [-3.0, -3.0, -2.0, -2.0, 2.0, 2.0]});
+        let (scroll_b, fleck, light) = super::water_params(&lg);
+        assert_eq!((scroll_b.to_array(), fleck, light), ([2., 2., 0.871, 0.776], [0.4, 1., 1.], [1., 0.9, 0.8]));
+        // A made file from before the keys: its third slide runs against the first, its crests stay faint.
+        let (scroll_b, fleck, light) = super::water_params(&serde_json::json!({"water_own": 1, "scroll": [-3.0, -1.0, -2.0, -2.0, 0.0, 0.0]}));
+        assert_eq!((scroll_b.to_array(), fleck, light), ([3., 1., 0., 0.], [0.6, 1., 0.25], [1.; 3]));
+    }
+
+    #[test]
+    fn water_is_its_two_blues_and_white_only_where_two_crests_meet() {
+        let of = |crests: [f32; 2]| super::water_colour([0., 0.19, 0.899], [0., 0.292, 1.], [0., 0.], [0.871, 0.776], crests, [0.4, 1., 1.],
+                                                         [1.; 3], [0.5; 3], 0., [1.; 4]);
+        let flat = of([0., 0.]);
+        assert!(flat[0] < 0.05 && flat[2] >= 0.85, "{flat:?}");
+        assert!(of([1., 1.])[..3].iter().all(|c| *c >= 0.95), "{:?}", of([1., 1.]));
+        assert_eq!(of([0.6, 0.5]), flat, "a product of 0.3 is under Min");
+    }
+
+    #[test]
+    fn water_with_no_speed_stands_still() {
+        assert_eq!(super::water_uv([0.25, 0.5], [0., 0.], 0.), super::water_uv([0.25, 0.5], [0., 0.], 10.));
+        assert_eq!(super::water_uv([0.25, 0.5], [-3., 2.], 2.), [-5.75, 4.5]);
+    }
+
+    #[test]
+    fn the_vertex_colour_tints_the_whole_water() {
+        let teal = [2. / 255., 117. / 255., 145. / 255., 0.5];
+        let [r, g, b, a] = super::water_colour([1.; 3], [1.; 3], [0.; 2], [0.; 2], [1., 1.], [0.4, 1., 1.], [1.; 3], [1.; 3], 0.3, teal);
+        assert_eq!([r, g, b, a], teal);
+    }
+
+    #[test]
+    fn the_band_slides_by_its_two_speeds() {
+        let (along, across) = super::band_uv([0.1, 0.5], [0.25, 0., 0., -0.1], 4.);
+        assert!((along[0] - 1.1).abs() < 1e-5 && (along[1] - 0.5).abs() < 1e-5 && (across[0] - 0.1).abs() < 1e-5 && (across[1] - 0.1).abs() < 1e-5,
+                "{along:?} {across:?}");
+    }
+
+    #[test]
+    fn the_band_keeps_its_vertex_alpha() {
+        assert_eq!(super::band_alpha(1., 0.2, 0.6), 0.6);
+        assert_eq!(super::band_alpha(0.5, 1., 0.6), 0.6);
+        assert_eq!(super::band_alpha(0., 0., 0.6), 0.);
+    }
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
     /// name it does not write is an error, never a silent plain blend.
