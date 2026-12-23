@@ -206,7 +206,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], ('failed: ' + made['error']) if made['error'] else 'made', time.time() - t0), flush=True)
 
     print('bdsp: %d variants to make' % len(units), flush=True)
-    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress):
+    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress,
+                                peak_line=lambda u: 'bdsp:%s_%s_%s' % (u['v']['kind'], u['v']['form'], u['v']['normal']['Sex'])):
         per_kind[made['key']] = made['looks']
         blends += made['blends']
         if made['error'] is None:
