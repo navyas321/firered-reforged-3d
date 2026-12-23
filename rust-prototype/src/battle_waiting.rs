@@ -69,6 +69,21 @@ pub fn lens(clip: Option<f32>, own: f32, away: f32) -> f32 {
     clip.map_or(own, |f| f * (1. - away) + own * away)
 }
 
+/// What of the picture the battlers must stay in: its shape (width over height), the top of the text box and the two columns of cards
+/// (left edge, right edge, bottom edge), all as shares of the picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Safe {
+    pub aspect: f32,
+    pub bottom: f32,
+    pub cards: [(f32, f32, f32); 2],
+}
+
+/// Whether `clip`, from its first frame to its last, keeps every battler (its feet's place, from the arena's middle, and its height) in the
+/// picture, above the text box and out from under the cards.
+pub fn keeps(_clip: &Clip, _battlers: &[([f32; 3], f32)], _safe: Safe) -> bool {
+    true
+}
+
 /// Which clip plays and how far it is.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Waiting {
@@ -78,7 +93,7 @@ pub struct Waiting {
 
 impl Waiting {
     /// `dt` seconds on, where the camera is; None without a table.
-    pub fn pose(&mut self, clips: &[Clip], dt: f32) -> Option<Pose> {
+    pub fn pose(&mut self, clips: &[Clip], _ok: &[bool], dt: f32) -> Option<Pose> {
         if clips.is_empty() {
             return None;
         }
@@ -125,9 +140,9 @@ mod tests {
     fn the_default_clip_comes_first_and_slides_while_its_lens_opens() {
         let clips = made_up();
         let mut w = Waiting::default();
-        let start = w.pose(&clips, 0.).unwrap();
+        let start = w.pose(&clips, &[true; 3], 0.).unwrap();
         assert_eq!(start, Pose { eye: [0., 1., 9.], forward: [0., 0., -1.], fov: 0.4 });
-        let half = w.pose(&clips, 0.25).unwrap();
+        let half = w.pose(&clips, &[true; 3], 0.25).unwrap();
         assert!((half.eye[0] - 1.).abs() < 1e-5 && (half.fov - 0.5).abs() < 1e-5, "{half:?}");
     }
 
@@ -136,10 +151,10 @@ mod tests {
         let clips = made_up();
         let mut w = Waiting::default();
         // Two frames at two a second: a second a clip. 101 may not follow the default, so 102 does.
-        assert_eq!(w.pose(&clips, 0.).unwrap().eye[0], 0.);
-        assert_eq!(w.pose(&clips, 1.).unwrap().eye[0], 20.);
+        assert_eq!(w.pose(&clips, &[true; 3], 0.).unwrap().eye[0], 0.);
+        assert_eq!(w.pose(&clips, &[true; 3], 1.).unwrap().eye[0], 20.);
         // Then in turn, by name: after 102 the default, after it 102 again.
-        assert_eq!(w.pose(&clips, 1.).unwrap().eye[0], 0.);
+        assert_eq!(w.pose(&clips, &[true; 3], 1.).unwrap().eye[0], 0.);
     }
 
     #[test]
@@ -149,8 +164,35 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_is_played_only_if_it_keeps_every_battler_in_view_for_its_whole_slide() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        // The camera stands at (0, 1, 9) looking straight ahead, a lens of 0.6 radians: at the middle plane the picture is 5.6 m high.
+        let still = |x: f32, y: f32| Clip { name: "w".into(), fps: 1., avoid: vec![], fov: Lens::One(0.6), position: vec![[0., y, 9.], [x, y, 9.]], rotation: vec![[0., 0., 0., 1.]; 2] };
+        let both = [([0., 0., 1.6], 0.9), ([0., 0., -2.2], 0.9)];
+        assert!(keeps(&still(0., 1.), &both, safe));
+        assert!(!keeps(&still(20., 1.), &both, safe), "it slides off them");
+        assert!(!keeps(&still(0., 3.), &both, safe), "the camera so high that the near one is behind the text box");
+        assert!(!keeps(&still(0., 1.), &[([-3.5, 1.5, 0.], 0.9)], safe), "one under the left column of cards");
+        assert!(!keeps(&still(0., 1.), &[([0., 0., 20.], 0.9)], safe), "one behind the camera");
+    }
+
+    #[test]
+    fn only_the_clips_that_keep_them_are_played_and_none_leaves_the_games_own_view() {
+        let clips = made_up();
+        // By name: 101, 102, the default. Without the default the battle starts on the first that may be played.
+        let mut w = Waiting::default();
+        assert_eq!(w.pose(&clips, &[false, true, false], 0.).unwrap().eye[0], 20.);
+        assert_eq!(w.pose(&clips, &[false, true, false], 1.).unwrap().eye[0], 20., "the only one is played again");
+        // Two that may not follow each other still take turns when there is no third.
+        let mut w = Waiting::default();
+        assert_eq!(w.pose(&clips, &[true, false, true], 0.).unwrap().eye[0], 0.);
+        assert_eq!(w.pose(&clips, &[true, false, true], 1.).unwrap().eye[0], 10.);
+        assert_eq!(Waiting::default().pose(&clips, &[false; 3], 0.), None);
+    }
+
+    #[test]
     fn no_table_no_clip() {
-        assert_eq!(Waiting::default().pose(&parse(""), 0.), None);
-        assert_eq!(Waiting::default().pose(&parse(r#"{"clips":[{"name":"w_f_1","fps":0,"avoid":[],"fov":0.4,"position":[],"rotation":[]}]}"#), 0.), None);
+        assert_eq!(Waiting::default().pose(&parse(""), &[], 0.), None);
+        assert_eq!(Waiting::default().pose(&parse(r#"{"clips":[{"name":"w_f_1","fps":0,"avoid":[],"fov":0.4,"position":[],"rotation":[]}]}"#), &[], 0.), None);
     }
 }
