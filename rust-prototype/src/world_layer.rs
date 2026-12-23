@@ -1364,4 +1364,61 @@ mod tests {
         assert_eq!(laid.shown("lab", 7), Some([16.8, 0.49, 11.5]));
         assert_eq!((laid.shown("lab", 6), laid.shown("mr", 7)), (None, None));
     }
+
+    /// The made world FR3D_WORLD_ZONES names, laid as the game lays it: its folder, its places and FireRed's people moved onto them.
+    fn made_laid() -> Option<(std::path::PathBuf, World, actors::Data)> {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return None;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let mut actors = actors::Data::source();
+        world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut actors);
+        Some((folder, world, actors))
+    }
+
+    /// The laid places, in order.
+    fn laid_places(world: &World) -> std::collections::BTreeSet<&str> {
+        world.laid.as_deref().map(|l| l.layers.iter().map(|l| l.firered.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// Every place loads: each zone alone, then each layer alone on the whole world (so one run names every place that fails, where the
+    /// game's loader stops at the first), then all together; and every way's far side is a walked cell.
+    #[test]
+    fn the_made_world_loads_every_place_and_every_way_has_its_far_side() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let made = crate::world_zone::read(&folder).unwrap();
+        let layers = read(&folder).unwrap();
+        let present = crate::world_zone::PresentPlaces(crate::game_data("world.json"));
+        let present = PlaceSource::world(&present, &|_, n| n.always_there()).unwrap();
+        let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
+        let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
+        let zones = PlaceSource::world(&ZonePlaces(made.zones), &|_, n| n.always_there()).unwrap_or_else(|e| panic!("the zones alone do not load: {e}"));
+        let mut faults: Vec<String> = layers.iter()
+            .filter_map(|layer| lay(zones.clone(), vec![layer.clone()], &present, &heal, &facing).err().map(|e| format!("{} ({}): {e}", layer.firered, layer.zone)))
+            .collect();
+        match lay(zones, layers, &present, &heal, &facing) {
+            Err(e) => faults.push(format!("all together: {e}")),
+            Ok(world) => {
+                for place in laid_places(&world) {
+                    let Some(map) = world.maps.iter().find(|m| m.id == place) else {
+                        faults.push(format!("{place}: laid, and no map has its id"));
+                        continue;
+                    };
+                    for warp in &map.warps {
+                        match world.maps.iter().find(|m| m.id == warp.map) {
+                            None => faults.push(format!("{place}: the way at {:?} leads to {}, which is no map", warp.at, warp.map)),
+                            Some(to) if !to.terrain_walkable(warp.to) => faults.push(format!("{place}: the way at {:?} sets one on {} {:?}, not walked", warp.at, warp.map, warp.to)),
+                            Some(_) => {}
+                        }
+                    }
+                }
+                eprintln!("{} places laid", laid_places(&world).len());
+            }
+        }
+        assert!(faults.is_empty(), "{} fault(s):\n{}", faults.len(), faults.join("\n"));
+    }
 }
