@@ -1479,25 +1479,20 @@ def test_a_pack_without_a_water_material_is_not_a_water_pack(tmp_path, monkeypat
     assert 'grass' in worn('A') and 'rocks' not in worn('A')
 
 
-def test_a_part_a_scene_takes_away_is_a_piece_of_its_own_and_the_zone_is_made_to_its_end(tmp_path, monkeypatch):
-    """The S.S. Anne sails: built into the harbour's model it could not; its piece says it is the ship."""
-    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
-    mesh = lambda x: dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs,
-                          data=b''.join(struct.pack('<3f2f', x + dx, 0, dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100))))
-    bones = [part(), dict(part(), name='field_ship'), dict(part(), name='field_ship_002', parent=1)]
-    model = dict(textures=['wood'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
-                 groups=[dict(bone=0, mesh=0), dict(bone=2, mesh=1)], bones=bones, meshes=[mesh(100), mesh(300)])
-    rest, parts = make_zone.cut_parts(model, {'ship': ('field_ship',), 'none': ('door',)})
-    assert rest['groups'] == model['groups'][:1] and [(n, m['groups']) for n, m in parts] == [('ship', model['groups'][1:])] and len(model['groups']) == 2
-    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
-    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
-    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
-    monkeypatch.setitem(make_zone.REMOVABLE, 'harbour', {'ship': ('field_ship',)})
-    world = tmp_path / 'world'
-    (world / 'zones').mkdir(parents=True)
-    (world / 'zones' / 'harbour.json').write_text(json.dumps(dict(zone='harbour', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'), spots=[])))
-    said = []
-    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['harbour'], said
-    (piece,) = json.loads((world / 'models' / 'harbour.json').read_text())['pieces']
-    assert piece['part'] == 'ship' and box_of(world / piece['model'])[0][:2] == [3.0, 4.0]
-    assert box_of(world / 'models' / 'harbour.glb')[0][:2] == [1.0, 2.0]
+def test_a_thing_firered_takes_away_says_the_cell_of_the_object_it_stands_for(tmp_path):
+    """A static cut tree never goes away: its piece names the FireRed object's cell, so the game can hide it. Scenery and a tree nothing
+    stands for say nothing."""
+    class Pieces:
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/a.glb', set(), []
+
+    spot = lambda i, model, cell, **more: dict(id='z:object:%d' % i, model=model, cell=cell, at=[cell[0] + 0.5, 0, cell[1] + 0.5], **more)
+    zone = dict(zone='z', spots=[spot(0, 'iaigiri_tree01.gfbmdl', [1, 1]), spot(1, 'obj_amber01.gfbmdl', [2, 2]), spot(2, 'kairiki_rock', [3, 3], event='npc:4'),
+                                 spot(3, 'iaigiri_tree01.gfbmdl', [4, 4]), spot(4, 'windmill01.gfbmdl', [5, 5])])
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(cells={'npc:1': [1, 1], 'npc:2': [5, 5]},
+                                                               also=[dict(cells={'npc:1': [8, 8]}, spots={'npc:1': 'z:object:1'})])))
+    taken = make_zone.removable(str(tmp_path), zone)
+    assert taken == {'z:object:0': [1, 1], 'z:object:1': [8, 8], 'z:object:2': [3, 3]}
+    rows, _ = make_zone.place(zone, Pieces(), None, taken=taken)
+    assert [r.get('removable') for r in rows] == [[1, 1], [8, 8], [3, 3], None, None]
