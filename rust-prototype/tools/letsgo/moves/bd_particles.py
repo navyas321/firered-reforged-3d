@@ -587,8 +587,9 @@ def grid_said(grids, picture, t, renderer):
 
 def settle(files, grids):
     """A stretched particle's sheet square neither way (`grid_of`: its picture's name and the grid as said) takes the grid that
-    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout); said both
-    ways or by none, it stays unread. `files`: {particle file: its made records}."""
+    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout). Said by
+    none, a strip one cell wide runs along the particle's length (its pictures show the cells side by side); said both ways, another
+    shape, or wider and said by none, it stays unread. `files`: {particle file: its made records}."""
     for emitters in files.values():
         for e in emitters:
             of = e.pop('grid_of', None)
@@ -596,7 +597,7 @@ def settle(files, grids):
                 continue
             name, across, down = of
             ways = grids.get((name, across * down))
-            if ways == {(down, across)} and 'picture' in e:
+            if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
                 e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
             elif ways != {(across, down)}:
                 continue
