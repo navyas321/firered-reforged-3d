@@ -719,9 +719,10 @@ pub(super) fn drive(
     }
     if ready {
         eprintln!(
-            "world shots: {}: scenery complete ({} scenes), waited {:.1} s",
+            "world shots: {}: scenery complete ({} scenes, {} made models and pieces), waited {:.1} s",
             shot.name,
             loaded.entries.len(),
+            loaded.made_zone,
             w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32())
         );
         for e in &loaded.entries {
