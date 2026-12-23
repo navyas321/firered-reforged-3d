@@ -2,7 +2,7 @@
 //! moves/FORM.md and each particle emitter's record) read, and what it shows at a frame: the camera, the sprites of its particles.
 //! Plain numbers: places are metres in the world, a Pokemon's `Anchor` turns the game's own places (x, y up, z ahead) into them.
 //! What of the game's move is not shown yet: the Pokemon's own motions and hiding, the effect models, the screen's colour, tints,
-//! turning over a life, and the shape particles are born in beyond its radius.
+//! a picture's second colour, and child emitters.
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -79,6 +79,16 @@ pub struct Emitter {
     pub fall: [f32; 3],
     /// The share of its speed a particle keeps each frame (0: not said, all of it).
     pub drag: f32,
+    /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
+    pub shape: String,
+    pub arc: f32,
+    /// Radians a frame, the width of its random part, and the share of it kept each frame.
+    pub spin: f32,
+    pub spin_random: f32,
+    pub spin_drag: f32,
+    /// Radians at birth, and the share they may fall short.
+    pub rotation: f32,
+    pub rotation_random: f32,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
@@ -174,6 +184,31 @@ fn travel(keep: f32, age: f32) -> (f32, f32) {
     }
     let run = (1. - keep.powf(age)) / (1. - keep);
     (run, (age - run) / (1. - keep))
+}
+
+/// Where on an emitter's shape a particle is born, in shares of the radius per axis, and the way it flies from there. `r` are its
+/// own numbers from 0 to 1.
+fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let (up, turn) = (r[0] * 2. - 1., r[1]);
+    let round = turn * std::f32::consts::TAU;
+    let flat = (1. - up * up).max(0.).sqrt();
+    let any = [flat * round.cos(), up, flat * round.sin()];
+    let angle = turn * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let level = [angle.sin(), 0., angle.cos()];
+    let side = |v: f32| v * 2. - 1.;
+    let times = |v: [f32; 3], k: f32| v.map(|c| c * k);
+    match shape {
+        "point" => ([0.; 3], any),
+        "circle" => (level, level),
+        "disc" => (times(level, r[2].sqrt()), level),
+        "sphere" => (any, any),
+        "hemisphere" => ([any[0], any[1].abs(), any[2]], [any[0], any[1].abs(), any[2]]),
+        "cylinder" => ([level[0], side(r[3]), level[2]], level),
+        "drum" => ([level[0] * r[2].sqrt(), side(r[3]), level[2] * r[2].sqrt()], level),
+        "box" | "block" => ([side(r[1]), side(r[2]), side(r[3])], any),
+        "line" => ([side(r[2]), 0., 0.], any),
+        _ => (times(any, r[2].cbrt()), any),
+    }
 }
 
 /// The value of keys `[time, value..]` at `t`, held before the first and after the last.
@@ -296,15 +331,12 @@ impl Made {
                 }
                 alive += 1;
                 let t = age / life;
-                // A direction out of the emitter, the same all its life.
-                let (up, round) = (r(1) * 2. - 1., r(2) * std::f32::consts::TAU);
-                let flat = (1. - up * up).max(0.).sqrt();
-                let way = [flat * round.cos(), up, flat * round.sin()];
-                let within = r(3).cbrt();
+                // Where it is born and the way out of the emitter, the same all its life.
+                let (from, way) = birth(&e.shape, e.arc, [r(1), r(2), r(3), r(10)]);
                 let (run, fell) = travel(e.drag, age);
                 let local: [f32; 3] = std::array::from_fn(|a| {
                     let speed = way[a] * e.speed + e.direction[a] * e.push;
-                    scale[a] * (way[a] * e.radius[a] * within + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
+                    scale[a] * (from[a] * e.radius[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
                 });
                 let (world, yaw) = origin(if e.follows { frame } else { born });
                 let pos = Anchor { pos: world, yaw }.place(local);
@@ -316,7 +348,9 @@ impl Made {
                     let cells = (p.across * p.down).max(1);
                     if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
                 });
-                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn: e.turn_random * r(9), blend: e.blend });
+                let spin = e.spin + (r(11) - 0.5) * e.spin_random;
+                let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
+                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend });
             }
         }
     }

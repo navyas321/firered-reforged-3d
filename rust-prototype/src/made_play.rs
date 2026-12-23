@@ -1,11 +1,12 @@
 //! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
-//! its particles as flat pictures turned to the camera, adding light. Our look's pieces, shots and camera path stand aside for it
+//! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
 use super::move_kit::Kit;
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
+use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
-use firered_native_prototype::made_move::{self, Anchor, Shot};
+use firered_native_prototype::made_move::{self, Anchor, Blend, Shot};
 use std::collections::HashMap;
 
 /// A Pokemon whose model says no height counts as this tall (metres).
@@ -16,11 +17,11 @@ const AHEAD_M: f32 = 4.;
 #[derive(Component)]
 pub(super) struct MadeSprite;
 
-/// The materials made so far in this battle, by picture, cell and colour in sixteenths.
+/// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
 pub(super) struct Made {
     quad: Option<Handle<Mesh>>,
-    materials: HashMap<(String, u32, [u8; 4]), Handle<StandardMaterial>>,
+    materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
 }
 
 /// The game's numbers for a Pokemon's points are not named: 0 is taken for the ground under it, 2 for its mouth, any other for
@@ -108,20 +109,35 @@ pub(super) fn draw(
         }
         let material = made
             .materials
-            .entry((picture.file.clone(), s.cell, step))
+            .entry((picture.file.clone(), s.cell, step, s.blend))
             .or_insert_with(|| {
                 // In the kit's own list, so a grey picture is widened and it is let go with the battle's others.
-                let image = kit.external.entry(format!("made:{}", picture.file)).or_insert_with(|| server.load(format!("letsgo_effects/{}", picture.file))).clone();
+                let path = format!("letsgo_effects/{}", picture.file);
+                let image = kit
+                    .external
+                    .entry(format!("made:{}", picture.file))
+                    .or_insert_with(|| {
+                        let linear = picture.linear;
+                        if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) }
+                    })
+                    .clone();
                 let (across, down) = (picture.across.max(1), picture.down.max(1));
                 let size = Vec2::new(1. / across as f32, 1. / down as f32);
                 let corner = Vec2::new((s.cell % across) as f32, (s.cell / across % down) as f32) * size;
                 let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                // The material cannot take light away: a subtracting picture darkens by its shape instead.
+                let ([r, g, b], alpha_mode) = match s.blend {
+                    Blend::Over => ([r, g, b], AlphaMode::Blend),
+                    Blend::Add | Blend::Screen => ([r, g, b], AlphaMode::Add),
+                    Blend::Subtract => ([0.; 3], AlphaMode::Blend),
+                    Blend::Multiply => ([r, g, b], AlphaMode::Multiply),
+                };
                 materials.add(StandardMaterial {
                     base_color: Color::linear_rgba(r, g, b, a.min(1.)),
                     base_color_texture: Some(image),
                     uv_transform: Affine2::from_scale_angle_translation(size, 0., corner),
                     unlit: true,
-                    alpha_mode: AlphaMode::Add,
+                    alpha_mode,
                     double_sided: true,
                     cull_mode: None,
                     ..default()
