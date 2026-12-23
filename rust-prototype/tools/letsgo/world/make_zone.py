@@ -41,7 +41,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 25
+MADE = 26
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -240,7 +240,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             pbr['baseColorTexture'] = dict(index=base)
         elif 'Base_Color2' in s['colors']:      # lift the deep base colour towards the bright in-game surface tone (gf2glb)
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
-        out = dict(name=s['name'], pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
+        # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
+        name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
+        out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
         ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
         if shader in OBJECT_SHADERS and ramps:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp

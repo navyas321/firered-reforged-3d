@@ -451,6 +451,10 @@ def test_a_grass_card_takes_its_shape_from_its_second_picture_read_by_the_second
     assert j['images'][j['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name'] == 'grass__leaves__cards'
     assert material['alphaMode'] == 'MASK'
     assert rows(primitive['attributes']['TEXCOORD_0'])[0] == pytest.approx((0.1, 0.2))
+    # the game reads every Let's Go grass picture from the bottom, except a bake that is already turned, and knows that by the material's name
+    # (letsgo_material `baked_upside_down`; the importer names them so): without it the fringe over a ledge's edge is cut away (the sky shows through
+    # the seam as a thin blue line) and the tufts are read from the wrong rows (flat squares of leaf)
+    assert material['name'] == 'edge|grass__leaves__cards'
 
 
 def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_it(tmp_path):
