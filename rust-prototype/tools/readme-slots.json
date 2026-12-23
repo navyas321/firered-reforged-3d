@@ -4,7 +4,6 @@
   "title": "hero",
   "caption": "Cerulean City, your Pokémon beside you",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-hero.jpg",
   "image": "docs/screenshots/readme-hero.jpg",
   "reused_from": null,
   "retake": true
@@ -14,7 +13,6 @@
   "title": "Wild Pokemon you can see",
   "caption": "Wild Pokémon out in Route 1's grass",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-wild.jpg",
   "image": "docs/screenshots/readme-1.jpg",
   "reused_from": null,
   "retake": true
@@ -24,7 +22,6 @@
   "title": "Viridian Forest from inside",
   "caption": "Light through Viridian Forest's trees",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-viridian-forest.jpg",
   "image": "docs/screenshots/readme-2.jpg",
   "reused_from": null,
   "retake": true
@@ -34,7 +31,6 @@
   "title": "A battle where you stand",
   "caption": "A battle on the spot, people watching",
   "how": "battle-looks-smoke",
-  "stand_in": "docs/screenshots/reforged-move-look.jpg",
   "image": "docs/screenshots/readme-3.jpg",
   "reused_from": null,
   "retake": true,
@@ -73,7 +69,6 @@
   "title": "Surfing the open sea",
   "caption": "Surfing LAPRAS across the open sea",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-follower-flying.jpg",
   "image": "docs/screenshots/readme-4.jpg",
   "reused_from": null,
   "retake": true
@@ -83,7 +78,6 @@
   "title": "Riding on land",
   "caption": "Riding ARCANINE along Route 4",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-follower-walking.jpg",
   "image": "docs/screenshots/readme-5.jpg",
   "reused_from": null,
   "retake": true
@@ -93,7 +87,6 @@
   "title": "Day and night",
   "caption": "Night falls on Route 4",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-route4.jpg",
   "image": "docs/screenshots/readme-6.jpg",
   "reused_from": null,
   "retake": true
@@ -103,7 +96,6 @@
   "title": "A real room",
   "caption": "Inside Viridian City's Pokémon Center",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-center.jpg",
   "image": "docs/screenshots/readme-7.jpg",
   "reused_from": null,
   "retake": true
@@ -113,7 +105,6 @@
   "title": "The S.S. ANNE",
   "caption": "The S.S. ANNE at Vermilion's pier",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-mart-room.jpg",
   "image": "docs/screenshots/readme-8.jpg",
   "reused_from": null,
   "retake": true
@@ -123,7 +114,6 @@
   "title": "The Trainer Card",
   "caption": "Your Trainer Card, with its badges",
   "how": "shots",
-  "stand_in": "docs/screenshots/trainer-card.jpg",
   "image": "docs/screenshots/trainer-card.jpg",
   "reused_from": null,
   "retake": true
@@ -133,7 +123,6 @@
   "title": "Setup",
   "caption": "Setup: point it at your own games",
   "how": "setup",
-  "stand_in": "docs/screenshots/reforged-setup-welcome.jpg",
   "image": "docs/screenshots/reforged-setup-welcome.jpg",
   "reused_from": null,
   "retake": true

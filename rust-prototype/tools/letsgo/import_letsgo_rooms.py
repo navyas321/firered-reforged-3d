@@ -3823,15 +3823,15 @@ def outside_below(model, faces):
     return scenery_kinds.is_ground(most) and high[most] < FLOOR_Y - 100
 
 
-def floor_texture(model, texdir):
+def floor_texture(model, texdir, at=None):
     """The floor picture when the room has no floor part by name: the material with the most area among its level
     faces at the floor's height, and how many cells one repeat covers. BUG-0ebaef92: where those faces are the world outside below
     the room (`outside_below`), the floor is read at Let's Go's floor level (FLOOR_Y) instead. A roof's model holds the city below it,
     whose lawn (17.5 and 31 metres down) holds the most upward area: the Celadon Condominiums' and Department Store's roofs and the
     Trainer Tower's took it for their floor and had grass. The census over every room model with no floor or wall part: those two
     models alone (the Saffron Gym's backdrop under its rooms is no field ground, and keeps its floor)."""
-    faces = level_faces(model)
-    if outside_below(model, faces):
+    faces = level_faces(model, at)
+    if at is None and outside_below(model, faces):
         faces = level_faces(model, FLOOR_Y)
     area, span = {}, {}
     for mi, f, cols, a in faces:
@@ -4186,6 +4186,21 @@ def game_box_piece(out, w, d, colour=None):
     cord = [((-0.17, 0.0, 0.16), (-0.15, 0.03, 0.3))]
     return _made_parts(out, [("box", tone(colour, (0.90, 0.89, 0.94, 1.0)), box), ("slot", (0.30, 0.30, 0.38, 1.0), slot), ("pad", (0.84, 0.82, 0.90, 1.0), pad),
                              ("cord", (0.25, 0.25, 0.30, 1.0), cord)])
+
+
+def microscope_piece(out, w, d):
+    """rooms-read-c: FireRed's microscope on its small stand (Let's Go has none): a wooden stand with four legs, and on it in Let's Go's lab greys a foot, an arm
+    at the back, a tube over the stage and an eyepiece. Floor at y = 0, one cell."""
+    top = [((-0.4, 0.5, -0.36), (0.4, 0.58, 0.36))]
+    legs = [((x - 0.04, 0.0, z - 0.04), (x + 0.04, 0.5, z + 0.04)) for x in (-0.34, 0.34) for z in (-0.3, 0.3)]
+    foot = [((-0.18, 0.58, -0.2), (0.18, 0.65, 0.18))]
+    arm = [((-0.06, 0.65, -0.2), (0.06, 1.0, -0.1)), ((-0.06, 0.94, -0.1), (0.06, 1.0, 0.0))]
+    stage = [((-0.13, 0.76, -0.1), (0.13, 0.79, 0.14))]
+    tube = [((-0.07, 0.86, -0.02), (0.07, 1.1, 0.12))]
+    eyepiece = [((-0.05, 1.1, 0.0), (0.05, 1.18, 0.1))]
+    return _made_parts(out, [("top", (0.78, 0.55, 0.32, 1.0), top), ("legs", (0.55, 0.38, 0.22, 1.0), legs), ("foot", (0.38, 0.40, 0.45, 1.0), foot),
+                             ("arm", (0.70, 0.72, 0.76, 1.0), arm), ("stage", (0.25, 0.26, 0.30, 1.0), stage), ("tube", (0.55, 0.57, 0.62, 1.0), tube),
+                             ("eyepiece", (0.25, 0.26, 0.30, 1.0), eyepiece)])
 
 
 def rack_piece(out, w, d, colour=None):
@@ -5013,6 +5028,8 @@ def maker_for(info, kind):
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k == "microscope":      # rooms-read-c: Let's Go has none
+        return "microscope"
     if k == "diary":
         return "diary"
     if k == "stair panel":
@@ -6574,6 +6591,25 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             shell["floor"] = {"path": written(laid, "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
             if bare:
                 shell["floor"]["bare"] = [list(c) for c in bare]
+    if not shell.get("floor") and mdl.key.startswith(room_shell.COURT_MODELS) and room_shell.shell_floor_allowed(name, cell_kinds):
+        # the court is the model's own (every level face at the floor's height, on whatever part), at true size from the door's axis
+        walked = {(mi, tuple(f)) for mi, f, _, _ in level_faces(mdl, FLOOR_Y) if not see_through(mdl.m["materials"][mi], mdl, texdir)}
+        (x0, _), (z0, _) = own_room.from_door(((0.0, 0.0), (0.0, 0.0)), box, fr_box, warps, UNIT)
+        gate = [extents[i] for i, b in enumerate(bones) if i in extents and "gate" in mdl.name(i)]
+        if gate and warps and fz1 - fz0 > (mz1 - mz0) / UNIT + 4:
+            # FireRed's room runs on far past the court (Lance's, with its long hall in): the court goes under the way on, not under the middle of the ways
+            way_x, way_z = min(warps, key=lambda w: w[1])
+            x0 = way_x + 0.5 - (mx0 + mx1) / 2 / UNIT
+            z0 = way_z - room_shell.COURT_WAY_IN - min(e[2][0] for e in gate) / UNIT
+        laid = laid_tris([t for t in mdl.triangles([i for i, b in enumerate(bones) if b["parent"] < 0]) if (t[0], tuple(t[1])) in walked],
+                         lambda p: ((x0 + p[0] / UNIT) * UNIT, p[1], (z0 + p[2] / UNIT) * UNIT))
+        flat_tris = [tuple((cols[0][i][0] / UNIT, cols[0][i][2] / UNIT) for i in f[:3]) for _, f, cols, _ in laid]
+        inside = [(x, z) for x, z in walkable if fx0 <= x < fx1 and fz0 <= z < fz1]
+        bare = room_shell.bare_cells(flat_tris, inside)
+        if len(bare) < len(inside):
+            shell["floor"] = {"path": written(laid, "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
+            if bare:
+                shell["floor"]["bare"] = [list(c) for c in bare]
     spans = {}
     taken_under = set()      # review-1700 M5: what a taken part holds is drawn with its piece, never again in a side or beside it
     for i in taken:
@@ -7135,7 +7171,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         ftop = own.extent([bone])[1][1] if bone is not None else FLOOR_Y
         t, cells = ground_texture(own, texdir, ftop - 1.0)
         if not t:
-            t, cells = base_texture(own, texdir, bone, level=True) if bone is not None else floor_texture(own, texdir)
+            t, cells = base_texture(own, texdir, bone, level=True) if bone is not None else floor_texture(own, texdir, FLOOR_Y if own.key.startswith(room_shell.COURT_MODELS) else None)
         if t:
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
@@ -8224,22 +8260,25 @@ def make_rooms(run, rooms, log=print, announce=None):
                         os.remove(file_of(e["path"]))
                     log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
             sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
-            stood, under, drawn = [], [], []
+            stood, bodies, drawn = [], [], []
             for e in extras:
                 if e["source"].startswith("made:"):
                     continue
                 path = os.path.join(dest, os.path.basename(e["path"]))
                 (ax, az), s = e["at"], e.get("scale", 1.0)
                 laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
+                xs, ys, zs = ([p[i] for _, t in laid for p in t] for i in (0, 1, 2))
+                outline, foot = (min(xs), max(xs), min(zs), max(zs)), min(ys)
                 if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
                     stood.append(e)
-                    xs, zs = ([p[i] for _, t in laid for p in t] for i in (0, 2))
-                    under.append(((min(xs), max(xs)), (min(zs), max(zs))))
+                    bodies.append((outline, foot, None))
                     os.remove(path)
                 else:
                     drawn.append((e, path, laid))
+                    if max(ys) - foot > own_room.FLAT_HIGH:
+                        bodies.append((outline, foot, (0, 0)))
             for e, path, laid in drawn:      # its top does not stay in the air without it
-                if own_room.lay_on(laid, under):
+                if own_room.lay_on(laid, bodies):
                     stood.append(e)
                     os.remove(path)
             if stood:
@@ -8476,7 +8515,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms')
 
         def make(row):
             with par.pool(1, _start_worker, (romfs, out, proto, work)) as ex:
@@ -8582,7 +8621,7 @@ def quay_rail_piece(out, w, d, colour=None):
     return _made_parts(out, [("rail", tone(colour, (0.22, 0.61, 0.45, 1.0)), [((-w / 2, 0.6, -0.1), (w / 2, 0.72, 0.1))])])
 
 
-MAKERS.update({"rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
+MAKERS.update({"microscope": microscope_piece, "rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "papers": papers_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "drum": drum_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "diary": diary_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})

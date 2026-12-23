@@ -46,15 +46,15 @@ def _named(held, own, grass=True):
     return (held[names[0]], names[0]) if names else None
 
 
-def material_of(cls, land, cells, files, held, level, island):
+def material_of(cls, land, cells, files, held, level, island, tris=None):
     """The picture of a made run (rule e): what the LAND over it is decides, never the map's commonest steep material."""
     own = (land or '').split('|')[0]
     if cls == 'sand':
         got = _named(held, own)
         if got:
             return got
-    near = wet_rules.bank_material(files, level, island=island, near=sorted(cells), no_props=True)
-    whole = wet_rules.bank_material(files, level, island=island, no_props=True)
+    near = wet_rules.bank_material(files, level, island=island, near=sorted(cells), no_props=True, tris=tris)
+    whole = wet_rules.bank_material(files, level, island=island, no_props=True, tris=tris)
     if cls == 'lawn':
         earth = lambda p: p is not None and not p[1].split('|')[-1].startswith('grass') and p[1].split('|')[0] not in wet_rules.ISLAND_FLOORS
         for pick in (near, _named(held, own, grass=False) if earth(near) is False else None, whole):
@@ -290,11 +290,12 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
     for e in edges:
         if e['source'] == 'foot':
             groups.setdefault(('foot', e['d'], e['class']), []).append(e)
+    tris = wet_rules.bank_triangles(files) if groups else None      # once: every run asks of the same files, which the plan only reads
     for group in groups.values():
         cells = {e['water'] for e in group}
         lands = [e['ground'] for e in group if e['ground']]
         mat = max(sorted(set(lands)), key=lands.count) if lands else None
-        runs.append(dict(source='made', edges=group, material=material_of(group[0]['class'], mat, cells, files, held, max(levels[c] for c in cells), island)))
+        runs.append(dict(source='made', edges=group, material=material_of(group[0]['class'], mat, cells, files, held, max(levels[c] for c in cells), island, tris)))
     return dict(edges=edges, runs=runs, beds=beds)
 
 
@@ -372,6 +373,17 @@ def drop_behind(path, edges):
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     taken = 0
+    # (only an edge whose band holds a triangle's first corner can hold the triangle: `_side_pieces` asks every corner to be in it)
+    near = {}
+    for e in edges:
+        (ax, az), (bx, bz), (dx, dz) = e['a'], e['b'], e['d']
+        if dx and dz:
+            continue
+        xs = (ax - 0.1 * dx, ax + wet_rules.SIDE_REACH * dx) if dx else (min(ax, bx) - 0.05, max(ax, bx) + 0.05)
+        zs = (az - 0.1 * dz, az + wet_rules.SIDE_REACH * dz) if dz else (min(az, bz) - 0.05, max(az, bz) + 0.05)
+        for x in range(math.floor(min(xs) - 0.01), math.floor(max(xs) + 0.01) + 1):
+            for z in range(math.floor(min(zs) - 0.01), math.floor(max(zs) + 0.01) + 1):
+                near.setdefault((x, z), []).append(e)
     for i, m in list(low_over_walked._nodes(j)):
         for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
             name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
@@ -384,7 +396,7 @@ def drop_behind(path, edges):
             keep = []
             for k in range(0, len(idx) - 2, 3):
                 tri = [pos[idx[k + n]] for n in range(3)]
-                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' and _covered(e, tri) for e in edges):
+                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' and _covered(e, tri) for e in near.get((math.floor(tri[0][0]), math.floor(tri[0][2])), ())):
                     taken += 1
                 else:
                     keep += idx[k:k + 3]

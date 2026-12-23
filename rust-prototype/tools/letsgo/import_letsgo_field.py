@@ -6120,6 +6120,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 log(f'{mid}: entry {list(at_o)} (cave): a black doorway behind the arch, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
+        # V10 (BUG-ba8e76dc): a way in no gate fits is FireRed's black doorway, never nothing (sevii_fronts.bare_mouths)
+        notches, mouth_records, mouth_lines = sevii_fronts.bare_mouths(out, mid, fm, all_entries, report.get('no_building', []), lambda x, z: terrain.sample(res, grid, x, z))
+        gate_openings += notches
+        entries_out.extend(mouth_records)
+        for line in mouth_lines:
+            log(line)
     forced_holes, wet_raised = set(), None
     if md_list:
         reshaped, forced_holes, wet_raised = finish_ground(dict(fm, id=mid), md_list, w, h, res, grid, walked['bridge_o'] if firered else map_offset,
@@ -7107,6 +7113,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped), '(%d of them take a low thing of the map)' % len(now))
         if sources or cliff_bridges or fence_sources:
             glb_merge.merge(sources + cliff_bridges + fence_sources, fills_path)
+            glb_merge.join_flat(fills_path)      # BUG-20df8f14: the trees' flat shadows are one mesh a square
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
@@ -9794,6 +9801,7 @@ def main(romfs, out, work, only=None, log=print):
                 print(f'field: the released maps are copied from the cache (key {cache_key[:12]}), not made again', flush=True)
             else:
                 before = released_cache_snapshot(out) if cache else None
+                stamps = mips.file_stamps(out) if os.path.isdir(out) else {}      # what this stage writes is what it hashes again
                 if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
                     path_ = os.path.join(out, 'scenery.json')
                     held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
@@ -9820,7 +9828,8 @@ def main(romfs, out, work, only=None, log=print):
                 released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
                 # entries kept the released bytes' hashes).
-                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out)), import_cache.HashMemory(cache) if cache else None):
+                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out)), import_cache.HashMemory(cache) if cache else None,
+                                              since=stamps, of=[m for m, v in MAPS.items() if v.get('released')]):
                     print(f'scenery.json: {p} hashed again', flush=True)
                 if cache:
                     released_cache_store(cache, cache_key, out, before, bool(named))

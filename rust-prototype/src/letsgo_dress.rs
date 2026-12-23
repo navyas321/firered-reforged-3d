@@ -332,8 +332,17 @@ pub fn dress_all(looks: &Looks, fx: &Effects) -> HashMap<String, Row> {
 /// The pictures (worn names, `SlotFx::worn`: a file stem, with its cells for a sheet) and models (paths under the assets folder) the dressed
 /// rows ask for: what the game loads at its start (a picture from its stem's file, `sheet`).
 pub fn needed(rows: &HashMap<String, Row>) -> (BTreeSet<String>, BTreeSet<String>) {
+    files_of(rows.values())
+}
+
+/// `needed` for the rows of `moves` alone: what a battle asks for is the moves of those who stand in it.
+pub fn needed_of<'a>(rows: &'a HashMap<String, Row>, moves: impl IntoIterator<Item = &'a str>) -> (BTreeSet<String>, BTreeSet<String>) {
+    files_of(moves.into_iter().filter_map(|id| rows.get(id)))
+}
+
+fn files_of<'a>(rows: impl Iterator<Item = &'a Row>) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut pictures, mut models) = (BTreeSet::new(), BTreeSet::new());
-    for r in rows.values() {
+    for r in rows {
         for p in &r.parts {
             if let Piece::Emitter(e) = p {
                 if let Some(stem) = e.picture.strip_prefix(PICTURE_PREFIX) {
@@ -372,6 +381,24 @@ mod tests {
         let mut r = looks().row("MOVE_EMBER").unwrap().clone();
         r.num = 52;
         r
+    }
+
+    /// reports/game-memory-140.md 4: a battle asks for the files of the moves of those who stand in it, not of every dressed move.
+    #[test]
+    fn a_battle_asks_only_for_the_files_of_its_moves() {
+        let ember = dress(&a_row(), &manifest(52, true)).expect("dressed");
+        let mut other = ember.clone();
+        for p in &mut other.parts {
+            if let Piece::Emitter(e) = p {
+                e.picture = format!("{PICTURE_PREFIX}p_other");
+            }
+        }
+        other.models.clear();
+        let rows: HashMap<String, Row> = [("MOVE_EMBER".to_string(), ember), ("MOVE_OTHER".to_string(), other)].into();
+        let (pictures, models) = needed_of(&rows, ["MOVE_OTHER", "MOVE_NOT_DRESSED"]);
+        assert_eq!(pictures.into_iter().collect::<Vec<_>>(), ["p_other"]);
+        assert!(models.is_empty(), "the model of a move nobody has is not asked for");
+        assert_eq!(needed_of(&rows, ["MOVE_EMBER", "MOVE_OTHER"]), needed(&rows));
     }
 
     #[test]

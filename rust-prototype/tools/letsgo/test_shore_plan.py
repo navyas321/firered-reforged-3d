@@ -198,3 +198,27 @@ def test_the_banks_plan_runs_over_every_water_map_of_the_game():
         assert set(got['beds']) == set(levels), fm['id']
         ran += 1
     assert ran > 11, ran
+
+
+def test_the_maps_triangles_are_read_once_for_every_run_of_a_plan(monkeypatch):
+    """The follow of 12-22 stood in its water pass: every made run read every triangle of the map twice for its picture (Route 23: 438 s a map)."""
+    calls = []
+    real = wet_rules.bank_triangles
+    monkeypatch.setattr(wet_rules, 'bank_triangles', lambda files: calls.append(1) or real(files))
+    rows = ['.......', '.WW.WW.', '.WW.WW.', '.......']      # two water bodies: two runs at least
+    got = run_plan(rows, scene('r', walls=[('cliff01_com', 0, 0, 1, 0, -1.0, 0.0)], tops=[('soil05_com', (0, 0))]), land_of(rows, 'soil05_com'))
+    assert len(got['runs']) >= 2 and all(r['material'] for r in got['runs'])
+    assert len(calls) == 1
+
+
+def test_a_triangle_is_tried_only_against_the_made_edges_whose_band_it_could_lie_in(monkeypatch):
+    """The same water pass: `drop_behind` tried every triangle of a map against every made edge."""
+    wall = scene('far', walls=[('cliff01_com', 3, 0, 4, 0, -0.5, 0.0), ('cliff01_com', 30, 30, 31, 30, -0.5, 0.0)])
+    edges = [dict(a=(float(x), 0.0), b=(x + 1.0, 0.0), d=(0, 1), tops=[0.0, 0.0], bottom=-0.8, source='made') for x in range(20)]
+    tried = []
+    real = shore._side_pieces
+    monkeypatch.setattr(shore, '_side_pieces', lambda e, tri, top: tried.append(1) or real(e, tri, top))
+    assert shore.drop_behind(wall[0], edges) == 2, 'the two triangles of the wall on the edge still go'
+    assert len(tried) <= 8, len(tried)
+    del tried[:]
+    assert shore.drop_behind(wall[1], edges) == 0 and not tried, 'a wall far from every edge is tried against none'

@@ -100,33 +100,47 @@ pub(super) fn stage_unit(eye: Vec3, user: Vec3, target: Vec3) -> f32 {
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
-/// Makes the kit and the shared materials once, at the game's start: nothing is built when a look begins.
-pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>, server: Res<AssetServer>) {
-    let mut kit = Kit::new(&mut meshes, &mut images);
-    // O4 (MO-37): for a player with Let's Go, the pictures and effect models its dressed rows ask for are started loading now, from the files
-    // Setup made on this PC (nothing is loaded while a look plays); without Let's Go there are none.
-    let mut scenes = LookScenes::default();
-    if let Some(rows) = move_looks::dress() {
-        let (pictures, models) = firered_native_prototype::letsgo_dress::needed(rows);
-        for worn in pictures {
-            // A sheet's worn name carries its cells (letsgo_dress::sheet); its picture is its stem's file.
-            let stem = firered_native_prototype::letsgo_dress::sheet(&worn).0;
-            kit.external.insert(format!("{}{worn}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX), server.load(format!("letsgo_effects/pictures/{stem}.png")));
-        }
-        for file in models {
-            let scene = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
-            scenes.0.insert(file, scene);
-        }
-    }
-    c.insert_resource(scenes);
+/// Makes the kit and the shared materials once, at the game's start. Let's Go's pictures and models are not asked for here
+/// (`hold_look_files`: at a battle, for the moves of those who stand in it).
+pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
+    let kit = Kit::new(&mut meshes, &mut images);
+    c.insert_resource(LookScenes::default());
     c.insert_resource(Materials::new(&mut assets));
     c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
 }
 
+/// O4 (MO-37): for a player with Let's Go, asks for the pictures and effect models of the dressed rows of the moves of those in the
+/// battle (and of the look playing: a move called by another), from the files Setup made; lets them go when the battle's screen goes.
+/// Before this every move's were loaded at the game's start (378 MB, held twice). Without Let's Go there are none.
+pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<battle_director::Director>, mut kit: ResMut<Kit>, mut mats: ResMut<Materials>, mut scenes: ResMut<LookScenes>, server: Res<AssetServer>) {
+    if !screen.active {
+        if !kit.external.is_empty() || !scenes.0.is_empty() {
+            kit.external.clear();
+            scenes.0.clear();
+            mats.forget_external();
+        }
+        return;
+    }
+    let Some(rows) = move_looks::dress() else { return };
+    let playing = director.player.look.as_ref().map(|l| l.move_id.as_str());
+    let moves = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
+    let (pictures, models) = firered_native_prototype::letsgo_dress::needed_of(rows, moves);
+    for worn in pictures {
+        // A sheet's worn name carries its cells (letsgo_dress::sheet); its picture is its stem's file.
+        let stem = firered_native_prototype::letsgo_dress::sheet(&worn).0;
+        kit.external.entry(format!("{}{worn}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX)).or_insert_with(|| server.load(format!("letsgo_effects/pictures/{stem}.png")));
+    }
+    for file in models {
+        scenes.0.entry(file).or_insert_with_key(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file.clone())));
+    }
+}
+
 /// Makes every grey Let's Go picture an RGBA one once it has loaded (move_kit::widen_grey): a one-channel picture is sampled as red only.
 pub(super) fn widen_grey_pictures(kit: Option<Res<Kit>>, mut images: ResMut<Assets<Image>>, mut done: Local<std::collections::HashSet<AssetId<Image>>>) {
     let Some(kit) = kit else { return };
+    // (A picture let go with its battle is widened again when it is read again.)
+    done.retain(|id| kit.external.values().any(|h| h.id() == *id));
     if done.len() >= kit.external.len() {
         return;
     }
@@ -369,20 +383,22 @@ pub(super) fn warm(
     mut mats: ResMut<Materials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
     warm: Query<Entity, With<Warm>>,
-    mut state: Local<(bool, u32)>,
+    mut state: Local<(bool, u32, usize)>,
 ) {
     if !screen.active {
         for e in &warm {
             c.entity(e).despawn();
         }
-        *state = (false, 0);
+        *state = (false, 0, 0);
         return;
     }
-    if !state.0 {
+    // Again when a Pokemon that came in brought a move whose pictures were not held.
+    if !state.0 || state.2 != kit.external.len() {
         state.0 = true;
         state.1 = 0;
+        state.2 = kit.external.len();
         let set = warm_set();
-        for key in &set.keys {
+        for key in set.keys.iter().filter(|k| !move_kit::wears_unheld(k, &kit)) {
             mats.ensure(&mut assets, &kit, *key);
         }
         let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
@@ -396,6 +412,9 @@ pub(super) fn warm(
                 Some(Shape::Glow) | None => kit.quad.clone(),
             };
             // A step of opacity that is drawn (not clear), so the pipeline is made.
+            if move_kit::key_of(picture.as_deref(), 0, *add, [1., 1., 1.], 0.5).is_some_and(|k| move_kit::wears_unheld(&k, &kit)) {
+                continue;
+            }
             let Some(material) = mats.get(&mut assets, &kit, picture.as_deref(), 0, *add, [1., 1., 1.], 0.5) else { continue };
             c.spawn((Warm, Mesh3d(mesh), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }

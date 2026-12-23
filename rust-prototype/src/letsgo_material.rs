@@ -513,6 +513,8 @@ pub(super) struct LgImages {
     /// found the first copy still in the main world. A chain `images` built on the CPU is never in it, so its `Modified` (the chain
     /// given back) is left to `images`.
     from_file: HashSet<AssetId<Image>>,
+    /// The key of each picture that has left memory for the card since `picture_share` last took them.
+    pub(super) noted: Vec<(AssetId<Image>, u128)>,
 }
 
 /// Logs the time of a system that took over 3 ms (`[SLOW]`, as `presentation::Slow`), when it ends.
@@ -1989,12 +1991,18 @@ pub(super) fn arrived_with_chain(
         }
         image.sampler = ImageSampler::Descriptor(chain_sampler(&image.sampler));
         image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+        note_picture(&mut lg_images, *id, image);
         // Done for `images`: never queued, its clamp (if it is a ramp) came with the file, already GPU-only.
         lg_images.done.insert(*id);
         lg_images.clamped.insert(*id);
         lg_images.gpu.insert(*id);
         lg_images.from_file.insert(*id);
     }
+}
+
+/// Notes a picture's key as its pixels leave for the card (`picture_share`: equal pictures draw from one texture).
+fn note_picture(lg_images: &mut LgImages, id: AssetId<Image>, image: &Image) {
+    lg_images.noted.extend(super::picture_share::hash_of(image).map(|key| (id, key)));
 }
 
 /// A picture `images` is to build a chain for: an 8-bit colour picture of one level and one layer, its pixels in memory, at least 4 by 4.
@@ -2048,6 +2056,7 @@ pub(super) fn images(
     for id in ready {
         if let Some(image) = images.get_mut(id) {
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
         }
     }
@@ -2123,6 +2132,7 @@ pub(super) fn images(
         // is given the chain once (it was given it again the frame after, when `ready` made the image GPU-only).
         if lg_images.seen.contains(&id) && (!lg_images.clamp.contains(&id) || lg_images.clamped.contains(&id)) {
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
         }
     }
@@ -2995,23 +3005,38 @@ pub(super) fn fade_diag(
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
     line: Res<FadeLine>,
-    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility, Has<MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut others: Query<&mut Visibility, (With<Mesh3d>, Without<MeshMaterial3d<StandardMaterial>>)>,
+    moved: Query<
+        (),
+        (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>, Or<(Changed<GlobalTransform>, Added<bevy::camera::primitives::Aabb>, Added<MeshMaterial3d<StandardMaterial>>)>),
+    >,
     mut hidden: Local<HashSet<Entity>>,
+    mut last: Local<Option<FadeParams>>,
 ) {
     // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
     let on = line.0.a.w >= 0.5;
     if !on && hidden.is_empty() {
         return;
     }
-    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
-    for (e, g, aabb, mut vis, standard) in &mut pieces {
-        // A piece this system hid stays in the loop after `swap` gave it its field material (the field shader dithers it itself), so it is shown again
-        // when the line leaves it; a piece it never hid, and not standard, is not its business.
-        if !standard && !hidden.contains(&e) {
-            continue;
+    // A piece this system hid that `swap` has since given its field material (the field shader dithers it itself) is shown again. Only the standard
+    // pieces are walked each frame: the field-material meshes are most of a map's (a border's trees), and none of them is this system's business.
+    hidden.retain(|e| match others.get_mut(*e) {
+        Ok(mut vis) => {
+            *vis = Visibility::Inherited;
+            false
         }
+        Err(_) => true,
+    });
+    // The pieces are walked only when the line or one of them changed: standing still, nothing can have come into the way.
+    if last.is_some_and(|l| l.a == line.0.a && l.b == line.0.b) && moved.is_empty() {
+        return;
+    }
+    *last = Some(line.0);
+    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
+    for (e, g, aabb, mut vis) in &mut pieces {
         let mut hide = false;
-        if on && standard {
+        if on {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;
@@ -3032,6 +3057,111 @@ pub(super) fn clear_near_eye(
         }
     }
 }
+/// BUG-20df8f14: a piece costs the frame once for the camera and again for every shadow cascade that sees it. A small piece far off casts a shadow
+/// too thin to see there: beyond FAR_SHADOW from the eye it casts none, and casts it again as the camera comes near. Big pieces keep theirs.
+const FAR_SHADOW: f32 = 25.;
+const SMALL_PIECE: f32 = 1.5;
+/// How far the eye moves before the pieces are looked at again.
+const FAR_STEP: f32 = 2.;
+
+/// A piece `far_shadows` took the shadow of (one that never casts is not its business).
+#[derive(Component)]
+pub(super) struct FarNoShadow;
+
+pub(super) fn far_shadows(
+    mut c: Commands,
+    line: Res<FadeLine>,
+    pieces: Query<
+        (Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, Has<FarNoShadow>),
+        (With<Mesh3d>, With<MeshMaterial3d<FieldMaterial>>, Or<(With<FarNoShadow>, Without<bevy::light::NotShadowCaster>)>),
+    >,
+    new: Query<(), (With<Mesh3d>, With<MeshMaterial3d<FieldMaterial>>, Or<(Added<bevy::camera::primitives::Aabb>, Added<MeshMaterial3d<FieldMaterial>>)>)>,
+    mut last: Local<Option<Vec3>>,
+) {
+    // Outdoors in third person only (the fade line's own switch); anywhere else every piece has its shadow back.
+    let eye = (line.0.a.w >= 0.5).then(|| line.0.a.truncate());
+    match (eye, *last) {
+        (None, None) => return,
+        (Some(e), Some(l)) if e.distance(l) < FAR_STEP && new.is_empty() => return,
+        _ => {}
+    }
+    *last = eye;
+    for (e, g, aabb, taken) in &pieces {
+        let half = g.affine().matrix3.abs() * aabb.half_extents;
+        let centre = g.affine().transform_point3a(aabb.center);
+        let far = eye.is_some_and(|eye| half.max_element() < SMALL_PIECE && Vec3::from(centre).distance(eye) - half.length() > FAR_SHADOW);
+        if far && !taken {
+            c.entity(e).try_insert((bevy::light::NotShadowCaster, FarNoShadow));
+        } else if !far && taken {
+            c.entity(e).try_remove::<(bevy::light::NotShadowCaster, FarNoShadow)>();
+        }
+    }
+}
+
+#[cfg(test)]
+mod far_shadow_tests {
+    use super::*;
+
+    /// A small piece far from the eye casts no shadow and casts it again when the eye comes near; a big one, a near one and one that never cast
+    /// are left as they are; with the line off every shadow is back.
+    #[test]
+    fn a_small_piece_far_off_casts_no_shadow_until_the_eye_comes_near() {
+        let mut app = App::new();
+        let mut line = FadeLine::default();
+        line.0.a = Vec4::new(0., 8., 0., 1.);
+        app.insert_resource(line).add_systems(Update, super::far_shadows);
+        let mut piece = |at: f32, half: f32| {
+            app.world_mut()
+                .spawn((
+                    Mesh3d(Handle::default()),
+                    MeshMaterial3d::<FieldMaterial>(Handle::default()),
+                    bevy::camera::primitives::Aabb { center: Vec3A::ZERO, half_extents: Vec3A::splat(half) },
+                    GlobalTransform::from_xyz(at, 0., 0.),
+                ))
+                .id()
+        };
+        let (far, near, big, never) = (piece(60., 0.5), piece(10., 0.5), piece(60., 4.), piece(60., 0.5));
+        app.world_mut().entity_mut(never).insert(bevy::light::NotShadowCaster);
+        app.update();
+        let casts = |app: &App, e: Entity| app.world().get::<bevy::light::NotShadowCaster>(e).is_none();
+        assert_eq!([far, near, big, never].map(|e| casts(&app, e)), [false, true, true, false]);
+        app.world_mut().resource_mut::<FadeLine>().0.a = Vec4::new(55., 8., 0., 1.);
+        app.update();
+        assert_eq!([far, never].map(|e| casts(&app, e)), [true, false]);
+        app.world_mut().resource_mut::<FadeLine>().0.a = Vec4::new(0., 8., 0., 1.);
+        app.update();
+        assert!(!casts(&app, far));
+        app.world_mut().resource_mut::<FadeLine>().0.a.w = 0.;
+        app.update();
+        assert_eq!([far, never].map(|e| casts(&app, e)), [true, false]);
+    }
+}
+
+#[cfg(test)]
+mod near_eye_tests {
+    use super::*;
+
+    /// BUG-20df8f14: the walk is over standard pieces alone; what it does is unchanged: a standard piece at the eye is hidden, a field piece there
+    /// is never touched, and a hidden piece that got its field material is shown again while the line still holds it.
+    #[test]
+    fn the_piece_at_the_eye_is_hidden_and_shown_again_once_the_shader_has_it() {
+        let mut app = App::new();
+        let mut line = FadeLine::default();
+        line.0.a = Vec4::new(0., 2., 5., 1.);
+        line.0.b = Vec4::new(0., 1., 0., 0.);
+        app.insert_resource(line).add_systems(Update, super::clear_near_eye);
+        let at_eye = || (Mesh3d(Handle::default()), bevy::camera::primitives::Aabb { center: Vec3A::ZERO, half_extents: Vec3A::ONE }, GlobalTransform::from_xyz(0., 2., 5.), Visibility::Inherited);
+        let plain = app.world_mut().spawn((at_eye(), MeshMaterial3d::<StandardMaterial>(Handle::default()))).id();
+        let field = app.world_mut().spawn((at_eye(), MeshMaterial3d::<FieldMaterial>(Handle::default()))).id();
+        app.update();
+        let seen = |app: &App, e: Entity| *app.world().get::<Visibility>(e).unwrap();
+        assert_eq!((seen(&app, plain), seen(&app, field)), (Visibility::Hidden, Visibility::Inherited));
+        app.world_mut().entity_mut(plain).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d::<FieldMaterial>(Handle::default()));
+        app.update();
+        assert_eq!(seen(&app, plain), Visibility::Inherited);
+    }
+}
+
 #[cfg(test)]
 mod card_tests {
     use super::*;

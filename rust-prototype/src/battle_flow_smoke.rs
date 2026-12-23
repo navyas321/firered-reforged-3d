@@ -425,11 +425,15 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
-    (ball_models, marks, dex_page, loading): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>, super::smoke_clock::Loading),
+    (ball_models, marks, dex_page, loading, asked): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>, super::smoke_clock::Loading, Query<(), With<crate::flat_check::PendingShot>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
+        return;
+    }
+    // A still asked for is being taken: the script holds, as the game's clock does (smoke_clock::hold_for_stills).
+    if !asked.is_empty() {
         return;
     }
     // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).

@@ -59,6 +59,33 @@ pub(super) fn read_cost() -> Option<Cost> {
 pub(super) fn read_cost() -> Option<Cost> {
     None
 }
+/// This process's commit in MB (its private bytes: what it has asked Windows to back, on the card's side too), None where Windows gives no number.
+/// Read behind each move: flat from the start is the game's own size, growing move by move is something kept (the 9.7 GB of 12-22's run).
+#[cfg(windows)]
+fn commit_mb() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        page_faults: u32,
+        rest: [usize; 8],
+        private_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut out = Counters { size, ..Default::default() };
+    // SAFETY: the call fills a caller-owned PROCESS_MEMORY_COUNTERS_EX of the size it is told and reads nothing else.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut out, size) != 0 };
+    ok.then(|| out.private_usage as u64 >> 20)
+}
+#[cfg(not(windows))]
+fn commit_mb() -> Option<u64> {
+    None
+}
 /// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy). Both move in Windows' clock
 /// ticks (about 15.6 ms): a frame's CPU is a whole number of ticks, 0 when the process ran less than one, and the busy share of one short frame can
 /// pass 100 (a tick counted in it that began before it). The share is None when Windows' system clock did not move between the readings.
@@ -123,6 +150,11 @@ pub(super) struct LooksSmoke {
     phase: Phase,
     /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
     clock: super::smoke_clock::Frames,
+    /// The first move waits for the first drawn frame with nothing left to load (the stills of the moves before it would show later ones).
+    first_draw: super::smoke_clock::FirstDraw,
+    /// The commit at the first move's start and behind each move: (the move just played, or "start"; MB).
+    commit: Vec<(String, Option<u64>)>,
+    commit_at: Option<usize>,
     frames: u32,
     phase_frames: u32,
     /// The moves to play: (id, class, on itself), and the one being played.
@@ -402,6 +434,17 @@ fn still_due(since: f32, times: &[f32], done: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The commit figure is this process's own: it is read, and memory the process takes shows in it.
+    #[cfg(windows)]
+    #[test]
+    fn the_commit_figure_follows_the_process_s_own_memory() {
+        let before = super::commit_mb().expect("Windows gives the figure");
+        let held = vec![1u8; 512 << 20];
+        let after = super::commit_mb().expect("Windows gives the figure");
+        std::hint::black_box(&held);
+        assert!(before > 0 && after >= before + 400, "{before} MB, then {after} MB with 512 MB more held");
+    }
+
     use super::{first_unwritten, outside_the_kit, still_due};
 
     fn facts(key: &str, dex: u16, held: bool, drawn: usize, picture: usize, from_bd: bool) -> super::KindFacts {
@@ -582,13 +625,20 @@ pub(super) fn drive(
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
-    (mats, draw, stars, view, catalog, boards): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>, Query<&super::battle_stage::BattleBoard>),
+    (mats, draw, stars, view, catalog, boards, uploads, mips, asked): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>, Query<&super::battle_stage::BattleBoard>, Res<super::gpu_uploads::GpuUploads>, Option<Res<super::letsgo_material::MipWork>>, Query<(), With<crate::flat_check::PendingShot>>),
     mut exit: MessageWriter<AppExit>,
     loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
+        return;
+    }
+    // A still asked for is being taken: the script holds, as the game's clock does (smoke_clock::hold_for_stills); the held frames are
+    // no frame's time.
+    if !asked.is_empty() {
+        sm.last_drive = None;
+        sm.last_cost = None;
         return;
     }
     // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
@@ -692,6 +742,7 @@ pub(super) fn drive(
             "shiny_proof": if sm.shiny { serde_json::json!({"notes": sm.shiny_notes, "sparkle_frames": sm.sparkle_frames, "most_stars_at_once": sm.stars_max}) } else { serde_json::Value::Null },
             "failures": failures,
             "frames": sm.frames,
+            "commit_mb": sm.commit,
         });
         let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("battle looks smoke: {} ({} moves, recipes {:?})", if passed { "PASS" } else { "FAIL" }, sm.at, sm.recipes);
@@ -1036,6 +1087,16 @@ pub(super) fn drive(
             }
         }
         Phase::Moves => {
+            if !sm.first_draw.done(&uploads, mips.is_some_and(|m| m.0 > 0)) {
+                return;
+            }
+            if sm.commit_at != Some(sm.at) {
+                sm.commit_at = Some(sm.at);
+                let after = sm.at.checked_sub(1).and_then(|i| sm.moves.get(i)).map_or_else(|| "start".to_string(), |m| m.0.clone());
+                let mb = commit_mb();
+                println!("battle looks smoke: commit {} MB after {after}", mb.map_or_else(|| "?".to_string(), |v| v.to_string()));
+                sm.commit.push((after, mb));
+            }
             if sm.at >= sm.moves.len() {
                 // A still asked for is on disk before the run ends: the capture comes back from the render side some frames after it is asked
                 // for, and the exit used to take the ones still on their way with it (11 of 12 stills of a timed run were listed, never written).
