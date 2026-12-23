@@ -41,6 +41,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The game takes less memory: rooms, pictures and move effects are loaded only when they are needed.
 - Outdoor places run faster.
 - Walking onto a new map pauses less.
+- SEND IT opens the report page with everything already filled in: you only press Submit.
 - Outdoors, small things far from you cast no shadow until you come near.
 
 **Maps: ledges and banks**
