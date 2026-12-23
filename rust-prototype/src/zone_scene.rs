@@ -33,7 +33,8 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
-/// A zone's water cells by their height (`height_at` is what a surfer stands on): the made models hold no water surface.
+/// A zone's water cells by their height (`height_at` is what a surfer stands on): the game lays a sheet over those of a zone whose model
+/// does not hold its water (FORM.md's `water`).
 pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i32)>)> {
     let mut sheets: Vec<(f32, Vec<(i32, i32)>)> = Vec::new();
     for (z, row) in m.tiles.iter().enumerate() {
@@ -252,7 +253,7 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 
 /// The way the drawn zone's light travels, where the player stands on a made zone.
 #[derive(Resource, Default)]
-pub(super) struct ZoneSun(pub Option<Vec3>, pub bool);
+pub(super) struct ZoneSun(pub Option<Vec3>, pub bool, pub Option<f32>);
 
 /// Reads the zone's light when the zone the player stands in changes.
 pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>) {
@@ -268,6 +269,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor;
+    sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }
 
@@ -527,6 +529,28 @@ mod tests {
         assert!(silent.distance(says) > 0.05 && silent.distance(down) > 0.05 && silent.y < 0., "none said: the hour's: {silent}");
     }
 
+    /// FORM.md's `light_level`: a made zone says how much of full daylight its place has (a cave 0.3); the sun and the ambient light
+    /// are drawn that much.
+    #[test]
+    fn a_made_zone_s_lights_are_as_strong_as_the_zone_says() {
+        use crate::{daynight_scene, presentation};
+        let lights = |zone: &'static str| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.init_resource::<ZoneSun>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.update();
+            let w = app.world_mut();
+            let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
+            (sun, w.resource::<AmbientLight>().brightness)
+        };
+        let full = lights("{}");
+        let cave = lights(r#"{"light_level": 0.3}"#);
+        assert!(full.0 > 0. && (cave.0 - full.0 * 0.3).abs() < 0.5, "the sun: {cave:?} against {full:?}");
+        assert!(full.1 > 0. && (cave.1 - full.1 * 0.3).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
+    }
+
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table
     /// stands at the zone file's top there.
     #[test]
@@ -765,6 +789,53 @@ mod tests {
         let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
         let w = app.world_mut();
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
+    }
+
+    /// FORM.md's `water`: a zone whose model holds its water gets neither sheet nor shore ring from the game.
+    #[test]
+    fn a_zone_that_holds_its_water_gets_no_sheet_from_the_game() {
+        use crate::presentation::{OuterFoam, OuterWater};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "water": 1}"#).unwrap();
+        });
+        let w = app.world_mut();
+        assert_eq!((w.query::<&OuterWater>().iter(w).count(), w.query::<&OuterFoam>().iter(w).count()), (0, 0));
+    }
+
+    #[test]
+    fn a_zone_without_the_key_keeps_the_game_s_sheet() {
+        use crate::presentation::OuterWater;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": []}"#).unwrap();
+        });
+        let w = app.world_mut();
+        assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed");
+    }
+
+    /// FORM.md's `water` says who draws the water, nothing else: surfing, fishing and the water's wild Pokemon answer the same on a zone
+    /// that holds its water as on one that does not.
+    #[test]
+    fn a_zone_that_holds_its_water_is_surfed_and_fished_as_before() {
+        use firered_native_prototype::{Cell, fishing, surfable_behavior};
+        let readers = |json: &'static str| {
+            let (app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::write(world.join("models").join("pallet.json"), json).unwrap();
+            });
+            let world = &app.world().resource::<crate::Simulation>().world;
+            let map = world.map("pallet");
+            let mut said = Vec::new();
+            for y in 0..map.height() as i32 {
+                for x in 0..map.width() as i32 {
+                    let at = Cell(x, y);
+                    let fished = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].map(|way| fishing::can_fish(world, "pallet", at, way, 3));
+                    said.push((map.water(at), surfable_behavior(map.behavior(at)), map.encounter_type(at), fished));
+                }
+            }
+            said
+        };
+        let (held, laid) = (readers(r#"{"pieces": [], "water": 1}"#), readers(r#"{"pieces": []}"#));
+        assert!(held.iter().any(|c| c.0 && c.1 && c.2 != 0) && held.iter().any(|c| c.3.contains(&true)), "the made-up Pallet has water to surf, fish and meet on");
+        assert_eq!(held, laid);
     }
 
     /// FORM.md's `sea` of `models/<zone>.json`: the sides that end in water with nothing past them; the game carries its water sheet

@@ -2879,8 +2879,11 @@ mod tests {
     fn the_wide_view_stands_by_its_case_s_numbers() {
         let double = super::Layout { double: true, ..super::Layout::SINGLE };
         for (layout, eye, look) in [(super::Layout::SINGLE, [0.9, 1.5, 5.6], [-0.1, 0.45, -1.0]), (double, [0., 1.5, 5.6], [0., 0.45, -1.0])] {
-            assert!((layout.eye() - bevy::prelude::Vec3::from(eye)).length() < 1e-5, "{:?}", layout.eye());
-            assert!((layout.aim() - bevy::prelude::Vec3::from(look)).length() < 1e-5, "{:?}", layout.aim());
+            // The numbers are written in the stage's frame; `eye` and `aim` are those points laid in the world.
+            let wide = layout.wide();
+            assert!((wide.eye() - bevy::prelude::Vec3::from(eye)).length() < 1e-5, "{:?}", wide.eye());
+            assert!((wide.look - bevy::prelude::Vec3::from(look)).length() < 1e-5, "{:?}", wide.look);
+            assert_eq!((layout.eye(), layout.aim()), (layout.frame.world(wide.eye()), layout.frame.world(wide.look)));
             assert_eq!(layout.wide().lens, 42.);
         }
     }

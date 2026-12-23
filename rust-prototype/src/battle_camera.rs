@@ -437,7 +437,8 @@ mod answer_tests {
         let mut a = Answer::default();
         a.cue(Cue::Falls);
         let mut share = 1.;
-        for _ in 0..40 {
+        // (within the cue's hold, CUE_SECS: after it the view eases back out)
+        for _ in 0..25 {
             share = a.frame(DT, 0., 0., |k| k >= 0.98).1;
         }
         assert!(share >= 0.98 && share < 0.985, "{share}");

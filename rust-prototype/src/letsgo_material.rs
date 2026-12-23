@@ -1400,6 +1400,7 @@ pub(super) fn record_made_water(
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     mut made: ResMut<MadeWater>,
+    materials: Option<Res<Assets<FieldMaterial>>>,
 ) {
     for (entity, field, standard) in &new {
         let mut at = entity;
@@ -1421,8 +1422,23 @@ pub(super) fn record_made_water(
             c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
+        if let Some((h, m)) = field.and_then(|h| Some((&h.0, materials.as_ref()?.get(&h.0)?))) {
+            note_zone_water(&mut made, &path, h, m.extension.p.kind);
+        }
     }
 }
+/// The water of a made zone's own model (`<world>/models/<zone>.glb`), for the sea carried past its `sea` sides.
+pub(super) fn note_zone_water(made: &mut MadeWater, path: &str, field: &Handle<FieldMaterial>, kind: u32) {
+    let file = std::path::Path::new(path);
+    if kind != KIND_WATER || file.parent().and_then(|p| p.file_name()) != Some("models".as_ref()) {
+        return;
+    }
+    // (a layout's own model, `<zone>@<form>.glb`, is the same zone's water)
+    if let Some(zone) = file.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split('@').next()) {
+        made.sea.entry(zone.to_string()).or_insert_with(|| field.clone());
+    }
+}
+
 /// berry-pond-again: notes the material of a made water file's mesh: a sheet's field material, a bed's own material (a made bed has no Let's Go extras, so `swap` never
 /// marks it and it keeps the glTF's standard material: it is noted when it is spawned, not only when `swap` marks it). First one of a map wins.
 pub(super) fn note_made_water(made: &mut MadeWater, path: &str, field: Option<&Handle<FieldMaterial>>, standard: Option<&Handle<StandardMaterial>>) {
@@ -4688,6 +4704,19 @@ mod made_water_look_tests {
         assert!(!look_pictures_loaded(&look(Some(h.clone())), &images), "a picture still loading");
         let _ = images.insert(h.id(), Image::default());
         assert!(look_pictures_loaded(&look(Some(h)), &images));
+    }
+
+    #[test]
+    fn the_sea_carried_past_a_zone_s_edge_wears_the_zone_s_own_water() {
+        let mut materials = Assets::<FieldMaterial>::default();
+        let (sheet, band) = (materials.add(look(None)), materials.add(look(None)));
+        let mut made = MadeWater::default();
+        note_zone_water(&mut made, "world/pieces/rock.glb", &sheet, KIND_WATER);
+        note_zone_water(&mut made, "world/models/route19.glb", &band, KIND_WAVE);
+        assert!(made.sea_of("rock").is_none() && made.sea_of("route19").is_none(), "a piece's water and a band are no sea");
+        note_zone_water(&mut made, "world/models/route19.glb", &sheet, KIND_WATER);
+        note_zone_water(&mut made, "world/models/route20@low.glb", &sheet, KIND_WATER);
+        assert_eq!((made.sea_of("route19"), made.sea_of("route20")), (Some(&sheet), Some(&sheet)));
     }
 
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.

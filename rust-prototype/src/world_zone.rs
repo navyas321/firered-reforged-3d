@@ -557,6 +557,12 @@ pub fn top(folder: &Path, zone: &str, cell: Cell) -> Option<f32> {
     Some(said[2].as_f64()? as f32 / 100.)
 }
 
+/// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
+pub fn light_level(folder: &Path, zone: &str) -> Option<f32> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?["light_level"].as_f64().map(|level| level as f32)
+}
+
 /// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
 pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -598,6 +604,12 @@ pub fn solid(_folder: &Path, drawn: &[(String, Cell)], _form: Option<&str>) -> s
 /// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
 pub fn solid_tops(_folder: &Path, _placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
     Default::default()
+}
+
+/// FORM.md's `water` of `models/<zone>.json`: the zone's model holds a sheet over every one of its water cells.
+pub fn holds_water(folder: &Path, zone: &str) -> bool {
+    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
+    text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|json| json["water"].as_u64() == Some(1))
 }
 
 /// Whether a GLB holds a motion of its own.
@@ -687,17 +699,6 @@ mod tests {
         assert_eq!((plain, open), ([(Cell(12, 3), 4.5)].into(), [(Cell(12, 3), 0.8)].into()));
     }
 
-    /// BUG-14ec6ab9: where the made model has its own water, FireRed's sheet is not drawn over it.
-    #[test]
-    fn a_model_s_own_water_says_which_cells_are_wet() {
-        // Two quads a cell each: Let's Go's water on (1, 0), plain ground on (0, 0).
-        let points: [[f32; 3]; 8] = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]];
-        let order: [u16; 6] = [0, 1, 2, 0, 2, 3];
-        let file = made_glb(&points, [5, 0], serde_json::json!({}));
-        let wet = wet_cells(&file);
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(wet, [Cell(1, 0)].into());
-    }
     use crate::{Collision, Game, Input, collision, place_reads, route};
 
     /// The made-up world beside the form (tools/letsgo/world/example): a town and the room behind its door.
