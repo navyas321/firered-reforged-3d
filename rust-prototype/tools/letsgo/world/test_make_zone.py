@@ -634,7 +634,7 @@ def test_no_placed_material_is_turned_both_by_the_maker_and_by_the_game(tmp_path
     with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', 'letsgo_material.rs'), encoding='utf-8') as f:
         rule = f.read().split('fn turned_family')[1].split('}')[0]
     family = tuple(re.findall(r'"(\w+)"', rule))
-    assert len(family) == 6 and 'matches!(kind, 0 | KIND_TREE | KIND_BLEND2)' in rule
+    assert len(family) == 6 and 'matches!(kind, 0 | KIND_TREE | KIND_BLEND2 | KIND_SKY)' in rule
     # every shader a material of the placed pack's made pieces wears, and the family's own
     shaders = ['FieldObjectShader', 'FieldObjectShader_Emission', 'FieldObjectShader_room', 'FieldDefaultShader', 'FieldWindowShader',
                'FieldTreeShader01', 'FieldTreeShader02', 'FieldTreeShader04', 'FieldTreeShader05', 'FieldEncGrassShader01', 'FieldGrassShader02',
@@ -643,7 +643,7 @@ def test_no_placed_material_is_turned_both_by_the_maker_and_by_the_game(tmp_path
         (tmp_path / str(i)).mkdir()
         v, material = placed_v(tmp_path / str(i), monkeypatch, shader)
         kind = material['extras']['lg']['kind']
-        game = shader.startswith(family) and kind in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2)
+        game = shader.startswith(family) and kind in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2, gf2glb.KIND_SKY)
         maker = v == 0.25
         assert maker != game and v in (0.25, 0.75), (shader, kind, v)
 
