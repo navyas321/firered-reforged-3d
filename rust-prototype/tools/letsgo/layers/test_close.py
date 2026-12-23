@@ -385,3 +385,19 @@ def test_a_gate_widened_to_the_gap_stands_at_a_new_game_as_the_gate_does():
                {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
     close._holders(one)[1]([(3, 1)])
     assert [g["shut"] for g in one["layer"]["gates"]] == [True, True]
+
+
+def test_a_wall_may_part_what_the_side_it_stands_on_never_walked_to():
+    """Cerulean's cave pocket: FireRed walls it from the town, Let's Go's water joins them. The guard's gap takes rocks there, and the pocket
+    losing the town by them is no loss: FireRed never walked from the pocket to it."""
+    import held
+    from test_held import place, thing, zone
+    guard = dict(thing(1, 0, 1), flag="FLAG_HIDE_CERULEAN_CAVE_GUARD")
+    fred = [".#...", ".#...", ".#..."]
+    maps = {"a": place("a", fred, npcs=[guard, thing(2, 4, 0), dict(thing(3, 3, 0), script="0x0")], warps=[{"at": [0, 0], "map": "b"}, {"at": [0, 2], "map": "b"}, {"at": [4, 2], "map": "b"}])}
+    zones = {"z": zone("z", [".#...", ".#...", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:0,2": [0, 2], "warp:4,2": [4, 2], "npc:1": [0, 1], "npc:2": [4, 0], "npc:3": [3, 0]}}
+    cases = []
+    assert held.leaks(maps, zones, [layer], {}, cases)
+    close.widen(cases)
+    assert held.leaks(maps, zones, [layer], {}) == {}, layer
