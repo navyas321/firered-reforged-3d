@@ -571,6 +571,13 @@ impl Made {
                     let to = if s.relative != 0 { std::array::from_fn(|i| out.turn[who][i] + to[i]) } else { to };
                     out.turn[who] = mixed(out.turn[who], to);
                 }
+                // To face the Pokemon the step names, from where the two stand (nothing to do where they stand across from each other).
+                "turn_to" if s.toward.min(1) != who => {
+                    let (from, to) = (anchor(who, 0), anchor(s.toward.min(1), 0).pos);
+                    let way = (to[0] - from.pos[0]).atan2(to[2] - from.pos[2]) - from.yaw;
+                    let way = way.sin().atan2(way.cos());
+                    out.turn[who] = mixed(out.turn[who], [out.turn[who][0], way, out.turn[who][2]]);
+                }
                 "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
                 "tint" => {
                     let [r, g, b] = mixed(s.colour_from, s.colour_to);
