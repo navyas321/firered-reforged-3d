@@ -38,3 +38,30 @@ def test_a_gate_the_zone_has_no_piece_for_says_what_is_made_there():
 
 def test_what_shuts_outdoors_in_the_islands_is_rock():
     assert [gates.made(["secondary/sevii_islands_%s" % n]) for n in ("123", "67")] == ["rock_barrier"] * 2
+
+
+def test_a_gate_of_several_cells_stays_together_in_its_own_shape():
+    """Surge's one beam, three cells wide, was laid in six places over the gym: each cell had been matched alone."""
+    walked = {(x, y) for x in range(10) for y in range(10)} - {(2, 3), (3, 3), (4, 3)}
+    rows = ["##########"] * 3 + ["#####...##"] + [".........."] * 6
+    named = [[2, 3, 6, 3], [3, 3, 2, 8], [4, 3, 8, 7]]
+    got = gates.lay({c: {1, 0} for c in [(2, 3), (3, 3), (4, 3)]}, named, {"spots": [], "cells": rows}, walked)
+    assert [g["cells"] for g in got] == [[[5, 3], [6, 3], [7, 3]]]
+    assert named == [[2, 3, 5, 3], [3, 3, 6, 3], [4, 3, 7, 3]], "the script's set-tile commands reach the same cells"
+
+
+def test_a_gate_of_two_rows_keeps_them():
+    walked = set()
+    named = [[1, 1, 4, 4], [2, 1, 9, 9], [1, 2, 0, 0], [2, 2, 5, 5]]
+    got = gates.lay({(1, 1): {0}, (2, 1): {0}, (1, 2): {0}, (2, 2): {0}}, named, {"spots": []}, walked)
+    cells = got[0]["cells"]
+    assert [[x - cells[0][0], y - cells[0][1]] for x, y in cells] == [[0, 0], [1, 0], [0, 1], [1, 1]]
+
+
+def test_a_gate_is_not_set_on_cells_another_script_cell_has():
+    """The Mansion's gates toggle: one laid over another's cells would open and shut it too."""
+    walked = {(x, y) for x in range(10) for y in range(10)}
+    rows = [".........."] * 6
+    named = [[1, 1, 2, 2], [2, 1, 3, 2], [8, 8, 2, 2]]
+    got = gates.lay({(1, 1): {0}, (2, 1): {0}}, named, {"spots": [], "cells": rows}, set())
+    assert [2, 2] not in got[0]["cells"]
