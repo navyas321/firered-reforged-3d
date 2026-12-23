@@ -235,6 +235,8 @@ const SHADOW_SIDE: f32 = 0.45;
 // luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
 const DERIVED_DARK: f32 = 0.64;
 const DERIVED_SAT: f32 = 1.55;
+// What the standard lighting gives a fully rough face seen head on of the even (ambient) light.
+const AMBIENT_ON_ROUGH: f32 = 0.45;
 // Foliage's shaded side: this bright against its lit side (Let's Go's trees keep their shade light).
 const FOLIAGE_SHADE: f32 = 0.8;
 const FOLIAGE_GAIN: f32 = 1.0;
@@ -1007,6 +1009,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 out.color = vec4<f32>(out.color.rgb * (capped / m), out.color.a);
             }
         }
+    }
+    // A person takes the even light whole.
+    // The made world's own shading takes it whole; the standard lighting gives a rough face less than half, so a person in a room of
+    // mostly even light stood grey. (A Pokemon's colour is its own mix and is left.)
+    if (lg.kind == KIND_CHAR && (lg.flags & F_POKEMON) == 0u && !toon) {
+        out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * view_bindings::lights.ambient_color.rgb / lg.light_ref * (1.0 - AMBIENT_ON_ROUGH), out.color.a);
     }
     if (lg.kind != KIND_SKY && on && !toon && !own_water) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
