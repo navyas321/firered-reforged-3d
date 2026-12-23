@@ -24,7 +24,7 @@ def test_when_how_many_and_how_long_a_lets_go_emitter_fires():
 def test_size_speed_and_direction():
     e = lg_particles.emitter('made', block(floats=[(0x9c0, 120.0), (0x9c4, 100.0), (0x9c8, 80.0), (0x9cc, 20.0), (0x9d0, 20.0), (0x9d4, 0.0),
                                                    (0x964, 2.5), (0x968, 0.5), (0x970, 1.0), (0x85c, 10.0), (0x860, 0.0), (0x864, 10.0),
-                                                   (0x810, 3.0)], bytes_=[(0x753, 1)]))
+                                                   (0x810, 3.0)], bytes_=[(0x753, 0)]))
     assert e['size'] == [120.0, 100.0, 80.0] and e['size_random'] == [0.2, 0.2, 0.0]
     assert (e['speed'], e['push'], e['direction']) == (2.5, 0.5, [0.0, 1.0, 0.0])
     assert (e['radius'], e['position_random'], e['follows']) == ([10.0, 0.0, 10.0], 3.0, True)
