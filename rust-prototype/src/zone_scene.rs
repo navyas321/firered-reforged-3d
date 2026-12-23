@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, leaves};
+use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -78,6 +78,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its gates: {e}");
+                    Vec::new()
+                }).into_iter().map(|(at, cells)| (Vec3::from(at), cells)).collect();
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
@@ -85,7 +89,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
-                    if let Some((_, cells)) = gates.iter().find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
+                    if let Some((_, cells)) = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
                         root.insert(ZoneGate(cells.clone()));
                     }
                     if p.file != model && healers.iter().any(|at| Vec3::from(*at).distance(Vec3::from(p.at)) < 0.01) {

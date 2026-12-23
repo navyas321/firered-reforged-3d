@@ -370,6 +370,30 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
     }).collect())
 }
 
+/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): where each stands among what
+/// `drawing` stands, with the cells it shuts.
+pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+    #[derive(Deserialize)]
+    struct Barred {
+        at: [f32; 3],
+        #[serde(default)]
+        gate: Vec<Cell>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Barred>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Listed = parsed(&list)?;
+    Ok(pieces.pieces.into_iter().filter(|p| !p.gate.is_empty()).map(|p| {
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        (at, p.gate.iter().map(|c| c.offset(offset)).collect())
+    }).collect())
+}
+
 #[derive(Deserialize)]
 struct Piece {
     model: String,
