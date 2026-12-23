@@ -8495,7 +8495,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms')
 
         def make(row):
             with par.pool(1, _start_worker, (romfs, out, proto, work)) as ex:

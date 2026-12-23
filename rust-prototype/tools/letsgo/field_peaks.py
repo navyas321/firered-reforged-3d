@@ -1,5 +1,7 @@
 """Each map's peak commit in the last whole import (the run of 1.3.2, 12-21: its "field memory: <map> <bytes> bytes at most" lines), the start figures of the field
 parts' MemoryGate where this PC has measured none yet: a first install. Taken from a run, never set by hand; taken again when the maps grow."""
+# The most a room worker held in the follow's rooms runs of 12-22 (their "rooms time: ... peak <bytes> bytes" lines).
+ROOMS = 1645654016
 PEAKS = {
     'altering_cave': 1538969600,
     'birth_island_exterior': 2870325248,

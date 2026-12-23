@@ -264,9 +264,13 @@ class MemoryGate:
         # A first install has measured nothing: the field parts start from the last whole import's peak of each map (field_peaks.py), so a map not yet made is
         # never taken for a small one. What this PC measures stands before it, and only that is kept.
         self.shipped = {}
+        self.floor = 0      # the least one unit is ever taken for, whatever this run has measured so far
         if gate == 'field-parts':
             import field_peaks
             self.shipped = field_peaks.PEAKS
+        elif gate == 'rooms':      # a room worker grows to its peak over many rooms: never start from the first, small one
+            import field_peaks
+            self.floor = field_peaks.ROOMS
         elif gate in ('wet', 'borders'):      # their units are 'wet:<map>' and 'borders:<map>'
             import field_peaks
             self.shipped = {'%s:%s' % (gate, m): b for m, b in getattr(field_peaks, gate.upper()).items()}
@@ -314,7 +318,7 @@ class MemoryGate:
         any unit has held (this run's, or the kept one), as before; a unit whose figure is not known takes that one."""
         if running == 0:
             return True
-        start = self.measured or self.kept
+        start = max(self.measured or self.kept, self.floor)
         if figure is None and not start:
             return False
         held = [w.read() for w in workers]
