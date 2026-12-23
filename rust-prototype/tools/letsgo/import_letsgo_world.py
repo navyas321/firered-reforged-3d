@@ -259,6 +259,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     say(SCREEN[4] if second or os.environ.get('FR3D_BD_GAME') else UNDRESSED)
     room()
     refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+    from world import bare
+    bare.report(world, say)      # what is walked over nothing drawn, by place: the collision's checks cannot see it
     with open(mark, 'w') as f:
         f.write('')
     return refused
