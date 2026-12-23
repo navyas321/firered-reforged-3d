@@ -1,13 +1,16 @@
 """What FireRed draws on each blocked cell of a place Let's Go lacks, for the maker (the zone's `walls`, world/FORM.md), from FireRed's own lists
 of its metatiles by kind (world.json): 't' tree, 'b' round bush or hedge, 'f' fence, 's' sign, 'r' stone (rock, cliff, wall), 'h' a building's
-front, 'w' a rock in water, or in none of these and beside it (the rocky shore), '?' in none."""
+front, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
 
 LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
 METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
 # in no list, told by what the tile does: a signpost, a warp's door (a building's front, 'h'), a rock in water
 BEHAVES = {0x84: 's', 0x69: 'h', 0x10: 'w', 0x11: 'w', 0x12: 'w', 0x15: 'w'}
 # in no list and doing nothing: looked at in FireRed's own tiles, by the second tileset and the number
-LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_123', 0x2f1): 'h'}
+LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_123', 0x2f1): 'h',
+             # the Sevii houses' walls, windows and roofs; a ruin's stonework; a sand path's grassy edge ('g': ground alone)
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x28e, 0x296, 0x29e, 0x2ad, 0x2ae, 0x2af)},
+             ('secondary/sevii_islands_67', 0x2e9): 'h', ('secondary/sevii_islands_67', 0x2d9): 'r', ('primary/general', 0xdb): 'g', ('primary/general', 0xdd): 'g'}
 
 
 def of(place, cells):

@@ -48,7 +48,7 @@ walk of the world alone begins (the bedroom).
 | `floor_kinds` | `{"<character>": "<kind>"}`: Let's Go's floor kinds used here (`ground`, `grass`, `sand`, `woodenfloor`, `carpet`, ...) |
 | `floor` | `height` strings of `width` characters, keys of `floor_kinds`; a blank where no floor lies |
 | `heights` | `height` lists of `width` whole numbers: the floor's height at the cell's centre, in hundredths of a cell (0 where no floor) |
-| `walls` | only an added town or route: `height` strings, what FireRed draws on each blocked cell, from its metatile lists (`layers/wall_kinds.py`): `t` tree, `b` bush, `f` fence, `s` sign, `r` stone, `h` a building's front, `w` rocky shore or a rock in water, `?` none of these; a blank where the cell is not blocked. The maker stands `dress.json`'s `edges` for the letters it has them for |
+| `walls` | only an added town or route: `height` strings, what FireRed draws on each blocked cell, from its metatile lists (`layers/wall_kinds.py`): `t` tree, `b` bush, `f` fence, `s` sign, `r` stone, `h` a building's front, `w` rocky shore or a rock in water, `g` a path's sand edge, `?` none of these; a blank where the cell is not blocked. The maker stands `dress.json`'s `edges` for the letters it has them for |
 | `grass` | cells of tall grass, where wild Pokemon appear |
 | `doors` | see below |
 | `joins` | see below |

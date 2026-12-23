@@ -14,7 +14,8 @@
     "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true},
     "f": {"from": "town001", "material": "fence01", "length": 2, "top": 0, "line": true},
     "s": {"from": "town001", "material": "signboard", "length": 1, "top": 0, "line": true},
-    "h": {"top": 0}
+    "h": {"top": 0},
+    "g": {"top": 0}
   },
   "buildings": {
     "cave": {"from": "road010_1", "door": "r010d0101"},
