@@ -1454,6 +1454,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     if shiny_out:
         try:
             convert(pack, shiny_out, files=files, shiny=True, measured=dict(shape=shape, scale=scale, lift=lift), **given)
+        except MemoryError:      # the whole kind is made again alone, never left without its shiny model
+            raise
         except Exception as e:
             shiny_error = e
     speeds = {k: round(v[1] * scale, 3) for k, v in clips.items()}

@@ -4,6 +4,7 @@ readers are stood in for, the converter runs to its end."""
 import json
 import struct
 
+import pytest
 from PIL import Image
 
 import char2glb
@@ -67,3 +68,16 @@ def test_one_conversion_writes_both_files_and_measures_once(tmp_path, monkeypatc
 def test_a_shiny_model_of_another_shape_is_measured_by_itself(tmp_path, monkeypatch):
     """Five of the 209 packs hold a shiny model whose mesh differs: it gets its own measures."""
     assert run(tmp_path, monkeypatch, rare_corner=3.0) == 2
+
+
+def test_memory_running_out_in_the_shiny_one_is_not_taken_for_a_bad_shiny(tmp_path, monkeypatch):
+    """A broad except never swallows MemoryError: the kind is made again alone, never left without its shiny model."""
+    real = char2glb.convert
+
+    def convert(pack, out, **kw):
+        if kw.get('shiny'):
+            raise MemoryError()
+        return real(pack, out, **kw)
+    monkeypatch.setattr(char2glb, 'convert', convert)      # convert makes the shiny one by calling itself by name
+    with pytest.raises(MemoryError):
+        run(tmp_path, monkeypatch)
