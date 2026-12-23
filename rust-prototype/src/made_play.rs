@@ -22,6 +22,14 @@ const HEIGHT_M: f32 = 0.7;
 /// Where a camera of the game's looks from the battle's own place, the point looked at is this far ahead.
 const AHEAD_M: f32 = 4.;
 
+/// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
+fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
+    shot.map_or(own, |s| {
+        let a = anchor(s.who, s.node);
+        (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { own.2 })
+    })
+}
+
 #[derive(Component)]
 pub(super) struct MadeSprite;
 
@@ -163,12 +171,7 @@ pub(super) fn draw(
         Projection::Perspective(p) => p.fov,
         _ => 42_f32.to_radians(),
     };
-    let pose = |shot: Option<Shot>| {
-        shot.map_or((eye, eye + forward * AHEAD_M, lens), |s| {
-            let a = anchor(s.who, s.node);
-            (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { lens })
-        })
-    };
+    let pose = |shot: Option<Shot>| shot_pose(shot, &anchor, (eye, eye + forward * AHEAD_M, lens));
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
         let (from, to) = (pose(at.from), pose(at.to));
@@ -300,5 +303,21 @@ pub(super) fn draw(
     }
     for (_, _, _, mut seen) in entities_two {
         *seen = Visibility::Hidden;
+    }
+}
+
+#[cfg(test)]
+mod lens_tests {
+    use super::*;
+
+    /// A record that says no lens means the lens of the game it was read from (34.5 degrees high), not our battle view's wider one.
+    #[test]
+    fn a_shot_with_no_lens_of_its_own_is_seen_with_the_game_s_lens_not_the_battle_view_s() {
+        let own = (Vec3::new(0., 2., 5.), Vec3::ZERO, 42_f32.to_radians());
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov });
+        assert!((shot_pose(shot(0.), anchor, own).2.to_degrees() - 34.5).abs() < 1e-3);
+        assert!((shot_pose(shot(40.), anchor, own).2.to_degrees() - 40.).abs() < 1e-3, "a lens the record says stands");
+        assert_eq!(shot_pose(None, anchor, own), own, "the battle's own view keeps its own");
     }
 }
