@@ -1765,6 +1765,9 @@ pub struct State {
     pub player_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rival_name: Option<String>,
+    /// 2.0.0: the player chose GIRL in Oak's welcome. A save without it is the boy's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub girl: bool,
     /// sPCBoxToSendMon (field_specials.c 50): the box a Pokemon was last sent to, kept as SendMonToPC starts (not saved,
     /// as FireRed keeps it in EWRAM).
     #[serde(skip)]
@@ -2865,6 +2868,7 @@ impl State {
             play: None,
             player_name: None,
             rival_name: None,
+            girl: false,
             pp_modern: data.modern_numbers,
             stats_modern: Some(data.modern_numbers),
             selected_ball: default_poke_ball(),
@@ -2917,6 +2921,10 @@ impl State {
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
     pub fn player_name(&self) -> &str {
         self.player_name.as_deref().unwrap_or(DEFAULT_PLAYER_NAME)
+    }
+    /// What `checkplayergender` puts in VAR_RESULT: MALE 0, FEMALE 1.
+    pub fn gender_answer(&self) -> u16 {
+        0
     }
     /// The rival's name ({RIVAL}); BLUE when none was chosen.
     pub fn rival_name(&self) -> &str {

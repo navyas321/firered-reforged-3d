@@ -357,6 +357,22 @@ mod tests {
     /// SV-8, LOSTELLE: the girl in the Berry Forest is rescued from the wild HYPNO at level 30 under both presets, thanks the player with
     /// an IAPAPA BERRY, calls him "Big guy" and goes home: her flags and the Game Corner's scene are FireRed's.
     #[test]
+    fn a_girl_is_answered_and_called_as_one_and_an_old_save_is_the_boy_s() {
+        let core = Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let written = serde_json::to_value(&state).unwrap();
+        assert!(written.get("girl").is_none(), "a boy's save is written as before");
+        let old: State = serde_json::from_value(written).unwrap();
+        assert_eq!((old.girl, old.gender_answer()), (false, 0));
+        state.girl = true;
+        let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        assert_eq!((back.girl, back.gender_answer()), (true, 1));
+        let mut strings: [String; 3] = Default::default();
+        special("BufferBigGuyOrBigGirlString", &core, &mut state, &mut strings).unwrap();
+        assert_eq!(strings[0], "Big girl", "strings.c gText_BigGirl");
+    }
+
+    #[test]
     fn lostelle_is_rescued_from_the_wild_hypno_level_30_under_both_presets() {
         let (field, core) = (Scripts::source(), Data::source());
         for rules in [Rules::firered(), Rules::modern()] {
