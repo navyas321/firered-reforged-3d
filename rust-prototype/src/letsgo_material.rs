@@ -3367,6 +3367,7 @@ mod texture_count_tests {
     /// read without, it is clamped, and a picture meant to repeat shows its edge row drawn out into streaks.
     #[test]
     fn a_picture_beside_the_glb_is_read_with_the_wrap_its_file_says() {
+        use bevy::asset::AssetApp;
         // A white picture of one point.
         const PNG: [u8; 68] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3, 253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-own-wrap-{}", firered_native_prototype::test_run_id()));
