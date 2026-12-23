@@ -59,6 +59,7 @@ walk of the world alone begins (the bedroom).
 | `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
 | `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...], "at": [x, y, z]}]`, the model's named parts (the hashes left out), the cells their faces lie over and the middle of the part at its top; the layers lay FireRed's answering furniture by it. A piece that holds two or more equal stands (cups, pedestals, a tray's beds, found by shape) also has `points`: `[[x, y, z], ...]`, each stand's middle at the height under it, along the piece's longer side: where FireRed's things on it are drawn |
 | `light` | a name in `lights.json` |
+| `light_level` | the share of full daylight the place is drawn at: 1, a cave 0.3 (Let's Go's light sets are all white, its caves are dim all the same). The game draws its sun and ambient light times this |
 | `toward` | that set's directions as numbers: `{"directed": [[x, y, z], x4], "shadow": [x, y, z]}`, the way each light travels |
 | `model` | `"models/<zone>.glb"`, from the folder above |
 | `source` | what the maker reads for the look: `{"pack": "<area>/<model>"}` or `{"room": "<folder>/<model>"}`; absent for an added zone |
