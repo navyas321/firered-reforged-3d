@@ -597,6 +597,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         index += 1;
     }
     if let Some(bd) = &plan.bdsp {
+        let bd_began = std::time::Instant::now();
         cx.part(index, State::Running, "");
         // Rows the install lacks that change nothing it holds (areas "none") are only noted: the group is made for no kind at all.
         let step = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), bd_groups.is_empty());
@@ -633,7 +634,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
                 cx.log(&format!("file locations not remembered: {e}"));
             }
         }
-        cx.mark("Brilliant Diamond: ended");
+        cx.mark(&format!("Brilliant Diamond: ended, {:.1} min", bd_began.elapsed().as_secs_f64() / 60.0));
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;
     }
@@ -1515,8 +1516,26 @@ fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
 fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
     let fresh = std::mem::take(&mut out.lock().unwrap().fresh);
     for line in fresh {
-        cx.mark(&format!("progress: {line}"));
+        cx.mark(&format!("progress: {}", with_minutes(&line)));
     }
+}
+
+/// D-1466: a line that ends a step with its seconds says its minutes too, so where the time went is read off the log.
+fn with_minutes(line: &str) -> String {
+    let timed = line.starts_with("field clock: ") || line.starts_with("rooms slowest: step ") || (line.starts_with("== ") && line.contains(" took "));
+    let seconds = line.strip_suffix(" s").and_then(|rest| rest.rsplit_once(' ')).and_then(|(_, n)| n.parse::<f64>().ok());
+    match seconds.filter(|_| timed) {
+        Some(seconds) => format!("{line} ({:.1} min)", seconds / 60.0),
+        None => line.to_string(),
+    }
+}
+
+/// D-1466: the lines besides the progress ones that say where a run's time and memory went: the step clocks, the slowest rooms,
+/// the gates' timing, the memory shares and a unit made again after it ran out of memory.
+fn is_time_line(line: &str) -> bool {
+    ["field clock: ", "models clock: ", "rooms slowest: ", "memory share: "].iter().any(|p| line.starts_with(p))
+        || line.contains(" timing: ")
+        || line.ends_with(" ran out of memory: made again alone")
 }
 
 /// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
@@ -1569,7 +1588,7 @@ fn is_bdsp_progress(line: &str) -> bool {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_time_line(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -4285,6 +4304,41 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(out.fresh, ["bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)"]);
+    }
+
+    /// D-1466: what a run's importers print, one step after another: each step's line reaches the log as it comes, an end with its minutes.
+    #[test]
+    fn a_made_up_runs_log_holds_a_line_for_every_step_with_its_minutes() {
+        let mut out = ToolOutput::default();
+        let mut printed = vec!["== import_letsgo_field.py r o".to_string()];
+        for step in ["the parts", "water: borders", "water: wet rules", "water: late bare", "water: far reach", "walls"] {
+            printed.push(format!("field clock: {step} began 11:00:00.0"));
+            printed.push(format!("field clock: {step} ended 11:02:00.0, 120.0 s"));
+        }
+        for script in ["rooms", "kit", "trainers", "pokemon", "effects", "items"] {
+            printed.push(format!("== import_letsgo_{script}.py r o"));
+            printed.push(format!("== import_letsgo_{script}.py took 90 s"));
+        }
+        printed.push("rooms slowest: step CeladonCity_Gym: find plant: 150.0 s".to_string());
+        printed.push("rooms slowest:  1. CeladonCity_Gym 842.9 s, peak 1.38 GB, 4 piece(s)".to_string());
+        printed.push("rooms timing: 252 units, 3.1 at once on average, held 2 s for a free worker, 0 s by the memory gate".to_string());
+        printed.push("field timing: parts 90 s".to_string());
+        printed.push("memory share: free 20.1 GB, field 13.0 GB, rooms 4.0 GB".to_string());
+        printed.push("models clock: Brilliant Diamond began".to_string());
+        printed.push("wet:route23 ran out of memory: made again alone".to_string());
+        for l in &printed {
+            out.push(l.clone());
+            out.push("rooms: a line of no step".to_string());
+        }
+        let logged: Vec<String> = out.fresh.iter().map(|l| super::with_minutes(l)).collect();
+        assert_eq!(logged.len(), printed.len());
+        for (line, was) in logged.iter().zip(&printed) {
+            assert!(line.starts_with(was.as_str()), "{line}");
+        }
+        assert!(logged.contains(&"field clock: the parts ended 11:02:00.0, 120.0 s (2.0 min)".to_string()));
+        assert!(logged.contains(&"== import_letsgo_pokemon.py took 90 s (1.5 min)".to_string()));
+        assert!(logged.contains(&"rooms slowest: step CeladonCity_Gym: find plant: 150.0 s (2.5 min)".to_string()));
+        assert!(logged.contains(&"field clock: walls began 11:00:00.0".to_string()), "a start says no minutes");
     }
 
     #[test]
