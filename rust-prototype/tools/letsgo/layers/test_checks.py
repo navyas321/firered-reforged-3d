@@ -215,3 +215,16 @@ def test_a_person_who_stands_at_the_zones_line_too_closes_it_there():
     fr_walked = {c for c in room() if c[0] != 3 or c[1] in (0, 1, 2)}
     plan = made({"npc:1": (6, 1), "npc:2": (3, 0), "trigger:3,1": (3, 1), "trigger:3,2": (3, 2)})
     assert checks.check(fr, zone([], walked=fr_walked), plan, fr_walked, (0, 7), (0, 7)) == []
+
+
+def test_a_way_firered_walks_to_may_not_lie_on_water_and_one_it_surfs_to_may():
+    width = 8
+    dry, wet = [0] * (width * width), [0] * (width * width)
+    wet[2 * width + 2] = 2
+    plan = made({"warp:2,2": (5, 5)})
+    water = dict(zone([]), water={(5, 5)})
+    water["walked"] = water["walked"] - {(5, 5)}
+    warps = [{"at": [2, 2], "map": "made_x"}]
+    fault = "warp:2,2 is walked to in FireRed and its way here is on water"
+    assert run(dict(place(), warps=warps, terrains=dry, tiles=["a" * width] * width), water, plan) == [fault]
+    assert run(dict(place(), warps=warps, terrains=wet, tiles=["a" * width] * width), water, plan) == []
