@@ -288,3 +288,12 @@ def test_a_guard_s_line_met_from_its_far_side_is_no_thing_reached_ahead():
     zones = {"z": zone("z", ["....."])}
     layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
     assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_guard_reached_is_no_leak_in_himself_only_what_lies_behind_him():
+    """Saffron: the Rocket at Silph's door is met before Silph is done, as in FireRed from his own side."""
+    guard = {"local_id": 1, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_BOY", "flag": "FLAG_HIDE_SAFFRON_ROCKETS"}
+    maps = {"a": place("a", ["...#."], npcs=[guard], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}])}
+    zones = {"z": zone("z", ["....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "npc:1": [2, 0]}}
+    assert held.leaks(maps, zones, [layer], {}) == {}
