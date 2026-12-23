@@ -9305,7 +9305,16 @@ def water_pass(out, log=print, mids=None):
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
     # each with a manifest file of its own holding its entry; the entries are put into scenery.json once, here, after the last map. A map's failure
     # stops the pass, as before (run_ordered raises it here and scenery.json is left as it was).
-    units = [(out, m, manifest[m]) for m in todo]
+    # riser_skirt reads the height files of a map's neighbours: handed to each map as they are now, before any map's wet rules change one.
+    before = {}
+
+    def as_begun(nid):
+        if nid not in before:
+            path = os.path.join(out, nid + '_height.json')
+            h = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else None
+            before[nid] = h and dict(res=h['res'], grid=h['grid'], holes=h.get('holes'))
+        return before[nid]
+    units = [(out, m, manifest[m], {c['map']: as_begun(c['map']) for c in maps_[m].get('connections') or () if as_begun(c['map'])}) for m in todo]
     began = {}
 
     def started(i, unit):
@@ -9402,7 +9411,8 @@ def wet_unit_made(unit):
     """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
     goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
     order the maps finish."""
-    out, mid, entry = unit
+    out, mid, entry = unit[:3]
+    beside = unit[3] if len(unit) > 3 else None      # the neighbours' heights as the pass began (water_pass)
     t0 = time.time()
     maps_ = pool_maps()
     lines = []
@@ -9437,7 +9447,7 @@ def wet_unit_made(unit):
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
         if not left[mid].get('cave'):      # D-1352: a cave's floor is closed by its plan
-            riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
+            riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_, beside=beside)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
         decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)

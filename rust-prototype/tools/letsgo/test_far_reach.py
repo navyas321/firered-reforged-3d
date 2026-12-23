@@ -90,3 +90,16 @@ def test_the_maps_are_measured_by_the_pool_and_the_files_do_not_depend_on_the_or
     assert run(folder('backwards')) == pooled
     assert asked == [True], 'the maps go to the pool, each held to its memory figure'
     assert [line.split(':')[0] for line in pooled[0]] == ['a', 'b', 'c']
+
+
+def test_the_lawns_rate_is_read_from_the_lawns_own_faces_alone(tmp_path):
+    """water step: the file measured a moment before was decoded whole a second time for one material's picture rate (2.5 of 4.6 s on the largest map)."""
+    pic = str(tmp_path / 'lawn.png')
+    Image.new('RGB', (8, 8), (60, 170, 60)).save(pic)
+    glb = str(tmp_path / 'd.glb')
+    quad = [(0.0, 1.0, 0.0), (0.0, 1.0, 1.0), (1.0, 1.0, 1.0), (1.0, 1.0, 0.0)]
+    stand_in.write_faces(glb, dict(floor_grass01=[quad], floor_rock01=[quad]), dict(floor_grass01=pic, floor_rock01=pic), dict(floor_grass01=1.0, floor_rock01=1.0))
+    lawn = 'sevii_floor_grass01'
+    alone = stand_in.glb_faces(glb, only=lawn)
+    assert alone and alone == [f for f in stand_in.glb_faces(glb) if f[0] == lawn]
+    assert far_reach.worn(glb, lawn) == dict(file='d.glb', material=lawn, index=far_reach.worn(glb, lawn)['index'], rate=1.0)
