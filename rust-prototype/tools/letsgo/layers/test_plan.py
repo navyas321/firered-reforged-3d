@@ -18,15 +18,15 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0x69 if i == 17 else 0 for i in range(20)], "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=(), house=None):
+def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=(), house=None, furniture=()):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
     put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": list(rows)})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
     if town_doors:
         town = json.loads((tmp_path / "lg" / "zones" / "made001.json").read_text(encoding="utf-8"))
         put(tmp_path / "lg" / "zones" / "made001.json", dict(town, doors=town["doors"] + list(town_doors)))
-    put(tmp_path / "lg" / "zones" / "made002.json", made_zone("made002", "made001", [2, 2]))
-    fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [house or {"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
+    put(tmp_path / "lg" / "zones" / "made002.json", dict(made_zone("made002", "made001", [2, 2]), furniture=list(furniture)))
+    fr = [firered("made_town", "made_house"), firered("made_house", "made_town", house if isinstance(house, list) else [house or {"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
     fr[0]["coords"] = list(coords)
     fr += list(extra)
     return plan.run(str(tmp_path / "lg"), {m["id"]: m for m in fr}, str(tmp_path / "rows"), field)
@@ -248,3 +248,16 @@ def test_a_room_whose_zone_has_no_door_and_whose_way_in_is_no_place_of_the_table
     attic = got.places["made_attic"]
     assert got.no_way == [] and attic.faults == []
     assert [(d["event"], d["to"]) for d in attic.doors_made] == [("warp:2,3", "made_roof")]
+
+
+def test_a_thing_drawn_on_the_furniture_s_point_shuts_its_floor_cell(tmp_path):
+    """The lab's third ball: drawn on the table's third pedestal, its own cell is shut like the table it was on."""
+    ball = "OBJ_EVENT_GFX_ITEM_BALL"
+    got = world(tmp_path, rows=[{"event": "npc:1", "cell": [2, 1]}, {"event": "npc:2", "cell": [3, 1]}],
+                house=[{"local_id": i, "at": [i, 1], "graphics": ball} for i in (1, 2)],
+                furniture=[{"name": "made/ball_DUP", "cells": [[2, 1]], "at": [2.6, 0.5, 1.5]}, {"name": "made/ball_DUP1", "cells": [[3, 1]], "at": [3.2, 0.5, 1.5]}])
+    house = got.places["made_house"]
+    plan.write(got, str(tmp_path / "lg"))
+    made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert made["shown"] == {"npc:1": [2.6, 0.5, 1.5], "npc:2": [3.2, 0.5, 1.5]}
+    assert {tuple(b["cell"]) for b in house.blocked} == {(2, 1), (3, 1)}

@@ -52,7 +52,7 @@ walk of the world alone begins (the bedroom).
 | `joins` | see below |
 | `spots` | see below |
 | `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
-| `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...]}]`, the model's named parts (the hashes left out) and the cells their faces lie over; the layers lay FireRed's answering furniture by it |
+| `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...], "at": [x, y, z]}]`, the model's named parts (the hashes left out), the cells their faces lie over and the middle of the part at its top; the layers lay FireRed's answering furniture by it |
 | `light` | a name in `lights.json` |
 | `toward` | that set's directions as numbers: `{"directed": [[x, y, z], x4], "shadow": [x, y, z]}`, the way each light travels |
 | `model` | `"models/<zone>.glb"`, from the folder above |

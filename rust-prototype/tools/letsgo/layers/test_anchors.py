@@ -228,3 +228,55 @@ def test_a_thing_firered_has_on_a_table_goes_on_the_rooms_table():
     assert anchors.on_furniture(here, at, fr_walked, cells, kept=("npc:1",)) == {}, "a row's cell stands"
     walls_only = ["#########", "#.......#", "#.......#", "#.......#", "#.......#", "#.......#", "#########"]
     assert anchors.on_furniture(here, at, fr_walked, walls_only, kept=()) == {}, "no table, no move: a wall is no table"
+
+
+def test_one_firered_puts_behind_a_counter_stands_behind_lets_gos_counter():
+    """Fifteen marts' clerks stood on the open floor in front of their own counters."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.#....#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "made/counter_set/counter_01", "cells": [[2, 3]]}]
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (1, 3)}], walked, grid, furniture) == {"npc:1": "east"}
+    assert cells["npc:1"] == (1, 3), "Let's Go's own person spot behind it, facing over it"
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, furniture) == {"npc:1": "east"} and cells["npc:1"] == (1, 3)
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, []) == {} and cells["npc:1"] == (6, 6), "no counter: left for the check to name"
+
+
+def test_lets_gos_person_spot_in_a_counter_two_deep_serves():
+    """Celadon's Department Store: the counter is a block and Let's Go's clerk stands inside it."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.##...#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    cells = {"npc:1": (6, 6)}
+    got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (3, 3)}], walked, grid,
+                                  [{"name": "made/r0504_counter", "cells": [[2, 3], [3, 3]]}])
+    assert got == {"npc:1": "west"} and cells["npc:1"] == (3, 3)
+
+
+def test_things_firered_sets_in_a_row_go_onto_one_piece_s_own_points():
+    """Oak's three balls: Let's Go's table has three pedestals side by side, two cells wide; the third ball hung beside it."""
+    ball = "OBJ_EVENT_GFX_ITEM_BALL"
+    fr = place(npcs=[npc(1, (3, 1), graphics=ball), npc(2, (4, 1), graphics=ball), npc(3, (5, 1), graphics=ball), npc(4, (8, 8), graphics=ball)])
+    cells = {"npc:1": (15, 11), "npc:2": (16, 11), "npc:3": (17, 11), "npc:4": (2, 2)}
+    part = lambda name, x, c: {"name": "made/" + name, "cells": c, "at": [x, 0.49, 11.5]}
+    furniture = [part("ball7_DUP1", 15.84, [[15, 11], [16, 11]]), part("ball7_DUP", 15.2, [[15, 11]]), part("ball7_DUP2", 16.52, [[16, 11]]),
+                 {"name": "made/table", "cells": [[14, 11], [15, 11], [16, 11], [17, 11]], "at": [15.8, 0.5, 11.5]}]
+    assert anchors.on_points(fr, cells, furniture) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5], "npc:3": [16.52, 0.49, 11.5]}
+    assert anchors.on_points(fr, cells, furniture[:2]) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5]}, "as many as it has"
+    assert anchors.on_points(fr, cells, furniture[3:]) == {}
+
+
+def test_a_piece_s_points_are_apart_and_low_enough_to_lie_on():
+    """The lab's desk: two parts of one name stacked high on one spot took both POKeDEXes."""
+    fr = place(npcs=[npc(i, (i, 1), graphics="OBJ_EVENT_GFX_POKEDEX") for i in (1, 2)])
+    cells = {"npc:1": (1, 1), "npc:2": (2, 1)}
+    stacked = [{"name": "made/book_1", "cells": [[2, 1]], "at": [2.6, 0.5, 1.5]}, {"name": "made/book_2", "cells": [[2, 1]], "at": [2.6, 0.6, 1.5]}]
+    high = [{"name": "made/book_1", "cells": [[1, 1]], "at": [1.5, 1.46, 1.5]}, {"name": "made/book_2", "cells": [[2, 1]], "at": [2.5, 1.46, 1.5]}]
+    assert anchors.on_points(fr, cells, stacked) == {} and anchors.on_points(fr, cells, high) == {}

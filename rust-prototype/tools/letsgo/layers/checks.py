@@ -101,17 +101,54 @@ def _ways_in(zone):
 SIDE_OF = {(0, -1): "north", (0, 1): "south", (-1, 0): "west", (1, 0): "east"}
 
 
+def _run(walked, cell, side, sight):
+    """The walked cells one looks along from `cell`, up to his sight."""
+    out = []
+    for i in range(1, sight + 1):
+        c = (cell[0] + side[0] * i, cell[1] + side[1] * i)
+        if c not in walked:
+            break
+        out.append(c)
+    return out
+
+
+def _crossed(zone, walked):
+    """The cells a shortest way from one of the zone's doors to the others goes over: where a player must pass."""
+    doors = [tuple(s["cell"]) for s in zone["spots"] if s.get("kind") == "warp" and tuple(s["cell"]) in walked]
+    out = set()
+    if not doors:
+        return out
+    far = anchors.distances(walked, doors[0], zone.get("ledges"))
+    for at in doors[1:]:
+        while far.get(at):
+            out.add(at)
+            at = next((n for n in ((at[0] + dx, at[1] + dy) for dx, dy in anchors.STEPS) if far.get(n) == far[at] - 1), None)
+    return out
+
+
 def faces(place, zone, plan, fr_walked):
-    """The trainers who must be turned: {event: side} where Let's Go's facing meets a wall and FireRed's does not."""
-    out = {}
+    """The trainers who must be turned: {event: side}. Let's Go's facing, or FireRed's, is kept where it looks along as many walked cells
+    as FireRed's trainer does; else he is turned to the walked run a player must cross."""
+    out, walked = {}, zone["walked"] | zone.get("water", set())
+    crossed = None
     for n in place.get("npcs", []):
         ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))
-        if int(n.get("trainer_sight") or 0) <= 0 or ident not in plan.cells or not own or (n["at"][0] + own[0], n["at"][1] + own[1]) not in fr_walked:
+        sight = int(n.get("trainer_sight") or 0)
+        if sight <= 0 or ident not in plan.cells or not own:
             continue
         spot = next((s for s in zone["spots"] if s["id"] == plan.spot_of.get(ident)), {})
-        face, (x, y) = tuple(spot.get("facing") or own), plan.cells[ident]
-        if (x + face[0], y + face[1]) not in zone["walked"] and (x + own[0], y + own[1]) in zone["walked"]:
+        face, cell = tuple(spot.get("facing") or own), plan.cells[ident]
+        want = max(1, len(_run(fr_walked, tuple(n["at"]), own, sight)))
+        if len(_run(walked, cell, face, sight)) >= want:
+            continue
+        if len(_run(walked, cell, own, sight)) >= want:
             out[ident] = SIDE_OF[own]
+            continue
+        crossed = _crossed(zone, walked) if crossed is None else crossed
+        runs = {side: _run(walked, cell, side, sight) for side in SIDE_OF}
+        best = max((s for s in runs if runs[s]), key=lambda s: (bool(crossed & set(runs[s])), min(len(runs[s]), want), s == own, len(runs[s])), default=None)
+        if best and best != face:
+            out[ident] = SIDE_OF[best]
     return out
 
 
@@ -170,13 +207,10 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
                    if e["kind"] == "warp" and tuple(plan.cells[e["id"]]) in water and not place["terrains"][e["at"][1] * width + e["at"][0]] & 2]
     turned = faces(place, zone, plan, fr_walked)
     for n in place.get("npcs", []):
-        ident = "npc:%d" % n["local_id"]
-        face = FACES.get(n.get("movement"))
-        spot = next((s for s in zone["spots"] if s["id"] == plan.spot_of.get(ident)), {})
-        ahead = face and (n["at"][0] + face[0], n["at"][1] + face[1]) in fr_walked  # FireRed's own sees something
-        face = tuple(spot.get("facing") or face or ())
-        if int(n.get("trainer_sight") or 0) > 0 and ahead and ident in plan.cells and ident not in turned:
-            x, y = plan.cells[ident]
-            if (x + face[0], y + face[1]) not in walked:
+        ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))
+        if int(n.get("trainer_sight") or 0) > 0 and own and ident in plan.cells:
+            spot = next((s for s in zone["spots"] if s["id"] == plan.spot_of.get(ident)), {})
+            side = next((v for v, name in SIDE_OF.items() if name == turned.get(ident)), None)
+            if not _run(walked, plan.cells[ident], side or tuple(spot.get("facing") or own), 1):
                 faults.append("%s sees no walked cell" % ident)
     return faults

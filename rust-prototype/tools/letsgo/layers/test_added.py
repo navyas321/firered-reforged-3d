@@ -186,3 +186,8 @@ def test_a_place_one_wakes_in_has_a_heal_spot_where_firered_wakes(tmp_path):
     (spot,) = [s for s in zone["spots"] if s["kind"] == "heal"]
     assert spot == {"id": "made_house:heal:0", "kind": "heal", "cell": [2, 3], "at": [2.5, 0.0, 3.5], "facing": "north"}
     assert not [s for s in make.zone(PLACE, {"floor": "f", "light": "l"})["spots"] if s["kind"] == "heal"]
+
+
+def test_a_made_place_s_trainer_who_looks_at_a_wall_is_turned():
+    fr = dict(PLACE, npcs=[{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY", "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "3"}])
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["faces"]["npc:1"] in ("east", "south")
