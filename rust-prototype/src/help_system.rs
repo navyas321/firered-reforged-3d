@@ -100,8 +100,28 @@ pub struct Screens {
 
 /// SetHelpContext's calls from the screens: the context of what is up, None where no screen is (the field's own context is `context_for_map`).
 pub fn screen_context(s: &Screens) -> Option<u8> {
-    let _ = s;
-    None
+    let own = if s.new_game {
+        NEW_GAME
+    } else if s.boxes {
+        BILLS_PC
+    } else if s.item_pc {
+        if s.home { BEDROOM_PC_ITEMS } else { PLAYERS_PC_ITEMS }
+    } else if let Some(page) = s.summary {
+        [POKEMON_INFO, POKEMON_SKILLS, POKEMON_MOVES][page.min(2)]
+    } else if s.team_menu {
+        PARTY_MENU
+    } else if s.bag {
+        BAG
+    } else if let Some(back) = s.card_back {
+        if back { TRAINER_CARD_BACK } else { TRAINER_CARD_FRONT }
+    } else if s.pokedex {
+        POKEDEX
+    } else if s.save {
+        SAVE
+    } else {
+        return s.battle;
+    };
+    Some(s.battle.map_or(own, |battle| set_context(battle, own)))
 }
 
 /// What the game is doing when L / R (here F) is pressed, as far as FireRed's HelpSystem_Disable / HelpSystem_Enable pairs tell: the help is off from the start of a battle's
