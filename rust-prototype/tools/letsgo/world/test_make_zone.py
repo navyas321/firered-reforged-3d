@@ -1,12 +1,15 @@
 """One zone's model on a made-up area of two zones: no Let's Go data."""
 import io
 import json
+import math
 import struct
 
+import pytest
 from PIL import Image
 
 import make_materials
 import make_zone
+from test_door_leaves import clip as door_clip, fixed_trans, rot_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
 
@@ -297,3 +300,36 @@ def test_a_door_s_leaf_stands_as_a_piece_that_names_its_door(tmp_path, monkeypat
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
     leaf, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
     assert (leaf['door'], leaf['at'], leaf['turn'], leaf['scale']) == ('A:door:0', [2.5, 0.0, 2.7], 90.0, [1, 1, 1])
+
+
+def test_a_door_s_leaf_keeps_let_s_go_s_own_opening_each_leaf_about_its_joint(tmp_path, monkeypatch):
+    """A pair of leaves bound to two joints behind the doorway, and the motion file that turns them, as Let's Go's Center door is."""
+    corners = [(-100, 0, 10), (-10, 0, 10), (-10, 100, 10), (100, 0, 10), (10, 0, 10), (10, 100, 10)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1 if x < 0 else 2, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    joint = lambda name: dict(part((0, 0, -64)), name=name)
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part(), joint('L_joint'), joint('R_joint')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    (motions / 'made_door01.gfbanm').write_bytes(door_clip([('L_joint', {**rot_track([0, 10], [0.0, -math.pi / 3]), **fixed_trans((0.0, 0.0, -64.0))}),
+                                                            ('R_joint', {**rot_track([0, 10], [0.0, math.pi / 3]), **fixed_trans((0.0, 0.0, -64.0))})]))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    doors = [dict(id='A:door:0', leaf=dict(model='made_door01.gfbmdl', at=[0, 0, 0], turn=0))]
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, doors=doors)))
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=lambda line: None) == ['A']
+    piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    j, rows = read((world / piece['model']).read_bytes())
+    nodes = {n['name']: n for n in j['nodes']}
+    assert sorted(nodes) == ['L_joint', 'R_joint'] and nodes['L_joint']['translation'] == [0.0, 0.0, pytest.approx(-0.64)]
+    left = rows(j['meshes'][nodes['L_joint']['mesh']]['primitives'][0]['attributes']['POSITION'])
+    assert left[0] == (pytest.approx(-1.0), 0.0, pytest.approx(0.74))      # counted from its joint: node + vertex is where the file has it
+    opening, = j['animations']
+    turned = {j['nodes'][c['target']['node']]['name']: rows(opening['samplers'][c['sampler']]['output']) for c in opening['channels']}
+    assert turned['L_joint'][-1] == pytest.approx((0, -0.5, 0, 0.866), abs=1e-3) and turned['R_joint'][-1] == pytest.approx((0, 0.5, 0, 0.866), abs=1e-3)
+    assert [c['target']['path'] for c in opening['channels']] == ['rotation', 'rotation']      # a joint that does not move is not written
+    assert [v[0] for v in rows(opening['samplers'][0]['input'])] == [0.0, pytest.approx(1 / 3)]
