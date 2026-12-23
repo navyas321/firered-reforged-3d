@@ -6482,7 +6482,7 @@ const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
 /// The one angle of a made room, the same wherever he stands in it: its place's own (`view`, Let's Go's camera there), raised only as
 /// far as the line from the camera to RED's middle needs to be clear from every cell he can stand on (`cells`, with each floor's
 /// height; `west` and `east` the floor's ends, as the camera is held between them), at most ROOM_PITCH_MOST. A cell no angle up to
-/// that sees raises nothing. The distance stays the place's, so he keeps his size. `triangles`: what stands in the room, in the drawn
+/// that sees raises nothing, and a measured camera is not raised at all. The distance stays the place's, so he keeps his size. `triangles`: what stands in the room, in the drawn
 /// frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
 pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
     use firered_native_prototype::riding::CAMERA_TARGET;
@@ -6507,7 +6507,8 @@ pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], wes
         let deep = eye.z.ceil() as i32;
         (near..=far).all(|x| (cell.1..=deep).all(|z| over.get(&Cell(x, z)).is_none_or(|list| list.iter().all(|&i| !crosses(body, eye, triangles[i].map(Vec3::from_array))))))
     };
-    let most = ROOM_PITCH_MOST.max(view.pitch);
+    // (a measured camera stands as measured)
+    let most = if view.measured { view.pitch } else { ROOM_PITCH_MOST.max(view.pitch) };
     let steps = ((most - view.pitch).to_degrees().ceil()) as usize;
     let at = |step: usize| (view.pitch + (step as f32).to_radians()).min(most);
     let mut step = 0;

@@ -195,15 +195,27 @@ pub struct View {
 }
 const OUT_OF_DOORS: View = View { pitch: CAMERA_PITCH_OUT, boom: CAMERA_BOOM_OUT, fov: CAMERA_FOV_MADE, measured: false };
 const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM, fov: CAMERA_FOV_MADE, measured: false };
+/// The rooms Let's Go's camera is measured in: a house (the bedroom), a Pokemon Center, Oak's lab.
+const IN_A_HOUSE: View = View { measured: true, ..IN_A_ROOM };
+const IN_A_CENTER: View = View { pitch: 15. * std::f32::consts::PI / 180., boom: 5.5, fov: CAMERA_FOV_MADE, measured: true };
+const IN_OAK_S_LAB: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 6.3, fov: CAMERA_FOV_MADE, measured: true };
 /// Rocket Hideout's and Silph Co.'s floors, measured from five of Let's Go's own pictures of them (floor grid and wall uprights: 48
 /// degrees, within 2; 9 cells, within 1; the usual lens).
-const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE, measured: false };
+const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE, measured: true };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (gyms and
 /// the forest measure as out of doors; the caves' reading is weak and has no row yet).
-const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: false })];
+const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
-    let kind = if made? { IN_A_ROOM } else { OUT_OF_DOORS };
+    let room = made?;
+    let kind = match place {
+        _ if !room => OUT_OF_DOORS,
+        "home" | "rival_home" | "bedroom" => IN_A_HOUSE,
+        "lab" => IN_OAK_S_LAB,
+        _ if place.contains("_house") => IN_A_HOUSE,
+        _ if place.ends_with("_center") => IN_A_CENTER,
+        _ => IN_A_ROOM,
+    };
     // (an id that ends in `_` stands for every place of that building)
     Some(PLACES.iter().find(|(id, _)| *id == place || id.ends_with('_') && place.starts_with(id)).map_or(kind, |(_, view)| *view))
 }
