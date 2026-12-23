@@ -21,6 +21,7 @@ def _files(folder):
 # 12-23: Viridian's road block shuts the whole north road (checks._road), not the one cell of FireRed's trigger.
 # 12-23: Viridian's locked-gym line is the steps before the gym's door (lines._before_the_door), not a row across the street.
 # 12-23 (D-1580): no FireRed ledge is laid in a zone Let's Go has (acts 59 and the fences left the kept layers).
+# 12-23 (card story-people-by-box): Viridian's woman stands by her step box, no longer 28 cells south of it.
 def test_the_kept_small_world_is_what_the_script_writes(tmp_path):
     with open(os.path.join(KEPT, "made-from.json"), encoding="utf-8") as f:
         if json.load(f) != small_world.made_from():
