@@ -36,7 +36,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 6
+MADE = 7
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -208,7 +208,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         maps = [dict(slot=m['slot'], name=m['picture'], sampler=m['sampler'], texture=texture(m['picture'], wraps_of(m['sampler'])) if m['picture'] else -1)
                 for m in s['maps']]
         shim = Textures(pictures.texdir, lambda name: texture(name, worn.get(name, (10497, 10497))))
-        if sampler == 'TREE':
+        if cards.get(index) and sampler == cards[index][0]:
+            first = sampler      # a baked picture, not a slot of the material's
+        elif sampler == 'TREE':
             first = gf2glb.tree_texture(model, source, pictures.texdir)
         else:
             first = gf2glb.tex_name(model, source, sampler) if sampler else None
@@ -251,6 +253,20 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         j['materials'].append(out)
         return made[index, sampler]
 
+    cards = {}      # source material -> (the baked picture of its shape, the mask's reader for a soft edge) or None
+
+    def card(index):
+        """A grass card's shape is in a second picture, read by the second coordinates (gf2glb.decoration_texture, the released importer's
+        rule): the grass picture itself has no alpha, so without it every tuft and fringe is a solid flat card."""
+        if index not in cards:
+            source = model['materials'][index]
+            bake = None
+            if (source['shader'] or '') in gf2glb.GRASS_CARD_SHADERS:
+                bake = gf2glb.decoration_texture(model, source, pictures.texdir)
+            soft = bake and bake.endswith('__maskmean')
+            cards[index] = bake and (bake, gf2glb.mask_alpha_at(os.path.join(pictures.texdir, bake + '.png')) if soft else None)
+        return cards[index]
+
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -284,6 +300,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
                 first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
+                shape = card(poly['material']) if 4 in cols else None
+                if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
+                    first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
                 joint = leaf_bone(cols, tri) if jointed else None
                 prims.setdefault((poly['material'], first, False, joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
@@ -302,6 +321,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             if colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
+            if card(index) and first == card(index)[0]:
+                attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
             mid_ = material(index, first)
             if soil:
                 if (mid_, 'soil') not in made:
