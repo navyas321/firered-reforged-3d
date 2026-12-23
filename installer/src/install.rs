@@ -561,7 +561,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         if bd_beside_wanted && tools.is_ok() {
             if let Some(bd) = &plan.bdsp {
                 let kinds = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).kinds;
-                bd_beside_run = bd_beside(bd, &work, kinds.as_deref());
+                bd_beside_run = bd_beside(bd, &plan.dir, &work, kinds.as_deref());
             }
         }
         let nothing = lg_groups.is_empty();
@@ -800,7 +800,7 @@ fn bd_sources(cmd: &mut std::process::Command, bd: &Bdsp, bdwork: &Path) {
 }
 
 /// The reading to start beside the Let's Go importer: the same command the part itself would run first, the work folder made.
-fn bd_beside(bd: &Bdsp, work: &Path, kinds: Option<&[String]>) -> BdBeside {
+fn bd_beside(bd: &Bdsp, dir: &Path, work: &Path, kinds: Option<&[String]>) -> BdBeside {
     let bdwork = work.join("bdsp");
     if std::fs::create_dir_all(&bdwork).is_err() || std::fs::write(letsgo_runs_file(work), "").is_err() {
         return BdBeside::Off;
@@ -808,7 +808,10 @@ fn bd_beside(bd: &Bdsp, work: &Path, kinds: Option<&[String]>) -> BdBeside {
     let mut read = python_cmd(work, "tools/letsgo/bdsp_import.py");
     read.arg("--read-in-place");
     bd_sources(&mut read, bd, &bdwork);
-    let mut build = bd_build_cmd(work, kinds, &bd_made_dir(work));
+    let made = bd_made_dir(dir);
+    // The list of an earlier run's is not trusted: this run's is written from its own models and the records of the ones that stand.
+    let _ = std::fs::remove_file(made.join("models").join("slice-models.json"));
+    let mut build = bd_build_cmd(work, kinds, &made);
     build.env("FR3D_IMPORT_CLAIMS", claims_dir(work)).env("FR3D_IMPORT_BESIDE", letsgo_runs_file(work));
     BdBeside::Waiting { read, build, room: BDSP_READ_IN_PLACE, work: work.to_path_buf() }
 }
@@ -848,9 +851,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         // What was made goes in, also when a kind failed; the failed run's own cause is kept for the part.
         let stop = cx.stop.take();
         cx.activity("Adding Brilliant Diamond's Pokémon to the game", None);
-        let mut take = python_cmd(work, "tools/letsgo/bdsp_import.py");
-        take.arg("--take-made").arg(bd_made_dir(work)).arg(dir.join("assets"));
-        let taken = run(cx, &mut take).map(|_| ());
+        let taken = bd_take_made(dir, work, cx, run);
         if made.is_err() {
             cx.stop = stop;
         }
@@ -874,10 +875,13 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
             run(cx, &mut read)
         }
     };
+    // Models a stopped run left beside (D-1454) are gone on with where they are, then taken in.
+    let left = bd_made_dir(dir).is_dir();
+    let into = if left { bd_made_dir(dir) } else { dir.join("assets") };
     let result = match first {
         Ok(_) => {
             cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
-            run(cx, &mut bd_build_cmd(work, kinds, &dir.join("assets")))
+            run(cx, &mut bd_build_cmd(work, kinds, &into))
         }
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(_) => {
@@ -894,11 +898,12 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
             sources(&mut cmd);
             arg_hactool(&mut cmd, work);
             bd_kinds_args(&mut cmd, kinds);
-            cmd.arg(dir.join("assets"));
+            cmd.arg(&into);
             run(cx, &mut cmd)
         }
     };
     let _ = std::fs::remove_dir_all(&bdwork);
+    let result = if left && result.is_ok() { result.and_then(|_| bd_take_made(dir, work, cx, run).map(|()| Vec::new())) } else { result };
     match result {
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
@@ -906,7 +911,18 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     }
 }
 
+/// What was made in `bd_made_dir` goes into the game (`bdsp_import.py --take-made`); the folder is gone once it has.
+fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner) -> Result<(), String> {
+    let mut take = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    take.arg("--take-made").arg(bd_made_dir(dir)).arg(dir.join("assets"));
+    run(cx, &mut take)?;
+    let _ = std::fs::remove_dir_all(bd_made_dir(dir));
+    Ok(())
+}
+
+/// What every way of making the models takes: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
 fn bd_kinds_args(cmd: &mut std::process::Command, kinds: Option<&[String]>) {
+    cmd.env("FR3D_LETSGO_GOES_ON", "1");
     if let Some(kinds) = kinds {
         cmd.arg(format!("--kinds={}", kinds.join(",")));
         cmd.arg("--no-balls");
@@ -1347,9 +1363,10 @@ fn claims_dir(work: &Path) -> PathBuf {
     work.join("claims")
 }
 
-/// Where the models made beside Let's Go wait for its end: an assets folder of its own.
-fn bd_made_dir(work: &Path) -> PathBuf {
-    work.join("bdsp-made")
+/// Where the models made beside Let's Go wait for its end: an assets folder of its own, in the install so that a stopped Setup leaves it to the
+/// next one, records and all (D-1454). Gone once they are in the game.
+fn bd_made_dir(install: &Path) -> PathBuf {
+    install.join(crate::romfs_cache::FOLDER).join("bdsp-made")
 }
 
 impl BdBeside {
@@ -2851,6 +2868,53 @@ mod tests {
         (commands, result, log)
     }
 
+    /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
+    #[test]
+    fn the_models_runs_are_told_to_go_on_from_a_stop() {
+        for reader_fails in [false, true] {
+            let dir = crate::testdir::TestDir::new(&format!("bd-goes-on-{reader_fails}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let cancel = AtomicBool::new(false);
+            let mut told: Vec<bool> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                told.push(cmd.get_envs().any(|(k, v)| k == "FR3D_LETSGO_GOES_ON" && v.is_some_and(|v| v == "1")));
+                if reader_fails && told.len() == 1 {
+                    return Err("helper exit code 1".into());
+                }
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &dir.path().join("game"), &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, None));
+            assert_eq!(result, Ok(()));
+            assert_eq!(told, [false, true], "the models' run, after the reading or instead of it");
+        }
+    }
+
+    /// What a stopped Setup made beside Let's Go and had not taken in is in the install: a run with nothing beside goes on in that folder, takes it in
+    /// and removes it.
+    #[test]
+    fn models_a_stopped_run_left_beside_are_gone_on_with_and_taken_in() {
+        let dir = crate::testdir::TestDir::new("beside-left");
+        let keys = dir.path().join("prod.keys");
+        std::fs::write(&keys, "header_key = 00\n").unwrap();
+        let bd = bd_for_test(&keys);
+        let game = dir.path().join("game");
+        let made = bd_made_dir(&game);
+        std::fs::create_dir_all(made.join("models")).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut commands: Vec<String> = Vec::new();
+        let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+            commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+            Ok(vec![])
+        };
+        let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &game, &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, None));
+        assert_eq!(result, Ok(()));
+        assert!(commands[1].ends_with(&*made.to_string_lossy()), "{commands:?}");
+        assert!(commands[2].contains("--take-made"), "{commands:?}");
+        assert!(!made.exists());
+    }
+
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
     /// hactool, no unpack is asked of anything.
     #[test]
@@ -4161,7 +4225,7 @@ mod tests {
         let keys = dir.path().join("prod.keys");
         std::fs::write(&keys, "header_key = 00\n").unwrap();
         let kinds = vec!["152".to_string()];
-        let BdBeside::Waiting { build, .. } = bd_beside(&bd_for_test(&keys), dir.path(), Some(&kinds)) else { panic!("not waiting") };
+        let BdBeside::Waiting { build, .. } = bd_beside(&bd_for_test(&keys), dir.path(), dir.path(), Some(&kinds)) else { panic!("not waiting") };
         let args: Vec<_> = build.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.last().map(String::as_str), Some(&*bd_made_dir(dir.path()).to_string_lossy()));
         assert!(args.iter().any(|a| a == "--kinds=152") && args.iter().any(|a| a == "--no-balls"), "{args:?}");
