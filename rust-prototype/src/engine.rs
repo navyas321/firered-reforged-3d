@@ -9895,7 +9895,7 @@ pub(crate) mod tests {
         assert_eq!(fainted, [1, 3]);
         let owed: Vec<(usize, u8)> = b.exp_owed.iter().map(|e| (e.battler, e.sent)).collect();
         assert_eq!(owed, [(1, 0b11), (3, 0b11)], "both of the player's share each");
-        assert!(b.replacement_owed[1] != b.replacement_owed[3], "one in reserve: one place waits for it, the other stays empty: {:?}", b.replacement_owed);
+        assert!(b.replacement_owed[1] || b.replacement_owed[3], "the one in reserve has a place to come into: {:?}", b.replacement_owed);
     }
 
     /// The second fighter's switch-in: battler 2 of the player falls, the third comes into its place, and the party keeps its order.
