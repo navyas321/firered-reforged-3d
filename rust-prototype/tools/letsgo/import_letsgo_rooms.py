@@ -8428,6 +8428,13 @@ def merged_update(old, made_rooms, left, unbound, order, remade):
     return rooms, left_all, unbound_all
 
 
+def copy_picture(source, target, how):
+    if how == ["wall"]:
+        plain_wall(source, target)
+    else:
+        shutil.copy2(source, target)
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
@@ -8457,12 +8464,28 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 path = os.path.join(dest, entry)
                 shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
         else:
+            # D-1426: a file a finished room of a stopped run wrote is not cleared: it is that room's new one
+            kept_files = set().union(*[got[1] for got in (goes_on.read(dest, name) for name in remade) if got]) if goes_on.on() else set()
             for f in files_to_clear(old["rooms"], remade):
-                if os.path.isfile(os.path.join(dest, f)):
+                if f not in kept_files and os.path.isfile(os.path.join(dest, f)):
                     os.remove(os.path.join(dest, f))
             rows = [r for r in rows if r["map"] in remade]
             log(f"rooms: making {len(rows)} of {len(rooms_data['rooms'])} rooms (FR3D_LETSGO_ROOMS: {sorted(remade)}); every other room is kept as the game has it")
+    # D-1426: the rooms a stopped run finished are taken as they are.
+    taken = {r["map"]: got[0] for r in rows for got in [goes_on.read(dest, r["map"]) if goes_on.on() else None] if got}
+    if taken:
+        log(f"rooms: {len(taken)} rooms were finished by the run that stopped: kept")
+    every, rows = rows, [r for r in rows if r["map"] not in taken]
     count = [0]
+
+    def whole(name, made):
+        """The room's pictures copied and its record written, as soon as it is made."""
+        if not goes_on.on() or made.get("stop") or made.get("short"):
+            return
+        for source, target, *how in made["copies"]:
+            copy_picture(source, target, how)
+        files = files_of(made["rooms"]) | {os.path.relpath(target, dest).replace(os.sep, "/") for _, target, *_ in made["copies"]}
+        goes_on.record(dest, name, made, files)
 
     def said(name):
         count[0] += 1
@@ -8479,6 +8502,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for line in lines:
                 log(line)
             made["name"] = row["map"]
+            whole(row["map"], made)
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
@@ -8491,6 +8515,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 return
             for line in made["log"]:
                 log(line)
+            whole(row["map"], made)
             said(row["map"])
             t = timing_of(made, row["map"])
             if t:
@@ -8503,6 +8528,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             finished(None, row, made)
             return made
         results = again_alone(rows, results, make, log)
+    if taken:      # back in rooms.json's order, the rooms kept among those made
+        made_now = {made.get("name"): made for made in results}
+        if None in made_now:      # one process made the rest as one (a developer's run)
+            results = list(taken.values()) + results
+        else:
+            results = [taken.get(r["map"]) or made_now[r["map"]] for r in every]
+        rows = every
     for line in slowest_table([t for t in (timing_of(made, made["name"]) for made in results if "seconds" in made) if t]):
         log(line)
     stops = [made["stop"] for made in results if made.get("stop")]
@@ -8521,10 +8553,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         unbound.update(made["unbound"])
         copies += made["copies"]
     for source, target, *how in copies:
-        if how == ["wall"]:
-            plain_wall(source, target)
-        else:
-            shutil.copy2(source, target)
+        copy_picture(source, target, how)
     for stale in glob.glob(os.path.join(work, "rooms-*")):
         shutil.rmtree(stale, ignore_errors=True)
     if old is not None:
