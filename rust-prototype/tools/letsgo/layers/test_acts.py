@@ -22,12 +22,13 @@ def lay(marks, spots=(), taken=None, grid=GRID):
     return acts.lay(place, grid, list(spots), {}, taken or {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None)
 
 
-def test_lets_go_s_own_answer_spot_takes_the_first_piece_met_and_a_long_piece_answers_along_its_length():
-    got, left = lay({(1, 0): 0x81, (2, 0): 0x81}, [{"id": "z:a:0", "kind": "a", "cell": [4, 0]}])
+def test_among_the_cells_of_its_kind_let_s_go_s_answer_spot_is_first_and_a_long_piece_answers_along_its_length():
+    shelf = [{"name": "made/bm_shelf01", "cells": [[1, 0], [3, 0], [4, 0]]}]
+    got, left = acts.lay(room({(1, 0): 0x81, (2, 0): 0x81}), GRID, [{"id": "z:a:0", "kind": "a", "cell": [4, 0]}], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, shelf)
     assert got == [{"cell": [4, 0], "behavior": 0x81}, {"cell": [3, 0], "behavior": 0x81}] and left == []
 
 
-def test_with_no_answer_spot_a_piece_stands_on_the_wall_where_it_stood_in_firered():
+def test_with_no_piece_of_its_kind_it_stands_on_the_wall_where_it_stood_in_firered():
     got, left = lay({(5, 0): 0x9a})
     assert got == [{"cell": [5, 0], "behavior": 0x9a}] and left == []
 
@@ -49,3 +50,25 @@ def test_the_television_answers_one_who_faces_north_so_its_cell_has_floor_south_
 def test_a_center_s_made_pc_is_not_named_twice():
     place = room({(5, 0): 0x83})
     assert acts.lay(place, GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), {"cell": [5, 0]}) == ([], [])
+
+
+def test_a_piece_of_its_kind_takes_it_before_any_nearer_wall():
+    """Let's Go's television stands at the other end of the room from FireRed's: it is the one that answers."""
+    furniture = [{"name": "made/bm_tv01/tv01_01", "cells": [[1, 0]]}, {"name": "made/bm_dustbox01", "cells": [[2, 0]]}]
+    got, left = acts.lay(room({(5, 0): 0x86}), GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got == [{"cell": [1, 0], "behavior": 0x86}] and left == []
+
+
+def test_what_finds_no_piece_of_its_kind_keeps_off_the_furniture_of_another():
+    furniture = [{"name": "made/bm_tv01", "cells": [[5, 0]]}]
+    got, _ = acts.lay(room({(5, 0): 0x9a}), GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got[0]["cell"] != [5, 0]
+    got, _ = acts.lay(room({(5, 0): 0x9a, (1, 0): 0x86}), GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert {"cell": [5, 0], "behavior": 0x86} in got
+
+
+def test_a_placed_thing_of_the_zone_s_rows_is_a_piece_too():
+    spots = [{"id": "z:object:0", "kind": "object", "model": "pc_machine.gfbmdl", "cell": [1, 0]}]
+    got, _ = acts.lay(room({(5, 0): 0x97}), GRID, spots, {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None)
+    assert got == [{"cell": [1, 0], "behavior": 0x97}]
+    assert acts.of_kind(0x97, spots, ()) == {(1, 0)} and acts.of_kind(0x9a, spots, ()) == set()
