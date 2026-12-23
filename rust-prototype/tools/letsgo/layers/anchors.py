@@ -1,0 +1,124 @@
+"""FireRed's events on a zone's spots (design 2.0.0, section 4, "Anchors"): every FireRed cell an event stands on gets a cell of the zone.
+The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
+the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
+from collections import deque
+from typing import NamedTuple
+
+GRAPHICS = {"OBJ_EVENT_GFX_ITEM_BALL": "item", "OBJ_EVENT_GFX_CUT_TREE": "cut_tree", "OBJ_EVENT_GFX_PUSHABLE_BOULDER": "boulder"}
+STEPS = ((0, -1), (-1, 0), (1, 0), (0, 1))
+FAR = 1 << 30
+
+
+class Anchored(NamedTuple):
+    cells: dict  # event id -> the zone's cell
+    spot_of: dict  # event id -> the spot it stands on, where it stands on one
+    unplaced: list  # event ids that need a hand row
+
+
+def events(place):
+    """The events of a FireRed place (a map of world.json): {id, kind, at, to (a warp's destination)}. A cell's second trigger is the same cell."""
+    out, seen = [], set()
+
+    def add(ident, kind, at, **more):
+        if ident not in seen:
+            seen.add(ident)
+            out.append(dict(more, id=ident, kind=kind, at=(at[0], at[1])))
+
+    for n in place.get("npcs", []):
+        kind = GRAPHICS.get(n.get("graphics")) or ("person" if n.get("trainer_type", "TRAINER_TYPE_NONE") == "TRAINER_TYPE_NONE" else "trainer")
+        add("npc:%d" % n["local_id"], kind, n["at"])
+    for key, prefix, kind in (("signs", "sign", "sign"), ("hidden_items", "hidden", "item"), ("coords", "trigger", "trigger"), ("warps", "warp", "warp")):
+        for e in place.get(key, []):
+            if key != "coords" or e.get("type", "trigger") == "trigger":
+                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"))
+    return out
+
+
+def distances(walked, start):
+    """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto."""
+    far = {start: 0}
+    queue = deque([start])
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in STEPS:
+            cell = (x + dx, y + dy)
+            if cell in walked and cell not in far:
+                far[cell] = far[(x, y)] + 1
+                queue.append(cell)
+    return far
+
+
+def _met(far, cell):
+    """When a thing on `cell` is met: a thing on a blocked cell (a sign, a person behind a counter) is met from the cell beside it."""
+    if cell in far:
+        return far[cell]
+    return min((far[n] + 1 for n in ((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS) if n in far), default=FAR)
+
+
+def _doors(warps):
+    """FireRed's warps as doors: cells side by side that lead to one place are one (a wide mat)."""
+    doors = []
+    for w in warps:
+        near = [d for d in doors if d[0]["to"] == w["to"] and any(abs(o["at"][0] - w["at"][0]) + abs(o["at"][1] - w["at"][1]) == 1 for o in d)]
+        joined = [w] + [o for d in near for o in d]
+        doors = [d for d in doors if d not in near] + [joined]
+    return doors
+
+
+def _free(walked, taken, want):
+    """The free walked cell nearest `want`."""
+    return min(walked - taken, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]), default=None)
+
+
+def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None):
+    """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> zone. `rows`: {"event", "spot"} or {"event", "cell"}."""
+    all_events = events(place)
+    spots = {s["id"]: dict(s, cell=tuple(s["cell"])) for s in zone["spots"]}
+    cells, spot_of = {}, {}
+    for row in rows:
+        ident = row["event"]
+        if ident not in {e["id"] for e in all_events}:
+            raise ValueError("%s: a row names %s, which this place does not have" % (place["id"], ident))
+        if "spot" in row:
+            spot_of[ident] = row["spot"]
+            cells[ident] = spots[row["spot"]]["cell"]
+        else:
+            cells[ident] = tuple(row["cell"])
+    used = set(spot_of.values())
+    here, there = distances(fr_walked, tuple(fr_entrance)), distances(zone["walked"], tuple(zone_entrance))
+
+    def met(e):
+        return (_met(here, e["at"]), e["at"][1], e["at"][0])
+
+    free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
+    open_events = sorted((e for e in all_events if e["id"] not in cells), key=met)
+    for door in sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d))):
+        want = (alias or {}).get(door[0]["to"])
+        spot = next((s for s in free if s["kind"] == "warp" and s["id"] not in used and s.get("to") == want and want), None)
+        if spot:
+            used.add(spot["id"])
+            for e in door:
+                cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    for e in open_events:
+        if e["kind"] != "warp":
+            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used), None)
+            if spot:
+                used.add(spot["id"])
+                cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    landmarks = [e for e in all_events if e["id"] in cells]
+    taken = set(cells.values())
+    unplaced = []
+    for e in open_events:
+        if e["id"] in cells:
+            continue
+        cell = None
+        if e["kind"] != "warp" and landmarks:  # a door is a real door of the zone, or a hand row
+            by = min(landmarks, key=lambda o: abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]))
+            want = (cells[by["id"]][0] + e["at"][0] - by["at"][0], cells[by["id"]][1] + e["at"][1] - by["at"][1])
+            cell = _free(zone["walked"], taken, want)
+        if cell is None:
+            unplaced.append(e["id"])
+        else:
+            cells[e["id"]] = cell
+            taken.add(cell)
+    return Anchored(cells, spot_of, unplaced)

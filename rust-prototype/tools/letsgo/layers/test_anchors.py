@@ -1,0 +1,79 @@
+"""The anchors on made-up places: a FireRed place in world.json's shape and a zone of spots. No game data."""
+import anchors
+
+
+def npc(local_id, at, trainer=False, graphics="OBJ_EVENT_GFX_BOY"):
+    return {"local_id": local_id, "at": list(at), "graphics": graphics, "trainer_type": "TRAINER_TYPE_NORMAL" if trainer else "TRAINER_TYPE_NONE", "script": "S%d" % local_id}
+
+
+def place(**more):
+    base = {"id": "made_route", "npcs": [], "signs": [], "hidden_items": [], "coords": [], "warps": []}
+    base.update(more)
+    return base
+
+
+def room(width=8, height=8):
+    return {(x, y) for x in range(width) for y in range(height)}
+
+
+def zone(spots, walked=None, **more):
+    base = {"id": "made001", "walked": walked if walked is not None else room(), "spots": spots}
+    base.update(more)
+    return base
+
+
+def spot(sid, kind, at, **more):
+    base = {"id": sid, "kind": kind, "cell": list(at)}
+    base.update(more)
+    return base
+
+
+def test_the_events_of_a_place_by_kind():
+    fr = place(
+        npcs=[npc(1, (1, 1)), npc(2, (2, 1), trainer=True), npc(3, (3, 1), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(4, (4, 1), graphics="OBJ_EVENT_GFX_CUT_TREE"),
+              npc(5, (5, 1), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")],
+        signs=[{"at": [1, 2]}], hidden_items=[{"at": [2, 2]}], coords=[{"at": [3, 2], "type": "trigger"}, {"at": [3, 2], "type": "trigger"}], warps=[{"at": [4, 2], "map": "made_house"}])
+    got = [(e["id"], e["kind"]) for e in anchors.events(fr)]
+    assert got == [("npc:1", "person"), ("npc:2", "trainer"), ("npc:3", "item"), ("npc:4", "cut_tree"), ("npc:5", "boulder"), ("sign:1,2", "sign"), ("hidden:2,2", "item"),
+                   ("trigger:3,2", "trigger"), ("warp:4,2", "warp")]
+
+
+def test_trainers_take_the_trainer_spots_in_the_order_met_walking_from_the_entrance():
+    # The entrance is at the south (the bottom row): the FireRed trainer met first is the southern one, whatever its number.
+    fr = place(npcs=[npc(1, (3, 1), trainer=True), npc(2, (3, 6), trainer=True)])
+    z = zone([spot("15:0", "trainer", (2, 0)), spot("15:1", "trainer", (2, 5))])
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(2, 7), fr_walked=room())
+    assert made.cells == {"npc:2": (2, 5), "npc:1": (2, 0)}
+    assert made.spot_of == {"npc:2": "15:1", "npc:1": "15:0"}
+    assert made.unplaced == []
+
+
+def test_a_door_takes_the_door_to_the_same_place_and_a_wide_mat_is_one_door():
+    fr = place(warps=[{"at": [3, 7], "map": "made_town"}, {"at": [4, 7], "map": "made_town"}, {"at": [6, 0], "map": "made_upstairs"}])
+    z = zone([spot("4:0", "warp", (1, 0), to="made002"), spot("4:1", "warp", (5, 7), to="made003")])
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(5, 7), fr_walked=room(), alias={"made_town": "made003", "made_upstairs": "made002"})
+    assert made.cells == {"warp:3,7": (5, 7), "warp:4,7": (5, 7), "warp:6,0": (1, 0)}
+
+
+def test_what_has_no_spot_of_its_kind_stands_by_the_same_landmark():
+    fr = place(npcs=[npc(1, (2, 2)), npc(2, (3, 2))])
+    z = zone([spot("1:0", "person", (5, 5))])
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room())
+    assert made.cells["npc:1"] == (5, 5)
+    assert made.cells["npc:2"] == (6, 5), "one east of the person it stood one east of"
+    assert "npc:2" not in made.spot_of and made.unplaced == []
+
+
+def test_a_hand_row_goes_before_the_rule_and_its_spot_is_taken():
+    fr = place(npcs=[npc(1, (2, 6)), npc(2, (2, 1))])
+    z = zone([spot("1:0", "person", (5, 6)), spot("1:1", "person", (5, 1))])
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room(), rows=[{"event": "npc:1", "spot": "1:1"}])
+    assert made.cells == {"npc:1": (5, 1), "npc:2": (5, 6)}
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room(), rows=[{"event": "npc:1", "cell": [0, 0]}])
+    assert made.cells == {"npc:1": (0, 0), "npc:2": (5, 6)}
+
+
+def test_with_no_landmark_an_event_is_left_for_a_hand_row():
+    fr = place(npcs=[npc(1, (2, 2))])
+    made = anchors.anchor(fr, zone([]), fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room())
+    assert made.cells == {} and made.unplaced == ["npc:1"]
