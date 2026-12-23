@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::drawing;
+use firered_native_prototype::world_zone::{drawing, leaves};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -76,12 +76,19 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
                     super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
                 });
+                let doors = leaves(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its doors' leaves: {e}");
+                    Vec::new()
+                });
                 for p in placed {
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
+                    }
+                    if let Some((_, cells)) = doors.iter().find(|(stand, _)| *stand == p.at) {
+                        root.insert(ZoneLeaf(cells.clone()));
                     }
                 }
             }
@@ -101,6 +108,22 @@ pub(super) fn show_gates(s: Res<Simulation>, mut gates: Query<(&ZoneGate, &mut V
     for (gate, mut visibility) in &mut gates {
         let shut = gate.0.iter().any(|c| !map.terrain_walkable(*c));
         visibility.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+/// A door's leaf as it stands in the doorway: the cells of its door, in the drawn zone's frame.
+#[derive(Component)]
+pub(super) struct ZoneLeaf(Vec<Cell>);
+
+/// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
+const AT_DOOR: f32 = 1.2;
+
+/// A door's leaf shuts the doorway until the player comes to it (the maker's piece has no bones to swing: it is taken out of the way).
+pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(&ZoneLeaf, &mut Visibility)>) {
+    let at = Vec2::new(s.displayed.x, s.displayed.z);
+    for (leaf, mut visibility) in &mut leaves {
+        let near = leaf.0.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 
@@ -179,6 +202,33 @@ mod tests {
             app.update();
         }
         (app, dir)
+    }
+
+    /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
+    /// game takes it out of the doorway while the player is at the door.
+    #[test]
+    fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::create_dir_all(world.join("zones")).unwrap();
+            std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/leaf.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}, {"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, open_doors);
+        let mut hidden_with_him_at = |app: &mut App, at: Vec3| {
+            app.world_mut().resource_mut::<Simulation>().displayed = at;
+            app.update();
+            let w = app.world_mut();
+            let mut out: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter_map(|(r, v)| Some((r.0.path()?.to_string(), *v == Visibility::Hidden)))
+                .filter(|(path, _)| path.contains("pieces/")).collect();
+            out.sort();
+            out.into_iter().map(|(_, hidden)| hidden).collect::<Vec<_>>()
+        };
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "four cells off: the door is shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.)), [true, false], "before it: the leaf is out of the way, the tree stands");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.)), [true, false], "in it");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "gone again: shut");
     }
 
     /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.

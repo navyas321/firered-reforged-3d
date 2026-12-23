@@ -1421,6 +1421,7 @@ fn main() {
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::open_doors.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)

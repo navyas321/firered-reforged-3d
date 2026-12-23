@@ -330,6 +330,46 @@ pub struct Placed {
     pub scale: [f32; 3],
 }
 
+/// Where each door's leaf stands among what `drawing` stands, with the cells of its door (FORM.md "A door"): the maker's piece that
+/// names its door in `models/<zone>.json`, the door's cells from `zones/<zone>.json`.
+pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+    #[derive(Deserialize)]
+    struct Leaf {
+        at: [f32; 3],
+        #[serde(default)]
+        door: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Leaf>,
+    }
+    #[derive(Deserialize)]
+    struct Named {
+        #[serde(default)]
+        id: String,
+        cells: Vec<Cell>,
+    }
+    #[derive(Deserialize)]
+    struct Doors {
+        #[serde(default)]
+        doors: Vec<Named>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Listed = parsed(&list)?;
+    if pieces.pieces.iter().all(|p| p.door.is_none()) {
+        return Ok(Vec::new());
+    }
+    let doors: Doors = parsed(&folder.join("zones").join(format!("{zone}.json")))?;
+    Ok(pieces.pieces.into_iter().filter_map(|p| {
+        let door = doors.doors.iter().find(|d| Some(&d.id) == p.door.as_ref())?;
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        Some((at, door.cells.iter().map(|c| c.offset(offset)).collect()))
+    }).collect())
+}
+
 #[derive(Deserialize)]
 struct Piece {
     model: String,
