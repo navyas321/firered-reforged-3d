@@ -504,8 +504,6 @@ pub(super) struct LgUnswappable;
 /// Images that must clamp (light ramps / toon tables) and the ones already given mips.
 #[derive(Resource, Default)]
 pub(super) struct LgImages {
-    /// Whether the clouds fall on a model (`clouds_fall`), read once a file.
-    clouds: HashMap<String, bool>,
     clamp: HashSet<AssetId<Image>>,
     clamped: HashSet<AssetId<Image>>,
     done: HashSet<AssetId<Image>>,
@@ -1063,7 +1061,7 @@ pub(super) fn swap(
     p: Res<Preferences>,
     mut lg_images: ResMut<LgImages>,
     fade_buffer: Res<FadeBuffer>,
-    (shading, look, mut owners, zones): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>, Option<Res<super::zone_scene::ZoneScenes>>),
+    (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut glb: ResMut<GlbTextures>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
     mut tick: Local<u32>,
@@ -1129,9 +1127,7 @@ pub(super) fn swap(
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
         let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
-        let sky = zones.as_ref().and_then(|z| z.0.as_ref()).is_some_and(|(folder, world)| {
-            *lg_images.clouds.entry(key.clone()).or_insert_with(|| clouds_fall(folder, world, &key))
-        });
+        let sky = false;
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
@@ -1591,14 +1587,6 @@ const CLOUD_HIGH: f32 = 0.1;
 pub(super) fn cloud_shade(cloud: f32, open: f32, ambient: f32) -> f32 {
     let lit = |sun: f32| ambient + (1. - ambient) * sun;
     lit(open.min(cloud)) / lit(open).max(1e-4)
-}
-
-/// Whether the model `scene` (as the asset server names it) lies under the open sky of the made world `world`.
-#[allow(dead_code)]
-pub(super) fn clouds_fall(folder: &std::path::Path, world: &str, scene: &str) -> bool {
-    let zone = scene.strip_prefix(world).and_then(|s| s.strip_prefix("/models/")).and_then(|s| s.strip_suffix(".glb"));
-    let zone = zone.map(|z| z.split('@').next().unwrap_or(z));
-    zone.and_then(|z| firered_native_prototype::world_zone::light(folder, z)).as_deref() == Some("default")
 }
 
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
@@ -2606,20 +2594,6 @@ mod tests {
             let got = super::cloud_shade(cloud, open, 0.4);
             assert!((got - kept).abs() < 1e-5, "cloud {cloud} open {open}: {got}");
         }
-    }
-
-    #[test]
-    fn clouds_fall_only_under_the_open_sky() {
-        let folder = std::env::temp_dir().join(format!("fr3d-clouds-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("zones")).unwrap();
-        for (zone, light) in [("field", "default"), ("cave", "dungeon"), ("house", "room")] {
-            std::fs::write(folder.join("zones").join(format!("{zone}.json")), format!("{{\"light\": \"{light}\"}}")).unwrap();
-        }
-        let fall = |scene: &str| super::clouds_fall(&folder, "world", scene);
-        assert_eq!([fall("world/models/field.glb"), fall("world/models/field@open.glb")], [true, true]);
-        assert_eq!([fall("world/models/cave.glb"), fall("world/models/house.glb"), fall("world/models/none.glb")], [false; 3]);
-        assert_eq!([fall("world/pieces/field.glb"), fall("letsgo/models/field.glb")], [false; 2]);
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
