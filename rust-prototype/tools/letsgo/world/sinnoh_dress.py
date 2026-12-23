@@ -124,6 +124,12 @@ def tiled(zone, pieces, mesh_of):
     walls = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
              if c == '#' and any((x + dx, z + dz) in near for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
     out = []
+    free = inside(cells, walls)
+    own = props(pieces, mesh_of) if free else []
+    if own:      # a shut cell standing free in the room wears one of the set's own things, not a block
+        walls = [c for c in walls if c not in free]
+        for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
+            out += stood_on(own[n % len(own)], x, z)
     for role, where, low, high in (('floor', open_, -0.02, 0.0), ('wall', walls, 0.0, 1.2)):
         material, repeat = worn[role]
         positions, normals, uvs, triangles = [], [], [], []
@@ -189,6 +195,45 @@ def front(zone, door, pieces, mesh_of):
     at = (x - size, height, z + south)      # its own place in the area is Sinnoh's: the mesh alone is taken
     positions = [tuple(at[i] + size * q[i] for i in range(3)) for q in surface['positions']]
     return [(m, positions, surface['normals'], surface['uvs'], t) for m, t in zip(house['materials'], surface['triangles']) if t and pictured(m) is not None], round(z + south, 4)
+
+
+def inside(cells, walls):
+    """The cells of `walls` that stand free of the room's outline: no chain of shut cells joins them to the grid's edge."""
+    outline = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and (x in (0, len(row) - 1) or z in (0, len(cells) - 1))]
+    seen = set(outline)
+    while outline:
+        x, z = outline.pop()
+        for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if n not in seen and 0 <= n[1] < len(cells) and 0 <= n[0] < len(cells[n[1]]) and cells[n[1]][n[0]] == '#':
+                seen.add(n)
+                outline.append(n)
+    return set(walls) - seen
+
+
+def props(pieces, mesh_of):
+    """The set's own columns, things and rocks, one of each mesh: [[(material, positions, normals, uvs, triangles)]]."""
+    out, seen = [], set()
+    for p in pieces:
+        if role_of(p['name']) not in ('column', 'thing', 'rock') or p['mesh'] in seen:
+            continue
+        seen.add(p['mesh'])
+        surface = mesh_of(p['mesh'])
+        positions, normals = stood(surface, p['world'])
+        parts = [(m, positions, normals, surface['uvs'], t) for m, t in zip(p['materials'], surface['triangles']) if t and pictured(m) is not None]
+        if parts:
+            out.append(parts)
+    return out
+
+
+def stood_on(prop, x, z):
+    """A prop on the cell (x, z): its middle on the cell's, its foot on the floor, shrunk to the cell where it is wider."""
+    positions = prop[0][1]
+    low, high = box(positions)
+    k = min(1.0, 1.0 / max(high[0] - low[0], high[2] - low[2], 1e-9))
+    mid = (low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2
+    at = x + 0.5, 0.0, z + 0.5
+    moved = [tuple(at[i] + k * (q[i] - mid[i]) for i in range(3)) for q in positions]
+    return [(m, moved, normals, uvs, triangles) for m, _, normals, uvs, triangles in prop]
 
 
 def undressed(world, name, door=None, facade=None):

@@ -1141,3 +1141,16 @@ def test_an_added_room_s_back_and_side_walls_are_let_s_go_s_and_what_stands_free
     assert not [p for p in cuts if p['at'][0] in (2.0, 2.5) and p['at'][2] == 3], 'the free cell has no tall wall'
     blocks = {(p['at'][0], p['at'][2]) for p in out if p['model'] == 'pieces/block.glb'}
     assert (2.5, 2.5) in blocks and (2.5, 4.5) in blocks, 'the free cell and the near side keep the block'
+
+
+def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
+    """A Center, a Mart, a gym, a cave room and a home all wore one house's wall: FireRed's second tileset says which room it is."""
+    of = lambda tileset, kind='room', name='x': make_zone.dress_kind(dict(zone=name, kind=kind, **({'tileset': tileset} if tileset else {})))
+    assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('seafoam_islands'), of('cave'), of('generic_building_2'), of(None)] == [
+        'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'cave', 'room', 'room']
+    assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    for kind, own in (('room_center', 't002pc01'), ('room_mart', 't002fs01'), ('room_gym', 't002gym01')):
+        entry = table['kinds'][kind]
+        assert kind in table['made'] and entry['from'] == entry['rock']['from'] == own and entry['rock']['faces'] == [0, 90, 270]

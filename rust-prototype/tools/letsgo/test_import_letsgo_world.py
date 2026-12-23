@@ -128,7 +128,8 @@ def test_a_step_is_not_started_without_the_memory_it_needs(tmp_path, monkeypatch
     with pytest.raises(SystemExit) as stop:
         stage.make('romfs', game(tmp_path), say=lambda line: None, steps=fakes(ran))
     assert [step for step, _ in ran] == ['read', 'lay']
-    assert str(stop.value) == ('world: not enough memory to go on (about 1.0 GB can still be given, 3 GB is needed): '
+    # "ran out of memory" is what Setup's stop message looks for (installer/src/install.rs): without it a player is told the files are bad
+    assert str(stop.value) == ('world: the PC ran out of memory to go on (about 1.0 GB can still be given, 3 GB is needed): '
                                'close other programs (a browser, a game) and run Setup again')
 
 

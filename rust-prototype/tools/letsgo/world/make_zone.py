@@ -1040,6 +1040,19 @@ def one_tree(model, trunk, crown):
     return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
 
 
+def dress_kind(zone):
+    """Which row of dress.json's `kinds` an added place wears: a room by FireRed's second tileset (`tileset`, table `room_sets`), else its kind."""
+    kind = zone.get('kind')
+    if kind == 'route' and zone.get('zone', '').startswith('safari'):
+        return 'safari'
+    if kind != 'room' or not zone.get('tileset'):
+        return kind
+    with open(DRESS, encoding='utf-8') as f:
+        sets = json.load(f)['room_sets']
+    name = zone['tileset']
+    return sets.get('_gym' if name.endswith('_gym') else name, kind)
+
+
 def kind_dress(romfs, world, work, kind):
     """(the dress of `kind` of added place, its files) from dress.json: a floor tile and a wall block wearing the named Let's Go zone's own
     materials; None where the table makes no dress for the kind or the world lacks what it names."""
@@ -1273,7 +1286,7 @@ def made_blocked(rows, zone, pieces, log):
             files.update([made[0], *made[1]])
             continue
         # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
-        worn_dress = dress('town' if outdoor and what == 'tree' else 'cave' if outdoor or zone.get('kind') == 'cave' else 'room')
+        worn_dress = dress('town' if outdoor and what == 'tree' else 'cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room')
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
     for letter, cells in sorted(lines.items()):
@@ -1507,7 +1520,7 @@ def make_world(romfs, world, work, log=print, only=None):
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
                 if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
-                    kind = 'safari' if name.startswith('safari') and zone.get('kind') == 'route' else zone.get('kind')
+                    kind = dress_kind(zone)
                     if kind not in dresses:
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
