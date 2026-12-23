@@ -1261,6 +1261,19 @@ mod tests {
     }
 
     #[test]
+    fn a_door_in_the_layer_s_grass_stays_a_door() {
+        // Six caves' mouths stand in FireRed's tall grass (Rock Tunnel's from Route 10 among them): the grass took the door's own
+        // behaviour, and no way led in.
+        let mut map = laid_world().map("town").clone();
+        let at = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y))).find(|c| map.terrain_walkable(*c)).unwrap();
+        let i = at.1 as usize * map.width() + at.0 as usize;
+        map.behaviors[i] = MB_NORTH_ARROW_WARP;
+        map.warps.push(crate::Warp { at, map: "town".into(), to: at, source_index: 0, to_indoor: None });
+        stand_things(&mut map, &Layer { grass: vec![at], ..Default::default() }).unwrap();
+        assert_eq!(map.behaviors[i], MB_NORTH_ARROW_WARP);
+    }
+
+    #[test]
     fn people_and_signs_stand_on_the_layer_s_cells() {
         let world = laid_world();
         let town = world.map("town");
