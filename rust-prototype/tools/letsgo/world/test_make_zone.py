@@ -493,6 +493,31 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
 
 
+def test_a_market_stall_s_goods_are_each_let_s_go_s_own_crate_pot_flower_tub_or_pole():
+    # one Mart display case on every cell was no stall (the coordinator's order): each of FireRed's goods tiles takes the thing that looks like it
+    asked = []
+
+    class Pieces:
+        def part(self, zone, word):
+            asked.append((zone, word))
+            return 'pieces/%s.glb' % word, ['pictures/%s.png' % word], 2.0 if word == make_zone.GOODS['m'][1] else 0.5, False
+
+        def by_rule(self, kind):
+            asked.append(('by rule', kind))
+            return 'pieces/%s.glb' % kind, ['pictures/%s.png' % kind], 0, True
+
+    zone = dict(zone='isle', width=5, height=2, walls=['monim', '?    '], heights=[[0, 50, 0, 100, 0], [0] * 5])
+    out, files, taken = make_zone.goods(zone, Pieces(), lambda line: None)
+    crate, pot, tub, pole = (make_zone.GOODS[k][1] for k in 'moni')
+    assert [(p['model'], p['at'], p['scale'][0]) for p in out] == [
+        ('pieces/%s.glb' % w, at, scale) for w, at, scale in ((crate, [0.5, 0.0, 0.5], 0.5), (crate, [4.5, 0.0, 0.5], 0.5), (pot, [1.5, 0.5, 0.5], 1),
+                                                             (tub, [2.5, 0.0, 0.5], 1), (pole, [3.5, 1.0, 0.5], 1))]
+    assert taken == {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)} and len(files) == 8 and sorted(set(asked)) == sorted(make_zone.GOODS.values())
+    Pieces.part = lambda self, zone, word: None      # no such part: the cells keep their wall block, never nothing
+    Pieces.by_rule = lambda self, kind: None
+    assert make_zone.goods(zone, Pieces(), lambda line: None) == ([], set(), set())
+
+
 def test_a_gate_the_layers_name_no_model_for_is_stood_by_its_kind_along_its_cells():
     """A script's set-tile wall: one Let's Go gate piece for each straight run of its cells, as wide as the run, saying whose cells it shuts."""
     class Pieces:
