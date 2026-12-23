@@ -10,7 +10,7 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
 
-<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Route 1 by day: RED and his Pikachu in the meadow, wild Pokémon flying over the tall grass around them, Viridian City behind">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
 
 <sub>Cerulean City, your Pokémon beside you</sub>
 
