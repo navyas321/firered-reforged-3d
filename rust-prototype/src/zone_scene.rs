@@ -594,6 +594,34 @@ mod tests {
         assert_eq!(playing, [1], "the model, once, with its one moving material");
     }
 
+    /// The door's darkness counts a made zone's model and pieces as the arriving place's scenery: it holds while they are not placed (the
+    /// made-up model never is) and, the pieces being placed, no longer counts them.
+    #[test]
+    fn the_darkness_waits_for_a_made_zone_s_model() {
+        use crate::{Simulation, fade, gpu_uploads, models};
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        app.init_resource::<models::MeshHandover>().init_resource::<gpu_uploads::GpuUploads>().add_systems(Update, fade::update);
+        app.world_mut().resource_mut::<Simulation>().went_through = true;
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+        }
+        assert_eq!(app.world().resource::<fade::Fade>().alpha(), 1., "lifted with the zone's model not placed");
+        let tag = crate::presentation::map_tag("pallet");
+        let left = |app: &mut App, tag: u64| {
+            app.world_mut()
+                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
+                .unwrap()
+        };
+        assert_eq!((left(&mut app, tag), left(&mut app, tag ^ 1)), (1, 1), "the model on its way; a place with nothing spawned");
+        let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+        app.world_mut().spawn((SceneRoot(ready), ZonePiece(7)));
+        app.update();
+        app.update();
+        assert_eq!(left(&mut app, 7), 0, "a placed piece is not waited for");
+    }
+
     #[test]
     fn the_made_world_is_named_from_the_asset_folder() {
         let dir = firered_native_prototype::TestPath::new(format!("zone-scene-{}", firered_native_prototype::test_run_id()));
