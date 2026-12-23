@@ -18,10 +18,13 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0] * 20, "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=()):
+def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=()):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
     put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": list(rows)})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
+    if town_doors:
+        town = json.loads((tmp_path / "lg" / "zones" / "made001.json").read_text(encoding="utf-8"))
+        put(tmp_path / "lg" / "zones" / "made001.json", dict(town, doors=town["doors"] + list(town_doors)))
     put(tmp_path / "lg" / "zones" / "made002.json", made_zone("made002", "made001", [2, 2]))
     fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
     fr[0]["coords"] = list(coords)
@@ -118,3 +121,14 @@ def test_a_door_may_arrive_on_water():
     """Seafoam: one is put down in the current."""
     zones = {z: dict(made_zone(z, to, [1, 1]), cells=["#####", "#~..#", "#...#", "##.##"]) for z, to in (("made001", "made002"), ("made002", "made001"))}
     assert plan._door_faults(zones) == []
+
+
+def test_a_room_with_no_door_back_is_come_into_where_the_other_sides_door_puts_one_down(tmp_path):
+    """Let's Go's League and Hall of Fame: the way in is one way."""
+    put(tmp_path / "rows" / "made005.json", {"zone": "made005", "firered": "made_hall", "from": "made_town", "rows": []})
+    hall = made_zone("made005", "made001", [2, 2])
+    hall["doors"] = []
+    put(tmp_path / "lg" / "zones" / "made005.json", hall)
+    fr = firered("made_hall", "made_town")
+    got = world(tmp_path, extra=[fr], town_doors=[{"id": "made001:door:1", "cells": [[1, 2]], "dir": None, "to": "made005", "arrive": [2, 2]}])
+    assert "made_hall" in got.places and got.no_way == []

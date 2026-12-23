@@ -82,6 +82,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for source in ways:
         fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
+        if zone_from is None:  # a way in that is one way (the League's rooms): where the other side's door puts one down
+            zone_from = next((tuple(d["arrive"]) for z in table.zones_of.get(source, ()) if z in data for d in data[z]["doors"] if d["to"] == zone_id), None)
         if fr_from is not None and zone_from is not None:
             zone_from = anchors.door_of(place, zone, fr_from, source, table.zones_of) or zone_from
             break
