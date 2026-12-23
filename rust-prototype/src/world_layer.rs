@@ -159,6 +159,10 @@ pub struct Layer {
     /// cell all the same (D-1539).
     #[serde(default)]
     pub shown: HashMap<String, [f32; 3]>,
+    /// How far from its cell's middle a person is drawn (`npc:<local id>`, `[x, z]` in cells): a keeper stands where Let's Go's
+    /// own does, on the line between two cells behind a counter. Talked to by the cell.
+    #[serde(default)]
+    pub off: HashMap<String, [f32; 2]>,
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -435,6 +439,11 @@ impl Laid {
     /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
     pub fn shown(&self, place: &str, id: u16) -> Option<[f32; 3]> {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.get(&format!("npc:{id}")).copied())
+    }
+
+    /// How far from its cell's middle the person `id` of `place` is drawn: `[x, z]`, none where its layer names nothing.
+    pub fn off(&self, place: &str, id: u16) -> [f32; 2] {
+        self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.off.get(&format!("npc:{id}")).copied()).unwrap_or_default()
     }
 
     /// The place a zone is in this world.
@@ -2489,6 +2498,16 @@ mod tests {
         cells.sort_by_key(|c| (c.1, c.0));
         assert_eq!(cells, [Cell(1, 0), Cell(2, 0), Cell(3, 0)], "each cell of the line once, and none of FireRed's");
         assert!(town.coords.iter().all(|c| c.script == "Line"));
+    }
+
+    /// A place of two grids keeps how far its second grid's keeper stands off her cell.
+    #[test]
+    fn a_keeper_s_offset_is_read_and_kept_from_a_second_grid() {
+        let mut first: Layer = serde_json::from_str(r#"{"zone": "mt", "firered": "town"}"#).unwrap();
+        let second: Layer = serde_json::from_str(r#"{"zone": "mr", "firered": "town", "off": {"npc:1": [-0.5, 0]}}"#).unwrap();
+        absorb(&mut first, second, Cell(0, 5));
+        let laid = Laid { layers: vec![first], ..Default::default() };
+        assert_eq!((laid.off("town", 1), laid.off("town", 2), laid.off("mr", 1)), ([-0.5, 0.], [0., 0.], [0., 0.]));
     }
 
     #[test]
