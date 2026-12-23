@@ -91,3 +91,10 @@ def test_a_particle_to_a_model_names_the_models_group():
     params = struct.pack('<I', 19) + b'locator'.ljust(36, b'\0')
     made_step = lg.step(lg.timeline.Record(0, 11, 11, 0x14, 0x3c, params))
     assert made_step == {'at': 11, 'to': 11, 'do': 'particle_to_model', 'handle': 0x14, 'model': 19, 'likely': True}
+
+
+def test_record_0xbc_gives_each_hits_own_frames():
+    words = (0, 60, 64, 102) + (0,) * 8
+    move = lg.read(timeline(record(0, 0, 0, 0xbc, words)), 3)
+    assert move['hits'] == [[0, 60], [64, 102]] and move['unread'] == [] and move['steps'] == []
+    assert 'hits' not in lg.read(timeline(record(0, 0, 0, 0xbc, (0,) * 12)), 3)
