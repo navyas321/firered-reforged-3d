@@ -621,3 +621,25 @@ def test_an_added_cave_wears_the_floor_and_wall_of_a_let_s_go_cave(tmp_path, mon
     assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['cavern', 'r010d0101']
     worn_by = {tuple(box_of(tmp_path / p['model'])[1]) for p in json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']}
     assert worn_by == {('greenblend01_com',), ('cliff002_01_r020d01_grd004',)}
+
+
+def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, monkeypatch):
+    """R15: FireRed's text answers there, so a thing of that kind stands there: the named part of a Let's Go room, on the cell, facing the floor."""
+    maps = [('Texture01', 0)]
+    shape = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],
+                 groups=[dict(bone=1, mesh=0)], bones=[part(), dict(part(), name='bm_picture01', parent=0)], meshes=[mesh(((100, 100), (300, 100), (100, 300)))])
+    settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (shape, settings, folder(tmp_path / 'tex', wood=(90, 60, 30, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'zones' / 't001r0201.json').write_text(json.dumps(dict(zone='t001r0201', origin=[0, 0], width=4, height=4, source=dict(pack='made/up'))))
+    (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'],
+                                                              spots=[], furniture=[dict(name='bm_tv01', cells=[[2, 0]])])))
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=[dict(cell=[0, 1], behavior=0x94), dict(cell=[2, 0], behavior=0x86)],
+                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x96)])])))
+    said = []
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
+    pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
+    made = [p for p in pieces if box_of(tmp_path / p['model'])[1] == ['s']]
+    assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
+    assert any('telephone' in line or '0x96' in line for line in said), 'a kind nothing is made of yet is named'
