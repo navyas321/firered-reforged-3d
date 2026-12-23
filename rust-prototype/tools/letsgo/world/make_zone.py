@@ -343,7 +343,7 @@ def game_turns(made):
     file's V as it is. A baked card (`__cards`, `__tufts`) is turned by nobody: its picture was turned as it was baked."""
     lg = made.get('extras', {}).get('lg', {})
     baked = made['name'].partition('|')[2].endswith(('__cards', '__tufts'))
-    return baked or ((lg.get('shader') or '').startswith(GAME_TURNED) and lg.get('kind', 0) in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2))
+    return baked or ((lg.get('shader') or '').startswith(GAME_TURNED) and lg.get('kind', 0) in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2, gf2glb.KIND_SKY))
 
 
 def game_blends(lg, made):
