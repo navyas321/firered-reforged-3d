@@ -148,3 +148,15 @@ def test_a_spot_nobody_can_stand_beside_is_never_taken():
     z = zone([spot("off", "person", (20, 20))])
     got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
     assert got.spot_of == {} and got.cells.get("npc:1") != (20, 20)
+
+
+def test_upstairs_of_a_center_is_no_way_and_a_warp_on_a_plain_tile_is_only_arrived_at():
+    """The owner left the 19 upper floors out; FireRed takes a player only from a warp tile (lib.rs warp_tile)."""
+    tiles, behaviors = ["a" * 8] * 8, [0] * 64
+    behaviors[8 * 1 + 1] = 0x62
+    fr = place(tiles=tiles, behaviors=behaviors, warps=[{"at": [1, 1], "map": "made_up"}, {"at": [1, 2], "map": "made_up"},
+                                                        {"at": [6, 6], "map": "made_up"}, {"at": [3, 3], "map": "made_center_2f"}])
+    got = {e["id"]: e.get("arrival", False) for e in anchors.events(fr)}
+    assert got == {"warp:1,1": False, "warp:1,2": False, "warp:6,6": True}, "the mat's second cell is the door's; the far plain one is arrived at"
+    laid = anchors.anchor(dict(fr, npcs=[npc(1, (5, 6))]), zone([spot("p", "person", (5, 6))]), (0, 7), (0, 7), room())
+    assert laid.cells["warp:6,6"] != laid.cells["npc:1"] and "warp:6,6" not in laid.unplaced

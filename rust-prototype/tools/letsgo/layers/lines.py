@@ -84,6 +84,7 @@ def _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entra
 
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]."""
+    zone = dict(zone, walked=zone["walked"] | zone.get("water", set()))  # a line shuts the water beside the way too
     found = anchors.events(place)
     others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS]
     _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)

@@ -4797,15 +4797,27 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     }
 }
 
-/// A sleeping battler's eyes are shut and open again the moment it wakes.
-pub(super) fn sleep_eyes(roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+/// Whether a Pokemon's eyes are shut this moment: a sleeping battler's are; an awake one's for the length of a blink, never while it lies
+/// asleep, or attacks, is hurt or faints (those clips may hold their own eyes).
+fn eyes_shut(root: &Character, t: f32, seed: u64) -> bool {
+    if root.asleep {
+        return matches!(root.role, Role::Battle(_));
+    }
+    let busy = |clip: usize| (3..=5).contains(&clip);
+    !busy(root.motion) && !root.action.is_some_and(|(clip, _)| busy(clip)) && firered_native_prototype::sleep_look::blinking(t, seed)
+}
+
+/// Every Pokemon with a closed step blinks, each on its own time; a sleeping battler's eyes stay shut and open the moment it wakes.
+pub(super) fn sleep_eyes(time: Res<Time>, roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+    let t = time.elapsed_secs();
     for (e, root) in &roots {
-        if !matches!(root.role, Role::Battle(_)) || !root.ready {
+        if !root.ready {
             continue;
         }
+        let shut = eyes_shut(root, t, e.to_bits());
         for d in children.iter_descendants(e) {
             if let Ok((mut step, mut mesh)) = eyes.get_mut(d) {
-                set_eyes(&mut step, &mut mesh, &mut meshes, root.asleep);
+                set_eyes(&mut step, &mut mesh, &mut meshes, shut);
             }
         }
     }
@@ -5075,7 +5087,7 @@ mod tests {
             _ => panic!("no uv"),
         };
         let mut app = App::new();
-        app.init_resource::<Assets<Mesh>>().add_systems(Update, sleep_eyes);
+        app.init_resource::<Assets<Mesh>>().init_resource::<Time>().add_systems(Update, sleep_eyes);
         let eye = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[1.0f32, 0.9], [1.25, 0.9], [1.0, 1.0]]);
@@ -5104,6 +5116,21 @@ mod tests {
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
         app.update();
         assert_eq!(shown(&mut app), open, "the eyes open the moment it wakes");
+        // Awake it blinks: at the first moment its own time says so the eyes are the shut copy, and open again after the blink.
+        let seed = root.to_bits();
+        let at = (0..1200u32).map(|f| f as f32 / 120.).find(|&t| firered_native_prototype::sleep_look::blinking(t, seed)).unwrap();
+        assert!(at > 0., "not at the start, which was looked at above");
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(at + 0.001));
+        app.update();
+        assert_eq!(shown(&mut app), shut, "it blinks");
+        // An attack holds its own eyes: no blink over it.
+        app.world_mut().get_mut::<Character>(root).unwrap().motion = 3;
+        app.update();
+        assert_eq!(shown(&mut app), open);
+        app.world_mut().get_mut::<Character>(root).unwrap().motion = 0;
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(firered_native_prototype::sleep_look::BLINK_SECONDS + 0.01));
+        app.update();
+        assert_eq!(shown(&mut app), open, "and the blink is over");
         // The SNORLAX FireRed places asleep is asleep from the moment it is made, and rests as a sleeping battler does; a follower,
         // a wild one or another placed Pokemon is not (people_models::lies_asleep).
         assert!(Character::new("snorlax", Role::Npc(10)).asleep, "the sleeping SNORLAX of Routes 12 and 16");

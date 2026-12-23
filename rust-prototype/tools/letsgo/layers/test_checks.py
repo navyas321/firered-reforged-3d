@@ -102,3 +102,18 @@ def test_a_trainer_lets_gos_facing_turns_to_a_wall_faces_as_in_firered():
     assert run(fr, z, plan) == []
     z["spots"][0]["facing"] = (1, 0)
     assert checks.faces(fr, z, plan, room()) == {}, "Let's Go's own facing sees something: kept"
+
+
+def test_where_one_only_lands_need_not_be_walked_to():
+    fr = place(warps=[{"at": [6, 1], "map": "made_above"}], tiles=["a" * 8] * 8, behaviors=[0] * 64)
+    two = {c for c in room() if c[0] != 3}
+    assert run(fr, zone([], walked=two), made({"warp:6,1": (6, 1)}), fr_walked=two) == []
+
+
+def test_a_part_reached_by_the_zones_own_pad_is_reached():
+    """Saffron gym: Let's Go's pads are doors of the zone to itself."""
+    fr = place(npcs=[npc(1, (6, 1))])
+    two = {c for c in room() if c[0] != 3}
+    pad = spot("z:door:0", "warp", (1, 1), cells=[(1, 1)], to="made001", arrive=(5, 5))
+    assert run(fr, zone([pad], walked=two), made({"npc:1": (6, 1)})) == []
+    assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)})) == ["npc:1 at (6, 1) cannot be reached from the entrance"]

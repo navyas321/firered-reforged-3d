@@ -5,5 +5,7 @@
   "stages": [
     "import_letsgo_world.py"
   ],
-  "recipe": 1
+  "recipe": 1,
+  "adds": "the world as Let's Go made it: every town, route, cave and room of its Kanto, with its own models and pictures",
+  "without": "the world is drawn as before, from FireRed's maps"
 }

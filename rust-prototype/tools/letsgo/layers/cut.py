@@ -3,7 +3,7 @@ largest number of ways that share no cell). For what FireRed shuts with one tree
 STEPS = ((0, -1), (-1, 0), (1, 0), (0, 1))
 
 
-def narrowest(walked, near, far, held=(), limit=6):
+def narrowest(walked, near, far, held=(), limit=24):
     """The cells, in reading order; None when more than `limit` are needed, or nothing can part them. `near`, `far` and `held`
     cells are never taken."""
     near, far = set(near) & walked, set(far) & walked
