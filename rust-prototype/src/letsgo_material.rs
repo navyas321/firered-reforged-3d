@@ -3391,6 +3391,17 @@ mod texture_count_tests {
         let _ = std::fs::remove_dir_all(&*dir);
     }
 
+    /// water-pattern (BUG-14ec6ab9): the white net of Let's Go's light picture was drawn whole, thick lines in large cells: its two reads
+    /// stood at one place (both speeds 0 in the files), so their product was the picture itself. Let's Go shows short flecks: the second read is
+    /// taken at twice the repeat (a reading; the files give the second light picture no place of its own).
+    #[test]
+    fn the_waters_second_light_read_has_a_place_of_its_own() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn own_water_colour(").nth(1).expect("own_water_colour").split("\n}\n").next().unwrap();
+        let crest = body.split("let crest =").nth(1).expect("the crest").split(';').next().unwrap();
+        assert!(crest.contains("uv * 2.0 + lg.scroll_b.xy * t"), "{crest}");
+    }
+
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
     /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
     /// poll asked nothing), where the stamp taken each frame used to see a changed file and read it again.
