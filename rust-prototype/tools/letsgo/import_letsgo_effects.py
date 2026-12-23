@@ -396,7 +396,8 @@ if __name__ == '__main__':
         else:
             print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
         from moves import made
-        done = made.make(os.path.join(romfs, WAZA), out, manifest)
+        done = made.make(os.path.join(romfs, WAZA), out, manifest,
+                         sounds=made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/'))))
         print(f'letsgo_effects moves played as the game made them: {len(done)}')
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
               f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')

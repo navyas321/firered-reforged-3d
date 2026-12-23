@@ -13,6 +13,8 @@ FORMAT = 1
 SHARED = ('effect_common', 'fxparticle')      # Brilliant Diamond's bundles of pictures many moves wear
 BD_MOVES = (172,)           # FLAME WHEEL, the third test move: Brilliant Diamond alone has it
 SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
+LG_BANKS = 'bin/sound/NX64/wwise/bank'                              # where each game's sound banks and loose waves lie
+BD_BANKS = 'Data/StreamingAssets/Audio/GeneratedSoundBanks/Switch'
 
 
 def merge(move, records, manifest):
@@ -222,7 +224,8 @@ def make_bd_from(romfs, out_dir, moves=BD_MOVES):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
         return bd_model.read(held('Effects', 'effmodel', stem), shared)
 
-    return make_bd(sequence, system, out_dir, moves, model=model)   # `moves`: others, to look at by hand
+    return make_bd(sequence, system, out_dir, moves, model=model,   # `moves`: others, to look at by hand
+                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/'))))
 
 
 def needed_bd(game):

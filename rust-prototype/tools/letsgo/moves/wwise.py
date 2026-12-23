@@ -109,3 +109,31 @@ def give_waves(move, banks, decode, out_dir, game):
             files.append(rel)
         if files:
             step['waves'] = files
+
+
+DECODER = 'FR3D_VGMSTREAM'      # Setup's environment names its decoder program here
+
+
+def of_game(folder):
+    """(Banks, decoder) of a game's sound folder (its banks and its loose <wave id>.wem files, at any depth), or None where Setup
+    brought no decoder or the folder holds no bank: the moves then keep our sounds."""
+    program = os.environ.get(DECODER)
+    if not program or not os.path.isfile(program):
+        return None
+    banks, waves = [], {}
+    for where, _, names in os.walk(folder):
+        for name in sorted(names):
+            stem, kind = os.path.splitext(name)
+            path = os.path.join(where, name)
+            if kind == '.bnk':
+                with open(path, 'rb') as f:
+                    banks.append(f.read())
+            elif kind == '.wem' and stem.isdigit():
+                waves[int(stem)] = path
+
+    def loose(wid):
+        if wid not in waves:
+            return None
+        with open(waves[wid], 'rb') as f:
+            return f.read()
+    return (Banks(banks, loose), decoder([program])) if banks else None
