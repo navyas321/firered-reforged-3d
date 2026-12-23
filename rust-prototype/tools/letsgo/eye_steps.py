@@ -41,7 +41,12 @@ def _track_at(x, frame):
     return None
 
 
-def closed_steps(files, hashes):
+# A person's sheet is laid the same in every pack: the shut face two cells (half the sheet) down. A pack with no eye clip at all (the tuber girl's)
+# holds that sheet too, so its eyes shut by the same step.
+PEOPLE_STEP = {'eye': (0.0, 0.5)}
+
+
+def closed_steps(files, hashes, people=False):
     """{material name: (dU, dV)}: how far each eye material's colour translate moves from its resting step to the closed
     one, in the sheet's own units (before the importer's V flip). Only a material the clip steps (translate keyed) is
     listed; a pack with no eye clip, or eyes painted into the body, gives {}."""
@@ -50,7 +55,7 @@ def closed_steps(files, hashes):
     if index is None:
         index, track, closed_frame, keyed = indexes.get(PEOPLE_CLIP), 'L0UVTranslate', PEOPLE_CLOSED_FRAME, ('V',)
     if index is None:
-        return {}
+        return dict(PEOPLE_STEP) if people else {}
     d = files[index][1]
     try:
         root = T(d, struct.unpack_from('<I', d, 0)[0])
