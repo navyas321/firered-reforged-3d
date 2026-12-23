@@ -45,7 +45,7 @@ def test_a_tree_goes_to_the_narrow_place_that_parts_what_it_parted():
     assert plan.cells["npc:2"] == (5, 3) and "npc:2" not in plan.spot_of
     plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6)}, {"npc:2": "t:0"}, [])
     lines.lay(fr, zone([], walked=wall({4, 5})), plan, wall({3}), (0, 7), (0, 7))
-    assert plan.cells["npc:2"] == (1, 6), "no one cell shuts a way two wide: left, and the check says it"
+    assert len({plan.cells["npc:2"], *plan.trees}) == 2, "no one cell shuts a way two wide: two trees do"
 
 
 def test_a_tree_that_shuts_the_same_way_where_it_is_stays():
@@ -53,3 +53,13 @@ def test_a_tree_that_shuts_the_same_way_where_it_is_stays():
     plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (5, 3)}, {"npc:2": "t:0"}, [])
     lines.lay(fr, zone([spot("t:0", "cut_tree", (5, 3))], walked=wall({5})), plan, wall({3}), (0, 7), (0, 7))
     assert plan.cells["npc:2"] == (5, 3) and plan.spot_of == {"npc:2": "t:0"}
+
+
+def test_a_way_lets_go_leaves_wider_takes_more_trees_across_it():
+    """Wave 2's real Route 2, wave 3's Route 9: one FireRed tree, a way two or more cells wide in Let's Go."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    z = zone([], walked=wall({4, 5}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (4, 3)}, {}, [])
+    made = lines.lay(fr, z, plan, wall({3}), (0, 7), (0, 7))
+    across = {plan.cells["npc:2"]} | set(plan.trees)
+    assert len(across) == 2 and lines._parted(z["walked"], None, across, (0, 7), {"npc:1": (6, 1)}) == {"npc:1"} and made == []

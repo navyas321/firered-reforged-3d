@@ -109,3 +109,42 @@ def test_two_spots_on_one_cell_take_one_thing():
     z = zone([spot("a", "person", (2, 2)), spot("b", "person", (2, 2))])
     got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
     assert len({got.cells["npc:1"], got.cells["npc:2"]}) == 2
+
+
+def test_several_doors_to_one_neighbour_are_paired_by_where_they_stand():
+    """Wave 2's real Mt. Moon B2F: three ladders to the floor above; walking order swapped two of them."""
+    ups = [{"at": [2, 1], "map": "made_up"}, {"at": [9, 1], "map": "made_up"}, {"at": [5, 9], "map": "made_up"}]
+    fr = place(warps=ups)
+    spots = [spot(n, "warp", (u["at"][0] + 5, u["at"][1] + 8), to="up") for n, u in zip("abc", ups)]
+    walked = {(x + 5, y + 8) for x, y in room(12, 12)}
+    for order in (spots, spots[::-1]):
+        got = anchors.anchor(fr, zone(order, walked=walked), (11, 9), (13, 18), room(12, 12), alias={"made_up": "up"})
+        assert got.spot_of == {"warp:2,1": "a", "warp:9,1": "b", "warp:5,9": "c"}
+
+
+def test_a_way_firered_shuts_on_one_side_of_a_cell_is_not_walked_through():
+    """Behaviours 48-55: a one-way wall on a cell's edge (Mt. Moon B2F's floor is three pieces by them)."""
+    ledges = anchors.Ledges()
+    ledges.walls = {((x, 3), (0, -1)) for x in range(8)}
+    far = anchors.distances(room(), (2, 7), ledges)
+    assert (2, 3) in far and (2, 2) not in far, "north of row 3 is shut"
+    assert (7, 3) in anchors.distances(room(), (7, 7), ledges) and (7, 2) not in anchors.distances(room(), (7, 7), ledges)
+    assert (2, 3) not in anchors.distances(room(), (2, 0), ledges), "and shut from the other side"
+
+
+def test_one_comes_in_by_the_door_that_stands_where_firereds_did():
+    """Mt. Moon B2F again: the entrance was taken as the first door to the floor above, not the one come in by."""
+    ups = [{"at": [2, 1], "map": "made_up"}, {"at": [9, 1], "map": "made_up"}]
+    z = zone([spot("a", "warp", (14, 9), to="up"), spot("b", "warp", (7, 9), to="up")])
+    fr = place(warps=ups)
+    assert anchors.door_of(fr, z, (2, 1), "made_up", {"made_up": ["up"]}) == (7, 9)
+    assert anchors.door_of(fr, z, (9, 1), "made_up", {"made_up": ["up"]}) == (14, 9)
+    assert anchors.door_of(fr, z, (5, 5), "made_up", {"made_up": ["up"]}) is None
+
+
+def test_a_spot_nobody_can_stand_beside_is_never_taken():
+    """Wave 3's real Cerulean Cave: Let's Go keeps rows off the floor; FireRed's people were laid there and unreachable."""
+    fr = place(npcs=[npc(1, (1, 1))])
+    z = zone([spot("off", "person", (20, 20))])
+    got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
+    assert got.spot_of == {} and got.cells.get("npc:1") != (20, 20)

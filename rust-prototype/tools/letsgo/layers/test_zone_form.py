@@ -1,4 +1,5 @@
 """A made zone's file (world/FORM.md) read as the layers see it, and both games' entrances."""
+import anchors
 import zone_form
 
 
@@ -46,3 +47,12 @@ def test_firereds_grid_from_its_cells_and_behaviors():
     walked, ledges = zone_form.fr_grid(place)
     assert walked == {(0, 0), (1, 1)}
     assert ledges == {(1, 0): (0, 1)}
+
+
+def test_a_firered_door_lets_go_joins_by_an_edge_takes_that_edge():
+    """Wave 2's real Vermilion: the dock's warp to the ship is an edge of the zone in Let's Go."""
+    z = {"walked": {(x, y) for x in range(5) for y in range(5)}, "joins": [{"to": "ship", "side": "south"}]}
+    plan = anchors.Anchored({"npc:1": (0, 0)}, {}, ["warp:2,9", "warp:3,9"])
+    place = {"warps": [{"at": [2, 9], "map": "made_ship"}, {"at": [3, 9], "map": "made_ship"}]}
+    zone_form.join_warps(place, z, plan, {"made_ship": ["ship"]})
+    assert plan.cells["warp:2,9"] == plan.cells["warp:3,9"] == (2, 4) and plan.unplaced == []

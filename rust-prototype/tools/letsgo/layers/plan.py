@@ -45,7 +45,7 @@ def _door_faults(zones):
             if to is None:
                 continue
             x, z = door["arrive"]
-            if not (0 <= z < len(to["cells"]) and 0 <= x < len(to["cells"][z]) and to["cells"][z][x] == "."):
+            if not (0 <= z < len(to["cells"]) and 0 <= x < len(to["cells"][z]) and to["cells"][z][x] in ".~"):
                 faults.append("%s arrives on a cell of %s that is not walked" % (door["id"], door["to"]))
             if not any(d["to"] == data["zone"] for d in to["doors"]):
                 faults.append("%s leads to %s, which has no door back" % (door["id"], door["to"]))
@@ -82,13 +82,17 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for source in ways:
         fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
+        if zone_from is None:  # a way in that is one way (the League's rooms): where the other side's door puts one down
+            zone_from = next((tuple(d["arrive"]) for z in table.zones_of.get(source, ()) if z in data for d in data[z]["doors"] if d["to"] == zone_id), None)
         if fr_from is not None and zone_from is not None:
+            zone_from = anchors.door_of(place, zone, fr_from, source, table.zones_of) or zone_from
             break
     else:
         if ways and not any(z in data for w in ways for z in table.zones_of[w]):
             return ("not made", "%s (%s)" % (key, zone_id))
         return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
+    zone_form.join_warps(place, zone, made, table.zones_of)
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
@@ -134,7 +138,7 @@ def write(got, folder):
         made = {"format": 1, "zone": p.zone, "firered": name.split("@")[0], "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
-                "stands": [list(c) for c in p.stands], "faces": p.faces, "pc": p.pc}
+                "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "pc": p.pc}
         with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
 

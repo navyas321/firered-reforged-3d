@@ -7,6 +7,9 @@ KINDS = {"person": "person", "trainer": "trainer", "item": "item", "a": "sign", 
 MODELS = {"iaigiri_tree": "cut_tree", "kairiki_rock": "boulder"}
 # FireRed: a ledge's metatile behaviour (MB_JUMP_EAST .. MB_JUMP_SOUTH) and a connection's side as world.json names it.
 FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
+# A one-way wall's sides (MB_IMPASSABLE_EAST 0x30 .. SOUTHWEST 0x37).
+_E, _W, _N, _S = (1, 0), (-1, 0), (0, -1), (0, 1)
+FR_WALLS = {0x30: (_E,), 0x31: (_W,), 0x32: (_N,), 0x33: (_S,), 0x34: (_N, _E), 0x35: (_N, _W), 0x36: (_S, _E), 0x37: (_S, _W)}
 FR_SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
 
 
@@ -66,12 +69,24 @@ def fr_entrance(place, come_from, walked):
 def fr_grid(place):
     """A FireRed place of world.json: (walked cells, ledges). A cell's collision is bits 10-11."""
     width = len(place["tiles"][0])
-    walked, ledges = set(), {}
+    walked, ledges, walls = set(), anchors.Ledges(), set()
     for i, cell in enumerate(place["cells"]):
         at = (i % width, i // width)
+        walls.update((at, side) for side in FR_WALLS.get(place["behaviors"][i], ()))
         way = FR_LEDGES.get(place["behaviors"][i])
         if way:
             ledges[at] = way
         elif not (cell >> 10) & 3:
             walked.add(at)
+    ledges.walls = walls
     return walked, ledges
+
+
+def join_warps(place, zone, plan, zones_of):
+    """A FireRed door to a neighbour Let's Go meets by an edge instead: the door's cells are the middle of that edge."""
+    for w in place.get("warps", []):
+        ident = "warp:%d,%d" % tuple(w["at"])
+        side = next((j["side"] for j in zone["joins"] if j["to"] in zones_of.get(w["map"], ())), None)
+        if ident in plan.unplaced and side:
+            plan.cells[ident] = _edge(zone["walked"], side)
+            plan.unplaced.remove(ident)
