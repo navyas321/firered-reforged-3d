@@ -755,10 +755,10 @@ fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 #ifdef VERTEX_UVS_B
-    // An object's second picture (a wall's trim) over its first, by its own alpha, on the second coordinates, counted from the picture's bottom.
+    // An object's second picture (a wall's trim) multiplies its first, as strongly as its alpha says, on the second coordinates from the picture's bottom.
     if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
         let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
-        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.a);
+        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a), pbr_input.material.base_color.a);
     }
 #endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).

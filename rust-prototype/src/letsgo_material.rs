@@ -4527,13 +4527,15 @@ mod picture_turn_tests {
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
     }
 
-    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's) is laid over its first by its own alpha, on the second coordinates.
+    /// wall-ornaments-missing: an object's second picture (slot 2, the maker's: TextureBlendType 2) is multiplied over its first, as strongly as
+    /// its own alpha, on the second coordinates. (Its pictures are white where they say nothing: dirt and shadow sheets, one all white; laid in the
+    /// first's place they painted Silph's marble floor white.)
     #[test]
-    fn an_objects_second_picture_is_laid_over_its_first() {
+    fn an_objects_second_picture_is_multiplied_over_its_first() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let (head, rest) = shader.split_once("let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));").expect("the second picture's read");
         assert!(head.rsplit("\n    if ").next().unwrap().starts_with("(lg.kind == 0u && (lg.flags & F_T2) != 0u)"), "an object with slot 2 only");
-        assert!(rest.split("\n    }\n").next().unwrap().contains("mix(pbr_input.material.base_color.rgb, over.rgb, over.a)"), "by its alpha");
+        assert!(rest.split("\n    }\n").next().unwrap().contains("pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a)"), "multiplied, by its alpha");
     }
 
     /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
