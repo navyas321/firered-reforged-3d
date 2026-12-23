@@ -280,3 +280,11 @@ def test_a_line_s_cell_on_firered_s_wall_is_judged_by_crossing_not_as_a_thing_re
     maps["a"]["cells"][7] = 0x400  # (the row under the line: no floor on FireRed's side either)
     layer = {"zone": "z", "firered": "a", "cells": cells, "triggers": [{"events": ["trigger:2,0", "trigger:2,1"], "cells": [[2, 0], [2, 1]]}]}
     assert held.leaks(maps, zones, [layer], {}) == {} and held.story_leaks(maps, zones, [layer]) == []
+
+
+def test_a_guard_s_line_met_from_its_far_side_is_no_thing_reached_ahead():
+    """Pewter's guide: the line's own cells are the line; whether one gets past it is judged by crossing (story_leaks)."""
+    maps = {"a": place("a", ["...#."], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=[{"at": [2, 0], "script": "X_EventScript_GymGuideTrigger"}])}
+    zones = {"z": zone("z", ["....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
+    assert held.leaks(maps, zones, [layer], {}) == {}
