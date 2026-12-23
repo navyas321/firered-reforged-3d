@@ -314,9 +314,9 @@ pub(super) fn warm_set() -> &'static WarmSet {
                         for i in 0..=move_kit::AGE_STEPS {
                             let alpha = mesh_alpha(m, i as f32 / move_kit::AGE_STEPS as f32);
                             keys.extend(move_kit::key_of(picture, 0, m.additive(), rgb, alpha));
-                            // THE CORE RULE: the piece's alpha-blended core, in the type's own colour.
+                            // THE CORE RULE: the piece's alpha-blended core, in its own colour, else the type's.
                             if m.additive() {
-                                keys.extend(move_kit::key_of(move_kit::core_picture(picture), 0, false, ramp[1], alpha * CORE_ALPHA));
+                                keys.extend(move_kit::key_of(move_kit::core_picture(picture), 0, false, core_colour(m, ramp[1]), alpha * CORE_ALPHA));
                             }
                         }
                         if m.additive() {
