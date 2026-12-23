@@ -582,10 +582,12 @@ impl Made {
         if rate <= 0. || end <= 0. {
             return Err("no length".into());
         }
-        // Of records of one frame with two numbers the lower one plays (moves/FORM.md, `variant`).
+        // Of records of one frame with two numbers the lower one plays; of two cameras numbered 112 and 113 the nearer one, a
+        // stand-in for a choice the files do not show (moves/FORM.md, `variant`).
+        let far = |s: &Step| if s.what == "camera_to" && matches!(s.variant, 112 | 113) { (0..3).map(|i| (s.pos[i] - s.look[i]).powi(2)).sum() } else { 0_f32 };
         let lowest: Vec<bool> = steps
             .iter()
-            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant < s.variant))
+            .map(|s| !steps.iter().any(|o| o.what == s.what && o.at == s.at && o.handle == s.handle && o.variant != s.variant && (far(o), o.variant) < (far(s), s.variant)))
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
@@ -1230,6 +1232,17 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_the_two_cameras_numbered_112_and_113_the_nearer_one_plays() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
+                {"at":21,"to":27,"do":"camera_to","who":1,"node":5,"pos":[280,80,400],"look":[0,30,0],"variant":112},
+                {"at":21,"to":27,"do":"camera_to","who":1,"node":5,"pos":[180,80,260],"look":[0,30,0],"variant":113}]},"files":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(made.steps.iter().map(|s| s.variant).collect::<Vec<_>>(), [113]);
+    }
 
     #[test]
     fn the_screens_glow_holds_until_the_next_setting_and_a_reset_gives_it_back() {

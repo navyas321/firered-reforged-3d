@@ -147,7 +147,9 @@ Let's Go's pairs are (112,113), (110,111), (20,21), (10,13), (22,23); records of
 (112,113), 188 pairs: 80 identical, 51 `camera_to`. Of those 51, the second differs in: pos z 37, pos x 32, pos y 17, look y 13,
 look z 13, fov 7, look x 5, node 4, ease 3, to 2; it stands nearer in 26, farther in 12, as far in 13; lower in 11, higher in 6;
 it is never mirrored as a rule (same side of x in all 51). No field of a record says which plays: the choice is the game's code's.
-The player takes the lower.
+The player takes the lower, but of two cameras numbered 112 and 113 the nearer one: a stand-in. One shot of Let's Go's film (Jump
+Kick) fits the near camera; against it, Brilliant Diamond's camera of the same move matched 112 more often than 113. By move,
+of 32 with such camera pairs 113 is nearer in 22, farther in 9, both ways in 1.
 
 What the files do say: (20,21) is mirrored (angles and places with their signs turned; one particle file of 21 is the 20 one's
 name with `_Reverse`), and moves hold 20/21 beside 110 to 113, so the side is the pair (20,21) and the hundreds are not the side.
