@@ -21,11 +21,13 @@ def walkable_hashes(world):
     for m in world['maps']:
         w = len(m['tiles'][0])
         h = hashlib.sha256()
+        # Berry Forest's flower clumps are lettered 'f' too since outdoor-never-drawn, and were '.'
+        bed = '.' if m['id'] == 'berry_forest' else 'p'
         for z, row in enumerate(m['tiles']):
             for x, ch in enumerate(row):
                 i = z * w + x
                 # flower-beds: a bed's cell is lettered 'f' and was 'p'; both are walked floor, so the record holds it as it was
-                h.update(f"{'p' if ch == 'f' else ch}{(m['cells'][i] >> 10) & 3}{m['behaviors'][i]},".encode())
+                h.update(f"{bed if ch == 'f' else ch}{(m['cells'][i] >> 10) & 3}{m['behaviors'][i]},".encode())
         out[m['id']] = h.hexdigest()[:16]
     return out
 
