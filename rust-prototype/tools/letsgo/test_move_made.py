@@ -216,7 +216,9 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
     def held():
         return sorted(p.name for p in (out / 'made').glob('*.json'))
 
-    assert made.SETUP_MOVES == 'three'
+    # Widened once the three test moves were seen to read well: Setup's list is the gate's. The three are still shown by asking for them.
+    assert made.SETUP_MOVES == 'gated'
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')
     left('99.json', 'letsgo')
     left('172.json', 'bdsp')
     assert made.make(str(waza), str(out), manifest) == [26]            # of the three, those there are
@@ -232,6 +234,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
 
 def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeypatch):
     names = ['ew001', 'ew005', 'ew005_turn', 'ew172', 'readme']
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')      # (the test moves alone, as asked: what ships is every passing move)
     assert made.bd_numbers(names, lets_go={1}) == made.BD_MOVES
     monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
     assert made.bd_numbers(names, lets_go={1}) == (5, 172)
