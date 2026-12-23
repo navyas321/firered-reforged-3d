@@ -476,3 +476,20 @@ def test_a_sound_no_made_move_plays_is_taken_away(tmp_path):
         (tmp_path / 'made' / ('%d.json' % number)).write_text(json.dumps({'move': {'game': 'letsgo', 'steps': [step]}}), encoding='utf-8')
     made.prune(str(tmp_path), 'letsgo', {1})
     assert sorted(p.name for p in sounds.iterdir()) == ['bd-3.wav', 'lg-1.wav']
+
+
+def test_a_move_held_after_it_was_made_leaves_no_made_file_naming_a_sound_that_is_gone(tmp_path):
+    """The game reads the made files that are there and no list of moves: a move made before and held now has none, so it plays our look
+    with no file asked for. A wave a kept move shares with the held one stays."""
+    sounds = tmp_path / 'made' / 'sounds'
+    sounds.mkdir(parents=True)
+    for name in ('lg-shared.wav', 'lg-held.wav'):
+        (sounds / name).write_bytes(b'x')
+    for number, waves in ((1, ['lg-shared.wav']), (2, ['lg-shared.wav', 'lg-held.wav'])):
+        step = {'do': 'sound', 'waves': ['made/sounds/' + w for w in waves]}
+        (tmp_path / 'made' / ('%d.json' % number)).write_text(json.dumps({'move': {'game': 'letsgo', 'steps': [step]}}), encoding='utf-8')
+    made.prune(str(tmp_path), 'letsgo', {1})
+    assert not (tmp_path / 'made' / '2.json').exists()
+    named = [w for p in (tmp_path / 'made').glob('*.json') for s in json.loads(p.read_text(encoding='utf-8'))['move']['steps'] for w in s['waves']]
+    assert named == ['made/sounds/lg-shared.wav'] and all((tmp_path / w).is_file() for w in named)
+    assert not (sounds / 'lg-held.wav').exists()
