@@ -2,6 +2,7 @@
 lacks as a zone of the form world/FORM.md names, made of FireRed's own cells, and its layer, each event on its own cell.
 `write` puts places into a made world: zone, layer, index.json; it returns what the plan checks find, which in a made place is a fault of this maker's.
 `dress`: what the place wears, ours per kind of place: {"floor": a floor kind, "light": a light set's name}. The model is seat 2's."""
+import glob
 import json
 import os
 
@@ -111,7 +112,7 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     name, cells = place["id"], _cells(place)
     for x, y in opened:
         cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
-    for x, y in (c for door in _doors(place, name, opened) for c in door["cells"]):  # FireRed's door metatile is blocked; the game takes no door there
+    for x, y in (w["at"] for w in place.get("warps", [])):  # FireRed's door metatile is blocked; one stands there, and the game takes no door on a wall
         if cells[y][x] == "#":
             cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
     width, height = len(cells[0]), len(cells)
@@ -210,6 +211,33 @@ def faults(place, made, field=None, above=None):
     return found + [f for f in _scripted(place, made, field)[0].faults if "cannot be reached" not in f]
 
 
+def retarget(folder, names):
+    """A door's target is always a zone: one to a FireRed place Let's Go has is turned to that zone, arriving on its cell for FireRed's warp."""
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    zones = {os.path.basename(p)[:-5]: read(p) for p in glob.glob(os.path.join(folder, "zones", "*.json"))}
+    held = {}
+    for path in sorted(glob.glob(os.path.join(folder, "layers", "*.json"))):
+        data = read(path)
+        for layer in [data] + data.get("also", []):
+            held.setdefault(layer["firered"], []).append(layer)
+    for name in names:
+        changed = False
+        for door in zones.get(name, {}).get("doors", []):
+            if door["to"] in zones:
+                continue
+            for layer in held.get(door["to"], []):
+                cell = layer.get("cells", {}).get("warp:%d,%d" % tuple(door["arrive"]))
+                if cell and layer["zone"] in zones:
+                    door.update(to=layer["zone"], arrive=list(cell))
+                    changed = True
+                    break
+        if changed:
+            with open(os.path.join(folder, "zones", name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(zones[name], f)
+
+
 def write(folder, places, dress, field=None, rooms=(), heals=()):
     """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only.
     `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to. `heals`: place -> the
@@ -243,6 +271,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
             index["areas"][place["id"]] = [place["id"]]
         if wrong:
             found[place["id"]] = wrong
+    retarget(folder, [p["id"] for p in places])
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f)
     return found

@@ -368,6 +368,20 @@ def refused(zones, layers):
     return sorted(out)
 
 
+def lost_doors(zones, layers):
+    """The doors that lead to no zone (the game drops one without a word) or arrive on a wall: -> [(door, why)]."""
+    opened = {(layer["zone"],) + tuple(c) for layer in layers for c in layer.get("open", [])}
+    out = []
+    for data in zones.values():
+        for door in data.get("doors", []):
+            to, (x, y) = zones.get(door["to"]), door.get("arrive", (0, 0))
+            if to is None:
+                out.append((door["id"], "leads to no zone: %s" % door["to"]))
+            elif "arrive" in door and (door["to"], x, y) not in opened and not (0 <= y < len(to["cells"]) and 0 <= x < len(to["cells"][y]) and to["cells"][y][x] in ".~^v<>"):
+                out.append((door["id"], "arrives on a wall of %s" % door["to"]))
+    return sorted(out)
+
+
 def puzzle_stones(place):
     """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them."""
     goals = boulders.HOLE in place.get("behaviors", ()) or any("Switch" in (c.get("script") or "") for c in place.get("coords", []))

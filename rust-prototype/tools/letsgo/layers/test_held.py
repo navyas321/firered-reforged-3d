@@ -252,3 +252,11 @@ def test_a_zone_the_game_would_refuse_is_named():
     zones = {"z": shut, "w": water, "s": sunk, "o": dict(zone("o", ["##"]), doors=[]), "park": dict(zone("park", ["##"]), doors=[])}
     got = held.refused(zones, [{"zone": "s", "firered": "a"}, opened])
     assert got == [("s", "no cell of it is walked"), ("w", "no cell of it is walked"), ("z", "a door on a cell that is neither walked nor water")]
+
+
+def test_a_door_to_no_zone_or_onto_a_wall_is_named():
+    door = lambda to, at: {"id": "z:door:%s" % to, "cells": [[0, 0]], "to": to, "arrive": at}
+    zones = {"z": dict(zone("z", [".."]), doors=[door("y", [0, 0]), door("celadon", [0, 0]), door("z", [1, 0])]),
+             "y": dict(zone("y", ["#."]), doors=[])}
+    assert held.lost_doors(zones, []) == [("z:door:celadon", "leads to no zone: celadon"), ("z:door:y", "arrives on a wall of y")]
+    assert held.lost_doors(zones, [{"zone": "y", "open": [[0, 0]]}]) == [("z:door:celadon", "leads to no zone: celadon")]
