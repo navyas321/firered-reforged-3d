@@ -104,3 +104,37 @@ def test_ice_is_a_mover_of_its_own_type():
     z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
     assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 0, 2)]
     assert zone_form.zone(z)["ledges"].movers == {(1, 1): (None, "ice")}
+
+
+def test_a_walk_no_path_leads_along_plays_as_the_script_has_it():
+    """The Game Corner's way behind its counter, DEOXYS coming down: the grid is FireRed's, so the steps are right as they stand."""
+    from test_walks import build, move, RIGHT
+    field = build({"Made_EventScript_Trigger": [move(1, "Made_Movement_Through"), ("end",)], "Made_Movement_Through": [RIGHT, RIGHT, 0xFE]})
+    cells = list(CELLS)
+    cells[1 * W + 3] = 0x3400
+    cells[2 * W + 3] = cells[3 * W + 3] = cells[4 * W + 3] = 0x3400
+    place = dict(PLACE, source="Made", cells=cells, npcs=[{"local_id": 1, "at": [2, 1], "script": "0x0"}], signs=[], coords=[{"at": [1, 2], "type": "trigger", "script": "Made_EventScript_Trigger"}])
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}), field)
+    assert [(w["kind"], w["ends"]) for w in layer["walks"]] == [("still", [{"from": [2, 1], "to": [4, 1]}])]
+
+
+def test_what_a_later_layout_opens_counts_as_ground_for_the_checks():
+    """Dunsparce's tunnel: the story swaps the place's layout and the far part is walked to."""
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    shut = dict(PLACE, cells=cells, npcs=[{"local_id": 1, "at": [4, 3], "script": "S"}], signs=[], coords=[])
+    assert make.walked_ever(shut) == zone_form.fr_grid(shut)[0]
+    opened = dict(shut, alt_layouts=[{"tiles": PLACE["tiles"], "cells": CELLS, "behaviors": BEHAVIORS}])
+    assert (3, 3) in make.walked_ever(opened)
+
+
+def test_a_floor_fallen_to_is_come_into_where_the_ice_above_breaks():
+    above = dict(PLACE, behaviors=[0x26 if i == 3 * W + 4 else 0 for i in range(W * H)])
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    below = dict(PLACE, id="made_b1f", cells=cells, npcs=[{"local_id": 1, "at": [5, 3], "script": "S"}], signs=[], coords=[])
+    made = make.zone(below, {"floor": "f", "light": "l"})
+    assert make.landings(above) == [(4, 3)]
+    assert make.faults(below, made) == [] and make.faults(below, made, above=above) == []

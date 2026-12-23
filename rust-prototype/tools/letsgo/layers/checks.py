@@ -71,6 +71,7 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     walked, there, here = zone["walked"] | zone.get("water", set()), tuple(zone_entrance), tuple(fr_entrance)  # water is SURF's way (FireRed's own walked cells hold it)
     ledges = zone.get("ledges")
     pads = [(s["cells"], tuple(s["arrive"])) for s in zone["spots"] if s["kind"] == "warp" and s.get("to") == zone["id"]]
+    mute = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("script") == "0x0" and not int(n.get("trainer_sight") or 0)}
     faults = ["%s has no cell" % ident for ident in plan.unplaced]
     placed = [e for e in found if e["id"] in plan.cells]
     stood = [e for e in placed if e["id"].startswith("npc:")]
@@ -83,7 +84,7 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]], pads) or anchors._met(far, plan.cells[e["id"]]) < anchors.FAR]
     # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
     ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
-    for e in (e for e in placed if e not in reached and not e.get("arrival")):  # where one only lands is not walked to
+    for e in (e for e in placed if e not in reached and not e.get("arrival") and e["id"] not in mute):  # where one only lands is not walked to, nor one nobody talks to
         if not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and any(
                 _reaches(fr_walked, fr_ledges, set(), at, e["at"]) and _reaches(walked, ledges, set(), cell, plan.cells[e["id"]]) for at, cell in ways):
             continue

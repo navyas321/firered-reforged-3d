@@ -172,3 +172,10 @@ def test_a_way_in_by_a_door_of_the_zone_reaches_its_part_too():
     fr = place(npcs=[npc(1, (6, 1))])
     door = spot("z:door:0", "warp", (6, 7), cells=[(6, 7)], to="made_house", arrive=(1, 1))
     assert checks.check(fr, zone([door], walked=two), made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == []
+
+
+def test_an_actor_nobody_talks_to_needs_no_way_up():
+    """Trainer Tower's attendant, Ho-Oh on the summit: no script of its own, moved only by the place's scenes."""
+    two = {c for c in room() if c[0] != 3}
+    fr = place(npcs=[dict(npc(1, (6, 1)), script="0x0")])
+    assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)}), fr_walked=two) == []
