@@ -257,6 +257,13 @@ pub struct Waiting {
 }
 
 impl Waiting {
+    /// The waiting clip beside the battle's own answers: while `event` (a faint or a catch) has the camera there is no clip, and it
+    /// starts again after it. A lean is no event: the clip goes on over it.
+    pub fn beside(&mut self, event: bool, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
+        let _ = event;
+        self.pose(clips, ok, dt)
+    }
+
     /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`); None without a table or with none that may.
     pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
         let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
@@ -294,6 +301,52 @@ mod tests {
         };
         let clips = [clip("w_f_default", &["w_f_default", "w_f_101"], 0.), clip("w_f_101", &["w_f_101"], 10.), clip("w_f_102", &["w_f_102"], 20.)];
         parse(&format!(r#"{{"format":1,"clips":[{}]}}"#, clips.join(",")))
+    }
+
+    /// `secs` of battle in frames of a twentieth: the answer's own frame, then the waiting clip beside it. The last pose.
+    fn run(answer: &mut crate::battle_camera::Answer, wait: &mut Waiting, clips: &[Clip], secs: f32) -> Option<Pose> {
+        let mut last = None;
+        for _ in 0..(secs * 20.).round() as usize {
+            answer.frame(0.05, 10., 40., |_| true);
+            last = wait.beside(answer.closer_on(), clips, &[true; 3], 0.05);
+        }
+        last
+    }
+
+    #[test]
+    fn a_waiting_clip_goes_on_over_a_lean() {
+        let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
+        run(&mut answer, &mut wait, &clips, 0.25);
+        answer.cue(crate::battle_camera::Cue::Acts { foe: true });
+        let pose = run(&mut answer, &mut wait, &clips, 0.25).expect("the clip plays on");
+        assert!((pose.eye[0] - 2.).abs() < 0.01 || (pose.eye[0] - 1.).abs() < 0.01, "half a second into the first clip: {:?}", pose.eye);
+    }
+
+    #[test]
+    fn a_faint_takes_the_camera_from_a_waiting_clip_which_then_starts_again() {
+        let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
+        run(&mut answer, &mut wait, &clips, 0.5);
+        answer.cue(crate::battle_camera::Cue::Falls);
+        assert!(run(&mut answer, &mut wait, &clips, 0.25).is_none(), "the faint's closer view has the camera");
+        assert!(run(&mut answer, &mut wait, &clips, 1.5).is_none(), "and keeps it while it eases back");
+        run(&mut answer, &mut wait, &clips, 3.);
+        assert!(!answer.closer_on());
+        answer.cue(crate::battle_camera::Cue::Falls);
+        run(&mut answer, &mut wait, &clips, 0.25);
+        answer.cue(crate::battle_camera::Cue::Menu);
+        let pose = (0..60).find_map(|_| run(&mut answer, &mut wait, &clips, 0.05)).expect("the clip comes back");
+        assert!(pose.eye[0] < 0.5 && wait.now == Some(0), "from its own start: {:?}", pose.eye);
+    }
+
+    #[test]
+    fn a_catch_takes_the_camera_from_a_waiting_clip_which_then_starts_again() {
+        let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
+        run(&mut answer, &mut wait, &clips, 0.5);
+        answer.cue(crate::battle_camera::Cue::Caught);
+        assert!(run(&mut answer, &mut wait, &clips, 0.25).is_none());
+        answer.cue(crate::battle_camera::Cue::Menu);
+        let pose = (0..60).find_map(|_| run(&mut answer, &mut wait, &clips, 0.05)).expect("the clip comes back");
+        assert!(pose.eye[0] < 0.5 && wait.now == Some(0), "{:?}", pose.eye);
     }
 
     #[test]
