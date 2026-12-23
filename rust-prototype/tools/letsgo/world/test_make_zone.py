@@ -1797,6 +1797,38 @@ def test_a_light_patch_on_black_is_added_to_the_room_and_a_dark_framed_screen_is
     assert 'blend' not in made['pane']['extras']['lg'] and made['pane']['alphaMode'] == 'MASK'
 
 
+def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go_lacks_is_made(tmp_path):
+    """The thirty added rooms (harbours, lifts, houses, the Trainer Tower, the warehouse, the prize room): dress.json's own rows run through the
+    maker. A kind Let's Go has a part of is cut from it (stood in for here: it needs the game's files); the rest is made by rule."""
+    class Pieces(make_zone.Pieces):
+        def part(self, zone, word):
+            uri = 'pieces/%s.glb' % str(word)[-12:]
+            self.size[uri] = [1.0, 1.0]
+            return uri, set(), 1.0, False
+    pieces = Pieces('', str(tmp_path), str(tmp_path))
+    rooms = ['%s_island_harbor' % n for n in 'one two three four five six seven'.split()] + ['navel_rock_harbor', 'birth_island_harbor',
+             'celadon_dept_store_elevator', 'silph_co_elevator', 'rocket_hideout_elevator', 'trainer_tower_elevator', 'three_island_house1',
+             'four_island_lorelei_house', 'resort_gorgeous_house', 'seven_island_house_room1', 'seven_island_house_room2', 'celadon_prize_room',
+             'rocket_warehouse', 'trainer_tower_lobby', 'trainer_tower_roof'] + ['trainer_tower_%df' % n for n in range(1, 9)]
+    assert len(rooms) == 30
+    said, made = [], {}
+    for room in rooms:
+        rows, _, _ = make_zone.furnished(dict(zone=room, width=40, height=40, cells=['.' * 40] * 40), pieces, said.append)
+        assert rows, room
+        made[room] = rows
+    assert not said
+    uri = lambda kind, length=1: pieces.by_rule(kind, length)[0]
+    rail = next(r for r in made['one_island_harbor'] if r['model'] == uri('rail', 7))
+    assert rail['at'] == [3.5, 0.0, 4.5] and rail['scale'] == [1, 1, 1]
+    assert any(r['model'] == uri('handrail', 3) for r in made['silph_co_elevator'])
+    rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
+    assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
+    assert sum(r['model'] == uri('column', 1) for r in made['trainer_tower_5f']) == 6
+    assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
+    for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
+        assert uri(kind), kind
+
+
 def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_has_an_open_well():
     """FireRed's stair warps of the Tower (lobby, eight floors, roof) had no stairs drawn (R15): Let's Go's stair pieces in the shut cells beside
     the warp; under a stair that goes down no floor and no wall."""
@@ -1810,8 +1842,8 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
         def by_rule(self, kind, length=1):
             self.size['pieces/%s.glb' % kind] = [1.0, 1.0]
             return 'pieces/%s.glb' % kind, set(), 0, True
-    cells = ['#' * 18] * 17
-    of = lambda room: make_zone.furnished(dict(zone=room, width=18, height=17, cells=cells), Pieces(), print)
+    cells = ['#' * 19] * 17
+    of = lambda room: make_zone.furnished(dict(zone=room, width=19, height=17, cells=cells), Pieces(), print)
     stair = lambda rows, name: [(r['at'][0], r['at'][2], r['turn']) for r in rows if r['model'] == 'pieces/%s.glb' % name]
     rows, _, taken = of('trainer_tower_4f')
     assert stair(rows, 'stairsdown_1') == [(3.0, 7.0, 90)] and stair(rows, 'stairsup_1') == [(14.0, 7.0, 90)]
