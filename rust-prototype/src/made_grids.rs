@@ -351,7 +351,7 @@ mod tests {
             game.tick(&world, Input::default());
         }
         assert_eq!((game.position, game.surf.is_some()), (shore, false));
-        let fallen = go(&world, "shaft", Cell(1, 2), NORTH);
+        let fallen = go(&world, "silph_co_elevator", Cell(1, 2), NORTH);
         assert_eq!((fallen.map.as_str(), fallen.position), ("yard", Cell(4, 1)), "down the hole");
     }
 

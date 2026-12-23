@@ -251,7 +251,7 @@ fn a_gate_a_script_opens_on_a_made_up_zone_is_shut_again_on_entering() {
 /// on the zone's cells while he stands, and leaves it walked once he is beaten.
 #[test]
 fn a_barrier_on_a_made_zone_is_shut_until_its_trainer_is_beaten() {
-    let (mut app, id) = rig_on("rocket_hideout_b1f");
+    let (mut app, id) = rig_on("RocketHideout_B1F");
     made_world(&mut app, firered_native_prototype::made_grids::laid(world(), &[&id], Cell(1, 1)));
     enter_again(&mut app);
     let walked = |app: &App| {
@@ -299,6 +299,8 @@ fn seafoam_s_current_on_a_made_zone_stops_when_its_boulders_are_in() {
     for flag in [0x046, 0x047] {
         set_flag(&mut app, flag);
     }
+    // (FLAG_STOPPED_SEAFOAM_B3F_CURRENT: the rig's first entry had no flag, so both boulders lay in the current and it was stopped)
+    app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x2D2);
     enter_again(&mut app);
     assert_eq!(pushing(&app), running.len(), "no boulder in: the current runs");
     for flag in [0x046, 0x047] {
@@ -315,7 +317,11 @@ fn the_variable_s_gates_of_lance_ember_and_the_tower_work_on_made_zones() {
     let walked = |app: &App, id: &str, x: i32, y: i32| app.world().resource::<Simulation>().world.map(id).terrain_walkable(Cell(x + by.0, y + by.1));
     let enter_with = |source: &str, var: u16, value: u16| {
         let (mut app, id) = rig_on(source);
-        made_world(&mut app, firered_native_prototype::made_grids::laid(world(), &[&id], by));
+        // (the made grid walks Mt. Ember's door, as Let's Go's zone does: the layer's gate on it is what is shut there)
+        let door = |l: &mut firered_native_prototype::world_layer::Layer| if source == "MtEmber_Exterior" {
+            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![Cell(42 + by.0, 39 + by.1)], model: None, at: [0.; 3], turn: 0. });
+        };
+        made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &door));
         app.world_mut().resource_mut::<Session>().state.events.var_set(var, value).unwrap();
         enter_again(&mut app);
         (app, id)

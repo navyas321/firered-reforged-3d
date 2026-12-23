@@ -83,20 +83,22 @@ pub(super) struct GivenUp;
 
 /// A zone's file that failed to load is asked for again.
 pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time::Real>>, server: Res<AssetServer>,
-    roots: Query<(Entity, &SceneRoot, &Stood), Without<GivenUp>>, mut tried: Local<std::collections::HashMap<String, (u8, f32)>>) {
+    roots: Query<(Entity, &SceneRoot, &Stood), Without<GivenUp>>, mut tried: Local<std::collections::HashMap<String, (u8, f32)>>,
+    mut failures: MessageReader<bevy::asset::UntypedAssetLoadFailedEvent>, mut broken: Local<std::collections::HashSet<String>>) {
+    // (a root holds a part of a file, `#Scene0`, whose own state never says it failed: the failure's message names the file)
+    broken.extend(failures.read().map(|f| f.path.without_label().to_string()));
     // Pieces share a file: each file is counted and asked once, whoever stands of it.
     let mut failed: std::collections::HashMap<String, Vec<(Entity, &str)>> = Default::default();
     let mut labelled: std::collections::HashMap<String, bevy::asset::AssetPath<'static>> = Default::default();
     for (e, root, thing) in &roots {
         let Some(path) = root.0.path() else { continue };
-        match server.load_state(&root.0) {
-            bevy::asset::LoadState::Failed(_) => {
-                let file = path.without_label().to_string();
-                labelled.entry(file.clone()).or_insert_with(|| path.clone_owned());
-                failed.entry(file).or_default().push((e, thing.0.split(' ').next().unwrap_or_default()));
-            }
-            bevy::asset::LoadState::Loaded => drop(tried.remove(&path.without_label().to_string())),
-            _ => {}
+        let file = path.without_label().to_string();
+        if matches!(server.load_state(&root.0), bevy::asset::LoadState::Loaded) {
+            tried.remove(&file);
+            broken.remove(&file);
+        } else if broken.contains(&file) {
+            labelled.entry(file.clone()).or_insert_with(|| path.clone_owned());
+            failed.entry(file).or_default().push((e, thing.0.split(' ').next().unwrap_or_default()));
         }
     }
     for (file, standing) in failed {
@@ -109,6 +111,7 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
         let place = standing[0].1;
         if *tries < TRIES {
             *tries += 1;
+            broken.remove(&file);
             error!("zone {place}: {file} failed to load: asked for again ({tries} of {TRIES})");
             // (asked to load a failed file again the server does, into the handle the root holds; `reload` does nothing for a part
             // of a file unless the server watches its files)

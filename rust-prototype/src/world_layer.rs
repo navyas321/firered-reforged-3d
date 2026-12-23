@@ -589,6 +589,22 @@ fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result
     Ok(())
 }
 
+/// FORM.md's `gates`: a gate's cell that FireRed's own layout draws shut is shut until its script opens it, whatever the zone's grid
+/// says there (a script that only opens would else find the way open already).
+fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
+    let width = map.width();
+    for &cell in layer.gates.iter().flat_map(|g| &g.cells) {
+        let drawn_shut = layer.named.iter().find(|n| (n[2], n[3]) == (cell.0, cell.1)).is_some_and(|n| !firered.terrain_walkable(Cell(n[0], n[1])));
+        if drawn_shut && map.in_bounds(cell) {
+            let i = cell.1 as usize * width + cell.0 as usize;
+            map.cells[i] |= BLOCKED;
+            for alt in &mut map.alt_layouts {
+                alt.cells[i] |= BLOCKED;
+            }
+        }
+    }
+}
+
 /// FireRed's name for Seafoam's layouts with the current stopped.
 const STOPPED: &str = "current_stopped";
 
@@ -1091,6 +1107,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         }
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
+        shut_gates(&mut new, layer, place);
         // A lift's doors lead where the ride says (`Map::dynamic_warps`, no warp of the zone's): they stay, on their cells of the zone,
         // with FireRed's own behaviour (the mat one walks out over).
         for at in &place.dynamic_warps {
