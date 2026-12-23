@@ -200,7 +200,9 @@ def _grounds(files):
     """(material, triangle) of the files' flat ground."""
     for f in files:
         for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
-            if wet_rules.GROUND((m or '').split('|')[0]) and max(p[1] for p in t) - min(p[1] for p in t) < 0.3:
+            own = (m or '').split('|')[0]
+            # (a made island's floor is the game's own picture, `sevii_floor_<class>`: no Let's Go ground name, yet it is the land at the line)
+            if (wet_rules.GROUND(own) or own.startswith('sevii_floor_')) and max(p[1] for p in t) - min(p[1] for p in t) < 0.3:
                 yield m, t
 
 
