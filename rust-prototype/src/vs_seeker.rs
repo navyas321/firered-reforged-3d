@@ -185,6 +185,11 @@ pub fn in_range(player: Cell, at: Cell) -> bool {
     (at.0 - player.0).abs() <= RANGE_X && (at.1 - player.1).abs() <= RANGE_Y
 }
 
+/// The trainers of `seen` that stand on the player's ground: two grids of one place that stand apart are not one screen.
+pub fn on_ground(seen: Vec<Seen>, _world: &crate::World, _map: &str, _player: Cell) -> Vec<Seen> {
+    seen
+}
+
 /// One trainer object of the current map (GatherNearbyTrainerInfo): its local id, its trainer number (its script's first command), where
 /// it stands, and whether it is on the map now (its hide flag clear).
 #[derive(Clone, Debug, PartialEq, Eq)]

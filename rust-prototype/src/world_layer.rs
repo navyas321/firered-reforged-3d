@@ -1724,6 +1724,18 @@ mod tests {
     }
 
     #[test]
+    fn the_vs_seeker_does_not_reach_across_two_grids_that_stand_apart() {
+        let (zones, mut layers, present) = made();
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let at = |local_id, x, y| crate::vs_seeker::Seen { local_id, trainer: 1, at: Cell(x, y), active: true, wave: crate::vs_seeker::wave_of("OBJ_EVENT_GFX_BOY") };
+        let near = crate::vs_seeker::on_ground(vec![at(1, 1, 2), at(2, 0, 6)], &world, "town", Cell(0, 3));
+        assert_eq!(near.iter().map(|s| s.local_id).collect::<Vec<_>>(), [1]);
+        // A place in one piece keeps them all.
+        assert_eq!(crate::vs_seeker::on_ground(vec![at(1, 1, 2)], &world, "house", Cell(0, 0)).len(), 1);
+    }
+
+    #[test]
     fn a_script_turns_an_arrow_on_a_made_zone() {
         // The Rocket Warehouse's two arrows are turned by its own script once the admin is beaten; a zone only took the blocking.
         let (zones, layers, mut present) = made();
