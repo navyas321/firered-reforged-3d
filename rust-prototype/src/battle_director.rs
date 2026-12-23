@@ -1384,7 +1384,7 @@ pub(super) struct Player {
     pub act: Option<Act>,
     pub act_serial: u32,
     /// Faints SHOWN so far, by side (the reel marks them; the core has them a turn ahead).
-    pub faints_shown: [u32; 2],
+    pub faints_shown: [u32; 4],
     pub acting: bool,
     /// The move's look being played now (None between looks): the stage draws it from these, every frame (move_look.rs).
     pub look: Option<Look>,
@@ -1801,6 +1801,17 @@ impl Player {
     /// moment its person's hand lets the ball go, the ball's flight, and the opening of its lid.
     pub fn send_out_secs(&self, side: usize) -> f32 {
         self.release[self.person_of(side)] + FLIGHT_SECS + OPEN_SECS
+    }
+    /// The send-out under way: the battler coming out (a double's first of two), the seconds since it began, when its ball leaves the hand
+    /// and when it opens.
+    pub fn coming_out(&self) -> Option<(usize, f32, f32, f32)> {
+        let b = match self.current.as_ref()? {
+            Beat::SendOut(m, _) => m.side,
+            Beat::LineOut(_, side) => self.out_with(*side)[0],
+            _ => return None,
+        };
+        let release = self.release[self.person_of(b)];
+        Some((b, self.t, release, release + FLIGHT_SECS))
     }
     /// How Pokemon come out of their balls `t` seconds into their send-out (one, or a double's two together): each ball is in its
     /// person's hand until the release, flies from there, then opens on the Pokemon's spot.
@@ -5326,6 +5337,17 @@ RATTATA") } else { name.to_string() };
             p.acting = true;
         });
         assert!((ACT_MAX_SECS..ACT_MAX_SECS + 0.1).contains(&t), "{t}");
+    }
+
+    /// A double battle has four battlers (0 and 2 the player's, 1 and 3 the foe's): the second Pokemon of either side faints like the first.
+    #[test]
+    fn each_of_a_double_battle_s_four_faints() {
+        let mut p = Player::default();
+        p.begin((0..4).map(|side| Beat::Act(Act::Faint { side })).chain([Beat::Choose]).collect());
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+        }
+        assert_eq!(p.faints_shown.to_vec(), vec![1; 4]);
     }
 
     /// A bar runs at FireRed's pace and the number follows it: 100 HP down to 40 is 60 frames, one HP a frame, and

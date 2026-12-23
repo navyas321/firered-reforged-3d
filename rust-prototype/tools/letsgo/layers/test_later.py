@@ -38,6 +38,8 @@ def test_nothing_more_is_reached_late_or_never(tmp_path):
         for path in sorted(glob.glob(os.path.join(world, "layers", "*.json"))):
             top = read(path)
             layers += [x for x in [top] + top.get("also", []) if x["firered"] in maps]
+    assert held.starts(maps, layers) == ([], []), "a gate starts as FireRed's does"
+    assert [(l["place"], l["line"]) for l in held.story_leaks(maps, zones, layers)] == [], "a story line is walked round"
     late = held.late(maps, zones, layers)
     places = sorted({p for p, _ in late})
     assert len(places) <= PLACES and len(late) <= THINGS, "%d places, %d things late: %s" % (len(places), len(late), places)

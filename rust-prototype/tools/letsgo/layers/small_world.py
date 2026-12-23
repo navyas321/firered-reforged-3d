@@ -2,6 +2,7 @@
 own grids in data/world.json (the zone's cells are FireRed's cells), with layers laid on them by lay.py. It holds nothing of Let's Go's files.
 The game's tests read the copy under rust-prototype/tests/fixtures/made-world when no real made world is named (test_small_world.py keeps it
 in step with this script)."""
+import hashlib
 import json
 import os
 import sys
@@ -55,6 +56,14 @@ def _write(path, value):
         f.write(json.dumps(value, separators=(",", ":")) + "\n")
 
 
+def made_from():
+    """The FireRed grids the small world is made of: a hash of its places in data/world.json, which no repository tracks and trees hold in
+    different makings."""
+    with open(os.path.join(DATA, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    return hashlib.sha256(json.dumps([maps[place] for place, _ in PLACES.values()], sort_keys=True).encode()).hexdigest()
+
+
 def make(out):
     """Writes the world into `out` (index.json, zones/, layers/) and returns lay.py's report."""
     with open(os.path.join(DATA, "world.json"), encoding="utf-8") as f:
@@ -69,6 +78,7 @@ def make(out):
             _write(os.path.join(rows, zone + ".json"), {"zone": zone, "firered": place, "rows": _rows(place, maps, zone_of)})
         _write(os.path.join(out, "index.json"), {"format": 1, "zones": list(PLACES), "areas": {z: [z] for z in PLACES},
                                                  "start": {"zone": "t001r0102", "cell": [6, 6]}})
+        _write(os.path.join(out, "made-from.json"), made_from())
         return lay.lay(out, DATA, lambda w: None, rows=rows)
 
 

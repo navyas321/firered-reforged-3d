@@ -157,7 +157,8 @@ def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
     field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("end",)]})
     fr = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/cave"])
     layer = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}), field)
-    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier"}]
+    # "shut" since the gate rule of 12-23: a gate says whether it stands at a new game, an added place's too
+    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier", "shut": False}]
     assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
 
 
@@ -171,6 +172,20 @@ def test_a_way_a_script_opens_later_has_its_door_shut_by_a_gate():
     z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
     assert z["cells"][2][3] == "." and [d["to"] for d in z["doors"]] == ["made_town", "made_hole"]
     assert [g["cells"] for g in make.layer(fr, z, field)["gates"]] == [[[3, 2]]]
+
+
+def test_a_door_a_script_sets_on_a_way_is_there_and_shut_until_the_flag():
+    """Five Isle's Rocket Warehouse: a wall until the passwords, then a door; the made place had neither."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("checkflag", (2, 77)), ("call_if", (1, 1), (4, "open")), ("end",)],
+                   "open": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("return",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_store", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert [d["to"] for d in z["doors"]] == ["made_town", "made_store"]
+    [gate] = make.layer(fr, z, field)["gates"]
+    assert gate["cells"] == [[3, 2]] and gate["shut"] and gate["opens"] == [{"flag": 77, "set": True}]
 
 
 def test_a_made_place_s_furniture_answers_on_its_own_cells():
