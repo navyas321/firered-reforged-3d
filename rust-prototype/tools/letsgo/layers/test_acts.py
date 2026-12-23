@@ -149,3 +149,47 @@ def test_firered_s_currents_and_waterfall_lie_on_the_zone_s_water_as_they_lie_in
     assert got[(1, 1)] == got[(2, 2)] == "north" and got[(3, 1)] == got[(4, 2)] == "east" and got[(1, 3)] == got[(2, 4)] == "waterfall"
     assert (4, 4) not in got and (4, 3) not in got, "still water has no way, and nothing lies on ground"
     assert acts.currents(dict(place, behaviors=[0] * width * height), rows) == []
+
+
+SHELVED = ["#######", "#.###.#", "#.....#", "#.....#", "###.###"]
+SHELF = [{"name": "made_obj/bm_table01", "cells": [[2, 1], [3, 1], [4, 1]]}]
+
+
+def test_what_firered_hangs_on_a_wall_goes_onto_a_wall_face_never_onto_furniture():
+    """BUG-893e1a13: a wall town map stood on a table. A wall face is a shut cell with floor south of it that no placed thing covers."""
+    got, left = acts.lay(room({(3, 0): 0x85}), SHELVED, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, SHELF)
+    assert got == [{"cell": [1, 0], "behavior": 0x85}] and left == []
+
+
+def test_where_the_room_has_its_own_behind_furniture_it_is_read_from_in_front_of_it():
+    furniture = [{"name": "made_obj/bm_picture01", "cells": [[2, 0]]}, {"name": "made_obj/bm_table01", "cells": [[2, 1]]}]
+    grid = ["#######", "#.#...#", "#.....#", "#.....#", "###.###"]
+    got, left = acts.lay(room({(5, 0): 0x94}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got == [{"cell": [2, 1], "behavior": 0x94}] and left == []
+
+
+def test_a_small_thing_is_laid_on_a_table_and_the_room_s_own_is_read_from_in_front():
+    """BUG-1a24b07d: FireRed's cup hung in the air in the ship's cabins."""
+    grid = ["#######", "#.....#", "#.##..#", "#.....#", "###.###"]
+    table = [{"name": "made_obj/bm_desk01", "cells": [[3, 2]]}]
+    got, _ = acts.lay(room({(1, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, table)
+    assert got == [{"cell": [3, 2], "behavior": 0x9B}]
+    own = table + [{"name": "made_obj/bm_cup01_1/cup01_01", "cells": [[3, 1]]}]
+    grid = ["#######", "#.###.#", "#..#..#", "#.....#", "###.###"]
+    got, _ = acts.lay(room({(1, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, own)
+    assert got == [{"cell": [3, 2], "behavior": 0x9B}]
+
+
+def test_the_stopped_layout_keeps_its_own_currents_and_waterfall():
+    """FireRed's Seafoam floors with their currents stopped still carry a surfer north and down the fall: the game reads currents_stopped."""
+    place = sea({}, [])
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    size = width * height
+    place["terrains"] = [2 if (i % width, i // width) in {(0, 0), (1, 0)} else 0 for i in range(size)]
+    place["behaviors"] = [{(0, 0): 0x50, (1, 0): 0x50}.get((i % width, i // width), 0) for i in range(size)]
+    stopped = [{(0, 0): 0x52}.get((i % width, i // width), 0) for i in range(size)]
+    place["alt_layouts"] = [{"name": "current_stopped", "behaviors": stopped, "terrains": place["terrains"]}]
+    rows = ["~~"]
+    assert acts.currents_stopped(place, rows) == [[0, 0, "north"]]
+    assert acts.currents(place, rows) == [[0, 0, "east"], [1, 0, "east"]]
+    assert acts.currents_stopped(dict(place, alt_layouts=[]), rows) == []
