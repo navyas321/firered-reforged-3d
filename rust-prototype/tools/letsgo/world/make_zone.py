@@ -56,7 +56,9 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 41
 UNITS = 100.0                                   # Let's Go units in one cell
-SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
+# pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
+# floor: drawn as it stands it is a pale sheet over the whole forest
+SKIPPED = gf2glb.SKIP_SHADERS | {'FieldForestShadowShader'}
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
 OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
 # A vertex attribute's kind in the source, and its name and width in the made file.
@@ -363,12 +365,15 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
             lg['tex'][1] = texture(second['picture'], wraps_of(second['sampler']))
             lg['mix'] = 3      # laid over the first by its own alpha at the second coordinates (the Center counter's gold ball)
-        # A wall's trim: the second picture, laid over the first by its own alpha at the second coordinates (TextureBlend, type 2, a reading of
-        # the type: every such picture is a flat colour with its shape in the alpha). Slot 2 (letsgo_field.wgsl).
+        # A second picture at slot 2 (letsgo_field.wgsl), at the second coordinates, as strongly as its own alpha says. Type 2 multiplies the
+        # first (dirt and shadow sheets, white where they say nothing); type 1 is light on black and is added (`mix` 4: a gate house's window
+        # light, the Mansion carpet's glow). Both are readings of the types.
         trim = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (trim and shader.startswith('FieldObjectShader') and lg['kind'] == gf2glb.KIND_PLAIN and switches.get('TextureBlend')
-                and values.get('TextureBlendType') == 2 and values.get('Tex02_UV') == 1):
+                and values.get('TextureBlendType') in (1, 2) and values.get('Tex02_UV') == 1):
             lg['tex'][2] = texture(trim['picture'], wraps_of(trim['sampler']))
+            if values['TextureBlendType'] == 1:
+                lg['mix'] = 4
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
@@ -1567,18 +1572,28 @@ def one_tree(model, trunk, crown):
     for n, f in enumerate(trunks):
         for p in f[4]:
             at.setdefault(near(p), []).append(n)
-    start = min(range(len(trunks)), key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0]))
-    seen, todo = {start}, [start]
-    while todo:
-        for p in trunks[todo.pop()][4]:
-            for n in at[near(p)]:
-                if n not in seen:
-                    seen.add(n)
-                    todo.append(n)
-    one = [trunks[n] for n in seen]
-    points = [p for f in one for p in f[4]]
-    mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
-    one += [f for f in faces if f[3] == index.get(crown) and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+    crowns = [f for f in faces if f[3] == index.get(crown)]
+    first, left = None, set(range(len(trunks)))
+    for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
+        if start not in left:
+            continue
+        seen, todo = {start}, [start]
+        while todo:
+            for p in trunks[todo.pop()][4]:
+                for n in at[near(p)]:
+                    if n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+        left -= seen
+        one = [trunks[n] for n in seen]
+        points = [p for f in one for p in f[4]]
+        mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
+        worn_ = [f for f in crowns if all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+        first = first or (one + worn_, mx, mz)
+        if worn_:
+            first = (one + worn_, mx, mz)
+            break
+    one, mx, mz = first
     if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
         one = commonest_cluster(trunks)
     kept = {}
