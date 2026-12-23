@@ -147,6 +147,15 @@ def blends(name):
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
 
 
+def flat_white(path):
+    """Whether a ramp picture is white all over (False where there is none to read)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        return all(low >= 250 for low, _high in im.convert('RGB').getextrema())
+
+
 # The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
 RENDER_NAMES = {2: 'Priority', 3: 'DepthWrite', 4: 'DepthTest', 5: 'LightSetNo', 6: 'BlendMode', 7: 'CullMode', 8: 'shader numbers',
                 9: 'shader numbers', 10: 'shader numbers', 15: 'ReceiveShadow', 16: 'CastShadow', 18: 'TextureAlphaTestEnable'}
@@ -254,6 +263,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         base = texture(pane, worn.get(first, (10497, 10497))) if pane else -1
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
+        ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
+        if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
+                and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
+            lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
         shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
         light = s['colors'].get('lightColor')
         if shine and light and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)

@@ -460,6 +460,15 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     return pbr_input.material.base_color.rgb * lg.gleam.rgb * lg.gleam.w * mask * lit * (l.full / lg.light_ref);
 }
 
+// Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
+// direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
+// object_shading with a flat ramp; the light ramp these name is not drawn here.
+fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
+    let col = pbr_input.material.base_color.rgb;
+    let l = char_light(pbr_input);
+    return col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open) * (l.full / lg.light_ref);
+}
+
 // Let's Go character shading (BL-2946): see the top of this file.
 fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
@@ -910,6 +919,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(object_shading(in, pbr_input) + gleam(in, pbr_input), pbr_input.material.base_color.a);
     } else if ((lg.flags & F_FOLIAGE) != 0u) {
         out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
+    } else if (lg.base.w > 1.5) {
+        out.color = vec4<f32>(flat_shading(pbr_input), pbr_input.material.base_color.a);
+        if (lg.gleam.w > 0.0) {
+            out.color = vec4<f32>(out.color.rgb + gleam(in, pbr_input), out.color.a);
+        }
     } else {
         out.color = apply_pbr_lighting(pbr_input);
         if (lg.shadow.w > 1.5) {
