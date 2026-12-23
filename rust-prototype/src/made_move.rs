@@ -206,6 +206,32 @@ pub struct Emitter {
     pub bend: Option<[f32; 2]>,
     /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
     pub path: Vec<[f32; 4]>,
+    /// Brilliant Diamond: a colour said as two, the other end of each of the keys above; each particle takes its own share
+    /// between them for its whole life. `colour_pick`: each takes one colour of the keys instead of going through them.
+    pub colour_low: Vec<[f32; 4]>,
+    pub colour_2_low: Vec<[f32; 4]>,
+    pub alpha_low: Vec<[f32; 2]>,
+    pub alpha_2_low: Vec<[f32; 2]>,
+    pub colour_pick: bool,
+    /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
+    pub tint: Vec<[f32; 4]>,
+    pub tint_low: Vec<[f32; 4]>,
+    pub tint_alpha: Vec<[f32; 2]>,
+    pub tint_alpha_low: Vec<[f32; 2]>,
+    /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
+    pub combine: String,
+}
+
+/// How a particle's picture and its two colours make its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Combine {
+    /// The first colour where the picture is light, the second where it is dark.
+    #[default]
+    Mix,
+    /// The first colour times the picture.
+    Product,
+    /// That plus the second colour.
+    Add,
 }
 
 /// A mesh particle's mesh: points in the player's space, the picture's points from its top, triangles three numbers each.
@@ -218,6 +244,9 @@ pub struct MeshData {
 
 #[derive(Debug, Clone, Deserialize)]
 struct Move {
+    /// "bdsp": its colour numbers are screen values.
+    #[serde(default)]
+    game: String,
     rate: f32,
     end: f32,
     steps: Vec<Step>,
@@ -263,6 +292,8 @@ pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
 
 #[derive(Debug, Clone)]
 pub struct Made {
+    /// Its colour numbers are screen values (a Brilliant Diamond move).
+    screen: bool,
     pub rate: f32,
     pub end: f32,
     steps: Vec<Step>,
@@ -388,6 +419,18 @@ pub struct Sprite {
     pub blend: Blend,
     /// The colour of the picture's dark parts, where it is another one.
     pub second: Option<[f32; 3]>,
+    pub combine: Combine,
+    /// Its colours are screen values: they are put together with the picture as they are said, then made linear light.
+    pub screen: bool,
+}
+
+impl Sprite {
+    /// `rgba` as light: a screen value's colours decoded (values past 1 kept), alpha as it is.
+    pub fn linear(&self) -> [f32; 4] {
+        let [r, g, b, a] = self.rgba;
+        let light = |v: f32| if self.screen { v.max(0.).powf(2.2) } else { v };
+        [light(r), light(g), light(b), a]
+    }
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -578,7 +621,7 @@ impl Made {
         if file.format != 1 {
             return Err(format!("format {}", file.format));
         }
-        let Move { rate, end, mut steps, hits } = file.made;
+        let Move { game, rate, end, mut steps, hits } = file.made;
         if rate <= 0. || end <= 0. {
             return Err("no length".into());
         }
@@ -592,7 +635,7 @@ impl Made {
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
         steps.retain(|s| s.user.is_none_or(|u| u == user));
-        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
+        Ok(Made { screen: game == "bdsp", rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1162,21 +1205,42 @@ impl Made {
             let pos = Anchor { pos: world, yaw }.place(local);
             let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
             let bright = if e.bright > 0. { e.bright } else { 1. };
-            let colour = |a: usize| at_keys(&e.colour, t, a, 1.) * bright;
-            let rgba = [colour(1), colour(2), colour(3), at_keys(&e.alpha, t, 1, 1.)];
+            // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
+            let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
+            let between = |low: f32, high: f32| low + (high - low) * share;
+            let colour = |keys: &[[f32; 4]], low: &[[f32; 4]], a: usize| {
+                let high = at_keys(keys, at, a, 1.);
+                if low.is_empty() { high } else { between(at_keys(low, at, a, 1.), high) }
+            };
+            let alpha = |keys: &[[f32; 2]], low: &[[f32; 2]]| {
+                let high = at_keys(keys, t, 1, 1.);
+                if low.is_empty() { high } else { between(at_keys(low, t, 1, 1.), high) }
+            };
+            let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
+            let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
+            let rgba = [own[0], own[1], own[2], alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low)];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
-            let second = (!e.colour_2.is_empty() && e.picture.as_ref().is_some_and(|p| p.linear || e.mix))
-            .then(|| [1, 2, 3].map(|a| at_keys(&e.colour_2, t, a, 1.) * bright))
-            .filter(|c| c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02));
+            // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
+            let (combine, used) = match e.combine.as_str() {
+                "add" => (Combine::Add, true),
+                "mix" => (Combine::Mix, true),
+                "colour" | "picture" => (Combine::Product, false),
+                _ => (Combine::Mix, e.mix || e.picture.as_ref().is_some_and(|p| p.linear)),
+            };
+            let second = (used && !e.colour_2.is_empty())
+                .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i]))
+                .filter(|c: &[f32; 3]| if combine == Combine::Add { c.iter().any(|a| *a > 0.02) } else { c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02) });
+            // Nothing to add, or nothing that differs, leaves the first colour times the picture, or the mix of one colour.
+            let combine = if combine == Combine::Add && second.is_none() { Combine::Product } else { combine };
         let tint = self.particle_tint(frame);
         let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
-        out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second });
+        out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen });
         }
     }
 }
@@ -2307,6 +2371,35 @@ mod tests {
         assert_eq!((m.camera(5.).smooth, m.camera(25.).smooth), (false, true));
         assert!(m.shake(1.) > 0. && m.shake(3.) > 0. && m.shake(5.) < 0. && m.shake(9.) > 0.);
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
+    }
+
+    #[test]
+    fn a_brilliant_diamond_colour_is_a_screen_value() {
+        let of = |game: &str| {
+            let text = r#"{"format":1,"move":{"game":"GAME","rate":30,"end":30,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"colour":[[0,1,0.5,0]],"tint_alpha":[[0,0.5]]}]}}"#;
+            Made::parse(&text.replace("GAME", game)).expect("the made-up move reads").sprites(0., anchor)[0].linear()
+        };
+        let [r, g, b, a] = of("bdsp");
+        assert!((r - 1.).abs() < 1e-4 && (g - 0.214).abs() < 0.01 && b == 0. && a == 0.5, "{r} {g} {b} {a}");
+        assert_eq!(of("lgpe"), [1., 0.5, 0., 0.5]);
+    }
+
+    #[test]
+    fn the_second_colour_is_added_or_left_out_as_the_material_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":30,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"combine":"add","colour":[[0,1,1,0]],"colour_2":[[0,1,1,0]],"picture":{"file":"p","across":1,"down":1,"frames":1}},
+                {"count":1,"life":20,"combine":"picture","mix":true,"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
+                {"count":1,"life":20,"combine":"mix","colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"colour_2_low":[[0,0,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let born = m.sprites(0., anchor);
+        assert_eq!((born[0].second, born[0].combine), (Some([1., 1., 0.]), Combine::Add));
+        assert_eq!((born[1].second, born[1].combine), (None, Combine::Product));
+        // A colour said as two: between them, the particle's own.
+        let [x, y, z] = born[2].second.expect("mixed");
+        assert!((0. ..=1.).contains(&x) && y == 0. && z == 0. && born[2].combine == Combine::Mix);
     }
 
     #[test]

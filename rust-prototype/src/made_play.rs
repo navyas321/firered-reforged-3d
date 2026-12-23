@@ -13,7 +13,7 @@ use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
-use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
+use firered_native_prototype::made_move::{self, Anchor, Blend, Combine, Look, Shot};
 
 /// The game's numbers for a Pokemon's points that Let's Go's models name. No file of either game says which number is which
 /// name: 2 is the mouth (every voice and breath starts there); 4 over the head (powders and stones fall from it), 5 the middle of
@@ -135,14 +135,18 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
 pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
+    image_as(kit, server, picture, picture.linear)
+}
+
+/// The same, its stored values as they are when `linear` (a mask's, and every picture whose colours are screen values).
+fn image_as(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture, linear: bool) -> Handle<Image> {
     let path = format!("letsgo_effects/{}", picture.file);
-    let linear = picture.linear;
     kit.external
         .entry(format!("made:{}", picture.file))
         .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
@@ -360,19 +364,25 @@ pub(super) fn draw(
             }
             continue;
         }
-        // Two colours are laid on by the own material; subtracting and multiplying ones keep their one colour.
-        if let Some(second) = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) {
+        // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
+        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
+        let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = second.is_some() || s.screen && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen);
+        if own {
+            // With no second colour there is the first times the picture.
+            let combine = if second.is_some() { s.combine } else { Combine::Product };
+            let second = second.unwrap_or_default();
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen))
                 .or_insert_with(|| {
-                    let image = image_of(&mut kit, &server, picture);
+                    let image = image_as(&mut kit, &server, picture, picture.linear || s.screen);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
                     let added = if s.blend == Blend::Over { 0. } else { 1. };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(added, 0., 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(added, f32::from(combine as u8), f32::from(u8::from(s.screen)), 0.) };
                     twos.add(TwoColour { particle, picture: image })
                 })
                 .clone();

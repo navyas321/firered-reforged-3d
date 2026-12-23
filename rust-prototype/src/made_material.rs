@@ -22,7 +22,17 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
-    let colour = mix(p.second.rgb, p.first.rgb, t.rgb);
+    // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
+    var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
+    if (p.added.y > 1.5) {
+        colour = p.first.rgb * t.rgb + p.second.rgb;
+    } else if (p.added.y > 0.5) {
+        colour = p.first.rgb * t.rgb;
+    }
+    // z: the numbers are screen values: made linear light once put together.
+    if (p.added.z > 0.5) {
+        colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
+    }
     let alpha = clamp(t.a * p.first.a, 0.0, 1.0);
     // An added picture is given multiplied by its own alpha, with none to cover what is behind.
     if (p.added.x > 0.5) {
@@ -38,7 +48,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x above a half: added.
+    /// x above a half: added; y: the combine; z above a half: screen values.
     pub added: Vec4,
 }
 

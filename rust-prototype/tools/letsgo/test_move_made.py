@@ -333,6 +333,7 @@ def test_an_emitter_with_an_unread_colour_or_drawing_holds_its_move():
     held = lambda e: made.lacks(move, {'a.ptcl': [e]}, {})
     assert held({'unread': ['colour state']}) == ["an emitter's colour state is not read"]
     assert held({'draw': 'stretched'}) == ['an emitter drawn stretched is not drawn']
-    assert held({'combine': 'add', 'picture': {'quarter': True}}) == ['combined add is not drawn', 'quarter is not played']
+    assert held({'combine': 'add', 'picture': {'quarter': True}}) == ['quarter is not played']
+    assert held({'orbit': [0.1, 0, 0]}) == ['orbit is not played']
     assert held({'unread': ['noise'], 'combine': 'mix', 'draw': 'mesh'}) == []
 
