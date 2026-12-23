@@ -288,3 +288,15 @@ def test_a_wall_keeps_together_what_firered_joins():
     shut = {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
     far = close._flood(open_ - shut, {(0, 0)}, ())
     assert (6, 0) in far and (3, 5) not in far
+
+
+def test_a_walking_person_is_moved_with_his_walks():
+    """Pewter's guide: he stands on the wrong side of the line and walks from where he stands."""
+    walk = {"actor": 7, "kind": "turn", "ends": [{"from": [5, 0], "to": [0, 0]}]}
+    short = {"actor": 7, "kind": "short", "ends": [{"from": [5, 0], "to": [5, 1]}]}
+    one = case("cut", floor(".......", "....#.."), {"trees": [[3, 0]], "cells": {"npc:7": [5, 0]}, "walks": [walk, short]},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:7": ["warp:0,0"]})
+    assert close.widen([one]) == []
+    cell = one["layer"]["cells"]["npc:7"]
+    assert cell[0] <= 3 and cell != [5, 0]
+    assert walk["ends"] == [{"from": cell, "to": [0, 0]}] and short["ends"] == [{"from": cell, "to": [cell[0], cell[1] + 1]}]

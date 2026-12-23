@@ -148,6 +148,27 @@ def _walk(floor, sources, sinks, shun):
     return set()
 
 
+def _rewalk(layer, actor, was, to, floor):
+    """A walking person moved from `was` to `to`: the walks laid from his cell start at the new one (a short one takes its own steps from
+    there, another still ends where it did). -> whether every one can be walked; nothing is changed where not."""
+    new = []
+    for walk in layer.get("walks", []):
+        if walk.get("actor") != actor or walk.get("kind") == "still":
+            continue
+        for end in walk.get("ends", []):
+            if tuple(end["from"]) != was:
+                continue
+            at = tuple(end["to"])
+            if walk["kind"] == "short":
+                at = (at[0] + to[0] - was[0], at[1] + to[1] - was[1])
+            if at not in floor or (_walk(floor, {was}, {tuple(end['to'])}, ()) and not _walk(floor, {to}, {at}, ())):  # as walkable as before
+                return False
+            new.append((end, {"from": list(to), "to": list(at)}))
+    for end, now in new:
+        end.update(now)
+    return bool(new)
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
@@ -289,10 +310,12 @@ def widen_one(case):
         fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)]
         if not fits:
             left.append("%s has no cell on its own side" % ident)
-        elif ident in walkers:
-            left.append("%s walks and stands on the wrong side" % ident)
         else:
-            cell = min(fits, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            fits.sort(key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            cell = next((c for c in fits if ident not in walkers or _rewalk(layer, int(ident[4:]), at, c, case["floor"] | set(now))), None)
+            if cell is None:
+                left.append("%s walks and stands on the wrong side" % ident)
+                continue
             layer["cells"][ident] = list(cell)
             taken.add(cell)
     return left
