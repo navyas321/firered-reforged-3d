@@ -41,3 +41,34 @@ def test_a_boulder_no_push_moves_stands_on_the_nearest_cell_where_one_does():
     got = boulders.unstick(room, [(1, 6)], [up], [(3, 3)])[0]
     assert up <= boulders.ways(room, got, [(3, 3)]) and abs(got[0] - 1) + abs(got[1] - 6) == 3, "the nearest cell FireRed's push works from"
     assert boulders.unstick(room, [(3, 2)], [up], [(3, 3)]) == {}, "one that can be pushed stays"
+
+
+def test_the_fewest_shut_cells_are_opened_for_a_push_way():
+    """Victory Road 1F: one shut cell between two walked ones kept every boulder off the switch."""
+    floor = {(x, 0) for x in range(6)} - {(3, 0)}
+    assert boulders.opening(floor, {(3, 0), (2, 1)}, (1, 0), (4, 0), [(0, 0)]) == [(3, 0)]
+    assert boulders.opening(floor, {(2, 1)}, (1, 0), (4, 0), [(0, 0)]) is None
+    assert boulders.opening(floor | {(3, 0)}, set(), (1, 0), (4, 0), [(0, 0)]) == []
+    corner = {(0, 1), (1, 1), (2, 1)}  # pushed north: the pusher's own cell under the boulder is shut
+    assert boulders.opening(corner, {(1, 2), (2, 2), (2, 0)}, (2, 1), (2, 0), [(0, 1)]) == [(1, 2), (2, 0), (2, 2)]
+
+
+def test_one_who_stands_on_the_floor_is_no_floor_and_the_way_round_him_is_opened():
+    """The path check passed Victory Road with its trainers walked through."""
+    fr = {"tiles": [[0] * 6] * 3, "cells": [0] * 18, "behaviors": [0, 0, 0, 0, 0, boulders.HOLE] + [0] * 12,
+          "npcs": [{"local_id": 1, "at": [3, 0], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"},
+                   {"local_id": 2, "at": [1, 2], "graphics": "OBJ_EVENT_GFX_COOLTRAINER_M", "flag": "0"}], "warps": [{"at": [0, 0]}], "coords": []}
+    ground = {(x, 0) for x in range(6)}
+    cells = {"npc:1": [3, 0], "npc:2": [1, 0], "warp:0,0": [0, 0]}
+    opened = []
+    goals, got, bad, acts = boulders.lay(fr, ground, cells, [], None, {(x, 1) for x in range(6)}, opened)
+    assert not bad and opened and set(opened) <= {(x, 1) for x in range(6)} and got["hole:5,0"] == (5, 0)
+
+
+def test_where_walls_alone_do_not_do_it_the_blank_beside_the_floor_is_walked_too():
+    """Victory Road 2F: the cells beside the switch are no part of Let's Go's room."""
+    fr = {"tiles": [[0] * 6] * 2, "cells": [0] * 12, "behaviors": [0, 0, 0, 0, 0, boulders.HOLE] + [0] * 6,
+          "npcs": [{"local_id": 1, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"}], "warps": [{"at": [0, 0]}], "coords": []}
+    opened = []
+    goals, got, bad, acts = boulders.lay(fr, {(0, 0), (1, 0), (2, 0), (3, 0), (5, 0)}, {"npc:1": [2, 0], "warp:0,0": [0, 0]}, [], None, set(), opened, {(4, 0)})
+    assert not bad and opened == [(4, 0)] and got["hole:5,0"] == (5, 0)
