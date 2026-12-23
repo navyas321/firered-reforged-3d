@@ -276,8 +276,16 @@ struct Song {
 /// or a fanfare holding it makes no click.
 const MUSIC_SLEW: f32 = 1.0 / 2048.0;
 /// Eight voices at most, mixed at `OUT_RATE` into stereo samples; the song besides them.
+/// One sound of the place, going round.
+struct Ambient {
+    key: u32,
+    clip: Arc<Clip>,
+    gain: f32,
+    pos: f64,
+}
 #[derive(Default)]
 pub struct Mixer {
+    ambient: Vec<Ambient>,
     voices: Vec<Voice>,
     frame: u64,
     started: u64,
@@ -291,6 +299,15 @@ impl Mixer {
         Self::default()
     }
     /// A new game frame begins (the frame the duplicate rule counts in).
+    /// The sounds of the place, played round and round, each at its gain: (key, clip, gain). One left out stops; one that goes on keeps
+    /// its place in its wave. They are not among the eight voices.
+    pub fn set_ambient(&mut self, loops: &[(u32, Arc<Clip>, f32)]) {
+        let was = std::mem::take(&mut self.ambient);
+        self.ambient = loops.iter().filter(|l| l.1.frames() > 0).map(|(key, clip, gain)| {
+            let pos = was.iter().find(|a| a.key == *key).map_or(0., |a| a.pos);
+            Ambient { key: *key, clip: clip.clone(), gain: *gain, pos }
+        }).collect();
+    }
     pub fn begin_frame(&mut self) {
         self.frame += 1;
     }
@@ -435,6 +452,18 @@ impl Mixer {
             v.heads.retain(|h| h.pos >= 0.0 && h.pos < length as f64);
         }
         self.voices.retain(|v| !v.heads.is_empty());
+        for a in &mut self.ambient {
+            let (channels, length) = (usize::from(a.clip.channels), a.clip.frames());
+            let step = f64::from(a.clip.rate) / f64::from(OUT_RATE);
+            for f in 0..frames {
+                let i = a.pos as usize % length;
+                let frac = a.pos.fract() as f32;
+                let at = |idx: usize, c: usize| f32::from(a.clip.samples[(idx % length) * channels + c.min(channels - 1)]);
+                sum[f * 2] += (at(i, 0) + (at(i + 1, 0) - at(i, 0)) * frac) * a.gain;
+                sum[f * 2 + 1] += (at(i, 1) + (at(i + 1, 1) - at(i, 1)) * frac) * a.gain;
+                a.pos = (a.pos + step) % length as f64;
+            }
+        }
         if let Some(song) = &mut self.song {
             let channels = usize::from(song.clip.channels);
             let length = song.clip.frames();
@@ -702,6 +731,18 @@ impl Sounds {
         let gain = volume_gain(self.sound_volume);
         self.mixer.play(Play { key, kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
     }
+    /// The sounds of the place the player stands in, each by its wave's file and how loud it is there (`Mixer::set_ambient`), at the
+    /// effects' volume. One that does not read is silence.
+    pub fn ambient(&mut self, heard: &[(PathBuf, f32)]) {
+        let gain = volume_gain(self.sound_volume);
+        let loops: Vec<(u32, Arc<Clip>, f32)> = heard.iter().enumerate().filter_map(|(n, (path, loud))| {
+            let path = path.to_string_lossy().into_owned();
+            let clip = self.waves.entry(path.clone()).or_insert_with(|| std::fs::read(&path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone()?;
+            let key = path.bytes().fold(n as u32 ^ 0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+            (*loud > 0.).then_some((key, clip, loud * gain))
+        }).collect();
+        self.mixer.set_ambient(&loops);
+    }
     /// The effects asked for whose file is not in the installed set, each once (empty when no set is installed at all).
     pub fn missing_sounds(&self) -> &std::collections::BTreeSet<u16> {
         &self.missing
@@ -918,6 +959,25 @@ mod tests {
     }
     fn play(key: u32, clip: &Arc<Clip>) -> Play {
         Play { key, kind: Kind::Effect, clip: clip.clone(), gain: 1.0, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false }
+    }
+
+    #[test]
+    fn a_places_sound_goes_round_at_its_gain_and_stops_when_it_is_left() {
+        let mut m = Mixer::new();
+        let c = clip(4, OUT_RATE);
+        m.set_ambient(&[(1, c.clone(), 0.5)]);
+        let mut out = vec![0i16; 20];
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 4000), "ten frames of a wave of four: {out:?}");
+        assert_eq!(m.active(), 0, "no voice of the eight is taken");
+        m.set_ambient(&[(1, c, 0.25)]);
+        out.fill(0);
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 2000), "{out:?}");
+        m.set_ambient(&[]);
+        out.fill(0);
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 0));
     }
 
     #[test]

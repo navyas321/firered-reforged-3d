@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves};
+use firered_native_prototype::world_zone::{Heard, drawing, gate_pieces, leaves};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -254,6 +254,24 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor;
     *read = zone;
+}
+
+/// The sounds of the zone the player stands in, each as loud as it is where the player is; none in a battle.
+pub(super) fn zone_sounds(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, battle: Res<super::battle_screen::Screen>, mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mut read: Local<Option<(String, Vec<Heard>)>>) {
+    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+    let map = s.world.map(&s.game.map);
+    let heard: Vec<(PathBuf, f32)> = folder.filter(|_| !map.heights.is_empty() && !battle.active).map(|folder| {
+        let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        let (zone, own) = s.world.laid.as_deref().map_or((map.id.as_str(), cell), |laid| laid.file_at(&map.id, cell));
+        if read.as_ref().is_none_or(|r| r.0 != zone) {
+            *read = Some((zone.to_owned(), firered_native_prototype::world_zone::sounds(folder, zone)));
+        }
+        let by = Cell(cell.0 - own.0, cell.1 - own.1);
+        let (x, z) = (s.displayed.x - by.0 as f32, s.displayed.z - by.1 as f32);
+        read.iter().flat_map(|r| &r.1).map(|h| (h.wave.clone(), h.gain(x, z))).collect()
+    }).unwrap_or_default();
+    sound.sounds.ambient(&heard);
 }
 
 /// The healing machine's steps on the player its model came with.
