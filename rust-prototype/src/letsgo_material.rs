@@ -2935,7 +2935,7 @@ mod texture_count_tests {
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{"source":0},{"source":1}],"images":[{"uri":"../pictures/ab.ktx2"},{"bufferView":0}]}  "#, &path);
         let info = super::glb_info(&path).unwrap();
         let file = "letsgo/world/models/town.glb";
-        assert_eq!(super::texture_asset(file, &info.own, 0).to_string(), "letsgo/world/pictures/ab.ktx2");
+        assert_eq!(super::texture_asset(file, &info.own, 0), bevy::asset::AssetPath::from("letsgo/world/pictures/ab.ktx2"), "as paths: Windows writes its own slashes");
         assert_eq!(super::texture_asset(file, &info.own, 1).to_string(), "letsgo/world/models/town.glb#Texture1");
     }
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
