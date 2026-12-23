@@ -4,6 +4,9 @@ The model is the source's, whole: nothing is moved to any other game's plan. Its
 1 cell, y up), every material keeps every setting (make_materials) in `extras.lg_world`, and every picture it names is written once in
 `pictures/`, named by its content and the sampler it is read with, so two zones that wear a picture name one file.
 
+A material also carries `extras.lg`, the description the game's field shader draws from today (gf2glb.lg_extras, the one the scenery is made with),
+so a made zone is drawn with all the game draws already; `lg_world` holds every setting, drawn or not yet.
+
 An area's model holds several zones: each of its triangles goes to the one of them whose box its middle is in or nearest to, so none is lost
 past a wall and none is drawn twice.
 """
@@ -22,13 +25,14 @@ import gfpak  # noqa: E402
 import goes_on  # noqa: E402
 import make_materials  # noqa: E402
 import mips  # noqa: E402
+import scenery_kinds  # noqa: E402
 
 PICTURES = 'pictures'
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
 # A vertex attribute's kind in the source, and its name and width in the made file.
-ATTRIBUTES = {1: ('NORMAL', 3), 3: ('TEXCOORD_0', 2), 4: ('TEXCOORD_1', 2), 5: ('_UV2', 2), 6: ('_UV3', 2), 7: ('COLOR_0', 4)}
+ATTRIBUTES = {3: ('TEXCOORD_0', 2), 4: ('TEXCOORD_1', 2), 5: ('_UV2', 2), 6: ('_UV3', 2)}
 
 
 def distance(box, x, z):
@@ -68,8 +72,15 @@ def placed(bones, bone, p, direction=False):
 class Pictures:
     """The world's one folder of pictures: each written once under the name of its bytes and sampler."""
 
-    def __init__(self, world, source):
-        self.world, self.source, self.made = world, source, {}      # source(name) -> the PNG or KTX2 bytes, or None
+    def __init__(self, world, texdir):
+        self.world, self.texdir, self.made = world, texdir, {}      # texdir: the source's pictures as <name>.png
+
+    def source(self, name):
+        path = os.path.join(self.texdir, name + '.png')
+        if not os.path.isfile(path):
+            return None
+        with open(path, 'rb') as f:
+            return f.read()
 
     def uri(self, name, sampler):
         key = (name, json.dumps(sampler, sort_keys=True))
@@ -89,6 +100,19 @@ class Pictures:
                     os.replace(tmp, into)
                 self.made[key] = uri
         return self.made[key]
+
+
+class Textures:
+    """What gf2glb.lg_extras asks of the file it writes (`image(path)` and `img_index`), answered with the zone file's own textures."""
+
+    def __init__(self, texdir, texture):
+        self.texture, self.img_index = texture, {}
+
+    def image(self, path):
+        at = self.texture(os.path.splitext(os.path.basename(path))[0])
+        if at >= 0:
+            self.img_index[path] = at
+        return at
 
 
 def zone_glb(model, materials, pictures, zone, boxes):
@@ -113,36 +137,70 @@ def zone_glb(model, materials, pictures, zone, boxes):
         j['accessors'].append(a)
         return len(j['accessors']) - 1
 
-    def texture(name, params):
-        wraps = [WRAP.get(params.get(str(i), 0), 10497) for i in (1, 2)]
+    def texture(name, wraps, linear=False):
         sampler = dict(wrapS=wraps[0], wrapT=wraps[1], magFilter=9729, minFilter=9987)
-        uri = pictures.uri(name, sampler)
+        # A picture read as numbers (a normal map) is a file of its own: the game loads one path once, with one colour use.
+        uri = pictures.uri(name, dict(sampler, linear=True) if linear else sampler)
         if uri is None:
             if name not in missing:
                 missing.append(name)
             return -1
-        if (uri, *wraps) not in textures:
+        if (uri, *wraps, linear) not in textures:
             if sampler not in j['samplers']:
                 j['samplers'].append(sampler)
             j['images'].append(dict(uri='../' + uri, mimeType=mips.MIME, name=name))      # from models/<zone>.glb
             j['textures'].append(dict(source=len(j['images']) - 1, sampler=j['samplers'].index(sampler)))
-            textures[(uri, *wraps)] = len(j['textures']) - 1
-        return textures[(uri, *wraps)]
+            textures[(uri, *wraps, linear)] = len(j['textures']) - 1
+        return textures[(uri, *wraps, linear)]
 
-    def material(index):
-        if index not in made:
-            s = materials[index]
-            maps = [dict(slot=m['slot'], name=m['picture'], sampler=m['sampler'], texture=texture(m['picture'], m['sampler']) if m['picture'] else -1)
-                    for m in s['maps']]
-            out = dict(name=s['name'], pbrMetallicRoughness=dict(metallicFactor=0.0, roughnessFactor=1.0), extras=dict(lg_world=dict(s, maps=maps)))
-            first = next((m['texture'] for m in maps if m['texture'] >= 0), None)
-            if first is not None:
-                out['pbrMetallicRoughness']['baseColorTexture'] = dict(index=first)
-            if s['switches'].get('DiscardEnable'):
-                out['alphaMode'] = 'MASK'
-            made[index] = len(j['materials'])
-            j['materials'].append(out)
-        return made[index]
+    def wraps_of(params):
+        return tuple(WRAP.get(params.get(str(i), 0), 10497) for i in (1, 2))
+
+    def material(index, sampler):
+        """The made material of source material `index` drawn with `sampler` as its first picture (gf2glb.choose)."""
+        if (index, sampler) in made:
+            return made[index, sampler]
+        s, source = materials[index], model['materials'][index]
+        shader = source['shader'] or ''
+        worn = {m['picture']: wraps_of(m['sampler']) for m in s['maps'] if m['picture']}
+        maps = [dict(slot=m['slot'], name=m['picture'], sampler=m['sampler'], texture=texture(m['picture'], wraps_of(m['sampler'])) if m['picture'] else -1)
+                for m in s['maps']]
+        shim = Textures(pictures.texdir, lambda name: texture(name, worn.get(name, (10497, 10497))))
+        if sampler == 'TREE':
+            first = gf2glb.tree_texture(model, source, pictures.texdir)
+        else:
+            first = gf2glb.tex_name(model, source, sampler) if sampler else None
+        lg = gf2glb.lg_extras(shim, model, source, shader, pictures.texdir, first)
+        if scenery_kinds.is_foliage(source['name']):
+            lg['foliage'] = 1
+        for slot in mips.RAMP_SLOTS.get(lg['kind'], ()):      # a light ramp is read clamped: a texture of its own, the picture's other wearers keep theirs
+            if lg['tex'][slot] >= 0:
+                lg['tex'][slot] = texture(j['images'][j['textures'][lg['tex'][slot]]['source']]['name'], (mips.CLAMP_TO_EDGE,) * 2)
+        base = texture(first, worn.get(first, (10497, 10497))) if first else -1
+        mask = bool(s['switches'].get('DiscardEnable') or s['switches'].get('TextureAlphaTestEnable') or s['values'].get('BlendMode', 0) == 5)
+        pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
+        if base >= 0:
+            pbr['baseColorTexture'] = dict(index=base)
+        elif 'Base_Color2' in s['colors']:      # lift the deep base colour towards the bright in-game surface tone (gf2glb)
+            pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
+        out = dict(name=s['name'], pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
+                   extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
+        normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
+        if normal and s['switches'].get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
+            at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
+            if at >= 0:
+                out['normalTexture'] = dict(index=at)
+        # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
+        if s['switches'].get('CastShadow') is False:
+            lg['no_cast'] = 1
+        if s['switches'].get('ReceiveShadow') is False:
+            lg['no_receive'] = 1
+        if mask:
+            out['alphaMode'] = 'MASK'
+            out['alphaCutoff'] = min(lg['discard'] if lg['discard'] > 0 else 0.5, 0.6)
+        made[index, sampler] = len(j['materials'])
+        j['materials'].append(out)
+        return made[index, sampler]
 
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
@@ -150,33 +208,56 @@ def zone_glb(model, materials, pictures, zone, boxes):
         bones = model['bones']
         area = [placed(bones, group['bone'], v[:3]) for v in cols[0]]      # Let's Go units, the area's own frame
         pos = [(x / UNITS - ox, y / UNITS, z / UNITS - oz) for x, y, z in area]
-        primitives = []
+        normals = [placed(bones, group['bone'], v[:3], direction=True) for v in cols[1]] if 1 in cols else [(0.0, 1.0, 0.0)] * n
+        colours = [tuple(c / 255.0 for c in v[:4]) for v in cols[7]] if 7 in cols else None
+        tree = {v for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith('FieldTreeShader') for v in p['faces']}
+        if tree:
+            normals = gf2glb.canopy_normals(area, normals, tree)      # a crown shades as one soft mass (ours, design 9b)
+            if colours:      # D-505: a tree's black vertex with alpha 0 paints nothing; S-27: a ramp-drawn tree takes no vertex colour
+                ramp = {v for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '') in ('FieldTreeShader04', 'FieldTreeShader05')
+                        for v in p['faces']}
+                colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp or (v in tree and c[3] < 0.02 and max(c[:3]) < 0.02) else c for v, c in enumerate(colours)]
+        # (source material, first picture, soil layer) -> the corners of its triangles
+        prims = {}
         for poly in mesh['polys']:
-            if (model['materials'][poly['material']]['shader'] or '') in SKIPPED:
+            source = model['materials'][poly['material']]
+            shader = source['shader'] or ''
+            if shader in SKIPPED:
                 continue
             f = poly['faces']
-            kept = []
             for t in range(0, len(f) - 2, 3):
                 tri = f[t:t + 3]
                 mid = [sum(area[v][c] for v in tri) / 3 / UNITS for c in (0, 2)]
-                if owner(boxes, *mid) == zone:
-                    kept.append(tri)
-            if not kept:
-                continue
-            order = sorted({v for tri in kept for v in tri})      # this primitive's own vertices alone
-            at = {v: i for i, v in enumerate(order)}
-            attributes = dict(POSITION=acc([pos[v] for v in order], 3, target=34962, minmax=True))
-            for kind, (name, width) in ATTRIBUTES.items():
-                if kind not in cols:
+                if owner(boxes, *mid) != zone:
                     continue
-                rows = [tuple(cols[kind][v][:width]) for v in order]
-                if kind == 1:
-                    rows = [placed(bones, group['bone'], r, direction=True) for r in rows]
-                if kind == 7:
-                    rows = [tuple(c / 255.0 for c in r) for r in rows]
-                attributes[name] = acc(rows, width, target=34962)
-            primitives.append(dict(attributes=attributes, material=material(poly['material']),
-                                   indices=acc([at[v] for tri in kept for v in tri], 1, comp=5125, target=34963)))
+                up = sum(normals[v][1] for v in tri) / 3
+                ground = shader.startswith('FieldGroundShader')
+                first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
+                prims.setdefault((poly['material'], first, False), []).extend(tri)
+                if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
+                    prims.setdefault((poly['material'], gf2glb.choose(shader, source, model, up, 1.0)[0], True), []).extend(tri)
+        primitives = []
+        for (index, first, soil), corners in prims.items():
+            order = sorted(set(corners))      # this primitive's own vertices alone
+            at = {v: i for i, v in enumerate(order)}
+            lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
+            attributes = dict(POSITION=acc([(pos[v][0], pos[v][1] + lift, pos[v][2]) for v in order], 3, target=34962, minmax=True),
+                              NORMAL=acc([normals[v] for v in order], 3, target=34962))
+            for kind, (name, width) in ATTRIBUTES.items():
+                if kind in cols:
+                    attributes[name] = acc([tuple(cols[kind][v][:width]) for v in order], width, target=34962)
+            if colours:
+                attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
+                                            target=34962)
+            mid_ = material(index, first)
+            if soil:
+                if (mid_, 'soil') not in made:
+                    layer = dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_soil', alphaMode='BLEND')
+                    layer.pop('alphaCutoff', None)
+                    made[mid_, 'soil'] = len(j['materials'])
+                    j['materials'].append(layer)
+                mid_ = made[mid_, 'soil']
+            primitives.append(dict(attributes=attributes, material=mid_, indices=acc([at[v] for v in corners], 1, comp=5125, target=34963)))
         if primitives:
             j['meshes'].append(dict(primitives=primitives))
             j['nodes'].append(dict(name=bones[group['bone']]['name'] if group['bone'] < len(bones) else 'mesh', mesh=len(j['meshes']) - 1))
@@ -192,8 +273,8 @@ def zone_glb(model, materials, pictures, zone, boxes):
 
 
 def read_source(romfs, source, work):
-    """(model, materials, pictures' source) of a zone's `source`: {"pack": "<area>/<model>"} in the field's area packs, or {"room":
-    "<folder>/<model>"} among the loose field models, with the pictures the pack or folder holds (decoded into `work`)."""
+    """(model, materials, the folder of pictures) of a zone's `source`: {"pack": "<area>/<model>"} in the field's area packs, or {"room":
+    "<folder>/<model>"} among the loose field models, with the pictures the pack or folder holds (decoded into a folder under `work`)."""
     if 'pack' in source:
         area, name = source['pack'].split('/')
         field = os.path.join(romfs, 'bin', 'archive', 'field')
@@ -216,13 +297,79 @@ def read_source(romfs, source, work):
     for sheet in sheets:
         bntx.export(sheet, out)
 
-    def picture(wanted):
-        path = os.path.join(out, wanted + '.png')
-        if not os.path.isfile(path):
+    return gfbmdl.load(data), make_materials.settings(data), out
+
+
+def read_placed(romfs, work):
+    """The placed objects' models (bin/archive/field/buildmodel.gfpak): `get(name)` -> (model, materials) or None, and the folder of their pictures."""
+    path = os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')
+    files, keys = gfpak.read(path), gfpak.name_hashes(path)
+    out = tempfile.mkdtemp(dir=work)
+    for _, d in files:
+        if d[:4] == b'BNTX':
+            bntx.export(d, out)
+
+    def get(name):
+        k = keys.get(gfpak.fnv1a64(name))
+        return None if k is None else (gfbmdl.load(files[k][1]), make_materials.settings(files[k][1]))
+
+    return get, out
+
+
+class Pieces:
+    """Every placed object's model once, as pieces/<its content>.glb: its own frame, in cells, its pictures in the folder all models share."""
+
+    def __init__(self, romfs, world, work):
+        self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
+
+    def piece(self, name):
+        """(the piece's path in the world folder, the pictures it names), or None when the files hold no model `name`."""
+        if name in self.made:
+            return self.made[name]
+        if self.source is None:      # read when the first zone places something
+            get, texdir = read_placed(self.romfs, self.work)
+            self.source = get, Pictures(self.world, texdir)
+        get, pictures = self.source
+        found = get(name)
+        if found is None:
+            self.made[name] = None
             return None
-        with open(path, 'rb') as f:
-            return f.read()
-    return gfbmdl.load(data), make_materials.settings(data), picture
+        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(self.world, uri), data)
+        self.made[name] = uri, worn(data), missing
+        return self.made[name]
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
+
+
+def worn(data):
+    """The pictures a made model names, as paths in the world folder."""
+    n = struct.unpack_from('<I', data, 12)[0]
+    return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
+
+
+def place(zone, pieces, log):
+    """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
+    out, files = [], set()
+    for spot in zone.get('spots', []):
+        if not spot.get('model'):
+            continue
+        made = pieces.piece(spot['model'])
+        if made is None:
+            log('world: %s: no model %s, not placed' % (spot['id'], spot['model']))
+            continue
+        uri, pictures, missing = made
+        if missing:
+            log('world: %s names picture(s) its files do not hold: %s' % (spot['model'], ', '.join(missing)))
+        files.update([uri], pictures)
+        out.append(dict(model=uri, at=spot['at'], turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])))
+    return out, files
 
 
 def zones_of(world):
@@ -237,33 +384,42 @@ def zones_of(world):
 
 
 def make_world(romfs, world, work, log=print):
-    """models/<zone>.glb for every zone file that has a `source`. A zone a stopped run finished (its record in `.made`, every file at its size) is
-    taken as it is (goes_on). Returns the zones made now."""
+    """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
+    pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
+    Returns the zones made now."""
     zones = zones_of(world)
+    held = {name: hashlib.sha256(json.dumps(zone, sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
     sources = {}
     for name, zone in zones.items():
-        if zone.get('source'):
-            sources.setdefault(json.dumps(zone['source'], sort_keys=True), {})[name] = (*zone['origin'], zone['width'], zone['height'])
-    made = []
-    os.makedirs(os.path.join(world, 'models'), exist_ok=True)
+        source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
+        sources.setdefault(source, {})[name] = (*zone['origin'], zone['width'], zone['height'])
+    made, pieces = [], Pieces(romfs, world, work)
     for key, boxes in sources.items():
-        left = [z for z in boxes if not (goes_on.on() and goes_on.read_model(world, z))]
+        left = []
+        for name in boxes:
+            record = goes_on.read_model(world, name) if goes_on.on() else None
+            if not record or record[0] != held[name]:
+                left.append(name)
         if not left:
             continue
-        model, materials, source = read_source(romfs, json.loads(key), work)
-        pictures = Pictures(world, source)
+        if key:
+            model, materials, texdir = read_source(romfs, json.loads(key), work)
+            pictures = Pictures(world, texdir)
         for name in left:
-            data, missing = zone_glb(model, materials, pictures, name, boxes)
-            path = os.path.join(world, 'models', name + '.glb')
-            with open(path + '.part', 'wb') as f:
-                f.write(data)
-            os.replace(path + '.part', path)
-            n = struct.unpack_from('<I', data, 12)[0]
-            worn = [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
-            if missing:
-                log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
+            files = set()
+            if key:
+                data, missing = zone_glb(model, materials, pictures, name, boxes)
+                write(os.path.join(world, 'models', name + '.glb'), data)
+                files.update(['models/%s.glb' % name], worn(data))
+                if missing:
+                    log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
+            placed_, used = place(zones[name], pieces, log)
+            if placed_:
+                write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
+                files.update(['models/%s.json' % name], used)
             if goes_on.on():
-                goes_on.record_model(world, name, {}, ['models/%s.glb' % name] + worn)
-            made.append(name)
-            log('world: %s made (%d pictures)' % (name, len(worn)))
+                goes_on.record_model(world, name, held[name], files)
+            if files:
+                made.append(name)
+                log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
     return made

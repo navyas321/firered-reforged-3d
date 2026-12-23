@@ -1,0 +1,90 @@
+"""A zone's spots (FORM.md) from the rows of Let's Go's placement lists. Pure: rows are what source.rows() gives, in the area's frame."""
+import math
+import re
+
+from .zones import CELL, WorldError, facing
+
+# placement list number -> (kind of spot, what the kind's own keys are)
+KINDS = {1: 'person', 15: 'trainer', 13: 'item', 17: 'a', 14: 'step', 24: 'heal', 2: 'object', 26: 'object', 5: 'plant'}
+FACED = ('person', 'trainer', 'heal')
+MODELLED = ('object', 'plant')
+
+
+def name_of(path):
+    return path.replace('\\', '/').rsplit('/', 1)[-1]
+
+
+def model_of(strings):
+    return next((name_of(s) for s in strings if s.endswith('.gfbmdl')), None)
+
+
+def patch_of(strings):
+    """The name of the collision file of a row that is a patch of tall grass, or None."""
+    return next((name_of(s) for s in strings if re.search(r'_enc_?\d*\.gfbcol$', s) and name_of(s) != 'sky_enc.gfbcol'), None)     # that one is met flying
+
+
+def covered(at, size, turn):
+    """The cells whose middle a box of `size` [x, z] cells about `at`, turned `turn` degrees, holds; the cell under `at` when none."""
+    w, d = size if int(round(turn / 90.0)) % 2 == 0 else (size[1], size[0])
+    xs = [i for i in range(math.floor(at[0] - w / 2), math.ceil(at[0] + w / 2)) if at[0] - w / 2 - 0.01 <= i + 0.5 <= at[0] + w / 2 + 0.01]
+    zs = [i for i in range(math.floor(at[1] - d / 2), math.ceil(at[1] + d / 2)) if at[1] - d / 2 - 0.01 <= i + 0.5 <= at[1] + d / 2 + 0.01]
+    xs, zs = xs or [math.floor(at[0])], zs or [math.floor(at[1])]
+    return [[x, z] for z in zs for x in xs]
+
+
+def spots(zone, lists, origin, width, height):
+    """`lists` {list number: rows}. The number <n> of an id counts the rows of the kind in the file's order, those left out included, so
+    an id stays the same however much of a zone is read. A row with no place, or outside the zone's grid, is left out."""
+    out, count = [], {}
+    for number in sorted(KINDS):
+        kind = KINDS[number]
+        for row in lists.get(number, []):
+            n = count.get(kind, 0)
+            count[kind] = n + 1
+            if row is None:
+                continue
+            x, y, z = (row['at'][0] / CELL - origin[0], row['at'][1] / CELL, row['at'][2] / CELL - origin[1])
+            cell = [math.floor(x), math.floor(z)]
+            if not (0 <= cell[0] < width and 0 <= cell[1] < height):
+                continue
+            s = {'id': '%s:%s:%d' % (zone, kind, n), 'kind': kind, 'cell': cell, 'at': [round(x, 3), round(y, 3), round(z, 3)]}
+            if kind in FACED:
+                s['facing'] = facing(row['yaw'])
+            if kind == 'person':
+                pose = next((t for t in row['strings'] if '.' not in t and '/' not in t), None)
+                if pose:
+                    s['pose'] = pose
+            if kind == 'step':
+                size = row['size'] or (CELL, CELL)
+                s['cells'] = [c for c in covered((x, z), (size[0] / CELL, size[1] / CELL), row['yaw'] + row['turn'])
+                              if 0 <= c[0] < width and 0 <= c[1] < height]
+            if kind in MODELLED:
+                model = model_of(row['strings'])
+                if model is None:
+                    continue
+                s.update(model=model, turn=round(row['yaw'], 3), scale=[round(v, 4) for v in row['scale']])
+            out.append(s)
+    return out
+
+
+def patches(lists, origin, collision_of):
+    """The triangles of the zone's tall grass, placed in the area's frame. `lists` {5: rows}; `collision_of(name)` gives the meshes of a
+    patch's collision file."""
+    out = []
+    for row in lists.get(5, []):
+        name = row and patch_of(row['strings'])
+        if not name:
+            continue
+        meshes = collision_of(name)
+        if not meshes:
+            raise WorldError('the tall grass %s is not in the files' % name)
+        a = math.radians(row['yaw'])
+        for _, triangles in meshes:
+            p = triangles * row['scale']
+            x, z = p[:, :, 0], p[:, :, 2]
+            placed = p.copy()
+            placed[:, :, 0] = x * math.cos(a) + z * math.sin(a) + row['at'][0]
+            placed[:, :, 1] = p[:, :, 1] + row['at'][1]
+            placed[:, :, 2] = z * math.cos(a) - x * math.sin(a) + row['at'][2]
+            out += list(placed)
+    return out
