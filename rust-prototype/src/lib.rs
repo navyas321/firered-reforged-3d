@@ -648,6 +648,10 @@ pub struct Map {
     /// before them has none.
     #[serde(default)]
     pub dynamic_warps: Vec<Cell>,
+    /// A laid zone's cells whose way out is one of FireRed's doors (MB_WARP_DOOR): the zone's door cell keeps its arrow, and the way
+    /// taken sounds as a door (world_layer.rs).
+    #[serde(skip)]
+    pub warp_doors: Vec<Cell>,
     pub source: String,
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
@@ -1006,6 +1010,7 @@ impl Map {
             shipped: Default::default(),
             metatile_attributes: None,
             dynamic_warps: Vec::new(),
+            warp_doors: Vec::new(),
             source: String::new(),
             heights: Vec::new(),
             door_faces: Vec::new(),
@@ -1396,6 +1401,7 @@ impl Map {
             on_layout: None,
             first_layout: None,
             dynamic_warps: Vec::new(),
+            warp_doors: Vec::new(),
         }
     }
 }

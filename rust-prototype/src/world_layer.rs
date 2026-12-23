@@ -1056,11 +1056,11 @@ mod tests {
     #[test]
     fn a_way_that_is_firered_s_door_sounds_as_one() {
         let (world, heard) = sounds_out(0x69);
-        assert_eq!(world.map("town").door_sounds, [Cell(2, 0)]);
+        assert_eq!(world.map("town").warp_doors, [Cell(2, 0)]);
         assert!(heard.contains(&"door") && !heard.contains(&"exit"), "{heard:?}");
-        assert!(world.map("house").door_sounds.is_empty(), "the way back out is a mat");
+        assert!(world.map("house").warp_doors.is_empty(), "the way back out is a mat");
         let (world, heard) = sounds_out(0x60);
-        assert!(world.map("town").door_sounds.is_empty());
+        assert!(world.map("town").warp_doors.is_empty());
         assert!(heard.contains(&"exit") && !heard.contains(&"door"), "{heard:?}");
     }
 
