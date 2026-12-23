@@ -16,7 +16,7 @@ Then copy those folders into the assets/ folder next to the game exe (see README
 Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
-import importlib.util, json, os, subprocess, sys, tempfile, threading, time
+import importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -319,6 +319,8 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         t.start()
     for t in threads:
         t.join()
+    if share_dir:
+        shutil.rmtree(share_dir, ignore_errors=True)      # every stage has ended, passed or failed: nothing reads its share now
     if failures:
         raise failures[0]
 
