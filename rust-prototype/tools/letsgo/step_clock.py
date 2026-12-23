@@ -118,6 +118,30 @@ def clock_line(name, event, t, seconds=None):
     return 'field clock: %s %s %s' % (name, event, clock_text(t)) + ('' if seconds is None else ', %.1f s' % seconds)
 
 
+class Laps:
+    """Where one map's minutes of a pass go: `lap(rule)` gives the rule the time since the lap before (or since the start)."""
+
+    def __init__(self, now=time.time):
+        self.now, self.seconds, self.since = now, {}, now()
+
+    def lap(self, rule):
+        t = self.now()
+        self.seconds[rule] = self.seconds.get(rule, 0.0) + t - self.since
+        self.since = t
+
+
+def rule_lines(step, maps_seconds, began):
+    """One `field clock:` line for each rule of a pass, most first: `maps_seconds` is each map's `Laps.seconds`. The time is the workers'
+    seconds added up over the maps (with 4 workers the run's own minutes are about a quarter of it), and `began` the pass's start."""
+    total, maps = {}, {}
+    for one in maps_seconds:
+        for rule, s in one.items():
+            total[rule] = total.get(rule, 0.0) + s
+            maps[rule] = maps.get(rule, 0) + 1
+    return ['field clock: %s rule %s began %s, %.1f worker minutes over %d map(s)' % (step, rule, clock_text(began), total[rule] / 60.0, maps[rule])
+            for rule in sorted(total, key=lambda r: (-total[r], r))]
+
+
 def clock_text(t):
     return time.strftime('%H:%M:%S', time.localtime(t)) + ('%.1f' % (t % 1))[1:]
 
