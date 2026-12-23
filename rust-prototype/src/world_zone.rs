@@ -1383,6 +1383,31 @@ mod tests {
         }
     }
 
+    /// An added place (a zone with no Let's Go model) stands its people, things and the player on its own cells' heights.
+    #[test]
+    fn a_person_on_a_raised_cell_of_an_added_zone_stands_at_its_height() {
+        let mut mesa = zone("mesa", &["...", "...", "..."]);
+        mesa.heights = vec![vec![0, 0, 0], vec![0, 100, 100], vec![0, 100, 100]];
+        let world = ZonePlaces(vec![mesa]).world(&|_, _| true).unwrap();
+        let map = world.map("mesa");
+        assert_eq!(height_at(map, 2., 2.), Some(1.), "on the raised cell");
+        assert_eq!(height_at(map, 0., 0.), Some(0.), "on the ground");
+    }
+
+    /// Two levels of an added zone are walked between by stairs and left by a hop off a ledge.
+    #[test]
+    fn rock_stairs_join_two_levels_of_an_added_zone() {
+        let mut slope = zone("slope", &["...", "...", "vv.", "..."]);
+        slope.heights = vec![vec![100; 3], vec![100; 3], vec![50, 50, 50], vec![0; 3]];
+        let world = ZonePlaces(vec![slope]).world(&|_, _| true).unwrap();
+        let at = |x, y, way| collision(&world, "slope", Cell(x, y), 3, way);
+        assert_eq!(at(2, 1, SOUTH), Collision::None, "down the stairs");
+        assert_eq!(at(2, 2, SOUTH), Collision::None, "off their foot");
+        assert_eq!(at(2, 2, NORTH), Collision::None, "up them");
+        assert_eq!(at(0, 1, SOUTH), Collision::Ledge, "the hop off the upper level");
+        assert_eq!(at(0, 3, NORTH), Collision::Impassable, "no way back up the ledge");
+    }
+
     /// A ledge with no cell to land on is a wall: nobody is jumped into the rock behind it.
     #[test]
     fn a_ledge_with_nowhere_to_land_is_a_wall() {

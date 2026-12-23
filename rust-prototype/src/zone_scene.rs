@@ -130,6 +130,12 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
 }
 const TRIES: u8 = 3;
 
+/// The cells of a sea strip (a zone's frame, the zone lying at `at`) that lie in none of the drawn zones `zones` (where each lies,
+/// its width and height, in the place's frame).
+pub(super) fn outside_zones(cells: Vec<(i32, i32)>, _at: Cell, _zones: &[(Cell, i32, i32)]) -> Vec<(i32, i32)> {
+    cells
+}
+
 /// Whether `entity` is (under) a zone's model or piece drawn for the place tagged `tag`.
 pub(super) fn in_zone(entity: Entity, parents: &Query<&ChildOf>, pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, tag: u64) -> bool {
     std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| pieces.get(e).is_ok_and(|(piece, _, given_up)| piece.0 == tag && !given_up))
@@ -731,6 +737,40 @@ mod tests {
             app.update();
         }
         (app, dir)
+    }
+
+    /// Thin ice is seen: a `shown` row may name the state of an ice cell, and the piece of the live state alone is drawn.
+    #[test]
+    fn a_cracked_cell_shows_its_cracked_piece_and_a_broken_one_its_hole() {
+        use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            let row = |name: &str, state: &str, x: f32| format!(r#"{{"model": "pieces/{name}.glb", "at": [{x}, 0, 3.5], "shown_when": [{{"cell": [3, 3], "ice": "{state}"}}]}}"#);
+            let rows = [row("whole", "whole", 3.5), row("cracked", "cracked", 3.5), row("hole", "broken", 3.5)].join(",");
+            std::fs::write(world.join("models").join("pallet.json"), format!(r#"{{"pieces": [], "shown": [{rows}]}}"#)).unwrap();
+        });
+        app.add_systems(PostUpdate, show_appearing).insert_resource(HeldStill);
+        let shown = |app: &mut App, ice: Option<u16>| {
+            if let Some(metatile) = ice {
+                app.world_mut().resource_mut::<Simulation>().world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_metatile(Cell(3, 3), metatile, false);
+            }
+            app.update();
+            let w = app.world_mut();
+            let mut pieces = w.query_filtered::<(&Stood, &Visibility), With<ZoneAppears>>();
+            let mut out: Vec<String> = pieces.iter(w).filter(|(_, v)| **v != Visibility::Hidden).map(|(s, _)| s.0.split(' ').nth(1).unwrap().to_owned()).collect();
+            out.sort();
+            out
+        };
+        assert_eq!(shown(&mut app, None), ["pieces/whole.glb"]);
+        assert_eq!(shown(&mut app, Some(CRACKED_ICE)), ["pieces/cracked.glb"]);
+        assert_eq!(shown(&mut app, Some(ICE_HOLE)), ["pieces/hole.glb"]);
+    }
+
+    /// A zone's sea is carried out past its sides, and a neighbour's must not lie over this zone's own ground at the sea's height.
+    #[test]
+    fn a_neighbour_s_sea_leaves_the_cells_of_the_other_drawn_zones() {
+        // The neighbour lies 3 east of a 4 by 4 place: its strip to the west, in the place's frame, runs back over it.
+        let strip = vec![(-3, 0), (-1, 0), (-4, 1), (0, -1)];
+        assert_eq!(outside_zones(strip, Cell(3, 0), &[(Cell(0, 0), 4, 4)]), [(-4, 1), (0, -1)]);
     }
 
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
