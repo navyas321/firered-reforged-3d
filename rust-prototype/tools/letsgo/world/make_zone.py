@@ -1098,7 +1098,8 @@ def made_blocked(rows, zone, pieces, log):
             out.append(dict(model=made[0], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
             continue
-        worn_dress = dress('town' if outdoor and what == 'tree' else 'cave' if outdoor else zone.get('kind'))
+        # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
+        worn_dress = dress('town' if outdoor and what == 'tree' else 'cave' if outdoor or zone.get('kind') == 'cave' else 'room')
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
     for letter, cells in sorted(lines.items()):
