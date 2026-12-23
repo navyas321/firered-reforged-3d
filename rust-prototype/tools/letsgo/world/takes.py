@@ -2,9 +2,8 @@
 The rules are the game's own (src/world_zone.rs): `read` and `taken` leave out a zone they cannot read, and `map_noting` draws one with a fault
 (a door to no zone or outside the grid is dropped, a blocked door cell is opened, a door arriving past its zone and grass outside the grid are
 not taken). Not held here: what the game leaves out of a zone's layer (src/world_layer.rs). A zone FireRed uses (it has a layers file)
-must have a walked cell, its layer's opened cells counted. Every zone's start (the first `.` cell, else the first of `shut`) must be
-walkable as the zone's file and its doors leave it: the game checks it before any layer applies (World::validate, "Blocked spawn"). This is
-the one copy of these rules in the repository."""
+must have a walked cell, its layer's opened cells counted. A start nothing walks is no fault: the game opens or moves it (`started`). This
+is the one copy of these rules in the repository."""
 import json
 import os
 
@@ -84,14 +83,8 @@ def _faults(zone, zones, layer):
     if layer is not None:
         for part in [layer] + list(layer.get('also') or []):
             opened |= {tuple(c) for c in part.get('open') or []}
-    walked = any('.' in r for r in zone['cells'])
-    if not walked:
-        start = next((tuple(c) for c in zone.get('shut', []) if _inside(zone, *c)), None)
-        # (a door on a blocked cell is opened before the check)
-        if start not in {tuple(c) for d in zone.get('doors', []) if d['to'] in zones for c in d['cells']}:
-            out.append('its start is not walkable')
-        if layer is not None and not opened:
-            out.append('no walked cell')
+    if layer is not None and not opened and not any('.' in r for r in zone['cells']):
+        out.append('no walked cell')
     counts = dict.fromkeys(('door to no zone', 'door cell blocked', 'door outside it', 'door arriving past', 'grass cell outside it'), 0)
     counts['grass cell outside it'] = sum(1 for c in zone.get('grass', []) if not _inside(zone, *c))
     for door in zone.get('doors', []):
