@@ -127,11 +127,29 @@ struct Index {
     start: Start,
 }
 
+/// The zones the game can take, and a line for each it cannot (D-1543: one zone never refuses the world). One is left out at a time:
+/// a join or a door to it goes with it, so what stays is judged again.
+fn taken(mut zones: Vec<Zone>) -> (Vec<Zone>, Vec<String>) {
+    let mut left = Vec::new();
+    loop {
+        let mut seen = std::collections::HashSet::new();
+        let fault = zones.iter().enumerate().find_map(|(i, zone)| {
+            let fault = if seen.insert(zone.zone.clone()) { zone.map(&zones).err() } else { Some(format!("Zone {}: listed twice", zone.zone)) };
+            fault.map(|e| (i, format!("zone {} left out: {e}", zone.zone)))
+        });
+        let Some((i, line)) = fault else { return (zones, left) };
+        zones.remove(i);
+        left.push(line);
+    }
+}
+
 /// The made world: its zones and where a walk of the world alone begins.
 #[derive(Debug)]
 pub struct Made {
     pub zones: Vec<Zone>,
     pub start: (String, Cell),
+    /// A line for each zone the game could not take, with its cause.
+    pub left: Vec<String>,
 }
 
 fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -145,14 +163,24 @@ pub fn read(folder: &Path) -> Result<Made, String> {
     if index.format != 1 {
         return Err(format!("The world's form {} is not one the game reads", index.format));
     }
-    let zones = index.zones.iter().map(|z| {
-        let zone: Zone = parsed(&folder.join("zones").join(format!("{z}.json")))?;
-        if zone.zone != *z {
-            return Err(format!("Zone {z}: its file names {}", zone.zone));
+    let (mut zones, mut left) = (Vec::new(), Vec::new());
+    for z in &index.zones {
+        match parsed::<Zone>(&folder.join("zones").join(format!("{z}.json"))) {
+            Err(e) => left.push(format!("zone {z} left out: {e}")),
+            Ok(zone) if zone.zone != *z => left.push(format!("zone {z} left out: its file names {}", zone.zone)),
+            Ok(zone) => zones.push(zone),
         }
-        Ok(zone)
-    }).collect::<Result<_, String>>()?;
-    Ok(Made { zones, start: (index.start.zone, index.start.cell) })
+    }
+    let (zones, more) = taken(zones);
+    left.extend(more);
+    let start = match zones.iter().find(|z| z.zone == index.start.zone) {
+        Some(_) => (index.start.zone, index.start.cell),
+        None => {
+            let first = zones.first().ok_or_else(|| format!("{}: the world holds no zone the game can take: {}", folder.display(), left.join("; ")))?;
+            (first.zone.clone(), first.map(&zones)?.spawn)
+        }
+    };
+    Ok(Made { zones, start, left })
 }
 
 /// MB_* of the cells a zone's files name (metatile_behaviors.h), so the present rules of movement read them. A door without a way is a
@@ -241,6 +269,10 @@ impl Zone {
                 // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot.
                 let i = index(at).filter(|i| walked(*i) || cells[*i] == WATER).ok_or_else(|| format!("Zone {}: a door on a cell that is neither walked nor water, {at:?}", self.zone))?;
                 behaviors[i] = door.dir.map_or(DOOR_ANY_STEP, arrow);
+                // Past the other grid, the whole world would be refused (`World::validate`): it is this zone's fault.
+                if named(&door.to).is_some_and(|z| door.arrive.0 < 0 || door.arrive.1 < 0 || door.arrive.1 as usize >= z.cells.len() || z.cells.first().is_none_or(|r| door.arrive.0 as usize >= r.len())) {
+                    return Err(format!("Zone {}: a door arrives past {}, at {:?}", self.zone, door.to, door.arrive));
+                }
                 warps.push(Warp { at, map: door.to.clone(), to: door.arrive, source_index: warps.len(), to_indoor: None });
                 faces.push(door.face.step());
             }
@@ -309,15 +341,19 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
         None => PresentPlaces(present.to_owned()).world(keep),
         Some(folder) => {
             let made = read(folder)?;
+            made.left.iter().for_each(|line| eprintln!("{line}"));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
-            let layers = if off { Vec::new() } else { world_layer::read(folder)? };
+            let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
+            left.iter().for_each(|line| eprintln!("{line}"));
             let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
             let zones = ZonePlaces(made.zones).world(keep)?;
             if layers.is_empty() {
                 return Ok(zones);
             }
-            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing)
+            let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
+            left.iter().for_each(|line| eprintln!("{line}"));
+            world
         }
     }
 }

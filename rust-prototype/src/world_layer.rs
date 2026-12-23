@@ -149,6 +149,27 @@ pub fn read(folder: &Path) -> Result<Vec<Layer>, String> {
     }).collect()
 }
 
+/// `read`, a file the game cannot read named and left out (D-1543).
+pub fn read_what_holds(folder: &Path) -> Result<(Vec<Layer>, Vec<String>), String> {
+    let dir = folder.join("layers");
+    if !dir.is_dir() {
+        return Ok(Default::default());
+    }
+    let mut files = std::fs::read_dir(&dir)
+        .and_then(|d| d.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    files.retain(|p| p.extension().is_some_and(|x| x == "json"));
+    files.sort();
+    let (mut layers, mut left) = (Vec::new(), Vec::new());
+    for p in &files {
+        match crate::read_place_file(p).map_err(|e| e.to_string()).and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string())) {
+            Ok(layer) => layers.push(layer),
+            Err(e) => left.push(format!("zone {} left out of the layers: {}: {e}", p.file_stem().unwrap_or_default().to_string_lossy(), p.display())),
+        }
+    }
+    Ok((layers, left))
+}
+
 fn event(kind: &str, at: Cell) -> String {
     format!("{kind}:{},{}", at.0, at.1)
 }
@@ -664,6 +685,30 @@ fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<Strin
         i += 1;
     }
     parts
+}
+
+/// `lay`, a row it cannot lay named and left out (D-1543): the row the fault names, else the first without which the rest is laid.
+/// Where no row can be blamed the zones stand with no layer.
+pub fn lay_what_holds(zones: World, mut layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> (Result<World, String>, Vec<String>) {
+    let mut left = Vec::new();
+    while !layers.is_empty() {
+        let error = match lay(zones.clone(), layers.clone(), present, heal, facing) {
+            Ok(world) => return (Ok(world), left),
+            Err(error) => error,
+        };
+        let named = |l: &Layer| error.split([' ', ':']).any(|w| w == l.zone || w == l.firered || w.strip_prefix(l.zone.as_str()).is_some_and(|rest| rest.starts_with('/')));
+        let blamed = layers.iter().position(named).or_else(|| (0..layers.len()).find(|&i| {
+            let mut rest = layers.clone();
+            rest.remove(i);
+            lay(zones.clone(), rest, present, heal, facing).is_ok()
+        }));
+        let Some(i) = blamed else {
+            left.push(format!("no layer is laid: {error}"));
+            break;
+        };
+        left.push(format!("zone {} left out of the layers: {error}", layers.remove(i).zone));
+    }
+    (Ok(zones), left)
 }
 
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
