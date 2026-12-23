@@ -1602,6 +1602,29 @@ def test_a_cliff_keeps_its_second_ground_its_blend_and_its_edge_band(tmp_path):
     assert min(lifted) > max(p[2] for p in rows(side[0]['attributes']['POSITION'])) - 1e-6
 
 
+def test_a_paving_s_stones_lie_under_the_ground_its_own_mask_lays(tmp_path):
+    """BUG-69834ce4, Lavender's street: a rock ground whose BorderTex is its Rock_tex picture's own mask is paving. Where the third coordinates lay
+    the mask, the stones lie on the flat by the same coordinates and the ground over them shows in the gaps; drawn as ground it had no stone."""
+    data = b''
+    for p, u, v in (((100, 0, 100), 0.5, 0.8), ((200, 0, 100), 1.0, 0.8), ((100, 0, 200), 0.5, 0.75)):
+        data += struct.pack('<3f3f2f2f2f', *p, 0, 1, 0, 0.5, 0.5, 0.25, 0.25, u, v)
+    attrs = [dict(type=t, fmt=0, count=c) for t, c in ((0, 3), (1, 3), (3, 2), (4, 2), (5, 2))]
+    slots = ('Rock_tex', 'GroundTex01', 'GroundTex02', 'BlendTex', 'BorderTex')
+    pictures = ('flags01', 'soil', 'soil2', 'blots', 'flagsmask01')
+    model = dict(textures=list(pictures), materials=[dict(name='flags', shader='FieldRockShader', maps=list(zip(slots, range(5))), switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='flags', shader='FieldRockShader', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(slots, pictures)])]
+    tex = folder(tmp_path / 'tex', **{p: (90, 140, 40 * i, 255) for i, p in enumerate(pictures)})
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    made = [(p, j['materials'][p['material']]) for p in j['meshes'][0]['primitives']]
+    assert len(made) == 2, [m['name'] for _, m in made]
+    first = lambda m: j['images'][j['textures'][m['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name']
+    ground, mask = sorted(made, key=lambda x: x[1]['extras']['lg'].get('edge', 0))
+    assert first(ground[1]) == 'flags01' and rows(ground[0]['attributes']['TEXCOORD_0'])[0] == pytest.approx((0.5, 0.2))
+    assert first(mask[1]) == 'soil' and mask[1]['extras']['lg']['mix'] == 1
+
+
 def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_path, monkeypatch):
     """The Center's screen: a blue picture, an orange EmissionColor on an EmissionMap. Both were dropped and the screen stayed blue."""
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]

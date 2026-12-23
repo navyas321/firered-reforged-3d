@@ -410,6 +410,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         return (model['materials'][index]['shader'] or '').startswith(('FieldCliffShader', 'FieldRockShader')) and any(
             m_['slot'] == 'BorderTex' and m_['picture'] for m_ in materials[index]['maps'])
 
+    def paving(index):
+        """A rock ground whose BorderTex is its Rock_tex picture's own mask (flagstonesmask01 beside flagstones01): stones under a masked ground."""
+        named = {m_['slot']: m_['picture'] for m_ in materials[index]['maps']}
+        return fringed(index) and bool(named.get('Rock_tex')) and named['BorderTex'].replace('mask', '') == named['Rock_tex']
+
     cards = {}      # source material -> (the baked picture of its shape, the mask's reader for a soft edge) or None
 
     def card(index):
@@ -463,7 +468,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
                     first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
                 joint = leaf_bone(cols, tri) if jointed else None
-                prims.setdefault((poly['material'], first, False, joint), []).extend(tri)
+                # BUG-69834ce4: paving's stones lie on the flat where the third coordinates lay their mask; the ground is the layer over them
+                paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
+                if paved:
+                    first = 'Rock_tex'
+                prims.setdefault((poly['material'], first, 'paved' if paved else False, joint), []).extend(tri)
                 if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
@@ -473,7 +482,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             off = (0.0, 0.0, 0.0) if joint is None else stands(joint)
             order = sorted(set(corners))      # this primitive's own vertices alone
             at = {v: i for i, v in enumerate(order)}
-            edge = soil == 'edge'
+            edge, paved = soil == 'edge', soil == 'paved'
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
@@ -493,6 +502,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     and source['values'].get('Tex01_UV', 0) == 1 and 4 in cols):
                 # BUG-b9977181: a wall's picture is laid by the side set at every corner (turned over, as the game reads it), never by the ground's
                 attributes['TEXCOORD_0'] = acc([(cols[4][v][0], 1.0 - cols[4][v][1]) for v in order], 2, target=34962)
+            if paved:      # the stones by their mask's own coordinates
+                attributes['TEXCOORD_0'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             mid_ = material(index, first)
             if edge:
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
