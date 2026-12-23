@@ -8849,6 +8849,58 @@ pub(crate) mod trainer_battle_tests {
         sees_and_walks_up(firered_native_prototype::made_grids::laid(&world, &["viridian_forest"], firered_native_prototype::Cell(1, 1)));
     }
 
+    /// A game that starts with the player already in a trainer's sight has a sighting under way before the camera has
+    /// drawn a frame: the camera's system itself, run from its first frame, then frames on until it shows the trainer.
+    #[test]
+    fn a_game_that_starts_in_a_trainer_s_sight_draws_its_first_frames() {
+        use super::super::{exhibit, models, presentation, world_shots};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0).on(&world);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, id, script) = field.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32, a.object.local_id, a.object.script.clone()))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        field.sighting = Some(Sighting::new(id, (sight - 1) as u8, script));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        let server = app.world().resource::<AssetServer>().clone();
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            displayed: Vec3::new(game.position.0 as f32, 0., game.position.1 as f32),
+            game,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(field)
+        .insert_resource(models::Catalog::empty(server))
+        .init_resource::<models::Scenery>()
+        .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
+        .init_resource::<world_shots::ViewOverride>()
+        .init_resource::<exhibit::View>()
+        .add_systems(Update, presentation::animate);
+        let camera = app.world_mut().spawn((Transform::default(), Projection::default(), super::super::SceneCamera)).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let view = *app.world().get::<Transform>(camera).unwrap();
+        assert!(view.translation.is_finite() && view.translation != Vec3::ZERO, "the camera was never placed: {view:?}");
+    }
+
     fn sees_and_walks_up(world: firered_native_prototype::World) {
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = Session::open(Default::default(), false, &mut game, &world);
