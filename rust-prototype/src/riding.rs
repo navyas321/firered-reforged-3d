@@ -195,7 +195,7 @@ const OUT_OF_DOORS: View = View { pitch: CAMERA_PITCH_OUT, boom: CAMERA_BOOM_OUT
 const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM, fov: CAMERA_FOV_MADE };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (gyms and
 /// the forest measure as out of doors; the caves' reading is weak and has no row yet).
-const PLACES: &[(&str, View)] = &[];
+const PLACES: &[(&str, View)] = &[("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
     let kind = if made? { IN_A_ROOM } else { OUT_OF_DOORS };
