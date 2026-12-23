@@ -356,6 +356,7 @@ RELEASED_FUNCTIONS = (
     ('mips', 'chain'),
     ('mips', 'clamp_ramps'),
     ('mips', 'is_ktx2'),
+    ('mips', 'file_stamps'),
     ('mips', 'ktx2'),
     ('mips', 'picture'),
     ('mips', 'rehash_manifest'),
