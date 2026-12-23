@@ -2558,8 +2558,13 @@ pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
 pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
     let ground = map.arenas.at(cell, surfing).filter(|n| made(n)).or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
-    // Out of doors with neither made: grass. A room or a cave then takes its far set, never grass under a roof.
-    ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
+    // Neither made: Let's Go's nearest of the place's kind that is (never grass under a roof). None of those: the far set.
+    let kin: &[&str] = match far_set(map) {
+        FarSet::Outdoor => &["btl_N_grass", "btl_N_road"],
+        FarSet::Room => &["btl_N_indoorB", "btl_N_house", "btl_N_indoorD"],
+        FarSet::Cave => &["btl_N_cave", "btl_N_caveH", "btl_N_mountain"],
+    };
+    ground.or_else(|| kin.iter().copied().find(|n| made(n))).map(str::to_string)
 }
 
 /// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
