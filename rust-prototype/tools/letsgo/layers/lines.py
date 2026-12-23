@@ -127,7 +127,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
             continue
         ways_on = checks.joins(place, zone, fr_walked, zone["walked"], tuple(fr_entrance), fr_ledges)
         fr_shut = checks.closers(place, line)
-        parted = _parted(fr_walked, fr_ledges, fr_shut, tuple(fr_entrance),
+        stand = fr_walked - checks.felled(place, line)
+        parted = _parted(stand, fr_ledges, fr_shut, tuple(fr_entrance),
                          {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut}, **{n: fr for n, (fr, _) in ways_on.items()}})
         cells = None
         if parted:
@@ -145,10 +146,13 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
             kept = {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut and e["id"] not in parted},
                     **{n: fr for n, (fr, _) in ways_on.items() if n not in parted}}
             keep = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name, at in kept.items()
-                    if _meets(fr_walked - fr_shut, fr_ledges, tuple(fr_entrance), {name: at})}
+                    if _meets(stand - fr_shut, fr_ledges, tuple(fr_entrance), {name: at})}
             # who was set on the near side does not drag the line across the way in: then the ways beyond it alone are parted
             ways_beyond = {n: c for n, c in there.items() if n in ways_on or n.startswith("warp:")}
             asked = [(there, keep)] + ([(ways_beyond, keep)] if ways_beyond else []) + [(there, {})]
+            road = {n: c for n, c in there.items() if n in ways_on}
+            if checks.felled(place, line) and road:  # a road block where Let's Go cannot part FireRed's side: the road out, at least
+                asked.append((road, keep))
             if zone.get("water"):  # on foot first: what only SURF would pass is shut by water cells after the line
                 land = zone["walked"] - zone["water"]
                 doors = {plan.cells[e["id"]] for e in others if e["kind"] == "warp" and e["id"] in plan.cells}
@@ -164,9 +168,15 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
                             for i, e in enumerate(line):
                                 plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
                             break
-            for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + _runs(zone["walked"]) if not s & short] if cells is None else ():
-                if _parted(zone["walked"], zone.get("ledges"), shut, tuple(zone_entrance), {**keeps, **shuts}) == set(shuts) and not any(
-                        _meets(zone["walked"] - shut, zone.get("ledges"), s, shuts) for s in starts if s not in shut):
+            runs, ground = _runs(zone["walked"]), zone["walked"]
+            if checks.felled(place, line):  # a road block, FireRed's cut trees standing: of the runs that do it, the nearest to where the scene was anchored
+                felled = {tuple(n["at"]) for n in place.get("npcs", [])} & checks.felled(place, line)
+                ground = ground - set(plan.trees) - {plan.cells["npc:%d" % n["local_id"]] for n in place["npcs"] if tuple(n["at"]) in felled and "npc:%d" % n["local_id"] in plan.cells}
+                mine = [plan.cells[e["id"]] for e in line]
+                runs = sorted(runs, key=lambda r: min(abs(a - x) + abs(b - y) for a, b in r for x, y in mine))
+            for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + runs if not s & short] if cells is None else ():
+                if _parted(ground, zone.get("ledges"), shut, tuple(zone_entrance), {**keeps, **shuts}) == set(shuts) and not any(
+                        _meets(ground - shut, zone.get("ledges"), s, shuts) for s in starts if s not in shut):
                     cells = sorted(shut, key=lambda c: (c[1], c[0]))
                     break
         if cells is None and parted:  # no straight run does it: the fewest cells that part them from every near way in
