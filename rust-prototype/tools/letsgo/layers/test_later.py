@@ -12,7 +12,7 @@ import held
 import lay
 
 # what is reached later than FireRed or never today (places, things); lower both when a rule brings one home
-PLACES, THINGS = 8, 30
+PLACES, THINGS = 2, 2
 DATA = os.path.join(os.path.dirname(__file__), "..", "..", "..", "data")
 
 
