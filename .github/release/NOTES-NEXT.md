@@ -20,7 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. Your saves and settings are kept. Setup remakes only the maps and rooms this version changes, the ones under What's new.
+Open the new setup and click **Update**. Your saves and settings are kept. Setup makes again the maps and rooms that changed. In this version that is nearly all of them, so this update is a long one.
 
 ### Report a problem
 
@@ -89,7 +89,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
 - **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
-- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
+- **One file to install.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
 - **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
 
 ### Known problems
