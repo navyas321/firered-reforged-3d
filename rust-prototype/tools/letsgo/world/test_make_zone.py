@@ -594,3 +594,13 @@ def test_an_added_place_is_made_with_a_floor_and_walls_to_its_end(tmp_path):
     assert [p['at'] for p in pieces if p['model'] == floor] == [[1.5, 0.0, 1.5], [2.5, 0.0, 1.5]]
     assert len([p for p in pieces if p['model'] == wall]) == 6      # the two ends and the two cells above and below; corners are not beside a floor
     assert box_of(tmp_path / floor)[0][:4] == [-0.5, 0.5, pytest.approx(-0.02), 0.0] and box_of(tmp_path / wall)[0][3] > 1
+
+
+def test_a_floor_of_several_forms_has_the_pieces_of_each(tmp_path):
+    """Trainer Tower lays a floor out by its kind of challenge (`forms`): each layout has its own floor and walls."""
+    (tmp_path / 'zones').mkdir()
+    zone = dict(zone='tower', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'], forms=dict(knockout=dict(cells=['###', '..#', '###'])))
+    (tmp_path / 'zones' / 'tower.json').write_text(json.dumps(zone))
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['tower']
+    floors = lambda name: sum(1 for p in json.loads((tmp_path / 'models' / name).read_text())['pieces'] if p['at'][1] == 0 and box_of(tmp_path / p['model'])[0][3] <= 0)
+    assert (floors('tower.json'), floors('tower@knockout.json')) == (1, 2)

@@ -39,7 +39,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 14
+MADE = 15
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -896,6 +896,10 @@ def make_world(romfs, world, work, log=print):
                 zone = zones[name]
                 if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
                     dress, worn_dress = plain_dress(world)
+                    for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
+                        of_form = dressed(dict(zone, cells=other['cells']), dress) + placed_
+                        write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())
+                        files.add('models/%s@%s.json' % (name, form))
                     placed_, used = dressed(zone, dress) + placed_, used | worn_dress
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
                 if placed_ or tops:
