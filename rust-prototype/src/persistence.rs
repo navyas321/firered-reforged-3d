@@ -416,7 +416,24 @@ fn format_of(new_world: bool) -> u32 {
 /// 2.0.0 (the owner: "for any save pre 2.0.0 when loading 2.0.0 just teleport them to last heal (new location)"). Runs once, on a save of
 /// an older format loaded on the made world, before the saved people and the saved place are checked. `actor_initialized` is not touched:
 /// false would run FireRed's reset of every map's flags again.
-fn rehome(_saved: &mut Save, _world: &World) -> Result<(), String> {
+fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
+    // A save that never healed, or names a place past the list, wakes at home.
+    let n = match saved.state.respawn {
+        n if n >= 1 && usize::from(n) <= world.respawns.len() => n,
+        _ => 1,
+    };
+    let (map, cell) = world.respawn(n)?;
+    let facing = if n == 1 { firered_native_prototype::SOUTH } else { firered_native_prototype::NORTH };
+    saved.state.respawn = n;
+    saved.state.map = map.clone();
+    saved.state.position = [cell.0, cell.1];
+    saved.state.escape_warp = None;
+    saved.state.dynamic_warp = None;
+    saved.state.events.flag_clear(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+    (saved.state.safari_balls, saved.state.safari_steps) = (0, 0);
+    saved.actors.clear();
+    saved.exploration_fixture = Position { map, cell, facing, running_shoes: saved.exploration_fixture.running_shoes, mount: None };
+    saved.rehomed = true;
     Ok(())
 }
 
