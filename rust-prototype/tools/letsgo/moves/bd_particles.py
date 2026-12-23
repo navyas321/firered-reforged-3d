@@ -469,6 +469,7 @@ def children(systems):
     out = [(i, t, made) for i, t, made in systems if fires(made)]
     place = {i: n for n, (i, _t, _made) in enumerate(out)}
     subs = {i: ((t.get('SubModule') or {}).get('enabled') and t['SubModule'].get('subEmitters')) or [] for i, t, _made in systems}
+    subs = {i: [s for s in held if s['emitter']['m_PathID']] for i, held in subs.items()}      # an empty slot (0) names no system
     named = [s['emitter']['m_PathID'] for held in subs.values() for s in held]
     borne = {s for s in named}
     silent = set()                                      # children of a system that gives no particle: they give none either
