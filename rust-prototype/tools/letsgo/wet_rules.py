@@ -3351,7 +3351,10 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         glb_stage.again(os.replace, mpath + '.part', mpath)
         log("%s: wet rules W5: %d shore-foam triangle(s) standing in open water taken off, W6: %d strip(s) of foam laid along FireRed's shore (BUG-1f182ae4)" % (mid, sum(foam), len(strips)))
     bed = got['deep']
-    if not got['raised'] and not water and not past and not bed:
+    import deck      # (deck reads this module's pier_sea_cells)
+    # design 3e: a deck gets its sea and bed below, whatever else the map needs: a way out that skips it left a plank walk over nothing
+    decked = heights.get('water') is None and bool(got['sea']) and bool(deck.cells(fm))
+    if not got['raised'] and not water and not past and not bed and not decked:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
         return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
@@ -3449,7 +3452,6 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     deck_sea = []
     if heights.get('water') is None and got['sea']:
         have = {c for c, _, _ in water}
-        import deck      # (deck reads this module's pier_sea_cells)
         under, unnamed = deck.sea_cells(fm)
         for c in under:
             if c in have:
@@ -3481,7 +3483,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 gone, _ = take_trees(f, past, ground, kinds=('tree', 'hedge', 'boulder'))
                 changed[k] = changed[k] or bool(gone)
                 past_gone += gone
-    if not got['raised'] and not water and not any(changed):
+    if not got['raised'] and not water and not any(changed) and not deck_sea:
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)

@@ -389,6 +389,9 @@ def trim_materials(rates):
     return out
 
 
+MADE_DECK = 'sevii_floor_deck'      # the material of a made deck's top (deck.py)
+
+
 def classes(files, w, h, res, cave=False):
     """{(j, i): [(y, class, full material name)]} for every drawn surface of the files, class water / standing / land. `cave`: a blended name is read by its
     picture part and the cave's kinds (picture_part); the default reads the first part, as the rules that call it before do."""
@@ -407,8 +410,8 @@ def classes(files, w, h, res, cave=False):
                         rates[name] = (r, path)
             elif scenery_kinds.kind(short, cave) in scenery_kinds.STANDING:
                 cls = 'standing'
-            elif scenery_kinds.kind(short, cave) in ('ground', 'paving', 'bridge', 'walk', 'rock') or is_walk_surface(short):
-                cls = 'land'
+            elif scenery_kinds.kind(short, cave) in ('ground', 'paving', 'bridge', 'walk', 'rock') or is_walk_surface(short) or short == MADE_DECK:
+                cls = 'land'      # (design 3i: a made deck is ground)
                 if uv and name not in rates:
                     r = _uv_rate(tri, uv)
                     if r:

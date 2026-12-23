@@ -25,6 +25,11 @@ DECK_TILES = {
 }
 # The tilesets whose deck tiles are stone, all but the planks named here: a stone tile also paves land (`cells`).
 STONE_BUT = {'secondary/vermilion_city': frozenset(range(0x308, 0x30B))}
+# The wood tiles whose boards lie along z (every other wood tile: along x), and Route 12's platform tiles, which have a border board.
+PLANK_Z = {'secondary/lavender_town': frozenset((0x2FC, 0x2FD, 0x304, 0x305, 0x347, 0x34A, 0x34F, 0x2FB, 0x303, 0x348, 0x349))}
+PANEL = {'secondary/lavender_town': frozenset((0x2F0, 0x2F1, 0x2F2, 0x300, 0x301, 0x302, 0x2F8, 0x2F9, 0x2FA)) | frozenset(range(0x310, 0x316))}
+BOARD_WIDE, BOARD_UP = 0.1, 0.005
+LOOSE = ('container', 'crate')      # the model's loose things: one whose foot is on a made deck goes whole (design 3f); a sign, fence, awning or post stays
 SECOND = 0x280      # FireRed's first metatile of a map's second tileset
 # Walked cells with water on two sides that FireRed draws as no deck (read by eye the same way): by behaviour, sand and shallow water, a waterfall and a
 # current; by tile, necks of lawn, tall grass and sand, and in Vermilion the awning and the paved square.
@@ -257,6 +262,75 @@ def _posts(points, bottom):
     return out
 
 
+def wearing(fm, table):
+    """The deck cells whose tile is in `table` ({tileset: metatiles})."""
+    ids = set().union(*(got for t, got in table.items() if t in (fm.get('tilesets') or [])))
+    got = fm.get('cells') or []
+    w = len(fm['tiles'][0])
+    return {(x, z) for x, z in cells(fm) if got[z * w + x] & 0x3FF in ids}
+
+
+def panel_boards(run, panels, height, wet):
+    """Design 3c: a border board BOARD_WIDE wide round a platform's outline, on its water edges, a hair over the top."""
+    out = []
+    for x, z in sorted(run & panels):
+        x0, x1, z0, z1 = x - 0.5, x + 0.5, z - 0.5, z + 0.5
+        y = height(x, z) + BOARD_UP
+        for dx, dz, a, b in ((0, -1, (x0, z0), (x1, z0)), (1, 0, (x1, z0), (x1, z1)), (0, 1, (x1, z1), (x0, z1)), (-1, 0, (x0, z1), (x0, z0))):
+            if (x + dx, z + dz) not in run and wet(x + dx, z + dz):
+                c, d = (b[0] - dx * BOARD_WIDE, b[1] - dz * BOARD_WIDE), (a[0] - dx * BOARD_WIDE, a[1] - dz * BOARD_WIDE)
+                out.append([(a[0], y, a[1]), (b[0], y, b[1]), (c[0], y, c[1]), (d[0], y, d[1])])
+    return out
+
+
+def clear_things(path, cells_off):
+    """Design 3f: takes each of the model's loose things (LOOSE) whose foot is on `cells_off` off the file, whole. Returns the number taken."""
+    import harbour_rules
+    import low_over_walked
+    import shore
+    import wet_rules as wet
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    taken = 0
+    for i, m in list(low_over_walked._nodes(j)):
+        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
+            name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+            if 'indices' not in p or not any(word in name.split('|')[0] for word in LOOSE):
+                continue
+            pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
+                   for v in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+            idx = [r[0] for r in harbour_rules._accessor(j, b, start, p['indices'])]
+            key = [tuple(round(c, 3) for c in v) for v in pos]      # a thing is the triangles joined by a shared place
+            parent = {}
+
+            def find(a):
+                while parent.setdefault(a, a) != a:
+                    parent[a] = parent[parent[a]]
+                    a = parent[a]
+                return a
+            tris = [idx[k:k + 3] for k in range(0, len(idx) - 2, 3)]
+            for t in tris:
+                for k in t[1:]:
+                    parent[find(key[k])] = find(key[t[0]])
+            things = {}
+            for t in tris:
+                things.setdefault(find(key[t[0]]), []).append(t)
+            keep = []
+            for thing in things.values():
+                low = min(pos[k][1] for t in thing for k in t)
+                feet = [pos[k] for t in thing for k in t if pos[k][1] <= low + 0.05]
+                foot = ((min(v[0] for v in feet) + max(v[0] for v in feet)) / 2, (min(v[2] for v in feet) + max(v[2] for v in feet)) / 2)
+                if stays(foot, cells_off):
+                    keep += [k for t in thing for k in t]
+                else:
+                    taken += 1
+            if len(keep) < len(idx):
+                p['indices'] = wet._append(j, b, start, [(v,) for v in (keep or idx[:1] * 3)], p['indices'], indices=True)
+    if taken:
+        shore._put(path, j, b, start)
+    return taken
+
+
 def stone_cells(fm):
     """The deck cells whose tile is stone (STONE_BUT): a closed wall and a kerb; every other deck cell is wood, on posts."""
     stone = set().union(*(DECK_TILES.get(t, frozenset()) - but for t, but in STONE_BUT.items() if t in (fm.get('tilesets') or [])))
@@ -304,9 +378,15 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
             wet.cut_ground(f, {c: float('-inf') for c in off}, which=deck_piece)
             # design 3f: on a made deck's cells and on the water, Let's Go's ground goes whatever it is made of; the bed under the sea stays
             wet.cut_ground(f, {c: sea_y for c in (set().union(*made_runs) | water) - kept}, which=land_piece)
+        for f in files:
+            clear_things(f, set().union(*made_runs))
+        stone, along_z, panels = stone_cells(fm), wearing(fm, PLANK_Z), wearing(fm, PANEL)
         for run in made_runs:
-            got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3, stone=stone_cells(fm))
-            faces['floor_deck'] += got['top']
+            got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3, stone=stone)
+            for cell, quad in zip(sorted(run), got['top']):
+                kind = 'floor_deck@stone' if cell in stone else 'floor_deck@z' if cell in along_z else 'floor_deck'
+                faces.setdefault(kind if kind in pictures else 'floor_deck', []).append(quad)
+            faces['deck_side'] += panel_boards(run, panels, height, lambda x, z: (x, z) in water)
             faces['deck_side'] += got['side'] + got['posts']
             faces['deck_kerb'] += got['kerb']
         if keep is None:
@@ -320,6 +400,13 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
 DECK_FILE = '%s_deck.glb'
 STONE_WORDS = ('asphalt',)
 TRIMS = ('tile03_01_area09', 'block01_area09')
+
+
+def turned(png, to):
+    from PIL import Image
+    with Image.open(png) as im:
+        im.transpose(Image.Transpose.ROTATE_90).save(to)
+    return to
 
 
 def pictures(files, work):
@@ -348,7 +435,12 @@ def pictures(files, work):
     if floor is None:
         return None, None
     edge = next((m for m in order if any(t in m for t in TRIMS) and take(m, 'edge')), floor)
-    png = dict(floor_deck=take(floor, 'floor'), deck_side=take(edge, 'edge'), deck_kerb=take(edge, 'edge'))
+    # design 3c, 3d: wood cells wear the planks, stone cells the pier's stone; boards along z take the planks' picture turned a quarter
+    wood = next((m for m in order if not any(s in m for s in STONE_WORDS) and flat(m)), floor)
+    paved = next((m for m in order if any(s in m for s in STONE_WORDS) and flat(m)), floor)
+    png = dict(floor_deck=take(wood, 'floor'), deck_side=take(edge, 'edge'), deck_kerb=take(edge, 'edge'))
+    png['floor_deck@stone'] = take(paved, 'stone')
+    png['floor_deck@z'] = turned(png['floor_deck'], os.path.join(work, 'floor_z.png'))
     return png, {k: 0.25 for k in png}
 
 
