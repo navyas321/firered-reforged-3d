@@ -111,6 +111,9 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     name, cells = place["id"], _cells(place)
     for x, y in opened:
         cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
+    for x, y in (c for door in _doors(place, name, opened) for c in door["cells"]):  # FireRed's door metatile is blocked; the game takes no door there
+        if cells[y][x] == "#":
+            cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
     width, height = len(cells[0]), len(cells)
     grass = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == TALL_GRASS]
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}

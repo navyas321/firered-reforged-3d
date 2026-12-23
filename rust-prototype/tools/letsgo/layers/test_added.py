@@ -245,3 +245,14 @@ def test_a_made_place_keeps_fire_red_s_boulder_switches_and_holes():
     fr = dict(PLACE, behaviors=behaviors)
     got = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"]
     assert [a["behavior"] for a in got] == [0x20, 0x66], got
+
+
+def test_a_door_s_cell_is_walked_though_fire_red_s_door_metatile_is_blocked():
+    """The game refuses a zone with a door on a blocked cell: seventeen places stood as their old maps and no one walked between the two."""
+    cells = list(PLACE["cells"])
+    width = len(PLACE["tiles"][0])
+    fr = dict(PLACE, cells=cells)
+    for warp in fr["warps"]:
+        cells[warp["at"][1] * width + warp["at"][0]] |= 0x400
+    got = make.zone(fr, {"floor": "f", "light": "l"})
+    assert got["doors"] and all(got["cells"][y][x] == "." and got["floor"][y][x] != " " for d in got["doors"] for x, y in d["cells"])

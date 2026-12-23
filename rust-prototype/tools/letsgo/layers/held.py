@@ -5,6 +5,8 @@ import re
 
 import anchors
 import gates as gates_of
+import collections
+
 import boulders
 import checks
 import zone_form
@@ -348,6 +350,22 @@ def story_leaks(maps, zones, layers):
                         out.append(found)
                         break
     return out
+
+
+def refused(zones, layers):
+    """The zones the game leaves out (world_zone.rs), which show FireRed's old map that no walking edge joins to a made one: -> [(zone, why)].
+    A zone with no door and no FireRed place is nobody's way."""
+    opens = collections.Counter(layer["zone"] for layer in layers for _ in layer.get("open", []))
+    ours = {layer["zone"] for layer in layers}
+    out = []
+    for name, data in zones.items():
+        cells = data.get("cells", [])
+        at = lambda x, y: cells[y][x] if 0 <= y < len(cells) and 0 <= x < len(cells[y]) else " "
+        if any(at(*c) not in ".~" for door in data.get("doors", []) for c in door["cells"]):
+            out.append((name, "a door on a cell that is neither walked nor water"))
+        elif (name in ours or data.get("doors")) and not opens[name] and not any(c in "." for row in cells for c in row):
+            out.append((name, "no cell of it is walked"))
+    return sorted(out)
 
 
 def puzzle_stones(place):
