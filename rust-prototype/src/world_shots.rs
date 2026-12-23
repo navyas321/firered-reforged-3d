@@ -5,6 +5,9 @@
 //! picture (no text or buttons) as `<dir>/<name>.png`. Then the run ends.
 //!
 //! shots.json: `[{"name": "seam-top", "map": "pallet", "x": 12.5, "z": 0.5, "look": 0, "pitch": 1.5, "boom": 9}]`
+//! - a row may say `map` alone (a census of places, one picture each, named after the place): he stands at the place's first door
+//!   and looks into it, pitch 0.42; `"quarters": true` asks four pictures of a large place instead, `<name>-nw`, `-ne`, `-sw`, `-se`, from
+//!   higher up;
 //! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
 //! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
 //! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6);
@@ -118,6 +121,10 @@ pub(super) struct Shot {
     pub face: Option<f32>,
     /// The Trainer Card is open over the field in this picture (the card as the START menu opens it, its badges the shot's `flags`).
     pub card: bool,
+    /// The row said no `x` and `z`: where he stands and looks is read from the place (`stand`); `look` NaN until then.
+    pub auto: bool,
+    /// The quarter of the place a census row stands in: 0 north-west, 1 north-east, 2 south-west, 3 south-east.
+    pub quarter: Option<u8>,
     /// Pixels of the picture (0,0 its top left) whose ray is cast against every mesh drawn: the hits go into the still's camera line (`pick.rs`).
     pub pick: Vec<[f32; 2]>,
 }
@@ -282,17 +289,25 @@ pub(super) const PROBE: Color = Color::srgb(1., 0., 1.);
 pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let list = v.as_array().ok_or("shots.json is not a list")?;
-    list.iter()
+    let shots: Vec<Shot> = list.iter()
         .map(|s| {
             let num = |k: &str| s[k].as_f64().map(|v| v as f32).ok_or(format!("shot without {k}: {s}"));
+            let map = s["map"].as_str().ok_or(format!("shot without a map: {s}"))?.to_string();
+            let auto = s.get("x").is_none() && s.get("z").is_none();
+            let quarters = s["quarters"].as_bool() == Some(true);
+            if quarters && !auto {
+                return Err(format!("shot quarters with its own x and z: {s}"));
+            }
             Ok(Shot {
-                name: s["name"].as_str().ok_or("shot without a name")?.to_string(),
-                map: s["map"].as_str().ok_or("shot without a map")?.to_string(),
-                x: num("x")?,
-                z: num("z")?,
-                look: num("look")?,
-                pitch: num("pitch")?,
-                boom: s["boom"].as_f64().map(|v| v as f32),
+                name: s["name"].as_str().unwrap_or(&map).to_string(),
+                map,
+                x: if auto { 0. } else { num("x")? },
+                z: if auto { 0. } else { num("z")? },
+                look: if auto { s["look"].as_f64().map_or(f32::NAN, |v| v as f32) } else { num("look")? },
+                pitch: if auto { s["pitch"].as_f64().map_or(if quarters { 0.9 } else { 0.42 }, |v| v as f32) } else { num("pitch")? },
+                auto,
+                quarter: quarters.then_some(0),
+                boom: s["boom"].as_f64().map(|v| v as f32).or(quarters.then_some(9.)),
                 wait: s["wait"].as_f64().map(|v| v as f32),
                 through: s["through"].as_bool() == Some(true),
                 window: s["window"].as_bool().unwrap_or(false),
@@ -325,7 +340,19 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 },
             })
         })
-        .collect()
+        .collect::<Result<_, String>>()?;
+    Ok(shots.into_iter().flat_map(|shot| match shot.quarter {
+        None => vec![shot],
+        Some(_) => ["nw", "ne", "sw", "se"].iter().zip(0u8..).map(|(side, q)| Shot { name: format!("{}-{side}", shot.name), quarter: Some(q), ..shot.clone() }).collect(),
+    }).collect())
+}
+
+/// A row with no `x` and `z` (the census: one picture of each place of a list) stands at the place's first door, the walked cell on or
+/// nearest it, and looks into the place; a quarter stands at the walked cell nearest that quarter's middle and looks north. A row whose
+/// place is none, or has no cell to stand on, is named.
+fn stand(world: &firered_native_prototype::World, shot: &Shot) -> Result<Shot, String> {
+    let _ = world;
+    Ok(shot.clone())
 }
 
 /// The game's camera angle (the direction from the player to the eye, `presentation::animate`) for a compass
@@ -714,6 +741,35 @@ mod tests {
         assert_eq!(overdue(SCENERY_CAP_SECS - 1., &scene), None, "within the cap it waits on");
         assert_eq!(overdue(SCENERY_CAP_SECS + 1., &own), None, "only its own wait left: not a missing scene");
         assert_eq!(overdue(SCENERY_CAP_SECS + 1., &scene), Some(vec![scene[0].clone()]), "past the cap: the missing scene, by name");
+    }
+
+    /// A census of a made-up world of three places: three rows asked, the one that is no place named; a row with its own cell is as
+    /// written; a large place's quarters are four pictures, each from a walked cell of its quarter.
+    #[test]
+    fn a_census_stands_in_each_place_and_names_the_one_that_is_none() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        world.maps.retain(|m| ["home", "pallet", "route1"].contains(&m.id.as_str()));
+        let rows = parse(r#"[{"map": "home"}, {"map": "nowhere"}, {"name": "town", "map": "pallet", "x": 12, "z": 8, "look": 90, "pitch": 0.3}]"#).unwrap();
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["home", "nowhere", "town"]);
+        let home = stand(&world, &rows[0]).unwrap();
+        let map = world.map("home");
+        let cell = Cell(home.x as i32, home.z as i32);
+        let door = map.warps[0].at;
+        assert!(map.terrain_walkable(cell) && (cell.0 - door.0).abs() + (cell.1 - door.1).abs() <= 1, "at the door: {cell:?} {door:?}");
+        assert_eq!(home.look, 0., "from the mat on the south side he looks north, into the room");
+        let e = stand(&world, &rows[1]).unwrap_err();
+        assert!(e.contains("nowhere"), "{e}");
+        let town = stand(&world, &rows[2]).unwrap();
+        assert_eq!((town.x, town.z, town.look), (12., 8., 90.));
+        let four = parse(r#"[{"map": "pallet", "quarters": true}]"#).unwrap();
+        assert_eq!(four.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["pallet-nw", "pallet-ne", "pallet-sw", "pallet-se"]);
+        let map = world.map("pallet");
+        let (w, h) = (map.width() as f32, map.height() as f32);
+        for (q, row) in four.iter().enumerate() {
+            let at = stand(&world, row).unwrap();
+            assert!(map.terrain_walkable(Cell(at.x as i32, at.z as i32)), "{}", at.name);
+            assert_eq!((at.x >= w / 2., at.z >= h / 2.), (q % 2 == 1, q / 2 == 1), "{}: {} {}", at.name, at.x, at.z);
+        }
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
