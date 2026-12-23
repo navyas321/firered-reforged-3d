@@ -1046,6 +1046,61 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// Oak stops the player at Pallet's north way and walks him to the lab. On each cell of that line: it is one of Oak's two events (not a
+    /// neighbouring trigger of another script), Oak's approach ends beside the player, and the two walks to the lab never put them on one
+    /// cell or through each other. It runs where FR3D_WORLD_ZONES names a made world with layers.
+    #[test]
+    fn the_made_worlds_oak_comes_beside_the_player_and_leads_him() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let layer = laid.layers.iter().find(|l| l.firered == "pallet").expect("Pallet is laid");
+        let line = layer.triggers.iter().find(|t| t.events.iter().any(|e| e == "trigger:12,1")).expect("Oak's line");
+        let map = world.map("pallet");
+        let oak = layer.cells["npc:3"];
+        let path = |actor: u16, movement: u32, from: Cell| laid.walk(&world, "pallet", actor, movement, from, map.elevation(from)).unwrap_or_default();
+        let near = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
+        let mut wrong: Vec<String> = Vec::new();
+        for (k, &player) in line.cells.iter().enumerate() {
+            let event = line.events[k * line.events.len() / line.cells.len()].as_str();
+            // (Oak's approach, his walk to the lab and the player's: FireRed's own offsets in field.json)
+            let (approach, lead, follow) = match event {
+                "trigger:12,1" => (23870, 23889, 23933),
+                "trigger:13,1" => (23879, 23909, 23952),
+                other => {
+                    wrong.push(format!("{player:?}: the line's cell is {other}'s, not Oak's"));
+                    continue;
+                }
+            };
+            let Some(&beside) = path(3, approach, oak).last() else {
+                wrong.push(format!("{player:?}: Oak's approach is not found"));
+                continue;
+            };
+            if near(beside, player) != 1 {
+                wrong.push(format!("{player:?}: Oak stops at {beside:?}, not beside the player"));
+                continue;
+            }
+            let (them, me) = (path(3, lead, beside), path(255, follow, player));
+            if them.is_empty() || me.is_empty() {
+                wrong.push(format!("{player:?}: a walk to the lab is not found"));
+                continue;
+            }
+            let (mut a, mut b) = (player, beside);
+            for i in 0..me.len().max(them.len()) {
+                let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                if next_a == next_b || (next_a, next_b) == (b, a) {
+                    wrong.push(format!("{player:?}: they meet at step {i}, {next_a:?}"));
+                    break;
+                }
+                (a, b) = (next_a, next_b);
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// Wave 2's first places beyond the six, on a made world that holds them: from Route 1's north end into Viridian City, into its Center
     /// to the nurse across her counter, and on into Route 2 (one map though Let's Go cuts it in two, D-1535).
     #[test]
