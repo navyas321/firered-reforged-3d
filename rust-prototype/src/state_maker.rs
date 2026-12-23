@@ -984,6 +984,18 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// A scene's start can be the girl's game: her model, and the scripts' answer to the gender question.
+    #[test]
+    fn a_scene_s_start_can_be_the_girl_s_game() {
+        let (world, intro) = (world(), intro());
+        let list = std::env::temp_dir().join(format!("fr3d-scene-girl-{}.json", std::process::id()));
+        std::fs::write(&list, r#"{"scenes": {"s": {"girl": true}, "t": {}}}"#).unwrap();
+        let start = |id: &str| scene(&format!("{}#{id}", list.display()), &mut Game::new_game(&world, &intro), &world, &intro).map(|s| s.state.gender_answer());
+        let (girl, boy) = (start("s"), start("t"));
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!((girl.unwrap(), boy.unwrap()), (1, 0));
+    }
+
     /// What a scene's script can read that flags, vars and items do not hold: the rival's name, the coins, the Safari game.
     #[test]
     fn a_scene_s_start_holds_the_rival_s_name_the_coins_and_the_safari_game() {
