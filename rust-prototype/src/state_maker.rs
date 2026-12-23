@@ -979,6 +979,33 @@ pub fn walks_into_line(spec: &str) -> bool {
     list.and_then(|l| l.scenes.get(id).map(|r| r.about.contains("walk into the line"))).unwrap_or(false)
 }
 
+/// A talk scene (`<map>: <script's name> (press A)`) starts beside its person, facing them across a counter where there is one, and
+/// they are there: their hide flag is cleared where FireRed's script would not have shown them yet. Without a free cell beside them (a
+/// fault of the made world) the recipe's own start stands.
+fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
+    let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
+    let mut data = actors::Data::source();
+    if let Some(laid) = &world.laid {
+        laid.lay_actors(&mut data);
+    }
+    let Some(people) = data.maps.get(&game.map) else { return };
+    let named = || people.objects.iter().filter(|o| o.script.ends_with(name));
+    let Some(person) = named().find(|o| o.here(&session.state)).or_else(|| named().next()) else { return };
+    if person.flag != 0 {
+        session.state.events.flag_clear(person.flag);
+    }
+    let map = world.map(&game.map);
+    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    let found = [game.facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|d| {
+        let near = Cell(person.at.0 - d.0, person.at.1 - d.1);
+        let at = if map.behavior(near) == firered_native_prototype::MB_COUNTER { Cell(near.0 - d.0, near.1 - d.1) } else { near };
+        free(at).then_some((at, d))
+    });
+    if let Some((at, facing)) = found {
+        (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    }
+}
+
 /// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
 /// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
 pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
@@ -990,6 +1017,7 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     made.door_cells = std::mem::take(&mut game.door_cells);
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
+    beside(&recipe.about, &mut session, &mut made, world);
     session.active = false;
     *game = made;
     Ok(session)
