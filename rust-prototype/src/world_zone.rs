@@ -536,6 +536,27 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
     Ok(out)
 }
 
+/// The zone's pieces that stand for a thing FireRed takes away (`removable`, FORM.md): where each stands, as `drawing` places it,
+/// and the cell of FireRed's object, `offset` as the zone lies.
+pub fn removable(_folder: &Path, _zone: &str, _offset: Cell) -> Result<Vec<([f32; 3], Cell)>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod removable_tests {
+    use super::*;
+
+    #[test]
+    fn a_removable_piece_is_named_by_where_it_stands_and_its_object_s_cell() {
+        let dir = crate::TestPath::new(format!("zone-removable-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/tree.glb","at":[3.5,0,4.5],"removable":[3,4]},{"model":"pieces/post.glb","at":[8.5,0,4.5]}]}"#).unwrap();
+        assert_eq!(removable(&dir, "t", Cell(10, 0)).unwrap(), [(placed([13.5, 0., 4.5]), Cell(13, 4))]);
+        assert_eq!(removable(&dir, "none", Cell::default()).unwrap(), []);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+}
+
 /// The zone and cell of the spot `id`: what a walk to a target is given.
 pub fn target(zones: &[Zone], id: &str) -> Option<(String, Cell)> {
     zones.iter().find_map(|z| z.spots.iter().find(|s| s.id == id).map(|s| (z.zone.clone(), s.cell)))

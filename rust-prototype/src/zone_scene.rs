@@ -234,6 +234,12 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 
 use firered_native_prototype::Cell;
 
+/// The people of `m` whose thing a removable piece of its zones stands for: the game draws the piece, so not the object's own.
+pub(super) fn stood_for(_zones: &ZoneScenes, _m: &firered_native_prototype::Map, _laid: Option<&firered_native_prototype::world_layer::Laid>,
+    _data: Option<&firered_native_prototype::actors::Map>) -> std::collections::HashSet<u16> {
+    Default::default()
+}
+
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
 #[derive(Component)]
 pub(super) struct ZoneGate(Vec<Cell>);
@@ -415,6 +421,20 @@ mod tests {
     use std::path::Path;
 
     /// A test that keeps hold of one drawn thing (its player, its motion) asks for no further redraw: each would make the zone anew.
+    #[test]
+    fn a_thing_a_removable_piece_stands_for_is_not_drawn_twice() {
+        let dir = firered_native_prototype::TestPath::new(format!("zone-stood-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("pallet.json"), r#"{"pieces":[{"model":"pieces/tree.glb","at":[3.5,0,4.5],"removable":[3,4]}]}"#).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let data: firered_native_prototype::actors::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "coords": [],
+            "objects": [{"local_id": 7, "at": [3, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0},
+                {"local_id": 8, "at": [5, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}]})).unwrap();
+        let zones = ZoneScenes(Some((dir.to_path_buf(), "w".into())));
+        assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data)), [7].into_iter().collect());
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
     #[derive(Resource)]
     struct HeldStill;
 

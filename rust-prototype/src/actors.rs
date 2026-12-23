@@ -106,6 +106,13 @@ impl Map {
         self.entry_objects.contains(&o.local_id) || (o.flag != 0 && self.entry_flags.contains(&o.flag))
     }
 }
+/// The object of `map` that stands on `cell` of the drawn place, `map` lying `off` from it: its local id, whether it is shown, and
+/// how far it has been moved from that cell. `live` is the map's people as they stand, where it is the player's own; else its hide
+/// flag says. None where no object of this map stands there.
+pub fn thing_on(_map: &Map, _off: Cell, _live: Option<&Actors>, _cell: Cell, _state: &State) -> Option<(u16, bool, [f32; 2])> {
+    None
+}
+
 #[derive(Deserialize)]
 pub struct Data {
     pub revision: String,
@@ -1554,6 +1561,28 @@ pub fn hop_lift(frame: u16) -> f32 {
 mod tests {
     /// A made-up scene with a trigger line one step ahead: the step is straight on; off the line, to the nearest cell of it from a walked
     /// neighbour; a line whose variable is not at its value is none.
+    /// A thing of the made world is there as long as FireRed's object on its cell is, and goes where that object is pushed.
+    #[test]
+    fn a_thing_s_object_says_whether_it_is_there_and_where() {
+        use crate::Cell;
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "r", "inanimate": [], "maps": {"m": {"number": [0, 0], "script": "s", "coords": [],
+            "objects": [{"local_id": 7, "at": [4, 2], "elevation": 3, "flag": 48, "movement": 0, "graphics": "OBJ_EVENT_GFX_CUT_TREE", "script": "s", "trainer_type": 0, "trainer_sight": 0}]}}})).unwrap();
+        let map = &data.maps["m"];
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let on = |live: Option<&super::Actors>, off: Cell, cell: Cell, state: &crate::core::State| super::thing_on(map, off, live, cell, state);
+        assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state), Some((7, true, [0., 0.])));
+        assert_eq!(on(None, Cell(10, 0), Cell(14, 2), &state), Some((7, true, [0., 0.])), "a map that lies beside the drawn one");
+        assert_eq!(on(None, Cell(0, 0), Cell(5, 2), &state), None);
+        let mut actors = super::Actors::default();
+        actors.load(&data, "m", &state, &[]).unwrap();
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state), Some((7, true, [0., 0.])));
+        actors.actors[0].at = Cell(5, 2);
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state), Some((7, true, [1., 0.])), "pushed one cell east");
+        actors.remove(7, &mut state);
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "taken: gone");
+        assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "and gone when seen from the next map: its flag is set");
+    }
+
     #[test]
     fn a_scene_s_first_step_goes_into_its_trigger_line() {
         use crate::{Cell, NORTH, SOUTH, EAST};
