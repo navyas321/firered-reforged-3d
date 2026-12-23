@@ -32,6 +32,7 @@ SIZE = {name: size for size, names in SIZES.items() for name in names.split()}
 class Found(NamedTuple):
     walks: list  # {"actor", "movement", "label", "kind", "ends": [(from, to)]}
     named: list  # other cells the scripts name
+    tiles: dict = {}  # {cell: the shut bits the scripts' set-tile commands give it}
 
 
 class Laid(NamedTuple):
@@ -58,7 +59,7 @@ def kind(walked):
     return "straight" if len(set(walked)) == 1 else "turn"
 
 
-def _explore(field, entry, player, talked, templates, grid, walks, named, seen, left=None):
+def _explore(field, entry, player, talked, templates, grid, walks, named, seen, left=None, tiles=None):
     """`left`: a list that takes where the people stand at each way out of the script."""
     data = bytes(field["bytes"])
     names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
@@ -125,6 +126,8 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                 named.add(cell)
             elif name in ("setmetatile", "opendoor", "closedoor"):
                 named.add((arg(0), arg(2)))
+                if tiles is not None and name == "setmetatile":
+                    tiles.setdefault((arg(0), arg(2)), set()).add(arg(6))
             elif name in ("applymovement", "applymovementat"):
                 who = arg(0)
                 who = talked if who == LAST_TALKED and talked is not None else known.get(who, who)
@@ -210,7 +213,12 @@ def read(place, field):
                     walks[key]["approach"] = True
     by_offset = {offset: label for label, offset in labels.items()}
     out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"])} for (who, movement), w in sorted(walks.items())]
-    return Found(out, sorted(named))
+    tiles = {}  # every script of the map, the ones only loading it plays too
+    for label, offset in sorted(labels.items(), key=lambda item: item[1]):
+        first = label[len(own):].split("_")[0] if label.startswith(own) else ""
+        if first in ("EventScript", "OnLoad", "OnTransition", "OnResume") or ("Scene" in first and label[len(own):] == first):  # scripts, not movements or texts
+            _explore(field, offset, (0, 0), None, templates, grid, {}, named, set(), tiles=tiles)
+    return Found(out, sorted(named), tiles)
 
 
 RANK = {"warp": 0, "sign": 1, "trigger": 2}
