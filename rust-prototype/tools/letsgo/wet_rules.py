@@ -3247,7 +3247,6 @@ def basin_cells(files):
     return got
 
 
-@_reads_kept
 def bare_by_the_water(fm, files, heights):
     """BUG-0493bfb0 (Route 21's island: a black hole in a slab): the samples (row, column) of dry cells beside water that are no hole and over which
     nothing but a bed lies. The water pass cuts ground at the water, and the importer's own look for bare ground ran before it."""
@@ -3281,6 +3280,7 @@ def close_bare(out, mid, fm, log=print):
     return len(bare)
 
 
+@_reads_kept
 def apply(out, mid, fm, log=print, maps=None, ponds=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
