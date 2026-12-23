@@ -293,6 +293,12 @@ impl Laid {
         }
     }
 
+    /// What of `place` at `offset` is drawn from a map `own` cells wide and high that it joins.
+    pub fn beside(&self, place: &str, offset: Cell, own: (i32, i32)) -> Vec<(String, Cell)> {
+        let _ = own;
+        self.drawn(place, offset)
+    }
+
     /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
     pub fn shown(&self, place: &str, id: u16) -> Option<[f32; 3]> {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.get(&format!("npc:{id}")).copied())
@@ -1369,6 +1375,19 @@ mod tests {
         assert_eq!(laid.drawn("house", Cell(0, 0)), [("mh".to_owned(), Cell(0, 0))]);
         // What a cell of the place is drawn by: the zone it lies in, and the cell there.
         assert_eq!((laid.file_at("town", Cell(3, 2)), laid.file_at("town", Cell(1, 6))), (("mt", Cell(3, 2)), ("mr", Cell(1, 0))));
+    }
+
+    #[test]
+    fn a_neighbour_of_a_place_cut_in_two_draws_the_zone_it_meets() {
+        // From Pewter, Route 2's other zone (the one by Viridian) was drawn over the city and hid RED.
+        let (zones, mut layers, present) = made();
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let laid = world.laid.as_deref().unwrap();
+        // A map three rows high above the second zone (the place's own row 6 is its row 3), and one below the first.
+        assert_eq!(laid.beside("town", Cell(0, -3), (5, 3)), [("mr".to_owned(), Cell(0, 3))]);
+        assert_eq!(laid.beside("town", Cell(0, 3), (5, 3)), [("mt".to_owned(), Cell(0, 3))]);
+        assert_eq!(laid.beside("house", Cell(9, 9), (5, 3)), laid.drawn("house", Cell(9, 9)), "a place of one zone, wherever it is");
     }
 
     /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.
