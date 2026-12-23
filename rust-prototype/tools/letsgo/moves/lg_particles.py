@@ -106,7 +106,7 @@ def trail(e, tag, body):
     """Adds the trail a plugin part gives the particles (`trail`, moves/FORM.md): as long as the frames it says, a share of
     their life; as wide as they are, of their own colour (readings)."""
     at = TRAILS.get(tag)
-    frames = struct.unpack_from('<I', body, at)[0] if at is not None and len(body) >= at + 4 else 0
+    frames = struct.unpack_from('<f', body, at)[0] if at is not None and len(body) >= at + 4 else 0
     if frames:
         e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
                       'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
