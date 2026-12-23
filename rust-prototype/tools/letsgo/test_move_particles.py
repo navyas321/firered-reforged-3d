@@ -418,3 +418,22 @@ def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_tak
     assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation', 'colour']} and (two['every'], two['duration']) == (5, 20)
     plain = lg_particles.read(vfxb(parent, block(ints=[(0x7f8, 100)])))[1]
     assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}
+
+
+def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
+    def sub(to, kind=0, flags=0):
+        return {'emitter': {'m_FileID': 0, 'm_PathID': to}, 'type': kind, 'properties': flags, 'emitProbability': 1.0}
+    def read(*subs, extra=()):
+        parent = system(SubModule={'enabled': True, 'subEmitters': list(subs)})
+        all_ = [(1, parent), (2, system()), *extra]
+        return bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in all_])
+    one, two = read(sub(2, 0, 5))
+    assert 'unread' not in one and two['born_of'] == {'emitter': 0, 'at': 0.0, 'inherit': ['colour', 'rotation']}
+    assert read(sub(2, 2, 2))[1]['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': ['size']}
+    # born at a collision, a child of a child, and one system borne by two are not played: the parent says so
+    for held in (read(sub(2, 1)), read(sub(2), sub(2, 2))):
+        assert held[0]['unread'] == ['sub-emitter'] and 'born_of' not in held[1]
+    grandchild = system(SubModule={'enabled': True, 'subEmitters': [sub(3)]})
+    out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in
+                                 ((1, system(SubModule={'enabled': True, 'subEmitters': [sub(2)]})), (2, grandchild), (3, system()))])
+    assert out[1]['unread'] == ['sub-emitter'] and 'born_of' not in out[2]
