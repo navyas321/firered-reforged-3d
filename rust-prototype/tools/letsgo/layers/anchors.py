@@ -1,6 +1,7 @@
 """FireRed's events on a zone's spots (design 2.0.0, section 4, "Anchors"): every FireRed cell an event stands on gets a cell of the zone.
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
+import itertools
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -318,11 +319,54 @@ def across_counters(place, cells, spots, walked, grid, furniture):
 LIE = 1.2  # cells above the floor: the highest thing something is laid on
 
 
-def on_points(place, cells, furniture):
+ON_FLOOR = 0.3  # cells: a lower stand is the floor's
+
+
+def _held(things, cells, holders, faults):
+    """FireRed's rows on the pieces that have stand points: min(things, points) matched in both rows' order, the summed way from each
+    thing's cell middle to its point least (a tie: the lower point first). A point more than 1.5 cells off is not given."""
+    out = {}
+    # a stand as low as the floor is the floor's own relief, not a place a thing lies on
+    holders = [dict(f, points=high) for f in holders for high in [[p for p in f["points"] if p[1] >= ON_FLOOR]] if high]
+    for x, y in sorted(things, key=lambda c: (c[1], c[0])):
+        if (x - 1, y) in things:
+            continue
+        row = []
+        while (x, y) in things:
+            row.append(things[(x, y)])
+            x += 1
+        row = sorted((i for i in row if i in cells), key=lambda i: cells[i])
+        on = [(sum(list(cells[i]) in [list(c) for c in f["cells"]] for i in row), f) for f in holders]
+        most, piece = max(on, key=lambda one: (one[0], -len(one[1]["cells"])), default=(0, None))  # of two that hold the row, the smaller piece
+        if not most:
+            continue
+        points = piece["points"]
+        many = min(len(row), len(points))
+
+        def way(i, p):
+            return ((cells[i][0] + 0.5 - p[0]) ** 2 + (cells[i][1] + 0.5 - p[2]) ** 2) ** 0.5
+
+        pairs = min((list(zip(a, b)) for a in itertools.combinations(row, many) for b in itertools.combinations(points, many)),
+                    key=lambda some: round(sum(way(i, p) for i, p in some), 6))
+        name = piece["name"].split("/")[-1]
+        if len(row) > len(points):
+            faults.append("%s: %d things, %d points" % (name, len(row), len(points)))
+        for i, p in pairs:
+            if max(abs(cells[i][0] + 0.5 - p[0]), abs(cells[i][1] + 0.5 - p[2])) > 1.5:
+                faults.append("%s: its point for %s lies too far off" % (name, i))
+            else:
+                out[i] = list(p)
+    return out
+
+
+def on_points(place, cells, furniture, faults=None):
     """Things FireRed sets in a row on one piece of furniture go onto that piece's own stand points, in the row's order, as many as it has:
     the points are its parts of one name (`ball_DUP`, `ball_DUP1`), each no more than two cells. They are still pressed from their own
     cells. -> {event: [x, y, z] of the zone, where it is drawn}."""
     things = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(THINGS)}
+    holders = [f for f in furniture if f.get("points")]
+    if holders:
+        return _held(things, cells, holders, [] if faults is None else faults)
     points = {}
     for f in furniture:
         if "at" in f and len(f["cells"]) <= 2 and f["at"][1] <= LIE:
