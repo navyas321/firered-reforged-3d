@@ -437,3 +437,15 @@ def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
     out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in
                                  ((1, system(SubModule={'enabled': True, 'subEmitters': [sub(2)]})), (2, grandchild), (3, system()))])
     assert out[1]['unread'] == ['sub-emitter'] and 'born_of' not in out[2]
+
+
+def test_a_trail_is_read_with_its_life_width_and_colours():
+    def of(**over):
+        trail = dict({'enabled': True, 'mode': 0, 'ratio': 1.0, 'lifetime': constant(0.5), 'widthOverTrail': constant(2.0), 'worldSpace': True,
+                      'dieWithParticles': False, 'inheritParticleColor': True,
+                      'colorOverTrail': {'minMaxState': 1, 'maxGradient': white_gradient()}}, **over)
+        return bd_particles.emitter('made', system(TrailModule=trail))
+    e = of()
+    assert e['trail'] == {'life': 0.5, 'width': 2.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]], 'world': True, 'dies': False, 'inherit': True}
+    assert 'trail' not in e.get('unread', ())
+    assert 'trail' in of(mode=1)['unread'] and 'trail' in of(lifetime={'minMaxState': 1, 'scalar': 1.0})['unread']
