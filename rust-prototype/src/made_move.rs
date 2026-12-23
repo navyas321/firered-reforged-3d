@@ -1227,6 +1227,19 @@ mod tests {
         assert!((m.stage(15., aside).turn[0][1] + eighth / 2.).abs() < 1e-5);
         assert!((m.stage(30., aside).turn[0][1] + eighth).abs() < 1e-5);
         assert_eq!(m.stage(30., aside).turn[1], [0.; 3]);
+        // A look on the user alone has both on one spot: it keeps facing as it does.
+        let itself = |_: usize, _: u32| Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI };
+        assert!(m.stage(30., itself).turn[0][1].abs() < 1e-5);
+        // It faces where the other is by then: one that has run past it is behind, and it turns right round.
+        let past = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":0,"to":0,"do":"turn","who":0,"rot":[0,90,0]},
+                {"at":5,"to":5,"do":"move_pos","who":1,"pos":[0,0,600]},
+                {"at":10,"to":10,"do":"turn_to","who":0,"toward":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let turned = past.stage(30., anchor).turn[0][1];
+        assert!((turned.abs() - std::f32::consts::PI).abs() < 1e-4, "{turned}");
     }
 
     #[test]
