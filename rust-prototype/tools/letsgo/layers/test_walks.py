@@ -201,7 +201,6 @@ def test_every_cracking_ice_cell_is_named():
     """Icefall's step callback cracks FireRed's cells: the game needs each one's zone cell."""
     behaviors = [0] * 221
     behaviors[2 * 17 + 3] = behaviors[4 * 17 + 5] = 0x26
-    fr = dict(wide(), behaviors=behaviors)
-    made = anchors.Anchored({"trigger:0,0": (0, 0)}, {}, [])
+    fr = dict(wide(warps=[{"at": [0, 0], "map": "made_town"}]), behaviors=behaviors)
     laid = walks.lay(walks.read(fr, build({})), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, anchors.Anchored({"warp:0,0": (0, 0)}, {}, []))
     assert [c[:2] for c in laid.named] == [[3, 2], [5, 4]]
