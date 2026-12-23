@@ -1797,6 +1797,38 @@ def test_a_light_patch_on_black_is_added_to_the_room_and_a_dark_framed_screen_is
     assert 'blend' not in made['pane']['extras']['lg'] and made['pane']['alphaMode'] == 'MASK'
 
 
+def test_every_added_room_of_fire_red_s_furniture_is_furnished_and_what_let_s_go_lacks_is_made(tmp_path):
+    """The thirty added rooms (harbours, lifts, houses, the Trainer Tower, the warehouse, the prize room): dress.json's own rows run through the
+    maker. A kind Let's Go has a part of is cut from it (stood in for here: it needs the game's files); the rest is made by rule."""
+    class Pieces(make_zone.Pieces):
+        def part(self, zone, word):
+            uri = 'pieces/%s.glb' % str(word)[-12:]
+            self.size[uri] = [1.0, 1.0]
+            return uri, set(), 1.0, False
+    pieces = Pieces('', str(tmp_path), str(tmp_path))
+    rooms = ['%s_island_harbor' % n for n in 'one two three four five six seven'.split()] + ['navel_rock_harbor', 'birth_island_harbor',
+             'celadon_dept_store_elevator', 'silph_co_elevator', 'rocket_hideout_elevator', 'trainer_tower_elevator', 'three_island_house1',
+             'four_island_lorelei_house', 'resort_gorgeous_house', 'seven_island_house_room1', 'seven_island_house_room2', 'celadon_prize_room',
+             'rocket_warehouse', 'trainer_tower_lobby', 'trainer_tower_roof'] + ['trainer_tower_%df' % n for n in range(1, 9)]
+    assert len(rooms) == 30
+    said, made = [], {}
+    for room in rooms:
+        rows, _, _ = make_zone.furnished(dict(zone=room, width=40, height=40, cells=['.' * 40] * 40), pieces, said.append)
+        assert rows, room
+        made[room] = rows
+    assert not said
+    uri = lambda kind, length=1: pieces.by_rule(kind, length)[0]
+    rail = next(r for r in made['one_island_harbor'] if r['model'] == uri('rail', 7))
+    assert rail['at'] == [3.5, 0.0, 4.5] and rail['scale'] == [1, 1, 1]
+    assert any(r['model'] == uri('handrail', 3) for r in made['silph_co_elevator'])
+    rug = next(r for r in made['resort_gorgeous_house'] if r['model'] == uri('rug'))
+    assert rug['scale'] == [6, 1, 4] and rug['at'] == [6.0, 0.0, 5.0]
+    assert sum(r['model'] == uri('column', 1) for r in made['trainer_tower_5f']) == 6
+    assert any(r['model'] == uri('floor_arrow') and r['turn'] == 270 for r in made['rocket_warehouse'])
+    for kind in ('doll', 'curtain', 'statue', 'lift_panel'):
+        assert uri(kind), kind
+
+
 def test_a_thing_whose_kind_the_room_holds_is_not_made_again(tmp_path):
     """Marts: FireRed's tools stood as toolboxes beside Let's Go's own shelves of goods."""
     from world import made_furniture
@@ -1805,15 +1837,6 @@ def test_a_thing_whose_kind_the_room_holds_is_not_made_again(tmp_path):
     (tmp_path / "layers").mkdir()
     (tmp_path / "layers" / "z.json").write_text(json.dumps({"doors_made": [{"cell": [1, 1]}, {"cell": [2, 1], "mark": False}]}))
     assert make_zone.asked_of(str(tmp_path), "z") == [("door", [1, 1])]
-
-
-def test_a_hung_thing_over_furniture_hangs_on_the_wall_behind_it():
-    """Cerulean's houses: the wall map stood in front of the television."""
-    from world import made_furniture
-    zone = {"cells": ["####", "####", "...."], "furniture": [{"name": "made/tv01", "cells": [[1, 1]]}]}
-    assert made_furniture.face(0x85, (1, 1), zone) == ((0, -1), 0), "the cell's north side: the wall behind"
-    assert made_furniture.face(0x85, (2, 1), zone) == made_furniture.open_side(zone["cells"], 2, 1)
-    assert made_furniture.face(0x9A, (1, 1), zone) == made_furniture.open_side(zone["cells"], 1, 1)
 
 
 def test_a_hung_thing_over_furniture_hangs_on_the_wall_behind_it():

@@ -145,6 +145,8 @@ pub struct Layer {
 /// What a laid world keeps of its layers (`World::laid`).
 #[derive(Clone, Debug, Default)]
 pub struct Laid {
+    /// FireRed's places that stand as their old maps.
+    old: Vec<String>,
     layers: Vec<Layer>,
     /// By FireRed place: the FireRed cells of its events that the layer put on a zone cell, each with that cell.
     known: HashMap<String, Vec<(Cell, Cell)>>,
@@ -852,6 +854,12 @@ pub fn lay_what_holds(zones: World, mut layers: Vec<Layer>, present: &World, hea
     (Ok(zones), left)
 }
 
+/// A line for each place of FireRed's that stands as its old map in a laid world.
+pub fn fallbacks(world: &World) -> Vec<String> {
+    let old = world.laid.as_deref().map_or(&[][..], |l| &l.old);
+    old.iter().map(|id| format!("{id}: no zone of the made world holds it, FireRed's old map stands")).collect()
+}
+
 /// The ways between an old map and a laid place (D-1543): FireRed's own warps, their laid end on the zone's cell for FireRed's. A way
 /// with no walked cell there, or to a place that is in neither form, is left out and named. Old maps meet laid places by no edge.
 fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
@@ -1042,6 +1050,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     // D-1543: a place of FireRed's with no layer (its zone is not there: Setup stopped half way) stands as its old map.
     let old: Vec<String> = present.maps.iter().filter(|m| !world.maps.iter().any(|w| w.id == m.id)).map(|m| m.id.clone()).collect();
     world.maps.extend(present.maps.iter().filter(|m| old.contains(&m.id)).cloned());
+    laid.old = old.clone();
     // The ways the maker stands a door for: FireRed's own warp, to its cell on the zone it leads to.
     let mut made = Vec::new();
     for layer in &laid.layers {
@@ -1157,6 +1166,15 @@ mod tests {
     fn laid_world() -> World {
         let (zones, layers, present) = made();
         lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap()
+    }
+
+    /// A place of FireRed's that no zone holds stands as its old map, and the log says so by name.
+    #[test]
+    fn a_place_that_falls_back_to_its_old_map_is_named() {
+        let (zones, layers, present) = made();
+        let town = layers.into_iter().filter(|l| l.firered == "town").collect();
+        let world = lay(zones, town, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(fallbacks(&world), ["house: no zone of the made world holds it, FireRed's old map stands"]);
     }
 
     #[test]
