@@ -1035,7 +1035,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         for alt in &mut new.alt_layouts {
             alt.id = place.alt_layouts.iter().find(|a| a.name == alt.name).map_or(0, |a| a.id);
         }
-        (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
+        (new.tree_metatiles, new.shipped, new.on_layout, new.first_layout) = Default::default();
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
