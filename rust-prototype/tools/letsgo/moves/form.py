@@ -83,6 +83,7 @@ KINDS = [
     K('background', 0x84, 'EffDispBg', [('visible', 'i', 0, 'isDisp')], True),
     K('particle', 0x36, 'ParticleCreate', []),
     K('particle_place', 0x3a, 'ParticleMoveRelativePoke', placed()),
+    K('particle_stop', 0x37, 'ParticleStop', [], True),                   # a reading for Let's Go: no words; on the track of a running particle
     K('particle_move', 0x39, 'ParticleMovePosition', moved('pos')),       # Let's Go's opcode by its layout (that of 0x50)
     K('particle_scale', 0x3e, 'ParticleScale', scaled()),
     K('particle_turn', 0x3f, 'ParticleRotate', turned()),

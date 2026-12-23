@@ -59,6 +59,7 @@ A reader passes over keys and kinds it does not know.
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
 | `background` | visible | the battle's background hidden and shown |
 | `particle` | handle, file | a particle file starts and runs to `to` |
+| `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
 | `particle_place` | handle, who, node, pos, rate, ease | where it stands or travels to |
 | `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |
 | `particle_scale`, `particle_turn` | handle, scale or rot, relative, ease | |

@@ -626,19 +626,24 @@ impl Made {
                 }
                 (world, yaw)
             };
+            // Stopped, it fires no more; what is in the air lives on.
+            let last = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map_or(s.to, |p| p.at.min(s.to));
             for (n, e) in emitters.iter().enumerate() {
-                self.emit(frame, s, n, e, &origin, &mut out);
+                if last < s.to && last <= s.at + e.delay {
+                    continue;
+                }
+                self.emit(frame, s, n, e, &origin, last, &mut out);
             }
         }
         out
     }
 
-    fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), out: &mut Vec<Sprite>) {
+    fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
         let scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
         let mut alive = 0;
-        let mut fired = births(e, s.at + e.delay, frame, s.to);
-        fired.extend(trail(e, s.at + e.delay, frame, s.to, &|f| origin(f).0));
+        let mut fired = births(e, s.at + e.delay, frame, last);
+        fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0));
         for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
@@ -919,6 +924,20 @@ mod tests {
         at.sort_by(f32::total_cmp);
         assert_eq!(at.len(), 4, "{at:?}");
         assert!(at.iter().zip([-1.5, -1., -0.5, 0.]).all(|(a, b)| (a - b).abs() < 1e-4), "{at:?}");
+    }
+
+    #[test]
+    fn a_stopped_particle_fires_no_more_and_what_it_fired_lives_on() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":10,"to":10,"do":"particle_stop","handle":1}]},
+              "files":{"f":[{"count":1,"every":4,"duration":60,"life":20,"size":[5,5,5]},{"delay":15,"count":1,"life":20,"size":[5,5,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        // Born at 0, 4 and 8; the one that would start at 15 never does.
+        assert_eq!(m.sprites(18., anchor).len(), 3);
+        assert_eq!(m.sprites(25., anchor).len(), 1);
+        assert!(m.sprites(30., anchor).is_empty());
     }
 
     #[test]
