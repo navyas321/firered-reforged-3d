@@ -1,0 +1,9 @@
+{
+  "id": "the-battle-waiting-views",
+  "areas": [
+    "battle"
+  ],
+  "changes": "Between moves the battle's camera stood at one place of our own with a slow arc. Let's Go's own waiting cameras are read from your files now, and the arena's battles play them.",
+  "gains": "Let's Go's own views of the battle between moves",
+  "at": "2.0.0"
+}
