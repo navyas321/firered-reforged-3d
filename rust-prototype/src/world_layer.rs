@@ -1144,6 +1144,23 @@ mod tests {
     }
 
     #[test]
+    fn the_cycling_road_slopes_on_the_zone_s_ground() {
+        let road = |b: u16| {
+            let (mut zones, layers, mut present) = made();
+            let house = zones.maps.iter_mut().find(|m| m.id == "mh").unwrap();
+            (house.behaviors[1], house.encounter_types[1]) = (0x02, 1);
+            present.maps[1].behaviors[3] = b;
+            lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap()
+        };
+        let world = road(crate::MB_CYCLING_ROAD_PULL_DOWN);
+        let house = world.map("house");
+        assert_eq!(house.behavior(Cell(0, 0)), crate::MB_CYCLING_ROAD_PULL_DOWN, "a walked cell");
+        assert_eq!(house.behavior(Cell(1, 0)), crate::MB_CYCLING_ROAD_PULL_DOWN_GRASS, "its grass");
+        assert_eq!(house.behavior(Cell(1, 2)), 0x65, "a way out keeps its arrow");
+        assert_eq!(road(0).map("house").behavior(Cell(0, 0)), 0, "no slope where FireRed has none");
+    }
+
+    #[test]
     fn fly_and_teleport_land_outside_the_center_s_door() {
         let (zones, layers, mut present) = made();
         (present.respawns[0].fly_map, present.respawns[0].fly_x, present.respawns[0].fly_y) = (Some("town".into()), 9, 1);
