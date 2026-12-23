@@ -260,3 +260,12 @@ def test_a_door_to_no_zone_or_onto_a_wall_is_named():
              "y": dict(zone("y", ["#."]), doors=[])}
     assert held.lost_doors(zones, []) == [("z:door:celadon", "leads to no zone: celadon"), ("z:door:y", "arrives on a wall of y")]
     assert held.lost_doors(zones, [{"zone": "y", "open": [[0, 0]]}]) == [("z:door:celadon", "leads to no zone: celadon")]
+
+
+def test_a_puzzle_s_boulder_holds_no_gap_either():
+    """Seafoam B3F again: the boulders are "strength" things, so the gate still walked them into its gaps."""
+    holed = place("a", ["......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")])
+    cells = {"npc:1": [2, 0]}
+    assert held.holders(holed, "strength", cells) == ["npc:1"]
+    holed["behaviors"][5] = 0x66
+    assert held.holders(holed, "strength", cells) == []
