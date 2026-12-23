@@ -8859,6 +8859,51 @@ pub(crate) mod trainer_battle_tests {
         sees_and_walks_up(firered_native_prototype::made_grids::laid(&world, &["viridian_forest"], firered_native_prototype::Cell(1, 1)));
     }
 
+    /// FireRed saves each person's facing: a trainer who had looked away at the save still looks away on load, and does not see him.
+    #[test]
+    fn a_trainer_who_looked_away_at_the_save_does_not_see_him_on_load() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut probe = Field::new(0).on(&world);
+        probe.actors.load(&probe.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, id) = probe.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32, a.object.local_id))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        let mut seen = |looked_away: bool| {
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game: game.clone(),
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let away = firered_native_prototype::Cell(-facing.0, -facing.1);
+            session.loaded_standing = looked_away.then(|| ("viridian_forest".into(), vec![firered_native_prototype::actors::Standing { local_id: id, at, facing: away, home: at }]));
+            let mut field = Field::new(0).on(&world);
+            for _ in 0..10 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting() {
+                    break;
+                }
+            }
+            field.sighting()
+        };
+        assert!(seen(false), "he faces the cell as the map makes him: without this the check below says nothing");
+        assert!(!seen(true), "he had looked away when the game was saved");
+    }
+
     fn sees_and_walks_up(world: firered_native_prototype::World) {
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = Session::open(Default::default(), false, &mut game, &world);

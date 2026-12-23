@@ -496,6 +496,15 @@ pub struct Template {
     pub at: Cell,
     pub movement: u8,
 }
+/// Where a person stood and faced when the game was saved (FireRed saves its object events whole: load_save.c SaveObjectEvents).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Standing {
+    pub local_id: u16,
+    pub at: Cell,
+    pub facing: Cell,
+    /// Where the movement type's range is counted from (FireRed's initialCoords).
+    pub home: Cell,
+}
 #[derive(Clone)]
 pub struct Actor {
     pub object: Object,
@@ -783,6 +792,12 @@ impl Actors {
             })
             .collect()
     }
+    /// The people on the map as they stand now, for a save.
+    pub fn standing(&self) -> Vec<Standing> {
+        Vec::new()
+    }
+    /// Lays a save's people over the map's, where the cell is still one to stand on (`walked`): else they stay at their places.
+    pub fn stand(&mut self, _saved: &[Standing], _walked: impl Fn(Cell) -> bool) {}
     /// How many bows a script's movement has made this person take (0 for nobody).
     pub fn bows_of(&self, id: u16) -> u32 {
         self.actors.iter().find(|a| a.object.local_id == id).map_or(0, |a| a.bows)
@@ -1567,6 +1582,22 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// A world that changed under a save: a person saved on a cell no longer walked is left at his own place, the others are laid.
+    #[test]
+    fn a_saved_cell_no_longer_walked_leaves_the_person_at_home() {
+        use super::{Actor, Actors, Object, Standing};
+        use crate::Cell;
+        let object = |local_id: u16, x: i32| serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": local_id, "at": [x, 1], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object(1, 1), true, true), Actor::new(object(2, 3), true, true)];
+        let kept = |local_id, x| Standing { local_id, at: Cell(x, 2), facing: Cell(1, 0), home: Cell(x, 2) };
+        actors.stand(&[kept(1, 1), kept(2, 3)], |c| c == Cell(1, 2));
+        assert_eq!((actors.actors[0].at, actors.actors[0].facing), (Cell(1, 2), Cell(1, 0)), "laid where the cell is walked");
+        assert_eq!(actors.actors[1].at, Cell(3, 1), "left at home");
+    }
     /// A made-up scene with a trigger line one step ahead: the step is straight on; off the line, to the nearest cell of it from a walked
     /// neighbour; a line whose variable is not at its value is none.
     /// A thing of the made world is there as long as FireRed's object on its cell is, and goes where that object is pushed.
