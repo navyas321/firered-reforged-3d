@@ -44,6 +44,8 @@ pub struct Step {
     pub toward: usize,
     /// A special turn's spot (1: the middle of the other side).
     pub spot: u32,
+    /// The effect model (its handle) a particle is sent to.
+    pub model: u32,
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
@@ -681,6 +683,8 @@ impl Made {
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
+                // To a model: where that one stands at this frame (its node is not read).
+                Some("_to_model") => self.placed("model", s.model, s.at, anchor).0,
                 _ => continue,
             };
             let from = now.unwrap_or(to);

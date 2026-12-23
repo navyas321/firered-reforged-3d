@@ -94,7 +94,7 @@ def split(numbers, lets_go_has, diamond_has):
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
 PLAYED = frozenset('camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
-                   'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn model model_place model_move model_scale model_turn '
+                   'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others turn scale tint move_to move_pos '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to'.split())
 STOOD_IN = frozenset(('damage', 'sound'))
