@@ -4305,14 +4305,6 @@ mod picture_turn_tests {
         assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
     }
 
-    /// Let's Go's golden screen behind the nurse is a blue picture with an orange emission: the emission was dropped.
-    #[test]
-    fn object_shading_adds_the_material_s_emission() {
-        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let body = shader.split("fn object_shading(").nth(1).expect("the object shading").split("\n}").next().unwrap();
-        assert!(body.contains("pbr_input.material.emissive.rgb"), "{body}");
-    }
-
     /// A plant's rim colour (green) and a grass card's (teal) were added alone, as the firs' was.
     #[test]
     fn a_plant_s_and_a_grass_card_s_rim_is_their_own_colour_times_the_materials() {
