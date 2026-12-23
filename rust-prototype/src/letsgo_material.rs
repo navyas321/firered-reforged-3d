@@ -4441,6 +4441,17 @@ mod picture_turn_tests {
         assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
     }
 
+    /// `l.turn` is 1 less the half-lambert (0: facing the light). The shade tint and the highlight stepped on it as it stood, so the
+    /// tint lay on the side turned to the light (a brown wall or floor went olive) and the highlight on the side turned away.
+    #[test]
+    fn the_shade_tint_and_the_highlight_know_which_side_the_light_is_on() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for name in ["fn shade_tinted(", "fn gleam("] {
+            let body = shader.split(name).nth(1).expect(name).split("\n}\n").next().unwrap();
+            assert!(body.contains("min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open)"), "{name} {body}");
+        }
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]
@@ -4552,18 +4563,19 @@ mod picture_turn_tests {
         assert!(added.contains("pbr_input.material.base_color.rgb + over.rgb * over.a"), "{block}");
     }
 
-    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
-    /// half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is shaded by its material's own table, read by
+    /// the half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// (Changed for the dark bush: the table is the ShadowToonTable alone. A lightToonTable is a highlight, black but at its lit end, and read
+    /// as the shade it drew a fir all in shade, near black.)
     #[test]
-    fn a_crown_is_lit_by_its_materials_own_light_table_and_shaded_by_its_shadow_colour() {
+    fn a_crown_is_shaded_by_its_materials_shadow_table_never_its_light_table() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
-        let (head, rest) = body.split_once("(F_T3 | F_T4)").expect("a branch for a crown with a light table");
+        let (head, rest) = body.split_once("(lg.flags & F_T3) != 0u").expect("a branch for a crown with a shadow table");
         assert!(head.rsplit('\n').next().unwrap().contains("KIND_TREE"), "a tree only, not the grass or the hedge");
         let crown = rest.split("\n    }\n").next().unwrap();
         assert!(crown.contains("1.0 - l.turn"), "read by the half-lambert, a cast shadow included: {crown}");
-        let (first, second) = (crown.find("t4_tex").expect("the light table"), crown.find("t3_tex").expect("the shadow table"));
-        assert!(first < second, "the material's light table where it has one, else its shadow table: {crown}");
+        assert!(crown.contains("t3_tex") && !crown.contains("t4_tex"), "the shadow table alone: {crown}");
         assert!(crown.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), high)"), "shade is the file's Shadow_Color times the leaf: {crown}");
         assert!(crown.contains("level"), "in the scene's light: {crown}");
     }
