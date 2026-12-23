@@ -687,6 +687,8 @@ def may_hold(romfs, key, words, names):
             try:
                 with open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb") as f:
                     known = _PART_NAMES[(romfs, key)] = gfbmdl.bone_names(f.read())
+            except MemoryError:
+                raise
             except Exception:
                 pass
     return known is None or any(n in names or not tokens(n).isdisjoint(words) for n in known)
@@ -2212,6 +2214,8 @@ def pane_of_animation(romfs, mdl, bone):
     try:
         with open(path, "rb") as fh:
             moving = material_anim.decode(fh.read())["materials"]
+    except MemoryError:
+        raise
     except Exception:      # a file that does not decode is the importer's own business elsewhere; here it gives no reason to pass the part over
         return False
     name = mdl.m["materials"][tris[0][0]]["name"]
@@ -2956,6 +2960,8 @@ def fitting_flight(kind, cells, words, places, model, side, group):
                 continue      # no part of it can be a flight's candidate: not read
             try:
                 mdl = model(key)
+            except MemoryError:
+                raise
             except Exception:
                 continue
             for _, bone, e in mdl.candidates(words, True):
@@ -7388,6 +7394,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 part_names = names_.split("+")
                 try:
                     mdl = model(key)
+                except MemoryError:
+                    raise
                 except Exception:
                     mdl = None
                 bone = under = None
@@ -7550,6 +7558,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 continue      # read before and no part of it can be a candidate: not read again for this room
                             try:
                                 mdl = model(key)
+                            except MemoryError:
+                                raise
                             except Exception as ex:
                                 if place == "field kit":
                                     raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
@@ -7604,6 +7614,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             continue      # read before and no part of it can be a candidate: not read again for this room
                         try:
                             mdl = model(key)
+                        except MemoryError:
+                            raise
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
                             if place == "field kit":
                                 raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
