@@ -69,10 +69,12 @@ def bicycle(romfs, models, entries, failed):
                     bntx.export(d, tex)
             dst = os.path.join(models, BICYCLE_KEY, BICYCLE_KEY + '.glb')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            info = bike_rule.write_glb(parts, mesh, tex, dst + '.new')
+            info = model_records.alone(BICYCLE_KEY, bike_rule.write_glb, parts, mesh, tex, dst + '.new')
         finally:
             shutil.rmtree(tex, ignore_errors=True)
         os.replace(dst + '.new', dst)
+    except MemoryError:
+        raise
     except Exception as e:
         failed.append((BICYCLE_KEY, e))
         if entry:
@@ -115,7 +117,7 @@ def main(romfs):
             m = gfbmdl.load(d)
             if m['bones']:
                 by_bone[m['bones'][0]['name']] = d
-        def make(name, source, make_piece):
+        def make(name, source, piece, before, after=()):
             key = model_key(name)
             held = model_records.kept(models, 'lg-' + key)
             if held:
@@ -128,7 +130,9 @@ def main(romfs):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
             try:
-                info = make_piece(tmp)
+                info = model_records.alone(key, piece, *before, tmp, *after)
+            except MemoryError:
+                raise
             except Exception as e:
                 failed.append((key, e))
                 if os.path.exists(tmp):
@@ -147,7 +151,7 @@ def main(romfs):
             if bone not in by_bone:
                 failed.append((model_key(name), 'no model %s in field/buildmodel' % bone))
                 continue
-            make(name, 'bin/archive/field/buildmodel.gfpak', lambda tmp, bone=bone: import_letsgo_kit.whole_model(by_bone[bone], texdir, tmp))
+            make(name, 'bin/archive/field/buildmodel.gfpak', import_letsgo_kit.whole_model, (by_bone[bone], texdir))
         for room_name in sorted({r for _, r, _ in exhibits()}):
             folder = room_name.split('/')[0]
             room = os.path.join(romfs, 'bin', 'field', 'model', *room_name.split('/')) + '.gfbmdl'
@@ -163,7 +167,7 @@ def main(romfs):
                         bntx.export(d, room_tex)
                 room_model = open(room, 'rb').read()
                 for name, material in mine:
-                    make(name, 'bin/field/model/%s.gfbmdl' % room_name, lambda tmp, material=material: import_letsgo_kit.cut_material(room_model, room_tex, tmp, material))
+                    make(name, 'bin/field/model/%s.gfbmdl' % room_name, import_letsgo_kit.cut_material, (room_model, room_tex), (material,))
             finally:
                 shutil.rmtree(room_tex, ignore_errors=True)
     finally:
