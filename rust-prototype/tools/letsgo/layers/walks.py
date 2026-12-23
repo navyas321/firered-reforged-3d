@@ -152,6 +152,31 @@ FERRY = dict({"%s_island_harbor" % n: (8, 5) for n in ("one", "two", "three", "f
 FACING = {"MOVEMENT_TYPE_FACE_UP": (0, -1), "MOVEMENT_TYPE_FACE_DOWN": (0, 1), "MOVEMENT_TYPE_FACE_LEFT": (-1, 0), "MOVEMENT_TYPE_FACE_RIGHT": (1, 0)}
 
 
+def _came(field, lines, templates, grid, walks, named):
+    """An actor an earlier scene leaves somewhere comes to the player from there: a list of a trigger's script that ends beside no line's
+    player from where the map sets him, and does from where another list leaves him, starts there; what he walks next starts where it ended."""
+    def beside(a, b):
+        return abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1
+
+    for who in sorted({w for w, _ in walks if w != PLAYER and w in templates}):
+        left = {end for (w, _), walk in walks.items() if w == who for start, end in walk["ends"] if start == templates[who]}
+        came, after = {}, {}
+        for script, player in lines:
+            if any(beside(e, player) for (w, _), walk in walks.items() if w == who for _, e in walk["ends"]):
+                continue  # from where the map sets him he does come to this player
+            for cell in sorted(left):
+                found = {}
+                _explore(field, field["labels"][script], player, None, templates | {who: cell}, grid, found, named, set())
+                mine = {key: walk["ends"] for key, walk in found.items() if key[0] == who}
+                up = {key: {(s, e) for s, e in ends if s == cell and beside(e, player)} for key, ends in mine.items()}
+                for key, ends in mine.items():
+                    came.setdefault(key, set()).update(up[key])
+                    after.setdefault(key, set()).update((s, e) for s, e in ends if any(s == end for pairs in up.values() for _, end in pairs))
+        for key, pairs in came.items():
+            if pairs or after.get(key):
+                walks[key]["ends"] = pairs or after[key]
+
+
 def read(place, field):
     """Every walk list the place's scripts play: from its triggers, from beside each person and sign, then the scripts only the map starts (from its ways in)."""
     labels = field["labels"]
@@ -211,6 +236,7 @@ def read(place, field):
                 if walks[key].get("approach") or not walks[key]["ends"]:
                     walks[key]["ends"] |= found[key]["ends"]
                     walks[key]["approach"] = True
+    _came(field, [(c.get("script"), tuple(c["at"])) for c in place.get("coords", []) if c.get("script") in labels], templates, grid, walks, named)
     by_offset = {offset: label for label, offset in labels.items()}
     out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"])} for (who, movement), w in sorted(walks.items())]
     tiles = {}  # every script of the map, the ones only loading it plays too
