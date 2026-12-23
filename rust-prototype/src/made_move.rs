@@ -59,6 +59,10 @@ pub struct Step {
     pub speed: f32,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
+    /// A particle that goes with a model (`particle_follow_model`): whether it takes the model's place, facing and size.
+    pub on_pos: i32,
+    pub on_turn: i32,
+    pub on_scale: i32,
     /// The screen's feedback (`feedback`): how much of the last picture, its size, turn in degrees and colour.
     pub weight: f32,
     pub zoom: f32,
@@ -781,7 +785,17 @@ impl Made {
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
+        // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
+        if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
+            let (at, facing) = self.placed("model", p.model, frame, anchor);
+            return (Anchor { pos: at, yaw: facing }.place(p.offset), if p.on_turn != 0 { facing } else { yaw });
+        }
         (now.unwrap_or(user.pos), yaw)
+    }
+
+    /// The step by which the particle `handle` goes with a model at `frame`.
+    fn followed(&self, kind: &str, handle: u32, frame: f32) -> Option<&Step> {
+        self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame)
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -834,7 +848,11 @@ impl Made {
 
     fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
-        let scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        let mut scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        if let Some(p) = self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
+            let model = self.along("model_scale", p.model, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+            scale = std::array::from_fn(|a| scale[a] * model[a]);
+        }
         let mut alive = 0;
         let mut fired = births(e, s.at + e.delay, frame, last);
         fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0));
@@ -1468,6 +1486,32 @@ mod tests {
         let at = |f: f32| m.sprites(f, anchor)[0].pos;
         assert!((at(5.)[2] - 1.).abs() < 1e-4, "at the user first");
         assert!((at(15.)[2] + 2.).abs() < 1e-4 && (at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
+    }
+
+    /// A particle that goes with a model is at the model's place as the model moves, `offset` beside it, and grows with it where
+    /// its step says so; without the place bit it stays where it was put.
+    #[test]
+    fn a_particle_that_goes_with_a_model_moves_and_grows_with_it() {
+        let made = |on_pos: i32, on_scale: i32| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[
+                {{"at":0,"to":100,"do":"model","handle":19,"file":"m"}},
+                {{"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]}},
+                {{"at":0,"to":0,"do":"model_scale","handle":19,"scale":[2,2,2]}},
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},
+                {{"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":{on_pos},"on_turn":0,"on_scale":{on_scale},"offset":[0,0,0]}},
+                {{"at":20,"to":20,"do":"model_move","handle":19,"pos":[900,0,0],"relative":0}}]}},
+              "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}}]}},"models":{{"m":"m.glb"}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let (with, without) = (made(1, 1), made(0, 0));
+        let at = |m: &Made, f: f32| m.sprites(f, anchor)[0].clone();
+        assert!((at(&with, 5.).pos[2] + 2.).abs() < 1e-4, "at the model from the first frame");
+        assert!((at(&with, 30.).pos[0] - at(&without, 30.).pos[0]).abs() > 1., "it has gone where the model went");
+        assert!((at(&without, 30.).pos[2] - 1.).abs() < 1e-4, "stays at the user");
+        assert!((at(&with, 30.).size[0] - 2. * at(&without, 30.).size[0]).abs() < 1e-4);
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.
