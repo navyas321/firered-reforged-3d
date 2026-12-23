@@ -62,3 +62,23 @@ def test_a_room_smaller_than_the_plan_gives_its_floor_and_wall_to_the_plan_s_own
 def test_a_room_with_no_wall_picture_dresses_nothing_and_says_so(tmp_path):
     done, said, _ = made(tmp_path, ['#' * 12] + ['#' + '.' * 10 + '#'] * 2 + ['#' * 12], [piece('P_D_004_Floor_01_1F_02', 1)])
     assert not done and any('no wall' in line for line in said) and not (tmp_path / 'models' / 'chamber.sinnoh.glb').exists()
+
+
+def test_turnback_cave_dresses_a_lost_cave_on_its_own_shape_with_the_layer_pictures(tmp_path):
+    """Grade B never takes the room whole, though it would fit; Sinnoh's floor and walls bind only their second layer's picture."""
+    def layered(name, mesh):
+        p = piece(name, mesh)
+        p['materials'] = [dict(name='m_' + name, pictures={'_LayerTex': 9, '_LayerBumpTex': 8})]
+        return p
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    cells = ['#####', '#..##', '#####']
+    (tmp_path / 'zones' / 'lost.json').write_text(json.dumps(dict(zone='lost', origin=[0, 0], width=5, height=3, cells=cells)))
+    (tmp_path / 'layers' / 'lost.json').write_text(json.dumps(dict(dress2=dict(set='turnback', grade='B'))))
+    asked, said = [], []
+    scene = lambda bundle: (asked.append(bundle) or ([layered('P_D_021_Floor_02', 1), layered('P_D_021_Wall_01', 2), layered('P_D_004_Stair_01', 3)],
+                                                    MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (p, 0, 0, 255))))
+    assert sinnoh_dress.make(str(tmp_path), 'lost', scene, said.append), said
+    box, names = box_of(tmp_path / 'models' / 'lost.sinnoh.glb')
+    assert asked == ['prefab_map/d17r0102'] and sorted(names) == ['m_P_D_021_Floor_02', 'm_P_D_021_Wall_01']
+    assert abs(box[0]) < 1e-4 and abs(box[1] - 4.0) < 1e-4      # the plan's cells and the blocks beside them, not the room's 8
