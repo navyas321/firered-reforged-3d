@@ -48,7 +48,9 @@ def test_a_trigger_line_stands_across_the_way_it_stood_across():
 def test_a_trainer_with_a_blocked_cell_before_him_sees_nobody():
     fr = place(npcs=[dict(npc(1, (2, 2), trainer=True), movement="MOVEMENT_TYPE_FACE_UP", trainer_sight="3")])
     assert run(fr, zone([]), made({"npc:1": (2, 5)})) == []
-    assert run(fr, zone([], walked=room() - {(2, 4)}), made({"npc:1": (2, 5)})) == ["npc:1 sees no walked cell"]
+    assert run(fr, zone([], walked=room() - {(2, 4)}), made({"npc:1": (2, 5)})) == [], "turned to a walked side"
+    shut = room() - {(2, 4), (2, 6), (1, 5), (3, 5)}
+    assert "npc:1 sees no walked cell" in run(fr, zone([], walked=shut), made({"npc:1": (2, 5)})), "no side at all: named"
 
 
 def test_a_laid_lines_cells_are_what_shuts_the_way():
@@ -228,3 +230,19 @@ def test_a_way_firered_walks_to_may_not_lie_on_water_and_one_it_surfs_to_may():
     fault = "warp:2,2 is walked to in FireRed and its way here is on water"
     assert run(dict(place(), warps=warps, terrains=dry, tiles=["a" * width] * width), water, plan) == [fault]
     assert run(dict(place(), warps=warps, terrains=wet, tiles=["a" * width] * width), water, plan) == []
+
+
+def test_a_trainer_sees_as_many_walked_cells_as_in_firered_or_is_turned_to_a_run():
+    """Silph's and Mt. Moon's trainers looked one cell into a wall and never challenged."""
+    walked = room() - {(2, 5)}  # south: one cell, then a wall
+    z = zone([spot("s", "trainer", (2, 3), facing=(0, 1))], walked=walked)
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="3")])
+    got = checks.faces(fr, z, made({"npc:1": (2, 3)}, spot_of={"npc:1": "s"}), room())
+    assert got and got["npc:1"] != "south", "FireRed's sees three cells: one is not enough"
+
+
+def test_a_trainer_whose_every_side_is_a_wall_in_firered_still_faces_a_walked_cell():
+    walked = room() - {(2, 4)}
+    z = zone([], walked=walked)
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="3")])
+    assert checks.faces(fr, z, made({"npc:1": (2, 3)}), room() - {(2, 4)})["npc:1"] != "south"

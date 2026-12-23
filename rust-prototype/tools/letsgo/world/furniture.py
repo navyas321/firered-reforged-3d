@@ -13,7 +13,7 @@ EDGE = 0.05                                     # cells: a face that only touche
 
 def of(parts, origin, width, height):
     """`parts`: [(name, [triangle: three (x, y, z) in the area's Let's Go units])]. -> [{"name", "cells"}] in names' order; parts of one name are one."""
-    found = {}
+    found, boxes = {}, {}
     for name, triangles in parts:
         for triangle in triangles:
             if not name or min(p[1] for p in triangle) > HIGH:
@@ -24,7 +24,12 @@ def of(parts, origin, width, height):
                 first, last = math.floor(low + EDGE), math.floor(high - EDGE)
                 spans.append(range(max(first, 0), min(max(first, last), size - 1) + 1))
             found.setdefault(name, set()).update((x, z) for x in spans[0] for z in spans[1])
-    return [{"name": name, "cells": [list(c) for c in sorted(cells, key=lambda c: (c[1], c[0]))]} for name, cells in sorted(found.items()) if cells]
+            boxes.setdefault(name, []).extend(triangle)
+    def top(name):  # the middle of the part, at its top: where a thing lies on it
+        xs, ys, zs = ([p[i] for p in boxes[name]] for i in range(3))
+        return [round((min(xs) + max(xs)) / 2 / CELL - origin[0], 2), round(max(ys) / CELL, 2), round((min(zs) + max(zs)) / 2 / CELL - origin[1], 2)]
+
+    return [{"name": name, "cells": [list(c) for c in sorted(cells, key=lambda c: (c[1], c[0]))], "at": top(name)} for name, cells in sorted(found.items()) if cells]
 
 
 def name_of(bones, bone):

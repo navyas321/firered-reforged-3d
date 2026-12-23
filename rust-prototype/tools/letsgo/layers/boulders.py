@@ -1,0 +1,130 @@
+"""The STRENGTH puzzles on the plan: every boulder on its cell, every floor switch and hole FireRed's boulders can be pushed to, searched
+push by push. FireRed's own grid says which of them a boulder reaches; the plan must reach as many."""
+from collections import deque
+
+import anchors
+import walks
+import zone_form
+
+STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
+HOLE, BUTTON = 0x66, 0x20  # MB_FALL_WARP, MB_STRENGTH_BUTTON
+NEAR = 10  # cells round FireRed's place a hole or a switch may be set on
+
+
+def _walk(ground, start, box):
+    """The cells the player walks to from `start` with the boulder on `box`."""
+    seen, queue = {start}, deque([start])
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in STEPS:
+            cell = (x + dx, y + dy)
+            if cell in ground and cell != box and cell not in seen:
+                seen.add(cell)
+                queue.append(cell)
+    return seen
+
+
+def pushes(ground, box, starts):
+    """Every cell the one boulder on `box` can be pushed to by a player who comes in at `starts`; `ground` holds no other boulder."""
+    got, done, todo = {box}, set(), [(box, s) for s in starts if s in ground and s != box]
+    while todo:
+        box_at, player = todo.pop()
+        region = _walk(ground, player, box_at)
+        key = (box_at, min(region))
+        if key in done:
+            continue
+        done.add(key)
+        for dx, dy in STEPS:
+            behind, ahead = (box_at[0] - dx, box_at[1] - dy), (box_at[0] + dx, box_at[1] + dy)
+            if behind in region and ahead in ground:
+                got.add(ahead)
+                todo.append((ahead, box_at))
+    return got
+
+
+def solve(ground, boulders, goals, starts, opens=None):
+    """The goals some boulder is pushed to, one after the other until none more: a boulder that has done one stays on it, and a switch
+    opens its cells (`opens`: goal -> cells). `boulders`: cells; `goals`: {name: cell}. -> {name: boulder's cell}."""
+    done, ground, free = {}, set(ground), list(boulders)
+    again = True
+    while again:
+        again = False
+        for name, goal in sorted(goals.items()):
+            if name in done:
+                continue
+            for box in free:
+                if goal in pushes(ground - set(free) - set(done.get(n) and goals[n] for n in done) | {box}, box, starts):
+                    done[name] = box
+                    free.remove(box)
+                    ground |= set((opens or {}).get(name, ()))
+                    again = True
+                    break
+    return done
+
+
+def place_goals(ground, boulders, goals, want, near, starts, opens=None):
+    """Holes and switches with no cell on the plan, or one no boulder reaches, are set on the nearest floor cell FireRed's place for
+    them points at from which the puzzle still works. `goals`: {name: cell or None}; `want`: the names FireRed's boulders reach;
+    `near`: {name: where FireRed's cell lies on the plan}. -> ({name: cell}, names with no solution)."""
+    cells = {n: c for n, c in goals.items() if c is not None and n in want}
+    left = [n for n in sorted(want) if n not in solve(ground, boulders, cells, starts, opens)]
+    for name in left:
+        cells.pop(name, None)
+    bad = []
+    for name in left:
+        x, y = near[name]
+        taken = set(cells.values()) | set(boulders) | set(starts)
+        candidates = sorted((c for c in ground if c not in taken and abs(c[0] - x) + abs(c[1] - y) <= NEAR),
+                            key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0]))
+        for cell in candidates:
+            if set(solve(ground, boulders, dict(cells, **{name: cell}), starts, opens)) >= set(cells) | {name}:
+                cells[name] = cell
+                break
+        else:
+            bad.append(name)
+    return cells, bad
+
+
+def lay(place, ground, cells, named, field):
+    """The place's puzzle on the plan: `ground` the zone's walked cells, `cells` FireRed's events on the zone, `named` [[x, y, zone x, z]].
+    -> (FireRed's goals' names, {name: the plan's cell}, names with no solution, the acts that make each a switch or a hole). The boulders'
+    and FireRed's own numbers come from the place."""
+    stones = [n for n in place.get("npcs", []) if n.get("graphics", "").endswith("PUSHABLE_BOULDER")]
+    if not stones:
+        return {}, {}, [], []
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    fr_ground = zone_form.fr_grid(place)[0] - {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2}
+    goals, opens = {}, {}
+    for c in place.get("coords", []):
+        if "Switch" in (c.get("script") or "") and field and c["script"] in field["labels"]:
+            at, name = tuple(c["at"]), "trigger:%d,%d" % tuple(c["at"])
+            goals[name], tiles = at, {}
+            walks._explore(field, field["labels"][c["script"]], at, None, {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])},
+                           (width, height), {}, set(), set(), tiles=tiles)
+            opens[name] = [t for t, bits in tiles.items() if 0 in bits]
+    for i, b in enumerate(place["behaviors"]):
+        if b == HOLE:
+            goals["hole:%d,%d" % (i % width, i // width)] = (i % width, i // width)
+    if not goals:
+        return {}, {}, [], []
+
+    def around(found):
+        return found + [(x + dx, y + dy) for x, y in found for dx, dy in STEPS]
+
+    starts = around([tuple(w["at"]) for w in place.get("warps", [])])
+    theirs = solve(fr_ground, [tuple(n["at"]) for n in stones], goals, starts, opens)
+    back = {(x[0], x[1]): (x[2], x[3]) for x in named}
+    known = [(e["at"], tuple(cells[e["id"]])) for e in anchors.events(place) if e["id"] in cells]
+
+    def near(at):
+        if at in back:
+            return back[at]
+        a, c = min(known, key=lambda k: abs(k[0][0] - at[0]) + abs(k[0][1] - at[1]))
+        return (c[0] + at[0] - a[0], c[1] + at[1] - a[1])
+
+    mine = [tuple(cells["npc:%d" % n["local_id"]]) for n in stones if "npc:%d" % n["local_id"] in cells]
+    my_starts = around([tuple(cells[i]) for i in ("warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", [])) if i in cells])
+    got, bad = place_goals(ground, mine, {n: tuple(cells[n]) if n in cells else None for n in goals}, set(theirs),
+                           {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()})
+    made = [{"cell": list(c), "behavior": HOLE if n.startswith("hole") else BUTTON} for n, c in sorted(got.items())]
+    return goals, got, bad, made
