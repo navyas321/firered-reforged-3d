@@ -3356,7 +3356,6 @@
     "2bf",
     "340",
     "2c7",
-    "2cd",
     "2ce",
     "2cf",
     "2d3",
@@ -3386,12 +3385,6 @@
     "336",
     "350",
     "358",
-    "360",
-    "368",
-    "370",
-    "362",
-    "36a",
-    "372",
     "328",
     "330",
     "338",
@@ -3414,10 +3407,11 @@
   {
    "tileset": "secondary/pokemon_mansion",
    "ids": [
-    "2c5"
+    "2c5",
+    "2cd"
    ],
    "kind": "pillar",
-   "note": "the shaft of a column (red cap and foot, ribbed cream shaft; blocked)"
+   "note": "a column's shaft and foot (its top, 2bd, only over one of these: rooms.rs column_top)"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -3464,15 +3458,15 @@
   {
    "tileset": "secondary/pokemon_mansion",
    "ids": [
-    "300",
-    "301",
-    "302",
-    "354",
-    "355",
-    "356"
+    "360",
+    "362",
+    "368",
+    "36a",
+    "370",
+    "372"
    ],
-   "kind": "shelf",
-   "note": "3x1 grey shelf, empty"
+   "kind": "rail",
+   "note": "the posts across a way that a switch opens (the two cells of the wall face they run into stay wall)"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -3698,11 +3692,9 @@
     "2ba",
     "2bb",
     "2bc",
-    "2b5",
     "2c2",
     "2c3",
     "2c4",
-    "2b9",
     "34d",
     "34e",
     "34f",
@@ -3712,6 +3704,15 @@
    ],
    "kind": "elevator door",
    "note": "orange double door with its frame"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2b5",
+    "2b9"
+   ],
+   "kind": "pillar",
+   "note": "the white post at the lobby counter's end (its top and foot)"
   },
   {
    "tileset": "secondary/trainer_tower",
@@ -7529,10 +7530,16 @@
    "ids": [
     "2f8",
     "2f9",
-    "2fa"
+    "2fa",
+    "300",
+    "301",
+    "302",
+    "354",
+    "355",
+    "356"
    ],
    "kind": "shutter",
-   "note": "the grey barred shutter across a way through (seen beside FireRed's drawing)"
+   "note": "the grey barred shutter across a way through, both its rows (seen beside FireRed's drawing)"
   },
   {
    "tileset": "primary/building",

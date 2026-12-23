@@ -245,7 +245,9 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
 # found), drawn by the game as its own thin beam between the posts; a solid block there would be wrong. Left to a later look pass.
 NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block",
               # trainer-tower-roof-block: FireRed's aerial is thin and its upper cell is its shaft against the sky; a block or a second post there was a grey block.
-              "lamp post": "a thin aerial: nothing stands over its shaft"}
+              "lamp post": "a thin aerial: nothing stands over its shaft",
+              # the Pokemon Mansion's columns: two or three cells of FireRed's are one column; a second post or a block before and behind it is what was mended
+              "pillar": "one column stands on the middle of its cells"}
 
 
 def kind_groups(plan_pieces, kind):

@@ -8243,22 +8243,25 @@ def make_rooms(run, rooms, log=print, announce=None):
                         os.remove(file_of(e["path"]))
                     log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
             sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
-            stood, under, drawn = [], [], []
+            stood, bodies, drawn = [], [], []
             for e in extras:
                 if e["source"].startswith("made:"):
                     continue
                 path = os.path.join(dest, os.path.basename(e["path"]))
                 (ax, az), s = e["at"], e.get("scale", 1.0)
                 laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
+                xs, ys, zs = ([p[i] for _, t in laid for p in t] for i in (0, 1, 2))
+                outline, foot = (min(xs), max(xs), min(zs), max(zs)), min(ys)
                 if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
                     stood.append(e)
-                    xs, zs = ([p[i] for _, t in laid for p in t] for i in (0, 2))
-                    under.append(((min(xs), max(xs)), (min(zs), max(zs))))
+                    bodies.append((outline, foot, None))
                     os.remove(path)
                 else:
                     drawn.append((e, path, laid))
+                    if max(ys) - foot > own_room.FLAT_HIGH:
+                        bodies.append((outline, foot, (0, 0)))
             for e, path, laid in drawn:      # its top does not stay in the air without it
-                if own_room.lay_on(laid, under):
+                if own_room.lay_on(laid, bodies):
                     stood.append(e)
                     os.remove(path)
             if stood:
