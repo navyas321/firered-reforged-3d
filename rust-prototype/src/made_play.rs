@@ -15,15 +15,22 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
 use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
 
-/// The mouth's number among the game's points, and the name Let's Go's Pokemon models give that point.
-const MOUTH_NODE: u32 = 2;
-const MOUTH: &str = "EffMouth01";
+/// The game's numbers for a Pokemon's points that Let's Go's models name. No file of either game says which number is which
+/// name: 2 is the mouth (every voice and breath starts there); 4 over the head (powders and stones fall from it), 5 the middle of
+/// the body (what a hit lands on), 6 the head (a headbutt, a slap) and 7 the eyes (every glare and glance) are read from the
+/// moves that name them.
+const POINTS: [(u32, &str); 5] = [(2, "EffMouth01"), (4, "EffOverHead01"), (5, "EffCenter01"), (6, "EffHeadCenter01"), (7, "EffEye01")];
 
-/// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `mouth` where its model's
-/// mouth is now (none: the model names no such point, or the caller wants a point that holds still).
-pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, mouth: Option<Vec3>) -> Anchor {
+/// The number of the point a model's node is named for.
+fn point_of(name: &str) -> Option<usize> {
+    POINTS.iter().find(|p| p.1 == name).map(|p| p.0 as usize)
+}
+
+/// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's, `own` where its model's own
+/// point of that number is now (none: the model names no such point, or the caller wants a point that holds still).
+pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Option<Vec3>) -> Anchor {
     let ahead = battle_stage::facing(side) * Vec3::Z;
-    let at = mouth.filter(|_| node == MOUTH_NODE).unwrap_or(spot + Vec3::Y * (height * node_height(node)));
+    let at = own.unwrap_or(spot + Vec3::Y * (height * node_height(node)));
     Anchor { pos: at.to_array(), yaw: ahead.x.atan2(ahead.z) }
 }
 use std::collections::HashMap;
@@ -208,13 +215,20 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
     });
-    let mouths = sides.map(|b| {
-        let (root, _) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer())?;
-        parts.iter_descendants(root).find_map(|e| bones.get(e).ok().filter(|(name, _)| name.as_str() == MOUTH).map(|(_, at)| at.translation()))
+    let points = sides.map(|b| {
+        let mut at = [None; 8];
+        if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
+            for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
+                if let Some(n) = point_of(name.as_str()) {
+                    at[n] = Some(place.translation());
+                }
+            }
+        }
+        at
     });
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
-        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, mouths[who])
+        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten())
     };
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
     let still = |who: usize, node: u32| {
@@ -451,10 +465,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_mouths_number_stands_at_the_models_own_mouth_where_it_names_one() {
-        let (spot, mouth) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
-        assert_eq!(anchor_at(spot, 0, 2., 2, Some(mouth)).pos, mouth.to_array());
+    fn a_number_stands_at_the_models_own_point_of_its_name() {
+        let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
+        assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
         assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
-        assert_eq!(anchor_at(spot, 0, 2., 5, Some(mouth)).pos, [1., 1., 2.]);
+        let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
+        assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
     }
 }
