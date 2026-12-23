@@ -484,11 +484,16 @@ def leaks(maps, zones, layers, gates, cases=None):
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
                     ways["the %s join" % side] = (sorted(theirs), sorted(ours))
-            # a tree, rock or boulder reached from its other side opens nothing by itself: what lies behind it is the leak
-            rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if kind in ("cut", "smash", "strength") and needs(n) == kind}
+            # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
+            rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind}
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
             connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
             opened = fr_world({name: place}, gates, everything)[0][name]  # FireRed's own with everything held: what it never joins
+            # the gate's own line, and a line's cell on FireRed's wall, are nothing to reach: whether a line is crossed is story_leaks'
+            own_lines = {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind}
+            for ident in [i for i, (at, _) in targets.items() if i in own_lines or i.startswith("trigger:") and at not in opened[0]]:
+                del targets[ident]
+                reaching.pop(ident, None)
             never = set()
 
             def got(far, cells):
@@ -525,7 +530,8 @@ def leaks(maps, zones, layers, gates, cases=None):
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
-                    "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground],
+                    "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground]
+                    + [((c[0] - d[0], c[1] - d[1]), (c[0] + d[0], c[1] + d[1])) for c, d in plan_ledges.items()],  # a ledge hopped is a way through too
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
                     "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
                     "people": holders(place, kind, layer["cells"]),
