@@ -44,6 +44,9 @@ pub struct Walk {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Pc {
     pub cell: Cell,
+    /// Where one stands to use it, facing north; none said: any side.
+    #[serde(default)]
+    pub from: Option<Cell>,
 }
 
 /// A FireRed way Let's Go has no door for: the door the maker stands on `cell`; the game takes FireRed's warp `event` there.
@@ -202,6 +205,11 @@ impl World {
 }
 
 impl Laid {
+    /// Where one stands to use the PC at `cell` of `place`, where the layer says.
+    pub fn pc_from(&self, place: &str, cell: Cell) -> Option<Cell> {
+        self.layers.iter().filter(|l| l.firered == place).filter_map(|l| l.pc.as_ref()).find(|pc| pc.cell == cell).and_then(|pc| pc.from)
+    }
+
     /// Whether the Safari game counts a step taken on `place`.
     pub fn counts_steps(&self, place: &str) -> bool {
         !self.layers.iter().any(|l| l.firered == place && l.steps == Some(false))
@@ -578,6 +586,9 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut other.pc {
         moved(&mut pc.cell, by);
+        if let Some(from) = &mut pc.from {
+            moved(from, by);
+        }
     }
     for gate in &mut other.gates {
         gate.cells.iter_mut().for_each(|c| moved(c, by));
