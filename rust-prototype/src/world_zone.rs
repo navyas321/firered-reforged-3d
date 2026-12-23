@@ -157,6 +157,11 @@ pub fn read(folder: &Path) -> Result<Made, String> {
 const TALL_GRASS: u16 = 0x02;
 const DEEP_WATER: u16 = 0x12;
 const DOOR_ANY_STEP: u16 = 0x60;
+/// The other spinner tiles beside `MB_SPIN_RIGHT` (metatile_behaviors.h).
+use crate::MB_SPIN_RIGHT;
+const MB_SPIN_LEFT: u16 = 0x55;
+const MB_SPIN_UP: u16 = 0x56;
+const MB_SPIN_DOWN: u16 = 0x57;
 /// A cell's word: blocked is collision 1 (bits 10 and 11); the top four bits are FireRed's elevation, kept only for its one use left in a zone,
 /// land and water: a zone has one height a cell and its walls say where one cannot go.
 const BLOCKED: u16 = 0x0400;
@@ -212,6 +217,20 @@ impl Zone {
         for c in &self.grass {
             let i = index(*c).ok_or_else(|| format!("Zone {}: grass outside it at {c:?}", self.zone))?;
             (behaviors[i], encounters[i]) = (TALL_GRASS, 1);
+        }
+        // The moving floors, as FireRed's own (the spinner floor and the ice), so the present rules ride them. A current (type 1) is left:
+        // which way its numbers mean is not yet known.
+        for spot in self.spots.iter().filter(|s| s.kind == "mover") {
+            let Some(i) = index(spot.cell).filter(|i| walked(*i)) else { continue };
+            behaviors[i] = match (spot.floor, spot.way) {
+                (0, 0) => MB_SPIN_UP,
+                (0, 1) => MB_SPIN_DOWN,
+                (0, 2) => MB_SPIN_LEFT,
+                (0, 3) => MB_SPIN_RIGHT,
+                (0, 4) => crate::MB_STOP_SPINNING,
+                (2, _) => crate::MB_ICE,
+                _ => continue,
+            };
         }
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
         for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
