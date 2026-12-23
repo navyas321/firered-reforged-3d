@@ -110,6 +110,9 @@ pub struct Zone {
     pub doors: Vec<Door>,
     #[serde(default)]
     pub joins: Vec<Join>,
+    /// Cells written blocked that the zone's layer opens (the Safari's meadow, shut all over).
+    #[serde(default)]
+    pub shut: Vec<Cell>,
     #[serde(default)]
     pub spots: Vec<Spot>,
     /// FireRed's other layouts of the place, by FireRed's name for each (the Trainer Tower's `doubles` and `knockout`): the same size.
@@ -167,8 +170,18 @@ fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
 }
 
 /// How many of the folder's zones the game takes, and the others by their cause.
-pub fn coverage(_made: &Made) -> String {
-    String::new()
+pub fn coverage(made: &Made) -> String {
+    let mut causes = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for line in &made.left {
+        // "zone <id> left out: Zone <id>: <cause>[, <where>]"
+        let (zone, rest) = line.strip_prefix("zone ").and_then(|l| l.split_once(" left out: ")).unwrap_or(("?", line));
+        let cause = rest.strip_prefix("Zone ").and_then(|r| r.split_once(": ")).map_or(rest, |r| r.1);
+        causes.entry(cause.split(", ").next().unwrap_or(cause)).or_default().push(zone);
+    }
+    let drawn = made.zones.len();
+    let not: Vec<String> = causes.iter().map(|(cause, zones)| format!("{} for {cause} ({})", zones.len(), zones.join(", "))).collect();
+    let tail = if not.is_empty() { String::new() } else { format!("; not drawn: {}", not.join("; ")) };
+    format!("{drawn} of {} zones are drawn from the made world{tail}", drawn + made.left.len())
 }
 
 /// Reads `index.json` and every zone it lists. Each file is opened through `read_place_file`.
@@ -258,7 +271,7 @@ impl Zone {
             tiles.push(line);
         }
         let walked = |i: usize| cells[i] == LAND;
-        let spawn = (0..cells.len()).find(|i| walked(*i)).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
+        let spawn = (0..cells.len()).find(|i| walked(*i)).or_else(|| self.shut.iter().find_map(|c| index(*c))).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
         for c in &self.grass {
             let i = index(*c).ok_or_else(|| format!("Zone {}: grass outside it at {c:?}", self.zone))?;
             (behaviors[i], encounters[i]) = (TALL_GRASS, 1);
@@ -371,6 +384,7 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
                 }
             };
             made.left.iter().for_each(|line| eprintln!("{line}"));
+            eprintln!("{}", coverage(&made));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
             // With the layer on, a world with no rows to lay (no folder, none readable) has nobody in it: the old places stand.
@@ -388,6 +402,7 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
             }
             let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
             left.iter().for_each(|line| eprintln!("{line}"));
+            world.iter().flat_map(world_layer::fallbacks).for_each(|line| eprintln!("{line}"));
             match world {
                 Ok(world) if world.laid.is_none() => old(),
                 world => world,
