@@ -440,6 +440,15 @@ def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
     assert out[1]['unread'] == ['sub-emitter'] and 'born_of' not in out[2]
 
 
+def test_an_empty_sub_emitter_slot_is_no_child():
+    """A slot left empty names no system (m_PathID 0): nothing is borne of it, and two systems with such a slot share no child."""
+    def holds(*to):
+        return system(SubModule={'enabled': True, 'subEmitters': [{'emitter': {'m_FileID': 0, 'm_PathID': n}, 'type': 0, 'properties': 6, 'emitProbability': 1.0} for n in to]})
+    out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in ((1, holds(0)), (2, holds(0)), (3, holds(0, 4)), (4, system()))])
+    assert [e.get('unread') for e in out] == [None, None, None, None]
+    assert out[3]['born_of'] == {'emitter': 2, 'at': 0.0, 'inherit': ['size', 'rotation']}
+
+
 def test_a_trail_is_read_with_its_life_width_and_colours():
     def of(**over):
         trail = dict({'enabled': True, 'mode': 0, 'ratio': 1.0, 'lifetime': constant(0.5), 'widthOverTrail': constant(2.0), 'worldSpace': True,
