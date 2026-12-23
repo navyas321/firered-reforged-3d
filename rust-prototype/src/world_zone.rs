@@ -172,18 +172,26 @@ fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
 }
 
 /// How many of the folder's zones the game takes, and the others by their cause.
-pub fn coverage(made: &Made, _folder: &Path) -> String {
+pub fn coverage(made: &Made, folder: &Path) -> String {
     let mut causes = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    // A zone with no layers file holds no place of FireRed's: it is named apart and not counted.
+    let mut unused = Vec::new();
     for line in &made.left {
         // "zone <id> left out: Zone <id>: <cause>[, <where>]"
         let (zone, rest) = line.strip_prefix("zone ").and_then(|l| l.split_once(" left out: ")).unwrap_or(("?", line));
         let cause = rest.strip_prefix("Zone ").and_then(|r| r.split_once(": ")).map_or(rest, |r| r.1);
-        causes.entry(cause.split(", ").next().unwrap_or(cause)).or_default().push(zone);
+        if folder.join("layers").join(format!("{zone}.json")).is_file() {
+            causes.entry(cause.split(", ").next().unwrap_or(cause)).or_default().push(zone);
+        } else {
+            unused.push(zone);
+        }
     }
     let drawn = made.zones.len();
     let not: Vec<String> = causes.iter().map(|(cause, zones)| format!("{} for {cause} ({})", zones.len(), zones.join(", "))).collect();
+    let used = drawn + made.left.len() - unused.len();
+    let apart = if unused.is_empty() { String::new() } else { format!("; {} not used by FireRed ({})", unused.len(), unused.join(", ")) };
     let tail = if not.is_empty() { String::new() } else { format!("; not drawn: {}", not.join("; ")) };
-    format!("{drawn} of {} zones are drawn from the made world{tail}", drawn + made.left.len())
+    format!("{drawn} of {used} zones FireRed uses are drawn from the made world{apart}{tail}")
 }
 
 /// Reads `index.json` and every zone it lists. Each file is opened through `read_place_file`.
@@ -202,6 +210,13 @@ pub fn read(folder: &Path) -> Result<Made, String> {
     }
     let (zones, more) = taken(zones);
     left.extend(more);
+    let mut faults = Vec::new();
+    for zone in &zones {
+        // (taken: it cannot fail here)
+        let mut found = Vec::new();
+        let _ = zone.map_noting(&zones, &mut found);
+        faults.extend(found.into_iter().map(|f| format!("zone {} drawn with a fault: {f}", zone.zone)));
+    }
     let start = match zones.iter().find(|z| z.zone == index.start.zone) {
         Some(_) => (index.start.zone, index.start.cell),
         None => {
@@ -209,7 +224,7 @@ pub fn read(folder: &Path) -> Result<Made, String> {
             (first.zone.clone(), first.map(&zones)?.spawn)
         }
     };
-    Ok(Made { zones, start, left, faults: Vec::new() })
+    Ok(Made { zones, start, left, faults })
 }
 
 /// MB_* of the cells a zone's files name (metatile_behaviors.h), so the present rules of movement read them. A door without a way is a
@@ -240,6 +255,12 @@ fn arrow(way: Side) -> u16 {
 impl Zone {
     /// The zone as a place. A door or a join to a zone that is not among `all` is left out: nothing is there to arrive on.
     fn map(&self, all: &[Zone]) -> Result<Map, String> {
+        self.map_noting(all, &mut Vec::new())
+    }
+
+    /// `map`, with a line in `faults` for each fault the zone is drawn with: for 2.0.0 there is no other world to stand in its place, so
+    /// what can be drawn is.
+    fn map_noting(&self, all: &[Zone], faults: &mut Vec<String>) -> Result<Map, String> {
         let named = |id: &str| all.iter().find(|z| z.zone == id);
         let height = self.cells.len();
         let width = self.cells.first().map_or(0, |r| r.len());
@@ -272,16 +293,19 @@ impl Zone {
             }
             tiles.push(line);
         }
-        let walked = |i: usize| cells[i] == LAND;
-        let spawn = (0..cells.len()).find(|i| walked(*i)).or_else(|| self.shut.iter().find_map(|c| index(*c))).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
+        let walked = |cells: &[u16], i: usize| cells[i] == LAND;
+        let spawn = (0..cells.len()).find(|i| walked(&cells, *i)).or_else(|| self.shut.iter().find_map(|c| index(*c))).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
         for c in &self.grass {
-            let i = index(*c).ok_or_else(|| format!("Zone {}: grass outside it at {c:?}", self.zone))?;
+            let Some(i) = index(*c) else {
+                faults.push(format!("grass outside it is not taken, {c:?}"));
+                continue;
+            };
             (behaviors[i], encounters[i]) = (TALL_GRASS, 1);
         }
         // The moving floors, as FireRed's own (the spinner floor and the ice), so the present rules ride them. A current (type 1) is left:
         // which way its numbers mean is not yet known.
         for spot in self.spots.iter().filter(|s| s.kind == "mover") {
-            let Some(i) = index(spot.cell).filter(|i| walked(*i)) else { continue };
+            let Some(i) = index(spot.cell).filter(|i| walked(&cells, *i)) else { continue };
             behaviors[i] = match (spot.floor, spot.way) {
                 (0, 0) => MB_SPIN_UP,
                 (0, 1) => MB_SPIN_DOWN,
@@ -295,13 +319,23 @@ impl Zone {
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
         for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
             for &at in &door.cells {
-                // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot.
-                let i = index(at).filter(|i| walked(*i) || cells[*i] == WATER).ok_or_else(|| format!("Zone {}: a door on a cell that is neither walked nor water, {at:?}", self.zone))?;
-                behaviors[i] = door.dir.map_or(DOOR_ANY_STEP, arrow);
-                // Past the other grid, the whole world would be refused (`World::validate`): it is this zone's fault.
-                if named(&door.to).is_some_and(|z| door.arrive.0 < 0 || door.arrive.1 < 0 || door.arrive.1 as usize >= z.cells.len() || z.cells.first().is_none_or(|r| door.arrive.0 as usize >= r.len())) {
-                    return Err(format!("Zone {}: a door arrives past {}, at {:?}", self.zone, door.to, door.arrive));
+                // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot. A blocked
+                // one is opened (FireRed's own door cells are blocked, and are walked into all the same).
+                let Some(i) = index(at) else {
+                    faults.push(format!("a door outside it is not taken, {at:?}"));
+                    continue;
+                };
+                if !walked(&cells, i) && cells[i] != WATER {
+                    faults.push(format!("a door on a blocked cell is opened, {at:?}"));
+                    cells[i] = LAND;
+                    tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
                 }
+                // Past the other grid, the whole world would be refused (`World::validate`): the door is not taken.
+                if named(&door.to).is_some_and(|z| door.arrive.0 < 0 || door.arrive.1 < 0 || door.arrive.1 as usize >= z.cells.len() || z.cells.first().is_none_or(|r| door.arrive.0 as usize >= r.len())) {
+                    faults.push(format!("a door arrives past {} and is not taken, {:?}", door.to, door.arrive));
+                    continue;
+                }
+                behaviors[i] = door.dir.map_or(DOOR_ANY_STEP, arrow);
                 warps.push(Warp { at, map: door.to.clone(), to: door.arrive, source_index: warps.len(), to_indoor: None });
                 faces.push(door.face.step());
             }
@@ -385,7 +419,7 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
                     return PresentPlaces(present.to_owned()).world(keep);
                 }
             };
-            made.left.iter().for_each(|line| eprintln!("{line}"));
+            made.left.iter().chain(&made.faults).for_each(|line| eprintln!("{line}"));
             eprintln!("{}", coverage(&made, folder));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
