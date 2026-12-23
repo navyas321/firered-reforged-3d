@@ -576,8 +576,35 @@ pub struct Ship {
 }
 
 /// The ship among the zone's pieces (her parts are named `..._ship_body...`), None where the zone stands none.
-pub fn ship(_folder: &Path, _zone: &str, _offset: Cell) -> Option<Ship> {
-    None
+pub fn ship(folder: &Path, zone: &str, offset: Cell) -> Option<Ship> {
+    drawing(folder, zone, offset).ok()?.into_iter().filter(|p| p.file.starts_with("pieces/")).find_map(|p| {
+        let (lo, hi) = hull(&folder.join(&p.file))?;
+        Some(Ship { file: p.file, at: p.at, lo, hi })
+    })
+}
+
+/// The box of a model that holds a ship's hull, None for any other model.
+fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
+    let glb = std::fs::read(file).ok()?;
+    let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + long)?).ok()?;
+    let nodes = json["nodes"].as_array()?;
+    if !nodes.iter().any(|n| n["name"].as_str().is_some_and(|n| n.contains("_ship_body"))) {
+        return None;
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for node in nodes {
+        let Some(mesh) = node["mesh"].as_u64() else { continue };
+        for part in json["meshes"][mesh as usize]["primitives"].as_array()? {
+            let accessor = &json["accessors"][part["attributes"]["POSITION"].as_u64()? as usize];
+            for k in 0..3 {
+                let shift = node["translation"][k].as_f64().unwrap_or(0.) as f32;
+                lo[k] = lo[k].min(accessor["min"][k].as_f64()? as f32 + shift);
+                hi[k] = hi[k].max(accessor["max"][k].as_f64()? as f32 + shift);
+            }
+        }
+    }
+    (lo[0] <= hi[0]).then_some((lo, hi))
 }
 
 #[cfg(test)]
