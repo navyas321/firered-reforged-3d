@@ -1155,6 +1155,30 @@ mod tests {
     }
 
     #[test]
+    fn a_move_plays_the_pokemons_hurt_and_wait_clips_at_its_own_frames() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":9,"to":9,"do":"motion","who":1,"motion":16},
+                {"at":12,"to":12,"do":"knock_back","who":1},
+                {"at":30,"to":30,"do":"motion","who":1,"motion":0},
+                {"at":40,"to":40,"do":"motion","who":0,"motion":7},
+                {"at":60,"to":60,"do":"knock_back","who":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        // (which step it was, so a second hurt plays again; hurt or not)
+        assert_eq!(m.clips(0, 5.), [None, None]);
+        assert_eq!(m.clips(0, 10.)[1], Some((0, true)));
+        assert_eq!(m.clips(0, 20.)[1], Some((1, true)));
+        assert_eq!(m.clips(0, 35.)[1], Some((2, false)));
+        assert_eq!(m.clips(0, 70.), [None, Some((4, true))]);
+        assert!(m.hurts_target(0));
+        // The move lands at the target's own hurt clip.
+        assert!((m.hit_secs(0) - 0.3).abs() < 1e-5);
+        let none = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
+        assert!(!none.hurts_target(0));
+    }
+
+    #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {
             Made::parse(&format!(
