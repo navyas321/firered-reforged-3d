@@ -429,7 +429,8 @@ fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
     }
     let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), min(lit, l.open));
-    return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
+    // Let's Go's emission (the made glTF's emissive picture and colour) is added as light of its own.
+    return (base + col * lg.deep.rgb * high * l.open + pbr_input.material.emissive.rgb) * (l.full / lg.light_ref);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.

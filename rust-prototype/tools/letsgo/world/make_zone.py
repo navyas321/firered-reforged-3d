@@ -265,6 +265,13 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
             lit = s['colors'].get('lightColor') if switches.get('LightDir_Hilight') else None
             lg.update(toon=1, deep_color=list(lit[:3]) if lit else [0.0, 0.0, 0.0])
+        glow = s['colors'].get('EmissionColor')      # Let's Go's emission (the Center's golden screen, crystals, lamps): its picture and colour
+        lamp = next((m for m in s['maps'] if m['slot'] == 'EmissionMap' and m['picture']), None)
+        if shader == 'FieldObjectShader_Emission' and lamp and glow and any(glow[:3]):
+            at = texture(lamp['picture'], wraps_of(lamp['sampler']))
+            if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
+                strength = min(1.0, values.get('Emissive_Intensity', 1.0))
+                out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)

@@ -27,7 +27,7 @@ MAPS = {
     **_each('BorderTex', NOT, 'bound for cliffs, not sampled: the cliff\'s edge band'),
     **_each('TextureMap02 green_blend', NOT, 'bound for grass, not sampled: the second layer and its blend'),
     **_each('HighlightMap HightlightMap Hilight light_line green_hikari', NOT, 'no slot: highlight picture; grass\'s scrolling light line'),
-    **_each('EmissionMap', NOT, 'emissive texture of the made glTF, with EmissionColor and Emissive_Intensity'),
+    **_each('EmissionMap', PART, 'emissive texture of the made glTF, on FieldObjectShader_Emission alone'),
     **_each('LightMask_uv1 Mask_texture alpha01', NOT, 'no slot: mask by the second coordinates'),
     **_each('Reflection_tex', NOT, 'no slot: reflection picture'),
     **_each('DepthBuffer ParallaxMap ParallaxTexture01', NOT, 'no slot: depth (parallax) of floors'),
@@ -58,8 +58,9 @@ VALUES = {
     **_each('LightSetNo', NOT, 'which of the zone\'s four lights (lights.json, seat 4\'s loader)'),
     **_each('LightProjMapColorPow LightProjMapScaleU LightProjMapScaleV', NOT, 'the cloud shadow\'s scale and strength'),
     **_each('Shadow_Max Shadow_Min Shadow_Strangth ShadowBias ShadowDisappear ShadowSampingScale', NOT, 'how deep and soft the shade is'),
-    **_each('Emissive_Intensity HighrightMap_Val Hilight_Strength Intensity LightDir_Max LightDir_Min Camera_Light Max Min Strangth Strength GroundBlend ParallaxScale ParallaxScale1 Reflection_Level Reflection_tex_size', NOT,
+    **_each('HighrightMap_Val Hilight_Strength Intensity LightDir_Max LightDir_Min Camera_Light Max Min Strangth Strength GroundBlend ParallaxScale ParallaxScale1 Reflection_Level Reflection_tex_size', NOT,
             'the strength of the picture or light of its name'),
+    **_each('Emissive_Intensity', PART, 'the emissive factor\'s strength, up to 1; more is bloom'),
     **_each('MipMapBias', NOT, 'the sampler\'s level bias'),
     **_each('OnGameAlpha OnGameColorVal Priority PreMultiplieMode Transparent', NOT, 'what the game drives while playing, draw order and blend'),
 }
@@ -67,7 +68,7 @@ VALUES = {
 COLORS = {
     **_each('Shadow_Color RimColor Base_Color1 Base_Color2 Color', PART, 'in extras.lg; the shade colour is used by people and foliage, not by walls and floors'),
     **_each('ShadowColor LightColor lightColor DirlightColor', NOT, 'the shade\'s and light\'s tint'),
-    **_each('EmissionColor', NOT, 'with the emissive picture'),
+    **_each('EmissionColor', PART, 'the emissive factor, with the emissive picture'),
     **_each('Color01 Color02 GreenColor rimColor02 Alpha_light', NOT, 'tree, grass and ground tints'),
     **_each('WaterLight_Color WaterNetTex01_Color WaterNetTex02_Color', PART, 'in extras.lg of a water sheet (net_color, light_color); the shader reads them with the water design\'s own piece'),
     **_each('OnGameColor', NOT, 'the tint the game sets while playing'),

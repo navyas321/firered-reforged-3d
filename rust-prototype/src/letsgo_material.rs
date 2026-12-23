@@ -4305,6 +4305,14 @@ mod picture_turn_tests {
         assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
     }
 
+    /// Let's Go's golden screen behind the nurse is a blue picture with an orange emission: the emission was dropped.
+    #[test]
+    fn object_shading_adds_the_material_s_emission() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).expect("the object shading").split("\n}").next().unwrap();
+        assert!(body.contains("pbr_input.material.emissive.rgb"), "{body}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
