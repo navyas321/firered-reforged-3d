@@ -179,18 +179,18 @@ pub const CAMERA_PITCH: f32 = 0.42;
 /// A made zone's own angle (design-fade: 33 degrees): the player's turn from CAMERA_PITCH is kept on top of it.
 pub const CAMERA_PITCH_MADE: f32 = 0.576;
 /// The angle the camera looks down at, the player's own being `pitch`.
-pub fn camera_pitch(pitch: f32, made: bool) -> f32 {
-    if made { pitch + (CAMERA_PITCH_MADE - CAMERA_PITCH) } else { pitch }
+pub fn camera_pitch(pitch: f32, made: Option<bool>) -> f32 {
+    if made.is_some() { pitch + (CAMERA_PITCH_MADE - CAMERA_PITCH) } else { pitch }
 }
 /// A made zone's boom and lens (the owner: Let's Go's camera). Ours until the measure is in: the numbers alone change then.
 pub const CAMERA_BOOM_MADE: f32 = 4.6;
 pub const CAMERA_FOV_MADE: f32 = CAMERA_FOV;
 /// The longest boom, ours being `boom` (a tall mount's is longer), and the lens.
-pub fn camera_boom(boom: f32, made: bool) -> f32 {
-    if made { boom + (CAMERA_BOOM_MADE - CAMERA_BOOM) } else { boom }
+pub fn camera_boom(boom: f32, made: Option<bool>) -> f32 {
+    if made.is_some() { boom + (CAMERA_BOOM_MADE - CAMERA_BOOM) } else { boom }
 }
-pub fn camera_fov(made: bool) -> f32 {
-    if made { CAMERA_FOV_MADE } else { CAMERA_FOV }
+pub fn camera_fov(made: Option<bool>) -> f32 {
+    if made.is_some() { CAMERA_FOV_MADE } else { CAMERA_FOV }
 }
 pub const CAMERA_BOOM: f32 = 4.6;
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.

@@ -6346,19 +6346,46 @@ fn the_cameras_own_angle_is_written_once() {
     }
 }
 
-/// design-fade: a made zone's camera looks 33 degrees down, and the player's own turn is kept; the old maps keep their angle.
+/// Let's Go's camera as measured from its pictures (D-1551): a made town and a made room each their three numbers, the player's own turn
+/// kept; the old maps keep ours.
 #[cfg(test)]
 #[test]
-fn a_made_zone_s_camera_looks_33_degrees_down() {
-    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_BOOM_MADE, CAMERA_FOV, CAMERA_FOV_MADE, CAMERA_PITCH, CAMERA_PITCH_MADE, camera_boom, camera_fov, camera_pitch};
-    // The three numbers of a made zone's camera (Let's Go's, as measured; until then ours but for the pitch).
-    assert_eq!((CAMERA_PITCH_MADE, CAMERA_BOOM_MADE, CAMERA_FOV_MADE), (0.576, 4.6, CAMERA_FOV));
-    assert_eq!((camera_boom(CAMERA_BOOM, true), camera_fov(true)), (CAMERA_BOOM_MADE, CAMERA_FOV_MADE));
-    assert_eq!((camera_boom(CAMERA_BOOM, false), camera_fov(false)), (CAMERA_BOOM, CAMERA_FOV), "the old maps keep ours");
-    for turn in [0., 0.1] {
-        assert!((camera_pitch(CAMERA_PITCH + turn, true) - (0.576 + turn)).abs() < 1e-5);
-        assert!((camera_pitch(CAMERA_PITCH + turn, false) - (0.42 + turn)).abs() < 1e-5);
+fn a_made_zone_s_camera_is_let_s_go_s() {
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_FOV, CAMERA_PITCH, camera_boom, camera_fov, camera_pitch};
+    let degrees = std::f32::consts::PI / 180.;
+    for (made, down, boom, lens) in [(Some(false), 32. * degrees, 10.5, 34.5 * degrees), (Some(true), 26. * degrees, 6., 34.5 * degrees), (None, CAMERA_PITCH, CAMERA_BOOM, CAMERA_FOV)] {
+        assert_eq!((camera_boom(CAMERA_BOOM, made), camera_fov(made)), (boom, lens), "{made:?}");
+        for turn in [0., 0.1] {
+            assert!((camera_pitch(CAMERA_PITCH + turn, made) - (down + turn)).abs() < 1e-5, "{made:?}");
+        }
+        assert!((camera_boom(CAMERA_BOOM + 2., made) - (boom + 2.)).abs() < 1e-5, "a tall mount's longer boom is as much longer");
     }
+}
+
+/// A made room's walls stand round its floor and end the boom, so the eye stays in the room; its front is open, as Let's Go's rooms are,
+/// and the boom passes it at full length.
+#[cfg(test)]
+#[test]
+fn a_made_room_s_boom_ends_at_a_side_or_back_wall_and_passes_its_open_front() {
+    let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let at = world.maps.iter().position(|m| m.id == "home").unwrap();
+    let m = &mut world.maps[at];
+    m.heights = vec![0.; m.width() * m.height()];
+    let cells: Vec<Cell> = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c)).collect();
+    let (west, east, north, south) = (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap(), cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
+    let scenery = models::Scenery::default();
+    let pitch = 26f32.to_radians();
+    let boom = |cell: Cell, angle: f32| clear_boom_up_to(&world, "home", &scenery, true, Vec3::new(cell.0 as f32, 1.15, cell.1 as f32), boom_direction(angle, pitch), 6.);
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let beside = |x: i32| *cells.iter().find(|c| c.0 == x).unwrap();
+    for (cell, angle, wall) in [(beside(west), -quarter, "west"), (beside(east), quarter, "east")] {
+        let got = boom(cell, angle);
+        assert!(got < 1., "{wall} wall: {got}");
+    }
+    let back = *cells.iter().find(|c| c.1 == north).unwrap();
+    assert!(boom(back, std::f32::consts::PI) < 1.5, "back wall");
+    let front = *cells.iter().find(|c| c.1 == south).unwrap();
+    assert_eq!(boom(front, 0.), 6., "the open front");
 }
 
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
@@ -7115,7 +7142,8 @@ pub(super) fn animate(
     // further down (flight.rs, FL-7).
     let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
-    let made = !s.world.map(&s.game.map).heights.is_empty();
+    // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
+    let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, made) + sky_pitch;
     let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, made);
     if shift.is_changed() {
