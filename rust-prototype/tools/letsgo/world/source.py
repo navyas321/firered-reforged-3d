@@ -69,6 +69,21 @@ def box(romfs, zone, folder, where):
     return min(xs), min(zs), max(xs), max(zs)
 
 
+def species(romfs):
+    """{fnv1a64 of a Pokemon's name, as a placement row holds it: its number in the Pokedex}."""
+    path = os.path.join(romfs, 'bin', 'pokelib', 'personal', 'monsname_hash_param.bin')
+    if not os.path.isfile(path):
+        return {}                                           # a made-up folder of a test places no Pokemon
+    with open(path, 'rb') as f:
+        b = f.read()
+    out = {}
+    for row in flat.vector(b, flat.table(b, flat.u32(b, 0))[0]):
+        t = flat.table(b, row)
+        if 0 in t and 1 in t:
+            out[struct.unpack_from('<Q', b, t[0])[0]] = flat.u32(b, t[1]) & 0xffff
+    return out
+
+
 def records(romfs):
     """(zone name, its bytes, its record {list number: offset}) for every zone of the placement file."""
     names = zone_names(romfs)
@@ -189,6 +204,10 @@ def rows(b, record, number):
         here['size'], here['turn'] = None, 0.0
         if number == 1:                                     # who stands: the sort's and the one's hashes (a person, or one of Let's Go's Pokemon)
             here['who'] = tuple(struct.unpack_from('<Q', b, holder[k])[0] if k in holder else None for k in (1, 2))
+        if number == 28:                                    # a fog volume: its box, the distances it grows over and its colour
+            box = _child(b, holder, 2)
+            here['fog'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'near': flat.number(b, holder, 5),
+                           'far': flat.number(b, holder, 6), 'colour': tuple(flat.number(b, holder, k) for k in (8, 9, 10))}
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
             here['type'] = flat.u32(b, holder[6]) if 6 in holder else 0
