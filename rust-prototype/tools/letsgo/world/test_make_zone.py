@@ -2932,3 +2932,15 @@ def test_a_rock_a_layer_shuts_on_land_is_a_boulder_and_only_in_water_a_sea_rock(
     made, files = make_zone.made_blocked(rows, zone, Pieces(), print)
     assert [(p['model'], p['at']) for p in made if p['at'][0] < 2] == [('pieces/boulder.glb', [0.5, 0.0, 1.5])] and 'pieces/boulder.glb' in files
     assert [p['model'] for p in made if p['at'][0] > 2] == ['searock']
+
+
+def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keeps_its_kind_s(monkeypatch):
+    asked = []
+    monkeypatch.setattr(make_zone, 'room_wear', lambda romfs, world, work, row: asked.append(row) or ('donor', 3, 2.0) if row['from'] == 't_shop' else None)
+    zones = {'x_elevator': {'doors': [{'to': 't_shop'}]}, 't_shop': {'source': {'room': 't_shop'}, 'doors': []},
+             'y_elevator': {'doors': [{'to': 't_bare'}]}, 't_bare': {'source': {'room': 't_bare'}, 'doors': []}, 'z_elevator': {'doors': []}}
+    dress = dict(room_wall='own', edges={})
+    assert make_zone.lift_dress('', '', '', 'x_elevator', zones, dress) == dict(room_wall=('donor', 3, 2.0), edges={})
+    assert asked == [{'from': 't_shop', 'material': 'wall'}] and dress['room_wall'] == 'own'      # the kind's own row is not written over
+    for name in ('y_elevator', 'z_elevator', 't_shop'):      # a donor with no such wall, no donor at all, no lift
+        assert make_zone.lift_dress('', '', '', name, zones, dress) is dress

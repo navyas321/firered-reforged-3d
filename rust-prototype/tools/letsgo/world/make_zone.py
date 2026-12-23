@@ -2355,6 +2355,13 @@ def outline(cells):
     return found
 
 
+def lift_dress(romfs, world, work, name, zones, dress):
+    """`dress` for the zone `name`: a lift is a room of its building, and wears the wall of the room behind its door (made_rooms.donor)."""
+    row = made_rooms.donor(name, zones) if name.endswith('_elevator') else None
+    wall = row and room_wear(romfs, world, work, row)
+    return dict(dress, room_wall=wall) if wall else dress
+
+
 def room_walls(world, zone, dress, cells):
     """(the piece of a room's walls by rule (made_rooms.py) over the outline of `cells`, its files, the outline) or ([], set(), set())."""
     worn_, height = dress.get('room_wall'), dress.get('edges', {}).get('r', {}).get('tall')
@@ -3124,10 +3131,11 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
                     taken = taken | stairwells(zone)
                     busy = busy_of(world, name)
+                    walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         laid = dict(zone, cells=floored(cells, filled))
                         base, theirs = ground_of_place(world, laid, dress)
-                        walls_, their_walls, walled = room_walls(world, laid, dress, laid['cells'])
+                        walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'])

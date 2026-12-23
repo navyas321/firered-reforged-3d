@@ -499,3 +499,14 @@ def test_a_clerk_on_let_s_go_s_own_spot_stays_there_where_only_a_shop_stand_woul
     cells = {"npc:1": (6, 6)}
     got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (6, 6)}], walked, grid, furniture)
     assert got == {} and cells["npc:1"] == (6, 6)
+
+
+def test_one_a_script_walks_stands_where_the_player_talking_to_him_is_seen_past_the_bookshelf():
+    """Oak's lab, the Pokedex scene: the player before him stood behind a bookshelf, only the cap seen; one place to the left is open."""
+    grid = [".....", ".....", ".....", "..###", "....."]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "floor_1", "cells": [[x, y] for x in range(5) for y in range(5)]}, {"name": "obj/woodshelf1", "cells": [[2, 3], [3, 3], [4, 3]]}]
+    fr = place(npcs=[npc(4, (2, 1)), npc(5, (0, 1))])
+    cells = {"npc:4": (2, 1), "npc:5": (4, 1)}
+    assert anchors.unhidden(fr, cells, walked, furniture, {4}) == ["npc:4"]
+    assert cells == {"npc:4": (1, 1), "npc:5": (4, 1)}, "the nearest place left of him; one no script walks stays"
