@@ -699,6 +699,11 @@ fn fire(in: VertexOutput) -> vec4<f32> {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 #ifdef VERTEX_UVS_B
+    // An object's second picture (a wall's trim) over its first, by its own alpha, on the second coordinates.
+    if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
+        let over = textureSample(t2_tex, t2_smp, in.uv_b);
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.a);
+    }
     // A cliff's own picture lies on the second coordinates on every face of it (Let's Go's Tex01_UV), the sloping ones too.
     if ((lg.flags & F_SIDE_UV1) != 0u) {
         var side = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y)).rgb;
