@@ -60,9 +60,15 @@ use firered_native_prototype::Cell;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// The game's own drawing systems on Pallet as a zone, run five frames with a redraw asked for in each.
     fn five_frames_of_pallet_as_a_zone(scenery: super::super::models::Scenery) -> (App, firered_native_prototype::TestPath) {
+        five_frames_of_pallet_shaped(scenery, |_, _| {})
+    }
+
+    /// The same, after `shape` has had the made-up Pallet and the made world's folder.
+    fn five_frames_of_pallet_shaped(scenery: super::super::models::Scenery, shape: impl FnOnce(&mut firered_native_prototype::Map, &Path)) -> (App, firered_native_prototype::TestPath) {
         use crate::{Preferences, Simulation, daynight_scene, fade, field_screen, models, persistence, presentation};
         use bevy::scene::ScenePlugin;
         let dir = firered_native_prototype::TestPath::new(format!("zone-draw-{}", firered_native_prototype::test_run_id()));
@@ -73,6 +79,7 @@ mod tests {
         let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
         pallet.heights = vec![0.; pallet.width() * pallet.height()];
         pallet.connections.clear();
+        shape(pallet, &dir.join("world"));
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let mut prefs = Preferences::load(Default::default());
@@ -125,6 +132,51 @@ mod tests {
             app.update();
         }
         (app, dir)
+    }
+
+    /// A zone model of faces that look up, one square of 0.8 tiles at each `(cell, height)`.
+    fn faces(file: &Path, at: &[(Cell, f32)]) {
+        let points: Vec<[f32; 3]> = at.iter().flat_map(|(c, y)| {
+            let (x, z) = (c.0 as f32 + 0.5, c.1 as f32 + 0.5);
+            [[-0.4, -0.4], [-0.4, 0.4], [0.4, 0.4], [-0.4, -0.4], [0.4, 0.4], [0.4, -0.4]].map(|[dx, dz]| [x + dx, *y, z + dz])
+        }).collect();
+        let bin: Vec<u8> = points.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let mut json = format!(r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{len}}}],"bufferViews":[{{"buffer":0,"byteLength":{len}}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{n},"type":"VEC3"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}]}}"#, len = bin.len(), n = points.len());
+        while json.len() % 4 != 0 {
+            json.push(' ');
+        }
+        let mut glb = b"glTF".to_vec();
+        for n in [2, (28 + json.len() + bin.len()) as u32, json.len() as u32, 0x4E4F_534A] {
+            glb.extend(n.to_le_bytes());
+        }
+        glb.extend(json.as_bytes());
+        glb.extend((bin.len() as u32).to_le_bytes());
+        glb.extend(0x004E_4942u32.to_le_bytes());
+        glb.extend(bin);
+        std::fs::write(file, glb).unwrap();
+    }
+
+    /// D-1539: a thing on a cell that holds furniture stands on the model's top there, not inside it on the floor; what hangs well above
+    /// (a shelf, a lamp) is not the top.
+    #[test]
+    fn a_ball_on_a_table_cell_stands_on_the_tables_top() {
+        use crate::presentation;
+        let table = Cell(3, 4);
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            faces(&world.join("models").join("pallet.glb"), &[(table, 0.), (table, 0.49), (table, 2.0)]);
+            let width = pallet.width();
+            let mut ball = pallet.npcs[0].clone();
+            (ball.graphics, ball.local_id, ball.at, ball.invisible) = ("OBJ_EVENT_GFX_ITEM_BALL".into(), 90, table, false);
+            pallet.npcs = vec![ball];
+            let row = &mut pallet.tiles[table.1 as usize];
+            row.replace_range(table.0 as usize..=table.0 as usize, "X");
+            pallet.cells[table.1 as usize * width + table.0 as usize] |= 0x400;
+        });
+        assert!(!app.world().resource::<crate::Simulation>().world.map("pallet").terrain_walkable(table), "the table's cell is shut");
+        let w = app.world_mut();
+        let heights: Vec<f32> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 90).map(|(_, t)| t.translation.y).collect();
+        assert_eq!(heights.len(), 1, "the ball is drawn once");
+        assert!((heights[0] - (0.49 + 0.25)).abs() < 0.01, "a post stands a quarter tile above what it rests on: {}", heights[0]);
     }
 
     /// #1798's tests of the drawing passed while the game drew FireRed's blocks: they asked the helpers for names and places, and no
