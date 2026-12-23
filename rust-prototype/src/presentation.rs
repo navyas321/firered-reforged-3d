@@ -6477,8 +6477,23 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
 }
 
 /// The camera of a made room: it may not stand behind a wall from RED (`body`: the middle of him). -> (pitch, boom).
-pub(super) fn over_walls(_tops: &std::collections::HashMap<Cell, f32>, _target: Vec3, _body: Vec3, _angle: f32, pitch: f32, boom: f32) -> (f32, f32) {
-    (pitch, boom)
+pub(super) fn over_walls(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, body: Vec3, angle: f32, pitch: f32, boom: f32) -> (f32, f32) {
+    const STEPS: usize = 28;
+    let own = Cell(body.x.round() as i32, body.z.round() as i32);
+    let clear = |lifted: f32, far: f32| {
+        let eye = target + boom_direction(angle, lifted) * far;
+        // Fine enough that no corner of a cell is stepped over.
+        (1..200).all(|k| {
+            let point = body.lerp(eye, k as f32 / 200.);
+            let cell = Cell(point.x.round() as i32, point.z.round() as i32);
+            cell == own || tops.get(&cell).is_none_or(|&top| point.y >= top)
+        })
+    };
+    // Let's Go's distance first, looking from higher; only then nearer.
+    let steepest = pitch.max(PITCH_MOST);
+    let lifts = |far: f32| (0..=STEPS).map(move |k| (pitch + (steepest - pitch) * k as f32 / STEPS as f32, far));
+    let nearer = (0..=STEPS).map(|k| boom - (boom - MIN_BOOM).max(0.) * k as f32 / STEPS as f32);
+    nearer.flat_map(lifts).find(|&(lifted, far)| clear(lifted, far)).unwrap_or((steepest, boom))
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -7386,6 +7401,8 @@ pub(super) fn animate(
         let open_air = made == Some(false);
         let (lifted, distance) = if open_air { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
         let lifted = solid.as_deref().filter(|_| made.is_some()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        // A room's walls stand close round RED: there the camera also looks over what would hide him (nothing is faded for it).
+        let (lifted, distance) = solid.as_deref().filter(|_| made == Some(true) && scripted.is_none()).map_or((lifted, distance), |solid| over_walls(&solid.tops, target, s.displayed + Vec3::Y * 0.6, angle, lifted, distance));
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
