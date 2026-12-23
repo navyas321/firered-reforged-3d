@@ -140,6 +140,8 @@ struct Move {
     rate: f32,
     end: f32,
     steps: Vec<Step>,
+    #[serde(default)]
+    hits: Vec<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -161,6 +163,8 @@ pub struct Made {
     pub rate: f32,
     pub end: f32,
     steps: Vec<Step>,
+    /// A chain attack's own frames of each hit (empty: the move is one piece).
+    hits: Vec<[f32; 2]>,
     pub files: HashMap<String, Vec<Emitter>>,
     pub models: HashMap<String, String>,
     animated: Vec<String>,
@@ -425,7 +429,7 @@ impl Made {
         if file.format != 1 {
             return Err(format!("format {}", file.format));
         }
-        let Move { rate, end, mut steps } = file.made;
+        let Move { rate, end, mut steps, hits } = file.made;
         if rate <= 0. || end <= 0. {
             return Err("no length".into());
         }
@@ -436,17 +440,34 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, files: file.files, models: file.models, animated: file.animated })
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated })
     }
 
-    pub fn secs(&self) -> f32 {
-        self.end / self.rate
+    /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
+    /// window runs to the move's end, and hits past it play it again: a reading of SpecialChainAttakDefine).
+    fn span(&self, turn: u8) -> (f32, f32) {
+        if self.hits.is_empty() {
+            return (0., self.end);
+        }
+        let i = usize::from(turn).min(self.hits.len() - 1);
+        (self.hits[i][0], if i + 1 == self.hits.len() { self.end } else { self.hits[i][1] })
+    }
+
+    /// The move's frame `t` seconds into hit `turn`'s look.
+    pub fn frame(&self, turn: u8, t: f32) -> f32 {
+        self.span(turn).0 + t * self.rate
+    }
+
+    pub fn secs(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        (to - from) / self.rate
     }
 
     /// When the move lands: its first knock back, else its damage.
-    pub fn hit_secs(&self) -> f32 {
-        let first = |what: &str| self.steps.iter().find(|s| s.what == what).map(|s| s.at);
-        first("knock_back").or_else(|| first("damage")).map_or(self.secs() * 0.6, |f| f / self.rate)
+    pub fn hit_secs(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        let first = |what: &str| self.steps.iter().find(|s| s.what == what && s.at >= from && s.at <= to).map(|s| s.at);
+        first("knock_back").or_else(|| first("damage")).map_or(self.secs(turn) * 0.6, |f| (f - from) / self.rate)
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
@@ -473,8 +494,9 @@ impl Made {
     }
 
     /// When the user's own attack clip starts.
-    pub fn attack_secs(&self) -> f32 {
-        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0).map_or(0., |s| s.at / self.rate)
+    pub fn attack_secs(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && s.at >= from && s.at <= to).map_or(0., |s| (s.at - from) / self.rate)
     }
 
     fn shaking(&self, frame: f32) -> Option<&Step> {
@@ -776,7 +798,7 @@ mod tests {
     #[test]
     fn a_move_is_as_long_as_its_frames_and_lands_at_its_knock_back() {
         let m = made();
-        assert!((m.secs() - 2.).abs() < 1e-4 && (m.hit_secs() - 50. / 60.).abs() < 1e-4);
+        assert!((m.secs(0) - 2.).abs() < 1e-4 && (m.hit_secs(0) - 50. / 60.).abs() < 1e-4);
     }
 
     #[test]
@@ -1048,7 +1070,7 @@ mod tests {
         assert_eq!(at(10.).wash[1], [1., 0.5, 0., 0.8]);
         assert!((at(15.).offset[0][2] + 1.5).abs() < 1e-4 && at(15.).offset[0][1] == 0. && at(30.).offset[0] == [0.; 3]);
         assert!((at(40.).offset[1][0].abs() - 0.05).abs() < 1e-4 && at(48.).offset[1] == [0.; 3]);
-        assert!((m.attack_secs() - 0.5).abs() < 1e-4);
+        assert!((m.attack_secs(0) - 0.5).abs() < 1e-4);
     }
 
     #[test]

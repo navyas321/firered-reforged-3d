@@ -141,7 +141,7 @@ pub(super) fn draw(
         let who = who.min(1);
         anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
     };
-    let frame = look.t * m.rate;
+    let frame = m.frame(look.turn, look.t);
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
     for mut ch in &mut pokemon {

@@ -189,7 +189,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     }
     // A move played as its game made it does with the screen and the Pokemon what its own file says, none of FireRed's.
     if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
-        out = made_out(m, look.t * m.rate, [look.side, target_side], heights, &m_spots);
+        out = made_out(m, m.frame(look.turn, look.t), [look.side, target_side], heights, &m_spots);
     }
     player.mon_pose = out.pose;
     player.boxes_hidden = out.boxes_hidden;

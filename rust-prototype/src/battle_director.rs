@@ -1934,7 +1934,7 @@ impl Player {
                     || (move_id == "MOVE_ABSORB" && matches!(class, AttackClass::Status));
                 // A made move says when its user's clip starts (made_move.rs); every other look starts it at once.
                 let attack = (!own).then(|| Act::Attack { side, class, at_self, move_id: move_id.clone() });
-                let attack_secs = firered_native_prototype::made_move::plays(&move_id, charging).map_or(0., |m| m.attack_secs());
+                let attack_secs = firered_native_prototype::made_move::plays(&move_id, charging).map_or(0., |m| m.attack_secs(turn));
                 let late = match attack {
                     Some(act) if attack_secs > 0. => Some(act),
                     Some(act) => {
@@ -1972,7 +1972,7 @@ impl Player {
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
                 // A move played as its game made it is as long as its game's and lands where it does.
-                let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(), m.secs(), m.hit_secs().min(m.secs())));
+                let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
                 if self.battle_scenes == Scenes::Full && !own && made.is_none() {
