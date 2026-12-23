@@ -58,10 +58,18 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
         match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
+                // The zone's own moving materials (FORM.md), for its model.
+                let model = format!("models/{zone}.glb");
+                let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
+                    super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
+                });
                 for p in placed {
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
+                    if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
+                        root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
+                    }
                 }
             }
         }
