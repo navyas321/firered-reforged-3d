@@ -2278,6 +2278,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         // The move effects' pictures and models: their own folder, read from the RomFS alone.
         if made("letsgo_effects") {
+            // Brilliant Diamond's moves live in the same folder and no Let's Go script makes them.
+            keep_bdsp_moves(&dir.join("assets/letsgo_effects"), &assets.join("letsgo_effects")).map_err(|e| cx_err("reading what the game already has", &e))?;
             replace_dir(&assets.join("letsgo_effects"), &dir.join("assets/letsgo_effects"))?;
         }
         // The item pictures (D-592): their own folder, read from the RomFS alone (with the view the game draws the balls in).
@@ -2380,6 +2382,32 @@ fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
     let kept = bd.len();
     list.extend(bd);
     std::fs::create_dir_all(work).and_then(|()| std::fs::write(&path, serde_json::to_string_pretty(&list).unwrap_or_default())).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(kept)
+}
+
+/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures and models) from the game's effects folder
+/// `old` into the work copy `new` that replaces it. Returns how many moves were kept.
+fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
+    let copy = |from: &Path, rel: &Path| -> Result<(), String> {
+        let to = new.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap_or(new)).and_then(|()| std::fs::copy(from, &to)).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()))
+    };
+    let entries = |folder: &str| std::fs::read_dir(old.join(folder)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect::<Vec<_>>();
+    let mut kept = 0;
+    for path in entries("made") {
+        let Some(name) = path.file_name() else { continue };
+        let by_bd = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v["move"]["game"] == "bdsp");
+        if by_bd && !new.join("made").join(name).exists() {
+            copy(&path, &Path::new("made").join(name))?;
+            kept += 1;
+        }
+    }
+    for folder in ["made/pictures", "made/models"] {
+        for path in entries(folder) {
+            let Some(name) = path.file_name().filter(|n| n.to_string_lossy().starts_with("bd-")) else { continue };
+            copy(&path, &Path::new(folder).join(name))?;
+        }
+    }
     Ok(kept)
 }
 
@@ -2742,6 +2770,31 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lets_gos_effects_made_again_keep_brilliant_diamonds_made_moves() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bdmoves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        let put = |root: &std::path::Path, name: &str, text: &str| {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), text).unwrap();
+        };
+        put(&old, "made/172.json", r#"{"move":{"game":"bdsp"}}"#);
+        put(&old, "made/26.json", r#"{"move":{"game":"lgpe"}}"#);
+        put(&old, "made/pictures/bd-flame.png", "p");
+        put(&old, "made/pictures/smoke.png", "old");
+        put(&old, "made/models/bd-wheel.glb", "m");
+        put(&new, "made/53.json", "new");
+        assert_eq!(super::keep_bdsp_moves(&old, &new), Ok(1));
+        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/53.json"] {
+            assert!(new.join(kept).is_file(), "{kept}");
+        }
+        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists(), "what Let's Go made is made again, not carried");
+        // No folder yet (the first effects import): nothing to keep.
+        assert_eq!(super::keep_bdsp_moves(&dir.join("none"), &new), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 0.4.0 release review, finding 8: the importer prints its count as its very last line and
     /// exits; the count must still reach the result and the import note. A real helper process prints
     /// a stage line, then the count, then ends at once.

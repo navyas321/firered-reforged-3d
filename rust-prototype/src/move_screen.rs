@@ -127,11 +127,14 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
     if !stage.others {
         out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
     }
+    out.boxes_hidden = [!stage.other_boxes; move_tasks::SIDES];
     // The user last: a look on itself is the user's.
     for who in [1, 0] {
         let visible = if stage.visible[who] { 1. } else { 0. };
-        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], visible, ..move_tasks::Pose::REST };
+        let [_, yaw, roll] = stage.turn[who];
+        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
         out.battler_tint[sides[who]] = stage.wash[who];
+        out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     out
 }
@@ -146,6 +149,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let held = player.held_gone;
         let rest = held.map(|h| if h { move_tasks::Pose::GONE } else { move_tasks::Pose::REST });
         player.mon_pose = rest;
+        player.boxes_hidden = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -188,6 +192,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         out = made_out(m, look.t * m.rate, [look.side, target_side], heights, &m_spots);
     }
     player.mon_pose = out.pose;
+    player.boxes_hidden = out.boxes_hidden;
     // A stat change's look is stripes over its Pokemon (FireRed's own: `move_looks::stat_stripe_of`), blended as FireRed blends them.
     let stripe = move_looks::stat_stripe_of(&look.move_id).map(|stripe| {
         let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);

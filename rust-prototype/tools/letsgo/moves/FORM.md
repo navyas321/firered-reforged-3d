@@ -38,7 +38,7 @@ A reader passes over keys and kinds it does not know.
 | `move_pos` | who, pos, ease | the body travels to a spot |
 | `move_back`, `move_back_all` | who, ease | back to its place |
 | `turn_to` | who, toward | turns to face |
-| `turn` | who, rot, relative, ease | turns by angles |
+| `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
 | `turn_special` | | a turn whose numbers are not read |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
 | `shake` | who, srate, erate, sdec, edec, axis | the body shakes: strength at start and end, how it dies down |
@@ -48,7 +48,7 @@ A reader passes over keys and kinds it does not know.
 | `knock_back` | who | the target is knocked back |
 | `gauge`, `gauges` | who, visible | the HP bars hidden and shown |
 | `damage` | who | the moment the HP bar moves |
-| `trainers` | visible | the trainers hidden and shown |
+| `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
 | `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
 | `camera_pos` | pos, look, fov, ease, relative | the camera goes to a spot |
 | `camera_reset` | ease, all | back to the battle's view |
