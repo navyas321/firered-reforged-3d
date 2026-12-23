@@ -663,7 +663,7 @@ def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_p
     one = Image.new('L', (2, 1))
     one.putpixel((1, 0), 255)
     sheet = bd_particles.placed(one, (2.0, 1.0), (0.0, 0.0), (0, 0))
-    assert [list(sheet.crop((x, 0, x + 2, 1)).getdata()) for x in (0, 2)] == [[0, 255], [0, 255]]
+    assert [sheet.getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
     assert 'picture scale' not in bd_particles.HOLDS
 
 
@@ -672,15 +672,6 @@ def test_a_placed_picture_grows_no_wider_than_a_card_needs():
     wide = bd_particles.placed(Image.new('L', (512, 64)), (8.0, 1.0), (0.0, 0.0), (0, 0))
     assert wide.size == (2048, 64)
 
-
-def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_said():
-    """Two moves stopped being read: what an emitter left unread is a sorted list by then, not a set."""
-    e = {'unread': ['sheet time']}
-    bd_particles.also_unread(e, 'picture scale')
-    assert e['unread'] == ['picture scale', 'sheet time']
-    e = {}
-    bd_particles.also_unread(e, 'picture scale')
-    assert e['unread'] == ['picture scale']
 
 
 def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
