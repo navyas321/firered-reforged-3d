@@ -359,12 +359,12 @@ def whole_list(numbers, lets_go_has, diamond_has, read):
     return tuple(out)
 
 
-def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False):
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
-    done, absent = [], set()
+    done, absent, read = [], set(), []
     for number in moves:
         try:
             commands = sequence(number)
@@ -419,6 +419,12 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        read.append((number, move, files, models, animated))
+    # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
+    for number, move, files, models, animated in read:
+        if grids is not None:
+            from . import bd_particles
+            bd_particles.settle(files, grids)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -442,26 +448,11 @@ def make_bd_from(romfs, out_dir, moves=None):
         with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
             return bd.load(f.read())
 
-    table = {}
-
-    def shared_bundles():
-        return [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
-
-    def said():
-        """The grids that the game's not-stretched emitters say (bd_particles.grids), over all its battle systems, read once."""
-        if not table:
-            shared, folder = shared_bundles(), os.path.join(assets, 'Effects', 'effect', 'prefab', 'battle')
-            for name in sorted(os.listdir(folder)):
-                try:
-                    for key, ways in bd_particles.grids(held('Effects', 'effect', 'prefab', 'battle', name), shared).items():
-                        table.setdefault(key, set()).update(ways)
-                except Exception as e:                  # one system that does not read says nothing of a grid
-                    print('  grids not read:', name, type(e).__name__, e)
-            table[None] = set()
-        return table
+    grids = {}
 
     def system(stem, images):
-        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared_bundles(), images, said)
+        shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
+        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images, grids)
 
     def model(stem):
         from . import bd_model
@@ -479,7 +470,7 @@ def make_bd_from(romfs, out_dir, moves=None):
         folder = os.path.join(romfs, *SEQUENCES.split('/'))
         moves = bd_numbers(os.listdir(folder) if os.path.isdir(folder) else (), lets_go)
     done = make_bd(sequence, system, out_dir, moves, model=model, gated=setups and SETUP_MOVES == 'gated',
-                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
+                   sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"), grids=grids)
     if setups:
         prune(out_dir, 'bdsp', set(done))
     return done

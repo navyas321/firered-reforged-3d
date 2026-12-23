@@ -167,12 +167,10 @@ def renderer_said(e, renderer):
         e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
 
 
-def sheet_said(e, sheet, picture, said_by=None):
+def sheet_said(e, sheet, picture):
     """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
     two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
-    only where it gives square cells and the said grid does not. A stretched one square neither way takes the grid that emitters
-    which are not stretched say of the same picture and cell count (`said_by`, their `{(across, down)}`; a reading that a picture has
-    one layout); said both ways or by none, it is not settled."""
+    only where it gives square cells and the said grid does not; a stretched one square neither way is left to `settle`."""
     across, down = sheet['tilesX'], sheet['tilesY']
     if across * down > 1:
         swap = e.get('draw') == 'stretched'
@@ -181,10 +179,7 @@ def sheet_said(e, sheet, picture, said_by=None):
             said, turned = w * down == h * across, w * across == h * down
             swap = turned and not said
             if not said and not turned:
-                if said_by == {(down, across)}:
-                    swap = True
-                elif said_by != {(across, down)}:
-                    e['unread'].add('sheet grid')
+                e['unread'].add('sheet grid')
         if swap:
             across, down, e['quarter'] = down, across, True
     e['sheet'] = [across, down]
@@ -244,7 +239,7 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
 
 
-def emitter(name, t, material=None, renderer=None, picture=None, said=None):
+def emitter(name, t, material=None, renderer=None, picture=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
@@ -336,7 +331,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, said=None):
     motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
-        sheet_said(e, sheet, picture, said)
+        sheet_said(e, sheet, picture)
     if (t.get('TrailModule') or {}).get('enabled'):
         trail_said(e, t['TrailModule'])
     for module, said in MODULES:
@@ -504,28 +499,34 @@ def children(systems):
     return kept
 
 
-def grids(data, shared=()):
-    """{(a main picture's name, its cells): {(across, down)}} as the emitters of a particle bundle that are not stretched say."""
-    import bdsp_unity
-    bundles = bdsp_unity.Bundles([data, *shared])
-    worn = {}
-    for o in bundles.of_type('ParticleSystemRenderer'):
-        t = bundles.typetree(o)
-        material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
-        pointer = material and main_texture(bundles.typetree(material))
-        texture = bundles.ref(material, pointer) if pointer else None
-        if texture and t.get('m_RenderMode') != 1:
-            worn[t['m_GameObject']['m_PathID']] = texture.read().m_Name
-    out = {}
-    for o in bundles.of_type('ParticleSystem'):
-        t = bundles.typetree(o)
-        sheet, picture = t.get('UVModule') or {}, worn.get(t['m_GameObject']['m_PathID'])
-        if picture and sheet.get('enabled') and sheet['tilesX'] * sheet['tilesY'] > 1:
-            out.setdefault((picture, sheet['tilesX'] * sheet['tilesY']), set()).add((sheet['tilesX'], sheet['tilesY']))
-    return out
+def grid_said(grids, picture, t, renderer):
+    """Adds to `grids` {(a main picture's name, its cells): {(across, down)}} what an emitter that is not stretched says."""
+    sheet = t.get('UVModule') or {}
+    if picture and (renderer or {}).get('m_RenderMode') != 1 and sheet.get('enabled') and sheet['tilesX'] * sheet['tilesY'] > 1:
+        grids.setdefault((picture, sheet['tilesX'] * sheet['tilesY']), set()).add((sheet['tilesX'], sheet['tilesY']))
 
 
-def read(data, shared=(), images=None, said=None):
+def settle(files, grids):
+    """A stretched particle's sheet square neither way (`grid_of`: its picture's name and the grid as said) takes the grid that
+    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout); said both
+    ways or by none, it stays unread. `files`: {particle file: its made records}."""
+    for emitters in files.values():
+        for e in emitters:
+            of = e.pop('grid_of', None)
+            if not of:
+                continue
+            name, across, down = of
+            ways = grids.get((name, across * down))
+            if ways == {(down, across)} and 'picture' in e:
+                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True)
+            elif ways != {(across, down)}:
+                continue
+            e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
+            if not e['unread']:
+                del e['unread']
+
+
+def read(data, shared=(), images=None, grids=None):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
     materials and pictures may lie in (effect_common, fxparticle)."""
@@ -563,9 +564,11 @@ def read(data, shared=(), images=None, said=None):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
-        sheet = t.get('UVModule') or {}
-        ways = said and renderer and renderer.get('m_RenderMode') == 1 and sheet.get('enabled') and raw and said().get((raw, sheet['tilesX'] * sheet['tilesY']))
-        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, ways or None)
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        if grids is not None:
+            grid_said(grids, raw, t, renderer)
+            if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
+                made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
         if fires(made):
             if mesh:
                 made['mesh'] = mesh
