@@ -52,7 +52,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 36
+MADE = 38
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -388,6 +388,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                                             target=34962)
             if card(index) and first == card(index)[0]:
                 attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
+            source = model['materials'][index]
+            if (first in ('CliffTex01', 'Rock_tex') and (source['shader'] or '').startswith(('FieldCliffShader', 'FieldRockShader'))
+                    and source['values'].get('Tex01_UV', 0) == 1 and 4 in cols):
+                # BUG-b9977181: a wall's picture is laid by the side set at every corner (turned over, as the game reads it), never by the ground's
+                attributes['TEXCOORD_0'] = acc([(cols[4][v][0], 1.0 - cols[4][v][1]) for v in order], 2, target=34962)
             mid_ = material(index, first)
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
