@@ -321,6 +321,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['fall'] = fall
     if material:
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
+        if material.get('_ZTest') == 0:          # Unity's depth test switched off: laid over whatever stands before it
+            e['through'] = True
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]

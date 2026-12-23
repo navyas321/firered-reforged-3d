@@ -395,12 +395,24 @@ def black_part(models, held, materials):
     return False
 
 
-def lacks(move, files, models, states=None, black=False):
+def unshaded_part(models, held, materials):
+    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`), which is not read: its
+    picture is drawn flat, and a white one is lost in the light the move puts behind it."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ())):
+                return True
+    return False
+
+
+def lacks(move, files, models, states=None, black=False, unshaded=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
     if black:
         out.add('a black part with no picture')
+    if unshaded:
+        out.add('a lit part whose shade table is not read')
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
@@ -709,7 +721,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             print('  move not made:', number, type(e).__name__, e)
             continue
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
-                           black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
