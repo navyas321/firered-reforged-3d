@@ -53,6 +53,10 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     for k in range(len(order), -1, -1):
         far = walk(set().union(set(), *(cuts[n] for n in order[k:])))
         band.update({ident: k for ident, at in things.items() if near(at, far)})
+    for n in place.get("npcs", []):  # a check's guard stands before his own line, or he is met only once it is passed
+        ident, need = "npc:%d" % n["local_id"], held.line_needs(n.get("script")) if CHECKS.search(n.get("script") or "") else None
+        if ident in things and need in order:
+            band[ident] = order.index(need)
     start = tuple(zone_entrance)
     ground = set(anchors.distances(zone["walked"] | zone.get("water", set()), start))  # the passage one comes into, no other
     here = [sign * c[axis] for c in ground]
