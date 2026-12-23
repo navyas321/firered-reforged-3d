@@ -56,10 +56,13 @@ pub(super) fn draw(
         c.entity(e).despawn();
     }
     let Some((folder, name)) = &zones.0 else { return };
+    // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
+    let shown: Vec<(String, Cell)> = match &s.world.laid {
+        Some(laid) => shown.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
+        None => shown,
+    };
     for (zone, offset) in shown {
-        // A laid zone goes by FireRed's id in the game; its files by its own name.
-        let made = s.world.laid.as_ref().and_then(|l| l.zone_of(&zone)).unwrap_or(&zone);
-        match drawing(folder, made, offset) {
+        match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 for p in placed {
