@@ -6995,7 +6995,16 @@ pub(super) fn rebuild(
     if zone {
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
-            let ponds = super::zone_scene::water(s.world.map(&id));
+            let mut ponds = super::zone_scene::water(s.world.map(&id));
+            // Where the made model holds water of its own, FireRed's sheet is not drawn over it (BUG-14ec6ab9).
+            if let Some((folder, _)) = zones.as_ref().and_then(|zones| zones.0.as_ref()) {
+                let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
+                let wet: std::collections::HashSet<Cell> = drawn.iter().flat_map(|(zone, by)| {
+                    firered_native_prototype::world_zone::wet_cells(&folder.join("models").join(format!("{zone}.glb"))).into_iter().map(|c| c.offset(*by))
+                }).collect();
+                ponds.iter_mut().for_each(|(_, cells)| cells.retain(|&(x, z)| !wet.contains(&Cell(x, z))));
+                ponds.retain(|(_, cells)| !cells.is_empty());
+            }
             let donor = zone_water_donor(&id, &scenery.scenes);
             spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
             // FORM.md's `sea`: the sides that end in water with nothing past them.
