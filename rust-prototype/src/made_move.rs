@@ -648,6 +648,52 @@ mod tests {
     }
 
     #[test]
+    fn a_move_darkens_the_screen_fades_it_and_hides_moves_and_washes_its_pokemon() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":0,"to":0,"do":"screen_colour_on","visible":1},
+                {"at":0,"to":10,"do":"scale","who":0,"scale":[0.5,0.5,0.5]},
+                {"at":0,"to":10,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":[1,0.5,0],"power_to":0.8},
+                {"at":2,"to":6,"do":"screen_colour","colour":[0,0,0],"alpha":0.5},
+                {"at":7,"to":7,"do":"visible","who":0,"visible":0},
+                {"at":10,"to":14,"do":"fade_out","colour":[255,0,51],"alpha":102},
+                {"at":10,"to":20,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,0],"rate":100},
+                {"at":16,"to":20,"do":"fade_in","type":0},
+                {"at":30,"to":30,"do":"screen_colour_on","visible":0},
+                {"at":30,"to":30,"do":"attack_motion","who":0,"motion":41},
+                {"at":30,"to":30,"do":"move_back","who":0},
+                {"at":40,"to":40,"do":"visible","who":0,"visible":1},
+                {"at":40,"to":48,"do":"shake","who":1,"srate":800,"erate":800}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.stage(f, anchor);
+        assert_eq!((at(4.).tint, at(4.).on_backdrop), ([0., 0., 0., 0.25], true));
+        assert_eq!((at(14.).tint, at(14.).on_backdrop), ([1., 0., 0.2, 0.4], false));
+        assert_eq!((at(20.).tint[3], at(20.).on_backdrop), (0.5, true));
+        assert_eq!(at(30.).tint[3], 0.);
+        assert_eq!((at(6.).visible, at(7.).visible, at(40.).visible), ([true, true], [false, true], [true, true]));
+        assert_eq!(at(5.).scale[0], [0.75; 3]);
+        assert_eq!(at(10.).wash[1], [1., 0.5, 0., 0.8]);
+        assert!((at(15.).offset[0][2] + 1.5).abs() < 1e-4 && at(15.).offset[0][1] == 0. && at(30.).offset[0] == [0.; 3]);
+        assert!((at(40.).offset[1][0].abs() - 0.05).abs() < 1e-4 && at(48.).offset[1] == [0.; 3]);
+        assert!((m.attack_secs() - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_camera_eases_where_its_step_says_and_a_shake_swings_as_often_as_it_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
+                {"at":0,"to":10,"do":"camera_to","pos":[1,0,0],"look":[0,0,0]},
+                {"at":20,"to":30,"do":"camera_to","pos":[2,0,0],"look":[0,0,0],"ease":7},
+                {"at":0,"to":40,"do":"camera_shake","srate":10,"erate":10,"dec":5,"axis":2}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!((m.camera(5.).smooth, m.camera(25.).smooth), (false, true));
+        assert!(m.shake(1.) > 0. && m.shake(3.) > 0. && m.shake(5.) < 0. && m.shake(9.) > 0.);
+        assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
+    }
+
+    #[test]
     fn a_shake_goes_up_and_down_and_dies_away() {
         let m = made();
         assert_eq!(m.shake(59.), 0.);
