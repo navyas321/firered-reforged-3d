@@ -39,7 +39,9 @@ def convert(commands, number):
         base = {'at': at, 'to': to}
         values = _values(command)
         if name in SOUND:
-            steps.append(dict(base, do='sound', cue=values.get('event', [''])[0]))
+            cue = values.get('event', [''])[0]
+            if cue:                                 # one that names none plays nothing
+                steps.append(dict(base, do='sound', cue=cue))
             continue
         if name in LEFT or name.startswith('Sound'):
             continue

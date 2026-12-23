@@ -85,3 +85,8 @@ def test_the_screen_feedbacks_two_commands_are_read_at_their_frames():
          'saturation': 0.9, 'hue': 1.0, 'way': 6},
         {'at': 75, 'to': 75, 'do': 'feedback_on', 'visible': 0}]
     assert form.check(move) == []
+
+
+def test_a_sound_command_that_names_no_event_is_no_sound():
+    move = bd.convert([command(3, 'Sound3DPostEvent', event=''), command(4, 'SoundPostEvent', event='Play_made')], 7)
+    assert [s['cue'] for s in move['steps']] == ['Play_made'] and move['end'] == 4
