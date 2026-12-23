@@ -80,3 +80,13 @@ def fr_grid(place):
             walked.add(at)
     ledges.walls = walls
     return walked, ledges
+
+
+def join_warps(place, zone, plan, zones_of):
+    """A FireRed door to a neighbour Let's Go meets by an edge instead: the door's cells are the middle of that edge."""
+    for w in place.get("warps", []):
+        ident = "warp:%d,%d" % tuple(w["at"])
+        side = next((j["side"] for j in zone["joins"] if j["to"] in zones_of.get(w["map"], ())), None)
+        if ident in plan.unplaced and side:
+            plan.cells[ident] = _edge(zone["walked"], side)
+            plan.unplaced.remove(ident)

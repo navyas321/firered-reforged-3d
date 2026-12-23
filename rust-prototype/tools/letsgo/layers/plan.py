@@ -89,6 +89,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
             return ("not made", "%s (%s)" % (key, zone_id))
         return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
+    zone_form.join_warps(place, zone, made, table.zones_of)
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
