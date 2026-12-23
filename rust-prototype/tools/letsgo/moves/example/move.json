@@ -1,0 +1,15 @@
+{"format": 1, "move": 999, "game": "letsgo", "rate": 60, "end": 90,
+ "steps": [
+  {"at": 0, "to": 0, "do": "gauges", "visible": 0},
+  {"at": 0, "to": 20, "do": "camera_to", "who": 0, "node": 2, "pos": [100.0, 50.0, 300.0], "look": [0.0, 20.0, 0.0], "fov": 0.0, "rate": 100, "ease": 0},
+  {"at": 10, "to": 10, "do": "attack_motion", "who": 0, "motion": 41},
+  {"at": 10, "to": 60, "do": "particle", "handle": 3, "file": "made_burst.ptcl"},
+  {"at": 10, "to": 10, "do": "particle_place", "handle": 3, "who": 0, "node": 2, "pos": [0.0, 0.0, 30.0], "rate": 100, "ease": 0},
+  {"at": 40, "to": 40, "do": "motion", "who": 1, "motion": 16},
+  {"at": 40, "to": 40, "do": "knock_back", "who": 1},
+  {"at": 40, "to": 55, "do": "camera_shake", "srate": 1.0, "erate": 0.0, "dec": 4.0, "axis": 1, "who": 1},
+  {"at": 70, "to": 70, "do": "damage", "who": 1},
+  {"at": 80, "to": 80, "do": "move_back", "who": 0, "ease": 0}
+ ],
+ "unread": [{"code": "0x99", "count": 2, "frames": [12, 40]}],
+ "counts": {"read": 10, "likely": 3, "unread": 2}}
