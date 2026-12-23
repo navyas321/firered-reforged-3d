@@ -59,6 +59,13 @@ pub struct Shut {
     pub cell: Cell,
 }
 
+/// A cell that answers A as FireRed's cell of `behavior` (its metatile behaviour's number) does: a shelf, a television, a bin (D-1540).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Act {
+    pub cell: Cell,
+    pub behavior: u16,
+}
+
 /// What stands on cells a script shuts and opens (a gate, a barrier, a door after a switch): a model of the made world, stood while a
 /// cell of it is shut.
 #[derive(Clone, Debug, Deserialize)]
@@ -110,6 +117,8 @@ pub struct Layer {
     pub also: Vec<Layer>,
     #[serde(default)]
     pub gates: Vec<Gate>,
+    #[serde(default)]
+    pub acts: Vec<Act>,
     /// Where a thing is drawn (`npc:<local id>`, a point of the zone) when its cell's middle is not the place; it is reached from its
     /// cell all the same (D-1539).
     #[serde(default)]
@@ -401,6 +410,10 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         let i = index(map, at)?;
         map.cells[i] |= BLOCKED;
     }
+    for act in &layer.acts {
+        let i = index(map, act.cell)?;
+        map.behaviors[i] = act.behavior;
+    }
     if let Some(pc) = &layer.pc {
         let i = index(map, pc.cell)?;
         map.cells[i] |= BLOCKED;
@@ -507,6 +520,8 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.trees.extend(other.trees);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
+    other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
+    layer.acts.extend(other.acts);
     layer.doors_made.extend(other.doors_made);
     layer.pc = layer.pc.take().or(other.pc);
 }
