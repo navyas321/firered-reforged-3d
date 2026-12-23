@@ -29,6 +29,10 @@ def shaper(slots):
     return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
 
 
+# The kinds of join of Let's Go's pictures (the four numbers of an emitter's `join`) seen right in a picture: none yet.
+JOINS_CONFIRMED = ()
+
+
 def merge(move, records, manifest):
     """`records` {file name: emitter records}, `manifest` effects.json's `particles` (by path under the particle folder)."""
     by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
@@ -48,7 +52,11 @@ def merge(move, records, manifest):
                 if first.get('wrap') == ['repeat', 'repeat'] and sum(1 for s in slots if s.get('file')) > 1:
                     e['picture']['tiles'] = True
                 mask = shaper(slots)
-                if mask:
+                if tuple(e.get('join', ())) in JOINS_CONFIRMED and len(further := [s for s in slots[1:] if s.get('file')]) > 0:
+                    blends = [e['join'][:2], e['join'][2:]]
+                    e['picture']['join'] = [[s['file'], *blends[s['slot'] - 1], s.get('across') or 1, s.get('down') or 1] for s in further]
+                    e['picture'].pop('tiles', None)
+                elif mask:
                     e['picture']['mask'] = mask
             out.append(e)
         files[name] = out
@@ -211,7 +219,7 @@ def lay(files, infos, out_dir):
             picture = e.get('picture')
             if not picture:
                 continue
-            mask = picture.pop('mask', None)
+            mask, further = picture.pop('mask', None), picture.pop('join', None)
             stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
             info = infos.get(name, {}).get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
             if info and info['map'] != SAME:
@@ -223,6 +231,35 @@ def lay(files, infos, out_dir):
                     picture['linear'] = True
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
+            if further:
+                join(picture, further, infos.get(name, {}), out_dir)
+
+
+def join(picture, further, infos, out_dir):
+    """`picture` with each of `further` ([stem, colour blend, alpha blend, across, down]) laid over every one of its cells by its
+    blends; of a further sheet the first cell, held still."""
+    import hashlib
+    from PIL import Image
+    from . import bd_particles
+    layers = []
+    for stem, colour, alpha, across, down in further:
+        with Image.open(os.path.join(out_dir, 'pictures', stem + '.png')) as img:
+            info = infos.get(stem.split('-')[0])
+            layer = mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')
+        layers.append((layer.crop((0, 0, layer.width // across, layer.height // down)), (1, 1), colour, alpha))
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        out = img.convert('RGBA')
+    across, down = picture.get('across', 1), picture.get('down', 1)
+    width, height = out.width // across, out.height // down
+    for x in range(across):
+        for y in range(down):
+            box = (x * width, y * height, (x + 1) * width, (y + 1) * height)
+            out.paste(bd_particles.combined(out.crop(box), layers), box[:2])
+    stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    rel = 'made/pictures/%s-join-%s.png' % (stem, hashlib.sha1(repr(further).encode()).hexdigest()[:6])
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
 
 
 def shape(picture, mask, info, out_dir):

@@ -332,6 +332,9 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
+        if 'fresnel' in CONFIRMED and material.get('_FresnelAlphaType') and '_fresnel_ref' in material:
+            e['fade_face'] = [_n(v) for v in material['_fresnel_ref'][:2]]
+            unread.discard('fresnel')
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
@@ -589,6 +592,11 @@ def renderer_mesh(bundles, renderer, t):
     return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
 
 
+# Readings from the files alone, each OFF until a picture bears it out; a name added here turns one on and nothing else.
+# `fresnel`: a mesh's alpha goes from none to all as it turns to face the eye, between the material's two `_FresnelAlphaRef` numbers.
+CONFIRMED = ()
+
+
 def also_unread(e, name):
     """Adds `name` to what a read emitter left unread (a sorted list, or none)."""
     e['unread'] = sorted({*e.get('unread', ()), name})
@@ -683,6 +691,9 @@ def read(data, shared=(), images=None, grids=None):
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
+        ref = dict(tree['m_SavedProperties'].get('m_Colors', ())).get('_FresnelAlphaRef')
+        if ref:
+            floats['_fresnel_ref'] = (ref['r'], ref['g'], ref['b'], ref['a'])
         bound, moved = main_env(tree), False
         pointer = bound and bound['m_Texture']
         texture = bundles.ref(material, pointer) if pointer and images is not None else None

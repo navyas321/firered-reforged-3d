@@ -61,6 +61,11 @@ def _motion(block):
     if block[0x8aa] in STANDS and (STANDS[block[0x8aa]] != 'stretched' or size[1] > size[0]):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
         e['draw'] = STANDS[block[0x8aa]]
+    # how the second and third pictures join the first: colour and alpha blend of each, matched against Brilliant Diamond's named
+    # numbers over the emitters both games hold (read by nothing until a kind is switched on, `made.JOINS_CONFIRMED`)
+    join = [block[at] for at in (0x8fa, 0x8fd, 0x8fb, 0x8fe)]
+    if max(join) <= 2:
+        e['join'] = join
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
