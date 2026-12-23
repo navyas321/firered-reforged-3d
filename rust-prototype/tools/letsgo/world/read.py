@@ -62,6 +62,12 @@ def _reaches(floor, frame):
                for _, t in floor)
 
 
+def pool_of(floor):
+    """The pool water of a zone's collision that has an arena of its own, or None (the sea's and every other water go by the zone's kind)."""
+    named = {kind for kind, _ in floor}
+    return next((k for k in ('poolhanada', 'poolice') if 'col_' + k in named), None)
+
+
 def shut(name, g, walked):
     """A gym's cells that are free in the collision and are not come to: behind walls its story may open. So are GO Park's: its files give no way
     in, and the layer that makes it the Safari's first field opens it."""
@@ -158,6 +164,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
+            **({'water_kind': pool} if (pool := pool_of(meshes[name][0])) else {}),      # Cerulean Cave's or Seafoam's water (arenas.py)
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
