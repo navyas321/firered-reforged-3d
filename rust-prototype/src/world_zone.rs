@@ -115,6 +115,17 @@ pub struct Zone {
     /// FireRed's other layouts of the place, by FireRed's name for each (the Trainer Tower's `doubles` and `knockout`): the same size.
     #[serde(default)]
     pub forms: std::collections::BTreeMap<String, Form>,
+    /// Let's Go's floor kinds used here by their character, and `floor`, one character a cell.
+    #[serde(default)]
+    pub floor_kinds: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub floor: Vec<String>,
+    /// A floor kind's arena, and `~` the water's.
+    #[serde(default)]
+    pub arenas: std::collections::BTreeMap<String, String>,
+    /// The arena of the ground most of the place is walked on.
+    #[serde(default)]
+    pub arena: Option<String>,
 }
 
 /// One other layout of a zone: its cells, written as the zone's own.
@@ -682,6 +693,19 @@ mod tests {
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
+    }
+
+    /// FORM.md's `floor_kinds`, `floor`, `arenas` and `arena`: a battle's arena is the ground's under the player, the water's when he
+    /// surfs, else the place's.
+    #[test]
+    fn a_zone_s_ground_names_the_arena_of_a_battle() {
+        let file = r#"{"zone": "shore", "kind": "route", "cells": ["..~"], "heights": [[0, 0, 0]], "floor_kinds": {"g": "grass", "s": "sand"},
+            "floor": ["gs "], "arenas": {"grass": "btl_N_grass", "~": "btl_N_sea"}, "arena": "btl_N_road"}"#;
+        let world = ZonePlaces(vec![serde_json::from_str(file).unwrap()]).world(&|_, _| true).unwrap();
+        let arenas = &world.maps[0].arenas;
+        assert_eq!(arenas.at(0, false), Some("btl_N_grass"));
+        assert_eq!(arenas.at(1, false), Some("btl_N_road"), "a ground with no arena of its own");
+        assert_eq!(arenas.at(0, true), Some("btl_N_sea"));
     }
 
     /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one

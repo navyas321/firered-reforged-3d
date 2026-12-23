@@ -1100,6 +1100,20 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A place cut in two zones keeps each half's arenas on its own cells.
+    #[test]
+    fn two_zones_laid_as_one_keep_their_arenas() {
+        let half = |name: &str| {
+            let mut map = Map::empty("half", vec![".".into()], Cell(0, 0));
+            map.heights = vec![0.];
+            map.arenas = crate::Arenas { names: vec![String::new(), name.into()], cells: vec![1], water: None, other: None };
+            map
+        };
+        let mut whole = half("btl_N_grass");
+        append(&mut whole, half("btl_N_cave"), Cell(0, 3));
+        assert_eq!((whole.arenas.at(0, false), whole.arenas.at(3, false), whole.arenas.at(1, false)), (Some("btl_N_grass"), Some("btl_N_cave"), None));
+    }
     use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
     use serde_json::json;
 

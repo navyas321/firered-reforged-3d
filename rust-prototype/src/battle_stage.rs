@@ -235,27 +235,31 @@ impl StageState {
 }
 
 pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
-    let mut stages = Stages::default();
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/battle/battle.json");
-    if let Some(manifest) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
-        for (name, entry) in manifest.as_object().into_iter().flatten() {
-            let Some(file) = entry["path"].as_str() else { continue };
-            let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.to_owned()));
-            if name == "btl_sky" {
-                stages.sky = Some(scene);
-                continue;
-            }
-            for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
-                stages.by_map.insert(m.to_owned(), name.clone());
-            }
-            stages.scenes.insert(name.clone(), scene);
-        }
-    }
-    c.insert_resource(stages);
+    let manifest = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    c.insert_resource(read_stages(&manifest.unwrap_or_default(), &server));
     c.insert_resource(StageState::default());
     c.insert_resource(Hands::default());
     c.insert_resource(Heads::default());
+}
+
+/// The arenas battle.json lists.
+fn read_stages(manifest: &serde_json::Value, server: &AssetServer) -> Stages {
+    let mut stages = Stages::default();
+    for (name, entry) in manifest.as_object().into_iter().flatten() {
+        let Some(file) = entry["path"].as_str() else { continue };
+        let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.to_owned()));
+        if name == "btl_sky" {
+            stages.sky = Some(scene);
+            continue;
+        }
+        for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
+            stages.by_map.insert(m.to_owned(), name.clone());
+        }
+        stages.scenes.insert(name.clone(), scene);
+    }
+    stages
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
@@ -873,7 +877,7 @@ pub(super) fn update(
         let set = map.map_or(FarSet::Outdoor, far_set);
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
         let arena = match map {
-            Some(map) if !on_the_field(map) => made_arena(map, s.game.surf.is_some(), |n| stages.scenes.contains_key(n)),
+            Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.scenes.contains_key(n)),
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
@@ -2447,7 +2451,7 @@ pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
-pub(super) fn made_arena(map: &firered_native_prototype::Map, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
+pub(super) fn made_arena(map: &firered_native_prototype::Map, _cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
     // A gym's and the League's rooms have arenas of their own, named for their city or their member (tokiwa: Viridian).
     let room = match map.id.as_str() {
         "viridian_gym" => "btl_N_tokiwa",
@@ -2879,28 +2883,34 @@ mod tests {
         assert!(!on_the_field(&map));
     }
 
+    // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.
     #[test]
-    fn a_made_zone_s_battle_is_fought_in_the_arena_of_its_place() {
-        let arena = |id: &str, kind: &str, surfing: bool, made: &[&str]| {
-            let mut map = firered_native_prototype::Map::empty(id, vec![".".into()], firered_native_prototype::Cell(0, 0));
-            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
-            made_arena(&map, surfing, |n| made.contains(&n))
+    fn a_made_zone_s_battle_is_fought_in_the_arena_of_its_ground() {
+        let arena = |kind: &str, cell: usize, surfing: bool, made: &[&str]| {
+            let mut map = firered_native_prototype::Map::empty("place", vec!["..".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.; 2]);
+            map.arenas = firered_native_prototype::Arenas { names: vec![String::new(), "btl_N_sand".into()], cells: vec![1, 0], water: Some("btl_N_sea".into()), other: Some("btl_N_road".into()) };
+            made_arena(&map, cell, surfing, |n| made.contains(&n))
         };
-        let few = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa", "btl_N_nibi"];
-        let all = ["btl_N_grass", "btl_N_road", "btl_N_sea", "btl_N_cave", "btl_N_hanada", "btl_N_shiba"];
-        // battle.json names Viridian's and Pewter's gym halls for the towns: a town's battle is out of doors.
-        assert_eq!(arena("viridian", "MAP_TYPE_TOWN", false, &few).as_deref(), Some("btl_N_road"));
-        assert_eq!(arena("viridian_gym", "MAP_TYPE_INDOOR", false, &few).as_deref(), Some("btl_N_tokiwa"));
-        assert_eq!(arena("pewter_gym", "MAP_TYPE_INDOOR", false, &few).as_deref(), Some("btl_N_nibi"));
-        assert_eq!(arena("cerulean_gym", "MAP_TYPE_INDOOR", false, &all).as_deref(), Some("btl_N_hanada"));
-        assert_eq!(arena("cerulean_gym", "MAP_TYPE_INDOOR", false, &few), None, "not made yet: the far set");
-        assert_eq!(arena("league_bruno", "MAP_TYPE_INDOOR", false, &all).as_deref(), Some("btl_N_shiba"));
-        assert_eq!(arena("route9", "MAP_TYPE_ROUTE", false, &few).as_deref(), Some("btl_N_grass"));
-        assert_eq!(arena("route19", "MAP_TYPE_ROUTE", true, &all).as_deref(), Some("btl_N_sea"), "on the water");
-        assert_eq!(arena("route19", "MAP_TYPE_ROUTE", true, &few).as_deref(), Some("btl_N_grass"), "the sea's is not made yet");
-        assert_eq!(arena("mt_moon_1f", "MAP_TYPE_UNDERGROUND", false, &all).as_deref(), Some("btl_N_cave"));
-        assert_eq!(arena("mt_moon_1f", "MAP_TYPE_UNDERGROUND", false, &few), None, "the cave's far set, never grass under rock");
-        assert_eq!(arena("home", "MAP_TYPE_INDOOR", false, &all), None, "a room's far set");
+        let all = ["btl_N_grass", "btl_N_road", "btl_N_sand", "btl_N_sea"];
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &all).as_deref(), Some("btl_N_sand"), "the ground he stands on");
+        assert_eq!(arena("MAP_TYPE_ROUTE", 1, false, &all).as_deref(), Some("btl_N_road"), "the place's");
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, true, &all).as_deref(), Some("btl_N_sea"));
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass", "btl_N_road"]).as_deref(), Some("btl_N_road"), "the ground's is not made");
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass"]).as_deref(), Some("btl_N_grass"), "out of doors never the walls");
+        assert_eq!(arena("MAP_TYPE_INDOOR", 0, false, &["btl_N_grass"]), None, "a room takes its far set, never grass");
+    }
+
+    /// 39 arenas are not held at once: none is loaded until a battle needs it.
+    #[test]
+    fn no_arena_is_loaded_until_a_battle_needs_it() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let manifest = serde_json::json!({"btl_N_grass": {"path": "letsgo/battle/btl_N_grass.glb", "maps": []}});
+        let _stages = read_stages(&manifest, &server);
+        assert!(server.get_handle::<Scene>(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("letsgo/battle/btl_N_grass.glb")).is_none());
     }
     use bevy::ecs::system::RunSystemOnce;
 
