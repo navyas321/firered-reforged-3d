@@ -610,6 +610,22 @@ mod picture_tests {
 mod tests {
     use super::*;
 
+    /// A room whose largest free rectangle is too short for the row, and a narrower, longer stretch beside it that holds it: the row
+    /// stands on that stretch, not on the far set.
+    #[test]
+    fn a_room_holds_the_row_outside_its_largest_rectangle() {
+        // x 1..=8, z 1..=4 is the largest rectangle (32 cells, 8 m long); x 10..=11, z 0..=12 the long one (26 cells).
+        let free = |x: i32, z: i32| ((1..=8).contains(&x) && (1..=4).contains(&z)) || ((10..=11).contains(&x) && (0..=12).contains(&z));
+        let ground_free = open(&free, &|_, _| false, &|_, _| 0.);
+        assert_eq!(largest_free_rect(14, 14, &free), Some((1, 1, 8, 4)), "the made room's largest rectangle");
+        let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (14, 14));
+        let RoomPlace::Recentred(frame) = place else { panic!("the far set, with room for the row at x 10..11") };
+        for z in [REACH_FRONT, 0., REACH_BACK] {
+            let p = frame.world(Vec3::new(0., 0., z));
+            assert!(free(p.x.round() as i32, p.z.round() as i32) && p.x > 9., "{p:?} is not on the long stretch");
+        }
+    }
+
     fn open<'a>(walkable: &'a dyn Fn(i32, i32) -> bool, solid: &'a dyn Fn(f32, f32) -> bool, height: &'a dyn Fn(f32, f32) -> f32) -> Ground<'a> {
         Ground { walkable, solid, height }
     }
