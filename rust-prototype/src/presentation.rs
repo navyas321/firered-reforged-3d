@@ -6657,7 +6657,7 @@ pub(super) fn rebuild(
     mut s: ResMut<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>)>,
+    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
     mut last_settings: Local<Option<(bool, bool)>>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
@@ -6667,7 +6667,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency, zones, server): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>),
+    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood)>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6937,8 +6937,16 @@ pub(super) fn rebuild(
         }
         ORIGIN.with(|v| v.set(Vec3::ZERO));
     }
+    // What stands of the made world is kept where it is still drawn; the rest of it goes.
+    let mut standing: std::collections::HashMap<String, Vec<Entity>> = Default::default();
+    for (e, thing) in &stood {
+        standing.entry(thing.0.clone()).or_default().push(e);
+    }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref());
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing);
+    }
+    for e in standing.into_values().flatten() {
+        c.entity(e).despawn();
     }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).

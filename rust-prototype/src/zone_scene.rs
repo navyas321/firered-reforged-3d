@@ -53,6 +53,11 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
 #[derive(Component)]
 pub(super) struct ZonePiece(pub u64);
 
+/// Which of the made world's drawn things a root is (its zone, file and place in the zone, not where the zone lies from the player's):
+/// a redraw keeps the root that is already standing.
+#[derive(Component)]
+pub(super) struct Stood(pub String);
+
 /// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
 /// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
 pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
@@ -65,7 +70,8 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
-pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
+pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
+    standing: &mut std::collections::HashMap<String, Vec<Entity>>) {
     let Some((folder, name)) = &zones.0 else { return };
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
@@ -107,10 +113,28 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
                 for p in placed {
+                    let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
+                    let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
+                    let door = doors.iter().find(|(stand, _)| *stand == p.at);
+                    if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
+                        // It stands already: only where it lies from the player's place, and the cells named from there, are new.
+                        let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
+                        let mut root = c.entity(e);
+                        root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if let Some((_, cells)) = gate {
+                            let cells = cells.clone();
+                            root.entry::<ZoneGate>().and_modify(move |mut gate| gate.0 = cells);
+                        }
+                        if let Some((_, cells)) = door {
+                            let cells = cells.clone();
+                            root.entry::<ZoneLeaf>().and_modify(move |mut leaf| leaf.cells = cells);
+                        }
+                        continue;
+                    }
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
-                    let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), SceneRoot(scene), at));
-                    if let Some((_, cells)) = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
+                    let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
                         if let Some(i) = firered_native_prototype::world_zone::motions(&folder.join(&p.file)).iter().position(|m| m == "start") {
@@ -126,7 +150,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }
-                    if let Some((_, cells)) = doors.iter().find(|(stand, _)| *stand == p.at) {
+                    if let Some((_, cells)) = door {
                         let motion = firered_native_prototype::world_zone::animated(&folder.join(&p.file))
                             .then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
                         root.insert(ZoneLeaf { cells: cells.clone(), motion }).observe(leaf_ready);
