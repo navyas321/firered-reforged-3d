@@ -232,6 +232,16 @@ impl Recap {
     }
 }
 
+/// The eight badges as the departed gym's sentence asks them (LoadEvent_DepartedLocation's FlagGet).
+fn badges_of(_events: &Events) -> Vec<bool> {
+    Vec::new()
+}
+
+/// GetMapNameGeneric: the map section's name as FireRed writes it.
+fn section_name(_id: u8) -> String {
+    String::new()
+}
+
 /// The game's names for the quest log's sentences (FireRed's own spellings where the game has them).
 struct GameNames<'a> {
     data: &'a Data,
@@ -325,6 +335,18 @@ impl NamesMore for GameNames<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sentences say FireRed's own map names (with their full stops and apostrophes), and a gym left with its badge won is told so.
+    #[test]
+    fn a_sentence_gets_the_games_map_names_and_the_badges_held() {
+        use firered_native_prototype::quest_log_mapsec::id_of;
+        assert_eq!(section_name(id_of("MAPSEC_MT_MOON").unwrap()), "MT. MOON");
+        assert_eq!(section_name(id_of("MAPSEC_S_S_ANNE").unwrap()), "S.S. ANNE");
+        let mut events = Events::default();
+        assert_eq!(badges_of(&events), [false; 8]);
+        events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
+        assert_eq!(badges_of(&events), [false, false, true, false, false, false, false, false]);
+    }
 
     #[test]
     fn a_fade_takes_sixteen_frames_and_then_is_over_once() {
