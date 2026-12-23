@@ -72,7 +72,7 @@ def _holders(case):
         return [tuple(c) for c in layer.get("trees", [])] + who, lambda more: layer.setdefault("trees", []).extend(list(c) for c in more)
     if case.get("gate") == kind and layer.get("gates"):
         now = [tuple(c) for g in layer["gates"] for c in g["cells"]]
-        more_of = {k: v for k, v in layer["gates"][0].items() if k in ("opens", "make")}
+        more_of = {k: v for k, v in layer["gates"][0].items() if k in ("opens", "make", "shut")}
         return now, lambda more: layer["gates"].append(dict({"cells": [list(c) for c in more], "model": None, "make": "barrier"}, **more_of))
     lines = sorted(case["lines"] & set(layer["cells"]))
     if lines:
