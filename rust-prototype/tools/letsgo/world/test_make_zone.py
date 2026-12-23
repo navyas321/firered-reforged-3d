@@ -894,6 +894,58 @@ def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_
 
 
 
+def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_path, monkeypatch):
+    """A layer's `blocked` rows were read by nobody: a shut cell with nothing on it, an unseen wall (49 of them on the laid places)."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', wall_scale=0.5, wall_lift=0.1, edges=dict(b=edge('hedge', 1), f=edge('fence', 2), w=edge('rocks', 2)))
+    cave = dict(floor={}, wall='pieces/cavewall.glb')
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (cave if kind == 'cave' else town, set()))
+    rows = [('fence', 0, 0), ('fence', 1, 0), ('fence', 2, 0), ('rock', 4, 0), ('made_rock', 4, 1), ('bush', 0, 2), ('wall', 2, 2), ('wall', 3, 2), ('tree', 5, 2)]
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(blocked=[dict(cell=[x, z], what=w) for w, x, z in rows[:5]],
+                                                               also=[dict(blocked=[dict(cell=[x, z], what=w) for w, x, z in rows[5:]])])))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert [what for what, _ in asked] == ['blocked'] * len(rows)
+
+    def stood(kind):
+        pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+        made, _ = make_zone.make_things(asked, dict(zone='z', kind=kind, source=dict(pack='made/up')), None, None, None, pieces, str(tmp_path), lambda line: None)
+        cells = {}
+        for row in made:
+            name, (x, _, z) = row['model'][len('pieces/'):-len('.glb')], row['at']
+            length = dict(hedge=1, fence=2, rocks=2).get(name)
+            long = round(row['scale'][0] * length) if length else 1
+            for i in range(long):
+                d = i - (long - 1) / 2
+                cells[(int(x + d), int(z)) if not row['turn'] else (int(x), int(z + d))] = name
+        return cells
+    out = stood('town')
+    assert [out.get((x, z)) for _, x, z in rows] == ['fence'] * 3 + ['rocks'] * 2 + ['hedge'] * 3 + ['tree']
+    inside = stood('cave')
+    assert [inside.get((x, z)) for _, x, z in rows] == ['fence'] * 3 + ['cavewall'] * 6
+
+
+def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
+    """The Sevii harbours are walked into going south: FireRed's red roof over the water is a building. It was left out as a way through."""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~', '~~~~#####~~~~', '~~~~#####~~~~', '~~~~~~~~~~~~~']
+    zone = dict(zone='isle', kind='town', width=13, height=8, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+    asked = []
+
+    class Halls:
+        def building(self, source, to, *cut):
+            asked.append(to)
+            return 'pieces/hall.glb', set(), (-2.0, -2.5, 3.0, 0.5), 0.0, None
+
+        def piece(self, *a, **k):
+            return None
+    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        assert asked == [json.load(f)['buildings']['hall']['door']]
+    assert [row['house'] for row in rows] == ['isle:door:0'] and rows[0]['at'][0] == 6.5 and rows[0]['at'][2] > 4.5
+    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    assert taken and not taken & walked, 'the hall stands on the blocked cells and on no walked one'
+
+
 def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_path, monkeypatch):
     """gf2glb keeps every mesh it has decoded until it is told to let go. The maker makes every zone of the world in one process: held over
     them all, the stage's memory passed 11 GB."""
@@ -928,4 +980,3 @@ def test_what_is_read_of_one_model_is_let_go_before_the_next_zone_is_made(tmp_pa
             alive.append(sum(ref() is not None for ref in meshes))
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=after_each)
     assert held == [0] * len(names) and max(alive) <= 1 and len(meshes) == len(names), 'no zone\'s mesh outlives the next zone'
-
