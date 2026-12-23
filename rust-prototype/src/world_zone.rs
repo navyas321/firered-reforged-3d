@@ -30,7 +30,8 @@ pub fn folder(value: Option<std::ffi::OsString>, assets: &Path) -> Option<PathBu
     match value {
         Some(v) if v.is_empty() || v == "0" => None,
         Some(v) => Some(PathBuf::from(v)),
-        None => Some(assets.join("letsgo").join("world")).filter(|f| f.join("index.json").is_file()),
+        // `whole`: written by Setup's stage when its run went through, taken away when one begins.
+        None => Some(assets.join("letsgo").join("world")).filter(|f| f.join("index.json").is_file() && f.join("whole").is_file()),
     }
 }
 

@@ -159,6 +159,10 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     if lacking:
         raise SystemExit("The world is laid on FireRed's own maps and %s is not in %s: FireRed's part of Setup comes first." % (lacking[0], data))
     os.makedirs(world, exist_ok=True)
+    # The game reads the world only with this mark: a run that stops half way leaves the old maps (world_zone::folder).
+    mark = os.path.join(world, 'whole')
+    if os.path.exists(mark):
+        os.remove(mark)
     say(SCREEN[0])
     room()
     read_zones(romfs, world, say)
@@ -187,7 +191,10 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         shutil.rmtree(work, ignore_errors=True)
     say(SCREEN[4])
     room()
-    return refused + [name for name in dress_places(second, world, say) if name not in refused]
+    refused += [name for name in dress_places(second, world, say) if name not in refused]
+    with open(mark, 'w') as f:
+        f.write('')
+    return refused
 
 
 if __name__ == '__main__':
