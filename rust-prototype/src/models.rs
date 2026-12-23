@@ -1287,11 +1287,6 @@ impl Scenery {
         self.sea_reach.retain(|id, _| kept(id));
         self.door_panels.retain(|id, _| kept(id));
         // These name a scene by its number: a zone's scene of the same number is another thing.
-        self.gone_with.retain(|k, _| kept(&k.0));
-        self.layouts.retain(|k, _| kept(&k.0));
-        self.while_shut.retain(|k, _| kept(&k.0));
-        self.rides_ship.retain(|id, _| kept(id));
-        self.leaving_ships.retain(|id| kept(id));
     }
     /// C32 (map-seam-lines): the ground of a map the game draws (`own_ground`) meets every neighbour's ground at their shared edge, sample for
     /// sample, and the drawn grid and the ground stood on are one grid. Once the levels and ramps are in, each such map takes its level into its
