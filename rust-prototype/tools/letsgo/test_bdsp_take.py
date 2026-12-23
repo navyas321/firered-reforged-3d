@@ -47,3 +47,12 @@ def test_nothing_made_changes_nothing(tmp_path):
     before = (game / 'models' / 'slice-models.json').read_text()
     assert bdsp_import.main(['--take-made', str(made), str(game)]) == 0
     assert (game / 'models' / 'slice-models.json').read_text() == before
+
+
+def test_a_run_that_failed_some_kinds_hands_its_records_over_with_them(tmp_path):
+    made, game = tmp_path / 'made', tmp_path / 'game'
+    manifest(made, [put(made, 'bd0152', ['bd0152.glb'], source='bdsp')])
+    (made / 'models' / '.made').mkdir()
+    (made / 'models' / '.made' / 'bd-bd0152.json').write_text('{}')
+    assert bdsp_import.main(['--take-made', str(made), str(game), '--keep-records']) == 0
+    assert (game / 'models' / '.made' / 'bd-bd0152.json').exists()

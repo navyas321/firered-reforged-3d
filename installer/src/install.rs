@@ -820,7 +820,7 @@ fn bd_beside(bd: &Bdsp, dir: &Path, work: &Path, kinds: Option<&[String]>) -> Bd
     bd_sources(&mut read, bd, &bdwork);
     let made = bd_made_dir(dir);
     // The list of an earlier run's is not trusted: this run's is written from its own models and the records of the ones that stand.
-    let _ = std::fs::remove_file(made.join("models").join("slice-models.json"));
+    let _ = std::fs::remove_file(bd_made_list(dir));
     let mut build = bd_build_cmd(work, kinds, &made);
     build.env("FR3D_IMPORT_CLAIMS", claims_dir(work)).env("FR3D_IMPORT_BESIDE", letsgo_runs_file(work));
     BdBeside::Waiting { read, build, room: BDSP_READ_IN_PLACE, work: work.to_path_buf() }
@@ -861,7 +861,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         // What was made goes in, also when a kind failed; the failed run's own cause is kept for the part.
         let stop = cx.stop.take();
         cx.activity("Adding Brilliant Diamond's Pokémon to the game", None);
-        let taken = bd_take_made(dir, work, cx, run);
+        let taken = bd_take_made(dir, work, cx, run, made.is_err());
         if made.is_err() {
             cx.stop = stop;
         }
@@ -888,6 +888,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     // Models a stopped run left beside (D-1454) are gone on with where they are, then taken in.
     let left = bd_made_dir(dir).is_dir();
     let into = if left { bd_made_dir(dir) } else { dir.join("assets") };
+    let _ = std::fs::remove_file(bd_made_list(dir));      // this run's own list, or none
     let result = match first {
         Ok(_) => {
             cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
@@ -913,7 +914,17 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
         }
     };
     let _ = std::fs::remove_dir_all(&bdwork);
-    let result = if left && result.is_ok() { result.and_then(|_| bd_take_made(dir, work, cx, run).map(|()| Vec::new())) } else { result };
+    let result = match result {
+        Ok(_) if left => bd_take_made(dir, work, cx, run, false).map(|()| Vec::new()),
+        Err(e) if left && e != CANCELLED => {
+            // The failure's own cause is the one shown.
+            let stop = cx.stop.take();
+            let _ = bd_take_made(dir, work, cx, run, true);
+            cx.stop = stop;
+            Err(e)
+        }
+        other => other,
+    };
     match result {
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
@@ -921,10 +932,18 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     }
 }
 
-/// What was made in `bd_made_dir` goes into the game (`bdsp_import.py --take-made`); the folder is gone once it has.
-fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner) -> Result<(), String> {
+/// What was made in `bd_made_dir` goes into the game (`bdsp_import.py --take-made`); the folder is gone once it has. `failed`: the models' run did not end
+/// well. With its list written (some kinds failed) what it names goes in, records and all, so the next run makes only the others; without one the run
+/// died, and everything stays where it is for the next to go on from (D-1454).
+fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner, failed: bool) -> Result<(), String> {
+    if failed && !bd_made_list(dir).is_file() {
+        return Ok(());
+    }
     let mut take = python_cmd(work, "tools/letsgo/bdsp_import.py");
     take.arg("--take-made").arg(bd_made_dir(dir)).arg(dir.join("assets"));
+    if failed {
+        take.arg("--keep-records");
+    }
     run(cx, &mut take)?;
     let _ = std::fs::remove_dir_all(bd_made_dir(dir));
     Ok(())
@@ -1394,6 +1413,11 @@ fn claims_dir(work: &Path) -> PathBuf {
 /// next one, records and all (D-1454). Gone once they are in the game.
 fn bd_made_dir(install: &Path) -> PathBuf {
     install.join(crate::romfs_cache::FOLDER).join("bdsp-made")
+}
+
+/// The list the models' run writes into `bd_made_dir` as it ends.
+fn bd_made_list(install: &Path) -> PathBuf {
+    bd_made_dir(install).join("models").join("slice-models.json")
 }
 
 impl BdBeside {
@@ -2948,6 +2972,40 @@ mod tests {
         assert!(commands[1].ends_with(&*made.to_string_lossy()), "{commands:?}");
         assert!(commands[2].contains("--take-made"), "{commands:?}");
         assert!(!made.exists());
+    }
+
+    /// Beside Let's Go: a models' run that died (no list written) leaves what it made and its records for the next run; one that only failed some kinds
+    /// hands over what it made with the records.
+    #[test]
+    fn a_models_run_that_failed_beside_keeps_what_it_made() {
+        for listed in [false, true] {
+            let dir = crate::testdir::TestDir::new(&format!("beside-died-{listed}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let game = dir.path().join("game");
+            std::fs::create_dir_all(bd_made_dir(&game).join("models")).unwrap();
+            if listed {
+                std::fs::write(bd_made_list(&game), "[]").unwrap();
+            }
+            let stop = Stop { cause: Some("bdsp: no".into()), script: None, stages: String::new() };
+            let mut beside = BdBeside::Done { built: true, end: Err(ToolFailed { message: "helper exit code 1".into(), stop }), work: dir.path().join("work") };
+            let cancel = AtomicBool::new(false);
+            let mut commands: Vec<String> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &game, &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, Some(&mut beside)));
+            assert!(result.is_err());
+            if listed {
+                assert!(commands[0].contains("--take-made") && commands[0].ends_with("--keep-records"), "{commands:?}");
+                assert!(!bd_made_dir(&game).exists());
+            } else {
+                assert!(commands.is_empty(), "{commands:?}");
+                assert!(bd_made_dir(&game).is_dir());
+            }
+        }
     }
 
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no

@@ -172,10 +172,11 @@ def refresh_numbers(assets):
     return len(todo)
 
 
-def take_made(made, assets):
+def take_made(made, assets, keep_records=False):
     """The second half of an import made beside Let's Go's (bd-models-beside): what finish() wrote into the folder `made` is moved into the game's
     `assets`, each model's folder whole, and its entries merged into the game's list (bdsp_stages.merge_manifest). No game file is opened and no
-    model is made. Sizes and strides are the models' own (Let's Go's rules, read from their own files), so nothing is measured again."""
+    model is made. `keep_records` (the run that made them failed some kinds): the records of the folders moved go along, so the next run, which makes
+    into the game's assets, takes them as made. Sizes and strides are the models' own (Let's Go's rules, read from their own files), so nothing is measured again."""
     source = os.path.join(made, 'models')
     listed = os.path.join(source, 'slice-models.json')
     if not os.path.exists(listed):
@@ -199,6 +200,10 @@ def take_made(made, assets):
         os.replace(new, dst)
         if os.path.isdir(old):
             shutil.rmtree(old)
+        record = os.path.join(source, st.goes_on.RECORDS, 'bd-' + name + '.json')
+        if keep_records and os.path.exists(record):
+            os.makedirs(os.path.join(models, st.goes_on.RECORDS), exist_ok=True)
+            shutil.move(record, os.path.join(models, st.goes_on.RECORDS, 'bd-' + name + '.json'))
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     with open(path + '.tmp', 'w', encoding='utf-8') as f:
@@ -363,7 +368,7 @@ def main(argv):
         if len(args) != 2:
             print(__doc__)
             return 2
-        take_made(*args)
+        take_made(*args, keep_records='--keep-records' in flags)
         return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
