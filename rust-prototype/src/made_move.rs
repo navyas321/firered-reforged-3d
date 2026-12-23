@@ -911,16 +911,26 @@ impl Made {
     }
 }
 
-/// The moves that are played as their games made them, by the game's name for them and the number of Setup's file (the test moves,
-/// D-1522: JUMP KICK and FLAMETHROWER of Let's Go, FLAME WHEEL of Brilliant Diamond).
-pub const MOVES: [(&str, u32); 3] = [("MOVE_JUMP_KICK", 26), ("MOVE_FLAMETHROWER", 53), ("MOVE_FLAME_WHEEL", 172)];
+/// The moves Setup made under `made` (`<number>.json`), each under the game's name for that number. Which moves are made is
+/// Setup's to say; a file under a number no shipped move has is left alone.
+fn made_files(made: &std::path::Path) -> Vec<(&'static str, u32)> {
+    let Ok(entries) = std::fs::read_dir(made) else { return Vec::new() };
+    let numbers: Vec<u32> = entries.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json")?.parse().ok()).collect();
+    if numbers.is_empty() {
+        return Vec::new();
+    }
+    // FireRed's numbers and, above them, the added moves' (core::Data::source).
+    let ids = crate::core::Data::source().ids;
+    let names: HashMap<u32, &'static str> = crate::move_looks::looks().moves.keys().filter_map(|name| Some((u32::from(*ids.get(name)?), name.as_str()))).collect();
+    numbers.into_iter().filter_map(|n| Some((*names.get(&n)?, n))).collect()
+}
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
 
 /// The made moves of an asset folder; a file that is not there or does not read leaves its move with our look, the latter said.
 pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
     let mut out = HashMap::new();
-    for (name, number) in MOVES {
+    for (name, number) in made_files(&assets.join("letsgo_effects/made")) {
         let path = assets.join(format!("letsgo_effects/made/{number}.json"));
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
@@ -985,6 +995,22 @@ mod tests {
         let found = read(&dir);
         std::fs::remove_dir_all(&dir).expect("gone");
         assert_eq!(found.keys().copied().collect::<Vec<_>>(), ["MOVE_JUMP_KICK"]);
+    }
+
+    /// Every move Setup made is played, under its own name, an added move's too; a file of no move's number is left alone.
+    #[test]
+    fn every_move_setup_made_is_taken_under_its_name() {
+        let dir = std::env::temp_dir().join(format!("made-numbers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let one = r#"{"format":1,"move":{"rate":60,"end":1,"steps":[]},"files":{}}"#;
+        for name in ["26.json", "45.json", "814.json", "9999.json", "list.json"] {
+            std::fs::write(dir.join("letsgo_effects/made").join(name), one).expect("file");
+        }
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let mut names: Vec<_> = found.keys().copied().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["MOVE_DUAL_WINGBEAT", "MOVE_GROWL", "MOVE_JUMP_KICK"]);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
