@@ -30,7 +30,7 @@ pub(super) fn map_tag(id: &str) -> u64 {
 pub(super) struct SpawnedAt(pub &'static std::panic::Location<'static>);
 /// Geometry, with the map whose pieces are being made (`TAG`).
 #[track_caller]
-fn geo() -> (Geometry, MapPiece, SpawnedAt) {
+pub(super) fn geo() -> (Geometry, MapPiece, SpawnedAt) {
     (Geometry, MapPiece(TAG.with(|t| t.get())), SpawnedAt(std::panic::Location::caller()))
 }
 /// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
