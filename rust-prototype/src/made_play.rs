@@ -211,7 +211,7 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
         "stretched" => {
             let way = s.along.map_or(Vec3::Y, Vec3::from);
             let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
-            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back))
+            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
         }
         _ => eye * Quat::from_rotation_z(s.turn),
     };

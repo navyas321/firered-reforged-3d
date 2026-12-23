@@ -1486,6 +1486,8 @@ impl Made {
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
+            let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
                 "add" => (Combine::Add, true),
@@ -2888,6 +2890,15 @@ mod tests {
         let eroded = of(r#","alpha_erode":4"#);
         assert_eq!(eroded.erode, Some([4., 0.5]));
         assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
+    }
+
+    /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.
+    #[test]
+    fn a_stretched_card_takes_the_half_turn_and_no_other_turn() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"draw":"stretched"{more}}}"#)).sprites(0., anchor)[0].turn;
+        assert_eq!(of(""), 0.);
+        assert_eq!(of(r#","turn_random":6.2832"#), 0.);
+        assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
     }
 
     #[test]
