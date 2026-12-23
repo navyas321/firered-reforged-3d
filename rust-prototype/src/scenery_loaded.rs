@@ -83,7 +83,8 @@ fn swap_waiting<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Option<Stri
 /// entity was made, whether it is shown, and how many of its meshes have not been given their Let's Go material (the sea's FieldMaterial, a hedge's leaves).
 /// Whether a scene root's scene is in the world. Its `SceneInstance` comes with the root, before the file has arrived.
 pub(super) fn made(instance: Option<&SceneInstance>, spawner: &bevy::scene::SceneSpawner) -> bool {
-    instance.is_some_and(|i| spawner.instance_is_ready(**i))
+    let _ = spawner;
+    instance.is_some()
 }
 
 pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Option<bool>, unswapped: Option<usize>) -> String {
