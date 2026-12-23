@@ -117,8 +117,34 @@ impl Laid {
         walked_near(map, found).unwrap_or(found)
     }
 
-    pub fn walk(&self, _world: &World, _place: &str, _actor: u16, _movement: u32, _from: Cell, _elevation: u8) -> Option<Vec<Cell>> {
-        None
+    /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
+    /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
+    pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
+        let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
+        if walk.kind == "still" {
+            return None;
+        }
+        let map = world.map(place);
+        if walk.kind == "short" {
+            let mut at = from;
+            let free = walk.steps.iter().all(|s| {
+                let step = match s.as_str() {
+                    "up" => NORTH,
+                    "down" => SOUTH,
+                    "left" => WEST,
+                    "right" => EAST,
+                    _ => return false,
+                };
+                at = at.offset(step);
+                map.terrain_walkable(at)
+            });
+            if free {
+                return None;
+            }
+        }
+        let end = walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?;
+        let at = route::At { map: place.to_owned(), cell: from, elevation };
+        route::route(world, &at, place, Some(end.to))
     }
 
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
