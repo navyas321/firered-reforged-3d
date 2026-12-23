@@ -114,6 +114,7 @@ pub(super) fn card_buttons(card: &Card) -> Vec<CardButton> {
     match card {
         Card::Game(_) | Card::Damaged(_) => vec![Load, Remove, Cancel],
         Card::Unreadable | Card::Newer => vec![Remove, Cancel],
+        Card::NeedsNewMaps => vec![Cancel],
         Card::Empty => vec![Cancel],
     }
 }
@@ -129,6 +130,7 @@ pub(super) fn card_line(card: &Card) -> Option<&'static str> {
         Card::Empty => Some("No save here yet."),
         Card::Unreadable => Some("This save can't be read."),
         Card::Newer => Some("Made by a newer version of the game."),
+        Card::NeedsNewMaps => Some("This save needs the new maps. Run Setup again."),
         Card::Damaged(_) => Some(super::persistence::DAMAGED_LINE),
         Card::Game(_) => None,
     }
@@ -598,6 +600,7 @@ fn card_row(slot: Slot, card: &Card) -> (String, String) {
         Card::Empty => "NO SAVE".to_string(),
         Card::Unreadable => "CAN'T BE READ".into(),
         Card::Newer => "NEWER VERSION".into(),
+        Card::NeedsNewMaps => "NEEDS NEW MAPS".into(),
         Card::Game(s) | Card::Damaged(s) => short_place(&s.place),
     };
     (slot.name(), what)
@@ -819,7 +822,7 @@ mod tests {
         let caps = |s: &str| !s.chars().any(|c| c.is_ascii_lowercase());
         let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::Option, Entry::Quit, Entry::ReportProblem].iter().map(|e| e.label().to_string()).collect();
         labels.extend([CardButton::Load, CardButton::Remove, CardButton::Cancel].iter().map(|b| b.label().to_string()));
-        labels.extend([Card::Empty, Card::Unreadable, Card::Newer].iter().map(|c| card_row(Slot::Autosave, c).1));
+        labels.extend([Card::Empty, Card::Unreadable, Card::Newer, Card::NeedsNewMaps].iter().map(|c| card_row(Slot::Autosave, c).1));
         labels.extend(super::super::start_menu::LEAVE_CHOICES.iter().map(|s| s.to_string()));
         for l in &labels {
             assert!(caps(l), "{l:?} is not in capitals");
