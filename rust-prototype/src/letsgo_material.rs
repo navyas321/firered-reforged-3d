@@ -4305,6 +4305,15 @@ mod picture_turn_tests {
         assert!(block.contains("(lg.flags & F_GRASS) == 0u"), "a tree's crown, not the encounter grass: {block}");
     }
 
+    /// material-parts (a): `lg.rim` is the file's (RimLight_Min, RimLight_Max, RimLight_Strength; strength 0 with the RimLight switch off).
+    /// The strength is the third. A person's or a Pokemon's triple is ours (char2glb.py) and keeps its first.
+    #[test]
+    fn the_rims_strength_is_the_files_strength_setting_not_its_lowest_value() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);"), "the strength setting, but for people and Pokemon");
+        assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
@@ -4318,7 +4327,8 @@ mod picture_turn_tests {
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
         let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
         assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
-        assert!(rim.contains("lg.rim.x"), "at the strength the file gives: {rim}");
+        // The file's strength setting is RimLight_Strength (rim.z); rim.x is RimLight_Min, where the band starts.
+        assert!(rim.contains("lg.rim.z"), "at the strength the file gives: {rim}");
         assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
         assert!(rim.contains("level"), "at the leaf's own level: {rim}");
         let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
