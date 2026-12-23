@@ -1,0 +1,34 @@
+"""One FireRed place on two zones (Let's Go cuts some routes): each zone takes the part of the place its size is of the whole."""
+import split
+
+PLACE = {"tiles": [[0] * 10 for _ in range(40)], "cells": [0] * 400, "behaviors": [0] * 400,
+         "npcs": [{"local_id": 1, "at": [2, 5]}, {"local_id": 2, "at": [2, 29]}], "signs": [], "hidden_items": [], "coords": [],
+         "warps": [{"map": "made_hut", "at": [3, 29]}],
+         "connections": [{"map": "made_north", "direction": "up"}, {"map": "made_south", "direction": "down"}]}
+
+
+def zone(zone_id, height, join_to):
+    return {"zone": zone_id, "width": 10, "cells": ["." * 10] * height, "joins": [{"to": join_to}] if join_to else []}
+
+
+def test_two_zones_cut_the_place_in_proportion_the_side_read_from_their_joins():
+    zones = {"low": zone("low", 10, "z_south"), "top": zone("top", 30, None)}
+    got = split.parts(PLACE, ["low", "top"], zones, {"z_south": "made_south"})
+    assert [n["local_id"] for n in got["top"]["npcs"]] == [1, 2], "30 of 40 rows are the north zone's"
+    assert got["low"]["npcs"] == [] and got["low"]["warps"] == []
+    assert [c["map"] for c in got["top"]["connections"]] == ["made_north"]
+    assert [c["map"] for c in got["low"]["connections"]] == ["made_south"]
+    assert got["top"]["walked_part"] == (0, 0, 10, 30) and got["low"]["walked_part"] == (0, 30, 10, 40)
+
+
+def test_zones_with_no_join_to_a_neighbour_of_the_place_are_not_guessed():
+    zones = {"low": zone("low", 10, None), "top": zone("top", 30, None)}
+    assert split.parts(PLACE, ["low", "top"], zones, {}) is None
+
+
+def test_a_join_across_the_places_length_says_nothing_of_the_cut():
+    """The real route4: route3 lies under its west end, so that zone's join points down while the cut runs across."""
+    place = dict(PLACE, connections=PLACE["connections"] + [{"map": "made_side", "direction": "left"}])
+    zones = {"a": zone("a", 30, "z_side"), "b": zone("b", 10, "z_south")}
+    got = split.parts(place, ["a", "b"], zones, {"z_side": "made_side", "z_south": "made_south"})
+    assert got["a"]["walked_part"] == (0, 0, 10, 30) and "made_side" in [c["map"] for c in got["a"]["connections"]]

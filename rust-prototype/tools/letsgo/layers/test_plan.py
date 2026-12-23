@@ -96,3 +96,19 @@ def test_a_place_is_come_from_a_neighbour_whose_zone_is_made():
     table = {"made_museum": "made008", "made_house": "made002"}
     assert plan.come_from(town, table, {"made002"}) == "made_house"
     assert plan.come_from(town, table, set()) == "made_museum", "none made: named, and the place is listed as not made"
+
+
+def test_a_place_on_two_zones_is_laid_part_by_part(tmp_path):
+    for zone, to in (("made005", "made001"), ("made006", None)):
+        put(tmp_path / "rows" / (zone + ".json"), {"zone": zone, "firered": "made_long", "cut": True, "rows": []})
+        data = made_zone(zone, "made001", [2, 2])
+        data["joins"] = [{"to": to, "side": "south"}] if to else []
+        put(tmp_path / "lg" / "zones" / (zone + ".json"), data)
+    long = firered("made_long", "made_town")
+    long["connections"] = [{"map": "made_town", "direction": "down"}]
+    long["warps"], long["tiles"] = [], ["aaaa"] * 5  # longer than wide
+    got = world(tmp_path, extra=[long])
+    assert {k.split("@")[0] for k in got.places} >= {"made_long"}
+    plan.write(got, str(tmp_path / "lg"))
+    low = json.loads((tmp_path / "lg" / "layers" / "made005.json").read_text(encoding="utf-8"))
+    assert low["firered"] == "made_long"

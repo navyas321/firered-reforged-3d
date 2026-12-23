@@ -106,3 +106,10 @@ def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
     assert laid.walks[0]["ends"] == [{"from": [2, 1], "to": [4, 1]}]
     walk.update(kind="turn", steps=["right"] * 3, ends=[((3, 3), (6, 3))])
     assert laid.faults == [] and walks.lay(walks.Found([walk], []), fr, zone, plan).walks[0]["ends"][0]["to"] != [9, 9]
+
+
+def test_the_cameras_walk_wants_no_start():
+    """Wave 2's real Sea Cottage: actor 127 is the camera, which pans from where it is."""
+    fr = place()
+    found = walks.Found([{"label": "Made_Movement_Pan", "actor": 127, "steps": [RIGHT], "kind": "short", "ends": []}], [])
+    assert walks.lay(found, fr, {"walked": {(0, 0)}, "spots": []}, anchors.Anchored({}, {}, [])).faults == []

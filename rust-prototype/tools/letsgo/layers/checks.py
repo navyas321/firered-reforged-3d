@@ -42,7 +42,12 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
                for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
+    # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
+    ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
     for e in (e for e in placed if e not in reached):
+        if not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and any(
+                _reaches(fr_walked, fr_ledges, set(), at, e["at"]) and _reaches(walked, ledges, set(), cell, plan.cells[e["id"]]) for at, cell in ways):
+            continue
         counter = not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and _across(fr_walked, fr_ledges, here, e["at"])
         if not (counter and _across(walked, ledges, there, plan.cells[e["id"]])):
             faults.append("%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]))
@@ -62,8 +67,9 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
         ident = "npc:%d" % n["local_id"]
         face = FACES.get(n.get("movement"))
         spot = next((s for s in zone["spots"] if s["id"] == plan.spot_of.get(ident)), {})
+        ahead = face and (n["at"][0] + face[0], n["at"][1] + face[1]) in fr_walked  # FireRed's own sees something
         face = tuple(spot.get("facing") or face or ())
-        if int(n.get("trainer_sight") or 0) > 0 and face and ident in plan.cells:
+        if int(n.get("trainer_sight") or 0) > 0 and ahead and ident in plan.cells:
             x, y = plan.cells[ident]
             if (x + face[0], y + face[1]) not in walked:
                 faults.append("%s sees no walked cell" % ident)
