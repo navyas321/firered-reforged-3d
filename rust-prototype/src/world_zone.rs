@@ -136,11 +136,29 @@ struct Index {
     start: Start,
 }
 
+/// The zones the game can take, and a line for each it cannot (D-1543: one zone never refuses the world). One is left out at a time:
+/// a join or a door to it goes with it, so what stays is judged again.
+fn taken(mut zones: Vec<Zone>) -> (Vec<Zone>, Vec<String>) {
+    let mut left = Vec::new();
+    loop {
+        let mut seen = std::collections::HashSet::new();
+        let fault = zones.iter().enumerate().find_map(|(i, zone)| {
+            let fault = if seen.insert(zone.zone.clone()) { zone.map(&zones).err() } else { Some(format!("Zone {}: listed twice", zone.zone)) };
+            fault.map(|e| (i, format!("zone {} left out: {e}", zone.zone)))
+        });
+        let Some((i, line)) = fault else { return (zones, left) };
+        zones.remove(i);
+        left.push(line);
+    }
+}
+
 /// The made world: its zones and where a walk of the world alone begins.
 #[derive(Debug)]
 pub struct Made {
     pub zones: Vec<Zone>,
     pub start: (String, Cell),
+    /// A line for each zone the game could not take, with its cause.
+    pub left: Vec<String>,
 }
 
 fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -154,14 +172,24 @@ pub fn read(folder: &Path) -> Result<Made, String> {
     if index.format != 1 {
         return Err(format!("The world's form {} is not one the game reads", index.format));
     }
-    let zones = index.zones.iter().map(|z| {
-        let zone: Zone = parsed(&folder.join("zones").join(format!("{z}.json")))?;
-        if zone.zone != *z {
-            return Err(format!("Zone {z}: its file names {}", zone.zone));
+    let (mut zones, mut left) = (Vec::new(), Vec::new());
+    for z in &index.zones {
+        match parsed::<Zone>(&folder.join("zones").join(format!("{z}.json"))) {
+            Err(e) => left.push(format!("zone {z} left out: {e}")),
+            Ok(zone) if zone.zone != *z => left.push(format!("zone {z} left out: its file names {}", zone.zone)),
+            Ok(zone) => zones.push(zone),
         }
-        Ok(zone)
-    }).collect::<Result<_, String>>()?;
-    Ok(Made { zones, start: (index.start.zone, index.start.cell) })
+    }
+    let (zones, more) = taken(zones);
+    left.extend(more);
+    let start = match zones.iter().find(|z| z.zone == index.start.zone) {
+        Some(_) => (index.start.zone, index.start.cell),
+        None => {
+            let first = zones.first().ok_or_else(|| format!("{}: the world holds no zone the game can take: {}", folder.display(), left.join("; ")))?;
+            (first.zone.clone(), first.map(&zones)?.spawn)
+        }
+    };
+    Ok(Made { zones, start, left })
 }
 
 /// MB_* of the cells a zone's files name (metatile_behaviors.h), so the present rules of movement read them. A door without a way is a
@@ -247,8 +275,13 @@ impl Zone {
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
         for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
             for &at in &door.cells {
-                let i = index(at).filter(|i| walked(*i)).ok_or_else(|| format!("Zone {}: a door on a cell that is not walked, {at:?}", self.zone))?;
+                // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot.
+                let i = index(at).filter(|i| walked(*i) || cells[*i] == WATER).ok_or_else(|| format!("Zone {}: a door on a cell that is neither walked nor water, {at:?}", self.zone))?;
                 behaviors[i] = door.dir.map_or(DOOR_ANY_STEP, arrow);
+                // Past the other grid, the whole world would be refused (`World::validate`): it is this zone's fault.
+                if named(&door.to).is_some_and(|z| door.arrive.0 < 0 || door.arrive.1 < 0 || door.arrive.1 as usize >= z.cells.len() || z.cells.first().is_none_or(|r| door.arrive.0 as usize >= r.len())) {
+                    return Err(format!("Zone {}: a door arrives past {}, at {:?}", self.zone, door.to, door.arrive));
+                }
                 warps.push(Warp { at, map: door.to.clone(), to: door.arrive, source_index: warps.len(), to_indoor: None });
                 faces.push(door.face.step());
             }
@@ -325,15 +358,19 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
         None => PresentPlaces(present.to_owned()).world(keep),
         Some(folder) => {
             let made = read(folder)?;
+            made.left.iter().for_each(|line| eprintln!("{line}"));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
-            let layers = if off { Vec::new() } else { world_layer::read(folder)? };
+            let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
+            left.iter().for_each(|line| eprintln!("{line}"));
             let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
             let zones = ZonePlaces(made.zones).world(keep)?;
             if layers.is_empty() {
                 return Ok(zones);
             }
-            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing)
+            let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
+            left.iter().for_each(|line| eprintln!("{line}"));
+            world
         }
     }
 }
@@ -696,6 +733,71 @@ mod tests {
         assert_eq!(world.destination("east", Cell(1, 1)), Some(("west".into(), Cell(3, 1))));
         let there = walk_to(&world, ("west", Cell(0, 0)), "east", Cell(3, 2));
         assert_eq!((there.map.as_str(), there.position), ("east", Cell(3, 2)));
+    }
+
+    /// D-1543: a door may lie on water (the way out of the Seafoam Islands' lowest floor): a surfer takes it, one on foot is stopped.
+    #[test]
+    fn a_door_on_water_is_taken_surfing_and_not_on_foot() {
+        let mut cave = zone("cave", &[".~~", "..."]);
+        let far = zone("far", &["..."]);
+        cave.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "far".into(), arrive: Cell(1, 0), face: Side::East }];
+        let world = ZonePlaces(vec![cave, far]).world(&|_, _| true).unwrap();
+        assert_eq!(collision(&world, "cave", Cell(2, 1), 3, crate::NORTH), Collision::Elevation, "not walked onto");
+        assert!(world.map("cave").water_door(Cell(2, 0)) && !world.map("cave").water_door(Cell(1, 0)));
+        let mut game = Game::new(&world, "cave");
+        (game.position, game.previous, game.elevation) = (Cell(1, 0), ("cave".into(), Cell(1, 0)), 1);
+        walk(&mut game, &world, EAST);
+        assert_eq!(game.map, "far");
+    }
+
+    /// A made world's folder of `zones` (`index.json` lists them all, and starts in the first) and `layers`, each a file's name and text.
+    fn folder(name: &str, zones: &[(&str, String)], layers: &[(&str, String)]) -> crate::TestPath {
+        let dir = crate::TestPath::new(format!("world-{name}-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        let index = serde_json::json!({"format": 1, "zones": zones.iter().map(|z| z.0).collect::<Vec<_>>(), "start": {"zone": zones[0].0, "cell": [0, 0]}});
+        std::fs::write(dir.join("index.json"), index.to_string()).unwrap();
+        for (id, text) in zones.iter().filter(|z| !z.1.is_empty()) {
+            std::fs::write(dir.join("zones").join(format!("{id}.json")), text).unwrap();
+        }
+        for (id, text) in layers {
+            std::fs::create_dir_all(dir.join("layers")).unwrap();
+            std::fs::write(dir.join("layers").join(format!("{id}.json")), text).unwrap();
+        }
+        dir
+    }
+
+    /// D-1543: one zone the game cannot take never refuses the world: it is named with its cause and left out, and the rest loads.
+    /// Each way a zone's file can be refused, one zone each.
+    #[test]
+    fn a_zone_the_game_cannot_take_is_named_and_left_out() {
+        let file = |id: &str, kind: &str, cells: &str, rest: &str| format!(r#"{{"zone": "{id}", "kind": "{kind}", "cells": [{cells}], "heights": [[0, 0]]{rest}}}"#);
+        let room = |id: &str, rest: &str| file(id, "room", r#""..""#, rest);
+        let bad: Vec<(&str, String, &str)> = vec![
+            ("lost", String::new(), "lost.json"),
+            ("torn", "{".into(), "torn.json"),
+            ("misnamed", room("another", ""), "its file names"),
+            ("ragged", file("ragged", "room", r#"".", "..""#, ""), "rows of one width"),
+            ("flat", file("flat", "room", r#""..", "..""#, ""), "a height for every cell"),
+            ("odd", file("odd", "room", r#"".?""#, ""), "no cell is written"),
+            ("sunk", file("sunk", "room", r###""##""###, ""), "no cell of it is walked"),
+            ("weedy", room("weedy", r#", "grass": [[5, 0]]"#), "grass outside"),
+            ("walled", file("walled", "room", r##"".#""##, r#", "doors": [{"id": "walled:door:0", "cells": [[1, 0]], "to": "good", "arrive": [0, 0], "face": "north"}]"#), "neither walked nor water"),
+            ("thrown", room("thrown", r#", "doors": [{"id": "thrown:door:0", "cells": [[1, 0]], "to": "good", "arrive": [9, 9], "face": "north"}]"#), "arrives past"),
+            ("lonely", room("lonely", r#", "joins": [{"to": "good", "side": "east", "offset": [2, 0]}]"#), "both ways"),
+            ("strange", file("strange", "moon", r#""..""#, ""), "no kind of zone"),
+        ];
+        // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
+        let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
+        zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
+        let dir = folder("bad-zones", &zones, &[]);
+        let made = read(&dir).unwrap();
+        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good"]);
+        for (id, _, cause) in &bad {
+            assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
+        }
+        assert_eq!(made.start, ("good".to_string(), Cell(0, 0)), "the start moves to a zone that is there");
+        let world = places(Some(&dir), Path::new("never-opened/world.json"), &|_, _| true).unwrap();
+        assert!(world.map("good").warps.is_empty(), "a door to a zone left out is left out");
     }
 
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.

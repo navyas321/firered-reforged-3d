@@ -1040,6 +1040,10 @@ impl Map {
     pub fn inside_building(&self) -> bool {
         !self.outdoors() && self.map_type != "MAP_TYPE_UNDERGROUND"
     }
+    /// A made zone's door that lies on water (D-1543): its behaviour is a door's, its height still the water's, so one on it surfs on.
+    pub fn water_door(&self, p: Cell) -> bool {
+        !self.heights.is_empty() && self.in_bounds(p) && warp_tile(self.behavior(p)) && self.elevation(p) == 1
+    }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
     pub fn water(&self, p: Cell) -> bool {
