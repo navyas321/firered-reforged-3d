@@ -8,6 +8,33 @@ pub struct Clip {
     pub fov: Lens,
     pub position: Vec<[f32; 3]>,
     pub rotation: Vec<[f32; 4]>,
+    /// Whom the clip is by: 0 the arena; an odd number a Pokemon, an even one a trainer; 1 and 2 the player's side, 3 and 4 the foe's,
+    /// 5 and 6 either (a reading of the table's numbers).
+    #[serde(default)]
+    pub subject: u32,
+    /// The point of the one it is by that its places are told from: 0 the feet, 3 the head, else the middle (a reading).
+    #[serde(default)]
+    pub anchor: u32,
+    /// How much farther off the camera stands for each of the four sizes of Pokemon.
+    #[serde(default)]
+    pub size: [f32; 4],
+}
+
+/// One who stands in the battle: where (its feet, from the arena's middle), which way it faces (radians about y; 0 looks along +z), how
+/// tall it is, whether it is on the player's side and whether it is a person.
+#[derive(Clone, Copy, Debug)]
+pub struct Battler {
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub height: f32,
+    pub own: bool,
+    pub trainer: bool,
+}
+
+/// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
+/// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
+pub fn fitted(clips: &[Clip], _battlers: &[Battler], _safe: Safe) -> (Vec<Clip>, Vec<bool>) {
+    (clips.to_vec(), vec![false; clips.len()])
 }
 
 /// One lens (radians) for the clip, or one a frame.
@@ -194,7 +221,7 @@ mod tests {
     fn a_clip_is_played_only_if_it_keeps_every_battler_in_view_for_its_whole_slide() {
         let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
         // The camera stands at (0, 1, 9) looking straight ahead, a lens of 0.6 radians: at the middle plane the picture is 5.6 m high.
-        let still = |x: f32, y: f32| Clip { name: "w".into(), fps: 1., avoid: vec![], fov: Lens::One(0.6), position: vec![[0., y, 9.], [x, y, 9.]], rotation: vec![[0., 0., 0., 1.]; 2] };
+        let still = |x: f32, y: f32| Clip { name: "w".into(), fps: 1., avoid: vec![], fov: Lens::One(0.6), position: vec![[0., y, 9.], [x, y, 9.]], rotation: vec![[0., 0., 0., 1.]; 2], ..Clip::default() };
         let both = [([0., 0., 1.6], 0.9), ([0., 0., -2.2], 0.9)];
         assert!(keeps(&still(0., 1.), &both, safe));
         assert!(!keeps(&still(20., 1.), &both, safe), "it slides off them");
@@ -215,6 +242,38 @@ mod tests {
         assert_eq!(w.pose(&clips, &[true, false, true], 0.).unwrap().eye[0], 0.);
         assert_eq!(w.pose(&clips, &[true, false, true], 1.).unwrap().eye[0], 10.);
         assert_eq!(Waiting::default().pose(&clips, &[false; 3], 0.), None);
+    }
+
+    #[test]
+    fn a_clip_by_a_pokemon_or_a_trainer_is_carried_to_its_place_and_need_keep_only_that_one() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        // Three metres straight in front of the one it is by, level with its middle.
+        let by = |subject: u32| Clip { name: "w".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 0., 3.]], rotation: vec![[0., 0., 0., 1.]], subject, anchor: 2, size: [1., 1., 1.5, 2.], ..Clip::default() };
+        let pi = std::f32::consts::PI;
+        let pokemon = |z: f32, yaw: f32, height: f32, own: bool| Battler { at: [0., 0., z], yaw, height, own, trainer: false };
+        let both = [pokemon(1.6, pi, 0.8, true), pokemon(-2.2, 0., 0.8, false)];
+        // The foe faces +z: the clip's place is beyond it by as much, at its middle.
+        let (clips, ok) = fitted(&[by(3)], &both, safe);
+        assert_eq!(ok, [true]);
+        assert!((clips[0].position[0][1] - 0.4).abs() < 1e-5 && (clips[0].position[0][2] - 0.8).abs() < 1e-5, "{:?}", clips[0].position);
+        // The player's faces -z: the same clip stands on the other side of it, turned about.
+        let (clips, ok) = fitted(&[by(1)], &both, safe);
+        assert_eq!(ok, [true], "the other one need not be in the picture");
+        assert!((clips[0].position[0][2] - (1.6 - 3.)).abs() < 1e-5, "{:?}", clips[0].position);
+        let ahead = turned(clips[0].rotation[0], [0., 0., -1.]);
+        assert!((ahead[2] - 1.).abs() < 1e-5, "{ahead:?}");
+        // A big one is seen from farther off: the third size's number.
+        let (clips, _) = fitted(&[by(3)], &[pokemon(-2.2, 0., 1.2, false)], safe);
+        assert!((clips[0].position[0][2] - (-2.2 + 4.5)).abs() < 1e-5, "{:?}", clips[0].position);
+        // A trainer's clip with no such trainer is not played; either side's takes the foe's first.
+        assert_eq!(fitted(&[by(4)], &both, safe).1, [false]);
+        let (clips, ok) = fitted(&[by(5)], &both, safe);
+        assert!(ok[0] && (clips[0].position[0][2] - 0.8).abs() < 1e-5);
+        // An arena clip stays where it is and must keep every Pokemon.
+        let mut arena = by(0);
+        arena.position = vec![[0., 1., 9.]];
+        let (clips, ok) = fitted(&[arena], &both, safe);
+        assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
     }
 
     #[test]
