@@ -119,6 +119,26 @@ def blends(name):
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
 
 
+# The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
+RENDER_NAMES = {2: 'Priority', 3: 'DepthWrite', 4: 'DepthTest', 5: 'LightSetNo', 6: 'BlendMode', 7: 'CullMode', 8: 'shader numbers',
+                9: 'shader numbers', 10: 'shader numbers', 15: 'ReceiveShadow', 16: 'CastShadow', 18: 'TextureAlphaTestEnable'}
+# THE ONE LIST: settings read, not written for the game, because. Every one is carried raw in the made file (extras.lg_world); a name that is
+# neither here nor turned into something the game reads fails test_read_not_written.py. What the game could draw of them: drawn.py.
+_PICTURE = 'switches a picture the game does not sample yet'
+_OWN_UV = 'which coordinates a picture the game does not sample yet is read by'
+_BLEND = 'how a second picture the game does not sample yet is laid'
+NOT_WRITTEN = dict(
+    {name: _PICTURE for name in 'EmissionMap Highlight HighlightMap LightDir_Hilight ParallaxMap ParallaxMapEnable ReflectionMap TextureBlend TextureLight'.split()},
+    **{name: _OWN_UV for name in 'Emission_UV ReflectionMap_UV Tex00_UV Tex02_UV Tex03_UV UV UVSet0 UVSet01 UV_tex0 UV_tex01 UV_tex02 UV_tex03 UVset'.split()},
+    **{name: _BLEND for name in 'GroundBlend ParallaxTexBlendType PreMultiplieMode TexAlpha TexBlendType TextureBlendType'.split()},
+    DepthWrite='on in every material, as the game draws', DepthTest='on in every material, as the game draws',
+    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights', MipMapBias='the made pictures are read at the game\'s level',
+    AutoShadow='what it switches is not found out', ShadowMapPrevEnable='what it switches is not found out', ShaderType='what it chooses is not found out',
+    CloudEnable='the cloud picture is drawn whenever named', VertexColor='vertex colours are always taken', FogEnable='the game has its own air',
+    Overlay='what it switches is not found out', MayaPreviewEnable='the tool Let\'s Go was built in', Wireframe='the tool Let\'s Go was built in',
+    **{'shader numbers': 'the game has its own shaders'})
+
+
 class Textures:
     """What gf2glb.lg_extras asks of the file it writes (`image(path)` and `img_index`), answered with the zone file's own textures."""
 
