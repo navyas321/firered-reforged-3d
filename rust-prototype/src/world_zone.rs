@@ -115,6 +115,17 @@ pub struct Zone {
     /// FireRed's other layouts of the place, by FireRed's name for each (the Trainer Tower's `doubles` and `knockout`): the same size.
     #[serde(default)]
     pub forms: std::collections::BTreeMap<String, Form>,
+    /// Let's Go's floor kinds used here by their character, and `floor`, one character a cell.
+    #[serde(default)]
+    pub floor_kinds: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub floor: Vec<String>,
+    /// A floor kind's arena, and `~` the water's.
+    #[serde(default)]
+    pub arenas: std::collections::BTreeMap<String, String>,
+    /// The arena of the ground most of the place is walked on.
+    #[serde(default)]
+    pub arena: Option<String>,
 }
 
 /// One other layout of a zone: its cells, written as the zone's own.
@@ -231,9 +242,13 @@ impl Zone {
         }
         let index = |c: Cell| (c.0 >= 0 && c.1 >= 0 && (c.0 as usize) < width && (c.1 as usize) < height).then(|| c.1 as usize * width + c.0 as usize);
         let (mut cells, mut behaviors, mut encounters, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for row in &self.cells {
+        for (y, row) in self.cells.iter().enumerate() {
             let mut line = String::new();
-            for c in row.chars() {
+            for (x, c) in row.chars().enumerate() {
+                // A ledge jumps two cells: with a cell there that is not walked, it is a wall.
+                let step = match c { '^' => Some((0, -1)), 'v' => Some((0, 1)), '>' => Some((1, 0)), '<' => Some((-1, 0)), _ => None };
+                let landing = step.and_then(|(dx, dy): (i64, i64)| self.cells.get(usize::try_from(y as i64 + dy).ok()?)?.chars().nth(usize::try_from(x as i64 + dx).ok()?));
+                let c = if landing.is_some_and(|l| !matches!(l, '.' | ' ')) { '#' } else { c };
                 let (word, behavior, encounter, tile) = match c {
                     '.' => (LAND, 0, 0, '.'),
                     '#' => (LAND | BLOCKED, 0, 0, 'X'),
@@ -324,6 +339,7 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        map.arenas = self.arenas_by_cell(width, height);
         for (name, form) in &self.forms {
             let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
             if (shaped.width(), shaped.height()) != (map.width(), map.height()) {
@@ -333,6 +349,25 @@ impl Zone {
                 terrains: shaped.terrains, encounter_types: shaped.encounter_types });
         }
         Ok(map)
+    }
+}
+
+impl Zone {
+    /// The arenas of the zone's cells, from its floor kinds.
+    fn arenas_by_cell(&self, width: usize, height: usize) -> crate::Arenas {
+        let mut names = vec![String::new()];
+        let mut cells = vec![0u8; width * height];
+        for (y, row) in self.floor.iter().take(height).enumerate() {
+            for (x, c) in row.chars().take(width).enumerate() {
+                let Some(name) = self.floor_kinds.get(c.to_string().as_str()).and_then(|kind| self.arenas.get(kind)) else { continue };
+                let at = names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    names.push(name.clone());
+                    names.len() - 1
+                });
+                cells[y * width + x] = u8::try_from(at).unwrap_or(0);
+            }
+        }
+        crate::Arenas { names, cells, water: self.arenas.get("~").cloned(), other: self.arena.clone() }
     }
 }
 
@@ -504,6 +539,13 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
 /// The zone and cell of the spot `id`: what a walk to a target is given.
 pub fn target(zones: &[Zone], id: &str) -> Option<(String, Cell)> {
     zones.iter().find_map(|z| z.spots.iter().find(|s| s.id == id).map(|s| (z.zone.clone(), s.cell)))
+}
+
+/// FORM.md's `sea` of `models/<zone>.json`: the sides of the zone that end in water with nothing past them.
+pub fn sea(folder: &Path, zone: &str) -> Vec<Side> {
+    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
+    let json: Option<serde_json::Value> = text.and_then(|text| serde_json::from_str(&text).ok());
+    json.and_then(|json| serde_json::from_value(json.get("sea")?.clone()).ok()).unwrap_or_default()
 }
 
 /// The top of what stands in the shut cell `cell`, in tiles: `tops` of `models/<zone>.json`, the one the maker writes. None where the
@@ -682,6 +724,47 @@ mod tests {
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
+    }
+
+    /// FORM.md's `floor_kinds`, `floor`, `arenas` and `arena`: a battle's arena is the ground's under the player, the water's when he
+    /// surfs, else the place's.
+    #[test]
+    fn a_zone_s_ground_names_the_arena_of_a_battle() {
+        let file = r#"{"zone": "shore", "kind": "route", "cells": ["..~"], "heights": [[0, 0, 0]], "floor_kinds": {"g": "grass", "s": "sand"},
+            "floor": ["gs "], "arenas": {"grass": "btl_N_grass", "~": "btl_N_sea"}, "arena": "btl_N_road"}"#;
+        let world = ZonePlaces(vec![serde_json::from_str(file).unwrap()]).world(&|_, _| true).unwrap();
+        let arenas = &world.maps[0].arenas;
+        assert_eq!(arenas.at(0, false), Some("btl_N_grass"));
+        assert_eq!(arenas.at(1, false), Some("btl_N_road"), "a ground with no arena of its own");
+        assert_eq!(arenas.at(0, true), Some("btl_N_sea"));
+    }
+
+    /// A bank more than a metre over the water is none: no surfer gets on from it or off onto it (the Cycling Road's deck over the sea).
+    #[test]
+    fn surf_is_got_on_and_off_at_a_low_bank_only() {
+        let who = crate::surf::Surfer { species: 131, slot: 0, pid: 0 };
+        for (deck, low) in [(100, true), (103, false), (200, false)] {
+            let mut shore = zone("shore", &[".~"]);
+            shore.heights = vec![vec![deck, 0]];
+            let world = ZonePlaces(vec![shore]).world(&|_, _| true).unwrap();
+            let mut game = Game::new(&world, "shore");
+            (game.position, game.facing) = (Cell(0, 0), EAST);
+            game.elevation = world.map("shore").elevation(game.position);
+            assert_eq!(game.start_surf(&world, who), low, "on from a bank {deck} cm up");
+            (game.surf, game.motion, game.position, game.facing) = (Some(who), None, Cell(1, 0), WEST);
+            game.elevation = world.map("shore").elevation(game.position);
+            assert_eq!(game.stop_surfing(&world, WEST), low, "off onto a bank {deck} cm up");
+        }
+    }
+
+    /// A ledge with no cell to land on is a wall: nobody is jumped into the rock behind it.
+    #[test]
+    fn a_ledge_with_nowhere_to_land_is_a_wall() {
+        let world = ZonePlaces(vec![zone("drop", &["...", "vvv", ".#v", ".#."])]).world(&|_, _| true).unwrap();
+        let at = |x, y| collision(&world, "drop", Cell(x, y), 3, SOUTH);
+        assert_eq!(at(0, 0), Collision::Ledge);
+        assert_eq!(at(1, 0), Collision::Impassable, "a blocked landing");
+        assert_eq!(at(2, 0), Collision::Impassable, "a ledge under a ledge");
     }
 
     /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one

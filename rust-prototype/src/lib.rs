@@ -580,6 +580,22 @@ pub struct AltLayout {
     pub terrains: Vec<u8>,
     pub encounter_types: Vec<u8>,
 }
+/// A made place's arenas, Let's Go's by the ground: by cell (an index into `names`, whose first is no arena), on its water, and the
+/// place's own for a ground that names none. Empty for a place of world.json.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Arenas {
+    pub names: Vec<String>,
+    pub cells: Vec<u8>,
+    pub water: Option<String>,
+    pub other: Option<String>,
+}
+impl Arenas {
+    /// The arena of a battle at the cell of this index, by one who surfs or not.
+    pub fn at(&self, cell: usize, surfing: bool) -> Option<&str> {
+        let ground = if surfing { self.water.as_deref() } else { self.cells.get(cell).and_then(|i| self.names.get(usize::from(*i))).map(String::as_str).filter(|n| !n.is_empty()) };
+        ground.or(self.other.as_deref())
+    }
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -657,6 +673,8 @@ pub struct Map {
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
     pub heights: Vec<f32>,
+    #[serde(skip)]
+    pub arenas: Arenas,
     /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
     #[serde(default)]
     pub door_faces: Vec<Cell>,
@@ -1014,6 +1032,7 @@ impl Map {
             warp_doors: Vec::new(),
             source: String::new(),
             heights: Vec::new(),
+            arenas: Arenas::default(),
             door_faces: Vec::new(),
             joined: Vec::new(),
             border: Vec::new(),
@@ -1390,6 +1409,7 @@ impl Map {
             connections: vec![],
             source: String::new(),
             heights: vec![],
+            arenas: Default::default(),
             door_faces: vec![],
             joined: vec![],
             border: vec![],

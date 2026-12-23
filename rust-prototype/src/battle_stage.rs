@@ -8,8 +8,6 @@ use firered_native_prototype::camera_measure;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
-#[cfg(test)]
-pub(super) use super::battle_strip::set_world_battle as set_world_battle_for_test;
 use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
@@ -83,13 +81,16 @@ impl Layout {
     pub(super) fn foe_people(self) -> Vec3 {
         if self.pair { (self.person(1) + self.person(2)) / 2. } else { self.person(1) }
     }
-    /// The main view's eye: a single battle's 0.9 m to the side puts its one Pokemon beside the foe; a double's pair frames the foes.
+    /// The main view's eye (`WIDE_SINGLE`, `WIDE_DOUBLE`).
     pub(super) fn eye(self) -> Vec3 {
-        self.frame.world(if self.double { Vec3::new(0., 1.5, 5.6) } else { MAIN_EYE })
+        self.frame.world(self.wide().eye())
     }
     /// What the main view looks at.
     pub(super) fn aim(self) -> Vec3 {
-        self.frame.world(if self.double { Vec3::new(0., 0.45, -1.0) } else { Vec3::new(-0.1, 0.45, -1.0) })
+        self.frame.world(self.wide().look)
+    }
+    fn wide(self) -> Wide {
+        if self.double { WIDE_DOUBLE } else { WIDE_SINGLE }
     }
 }
 
@@ -142,9 +143,10 @@ fn trainer_height(head: Option<f32>) -> f32 {
 
 #[derive(Resource, Default)]
 pub(super) struct Stages {
-    scenes: HashMap<String, Handle<Scene>>,
+    /// Each arena's file, by its name: loaded by the battle that stands in it, and dropped with the stage.
+    files: HashMap<String, String>,
     by_map: HashMap<String, String>,
-    sky: Option<Handle<Scene>>,
+    sky: Option<String>,
 }
 #[derive(Component)]
 pub(super) struct StagePart;
@@ -227,6 +229,9 @@ struct ArcState {
     /// The arc's own clock and how fast it runs now (0 to 1: eased in over two seconds after it stopped).
     t: f32,
     speed: f32,
+    /// The wide view's answer to the battle, and how many of the director's cues it has heard.
+    answer: battle_camera::Answer,
+    heard: usize,
 }
 
 impl StageState {
@@ -236,32 +241,40 @@ impl StageState {
     }
 }
 
-pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
-    let mut stages = Stages::default();
+pub(super) fn setup(mut c: Commands) {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/battle/battle.json");
-    if let Some(manifest) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
-        for (name, entry) in manifest.as_object().into_iter().flatten() {
-            let Some(file) = entry["path"].as_str() else { continue };
-            let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.to_owned()));
-            if name == "btl_sky" {
-                stages.sky = Some(scene);
-                continue;
-            }
-            for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
-                stages.by_map.insert(m.to_owned(), name.clone());
-            }
-            stages.scenes.insert(name.clone(), scene);
-        }
-    }
-    c.insert_resource(stages);
+    let manifest = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    c.insert_resource(read_stages(&manifest.unwrap_or_default()));
     c.insert_resource(StageState::default());
     c.insert_resource(Hands::default());
     c.insert_resource(Heads::default());
 }
 
+/// The arenas battle.json lists: the files' names only.
+fn read_stages(manifest: &serde_json::Value) -> Stages {
+    let mut stages = Stages::default();
+    for (name, entry) in manifest.as_object().into_iter().flatten() {
+        let Some(file) = entry["path"].as_str() else { continue };
+        if name == "btl_sky" {
+            stages.sky = Some(file.to_owned());
+            continue;
+        }
+        for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
+            stages.by_map.insert(m.to_owned(), name.clone());
+        }
+        stages.files.insert(name.clone(), file.to_owned());
+    }
+    stages
+}
+
+/// The scenes of an arena's battle: the arena and, under an open sky only, the sky (never a sky in a room or under the ground).
+fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterator<Item = &'a String> {
+    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter().chain(stages.sky.iter().filter(move |_| set == FarSet::Outdoor))
+}
+
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
-    p.battle_3d && !stages.scenes.is_empty()
+    p.battle_3d && !stages.files.is_empty()
 }
 
 /// The versus shot's backdrop: speed lines in FireRed's fire colours where the place's scenery would be (BL-3233).
@@ -330,8 +343,30 @@ const CATCH_BACK: f32 = 0.40;
 const CATCH_SIDE: f32 = 0.16;
 const CATCH_UP: f32 = 0.11;
 const CATCH_FOV_DEGREES: f32 = 30.;
+/// Where the wide view stands, in numbers, one row each case: how far behind the point it looks at, how high the eye, how far to the side,
+/// and that point (metres, the stage's frame). The fifth number is its lens (the fitting
+/// of the other shots reads the single's); the trainer's opening and the catch have their own numbers
+/// (`VERSUS_*`, `CATCH_*`). Ours until Let's Go's own are measured: the measure goes in here.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Wide {
+    pub distance: f32,
+    pub height: f32,
+    pub side: f32,
+    pub look: Vec3,
+    /// The vertical lens, in degrees.
+    pub lens: f32,
+}
+impl Wide {
+    pub(super) const fn eye(self) -> Vec3 {
+        Vec3::new(self.side, self.height, self.look.z + self.distance)
+    }
+}
+/// One against one: 0.9 m to the side puts its one Pokemon beside the foe.
+pub(super) const WIDE_SINGLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0.9, look: Vec3::new(-0.1, 0.45, -1.0), lens: 42. };
+/// Two against two: straight on, the pair framing the foes.
+pub(super) const WIDE_DOUBLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0., look: Vec3::new(0., 0.45, -1.0), lens: 42. };
 /// The player's camera, relative to the stage (the main view's eye).
-const MAIN_EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
+const MAIN_EYE: Vec3 = WIDE_SINGLE.eye();
 
 /// How far the ball's shadow reaches from its foot, in ball radii (the lowest point on the screen the shot must keep above the text box).
 const CATCH_SHADOW: f32 = 1.5;
@@ -820,6 +855,7 @@ pub(super) fn update(
     catalog: Res<models::Catalog>,
     mut marker: Query<(&mut Transform, &mut Visibility), (With<TargetMarker>, Without<StagePart>)>,
     mut part_vis: Query<&mut Visibility, (With<StagePart>, Without<TargetMarker>)>,
+    server: Res<AssetServer>,
 ) {
     // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
@@ -871,17 +907,20 @@ pub(super) fn update(
     let want = screen.active && enabled(&p, &stages);
     if want && !state.spawned {
         // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
-        let set = s.world.maps.iter().find(|m| m.id == s.game.map).map_or(FarSet::Outdoor, far_set);
-        if state.world.is_none() && set != FarSet::Outdoor {
+        let map = s.world.maps.iter().find(|m| m.id == s.game.map);
+        let set = map.map_or(FarSet::Outdoor, far_set);
+        // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
+        let arena = match map {
+            Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
+            _ if set != FarSet::Outdoor => None,
+            _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
+        };
+        if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
-        } else if state.world.is_none() {
-            let name = stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into());
-            let scene = stages.scenes.get(&name).or_else(|| stages.scenes.values().next()).cloned();
-            if let Some(scene) = scene {
+        } else if let (None, Some(name)) = (state.world, arena) {
+            for file in stage_scenes(&stages, &name, set) {
+                let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
-            }
-            if let Some(sky) = stages.sky.clone() {
-                c.spawn((StagePart, SceneRoot(sky), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
             }
         }
         state.spawned = true;
@@ -1029,7 +1068,7 @@ pub(super) fn battle_boards(
 }
 
 /// The camera's vertical field of view.
-const FOV_Y_DEGREES: f32 = 42.;
+const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
 /// name cards, above the text box (the box's top edge is about 0.74 of the way down).
 pub(super) const SAFE_TOP: f32 = 0.17;
@@ -1867,13 +1906,35 @@ pub(super) fn camera(
         None if holds => 0.,
         None => battle_camera::arc_degrees(state.arc.t, far),
     };
+    // The wide view answers the battle (design 2.0.0 section 11, B): a lean toward the one who acts, closer for a faint or a catch,
+    // never outside the arc the table allows nor faster than it.
+    let cues = &director.player.answered;
+    if state.arc.heard > cues.len() {
+        state.arc.heard = 0; // another battle: the director began again
+        state.arc.answer = Default::default();
+    }
+    for cue in &cues[state.arc.heard..] {
+        state.arc.answer.cue(*cue);
+    }
+    state.arc.heard = cues.len();
+    let (degrees, share) = if pin.is_none() && !holds && !keep_wide {
+        let arc = &mut state.arc;
+        let table = &arc.table;
+        arc.answer.frame(dt, degrees, far, |share| {
+            let (eye, look) = arc_view(table, layout, degrees, share - 1., &subjects);
+            fits(eye, look, &subjects, cards.as_ref())
+        })
+    } else {
+        (degrees, 1.)
+    };
     // With no room for an arc the distance breathes by three percent over sixteen seconds (BC-4).
     let breath = if far > 0. { 0. } else { battle_camera::BREATH * 0.5 * (1. - (std::f32::consts::TAU * state.arc.t / battle_camera::BREATH_SECS).cos()) };
+    let breath = (1. + breath) * share - 1.;
     let (eye, look) = arc_view(&state.arc.table, layout, degrees, breath, &subjects);
     let (mut eye, mut look) = (eye, look);
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
-        let part = camera_measure::part_of(moving, director.player.idle_or_done() || director.player.waiting_for_button());
+        let part = camera_measure::part_of(moving, director.player.waits_for_the_player());
         if let Some((part, seen)) = state.measure.frame(dt, degrees, part) {
             say_measured(&state, layout.double, &part, seen);
         }
@@ -2180,6 +2241,9 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
+    if !on_the_field(map) {
+        return None;
+    }
     let red = s.displayed;
     // The way the row runs: towards the foe's person where the map has one, else the way RED faces.
     let facing = if s.free_active && !s.game.script_locked { Vec2::new(s.free.yaw.sin(), s.free.yaw.cos()) } else { Vec2::new(s.game.facing.0 as f32, s.game.facing.1 as f32) };
@@ -2432,6 +2496,32 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
     let rows = census(&s.world, p.letsgo_scenery, &scenery, &trainers_of(&field.actor_data));
     let _ = std::fs::write(file, serde_json::to_string_pretty(&rows).unwrap_or_default());
     exit.write(AppExit::Success);
+}
+
+/// Whether a battle may be fought on the field of `map`.
+pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
+    map.heights.is_empty()
+}
+
+/// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
+pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
+    let ground = map.arenas.at(cell, surfing).filter(|n| made(n)).or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
+    // Out of doors with neither made: grass. A room or a cave then takes its far set, never grass under a roof.
+    ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
+}
+
+/// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
+pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, mut director: ResMut<super::battle_director::Director>) {
+    use bevy::asset::RecursiveDependencyLoadState::Failed;
+    let hold = parts.iter().any(|root| {
+        let id = root.0.id();
+        // A scene the server never loaded (made in code) is in once the store holds it.
+        let made = server.get_load_state(id).is_none() && scenes.contains(id);
+        !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
+    });
+    if director.player.hold_reveal != hold {
+        director.player.hold_reveal = hold;
+    }
 }
 
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
@@ -2782,6 +2872,17 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// The wide view stands where its case's numbers put it: today's, until measured ones go in.
+    #[test]
+    fn the_wide_view_stands_by_its_case_s_numbers() {
+        let double = super::Layout { double: true, ..super::Layout::SINGLE };
+        for (layout, eye, look) in [(super::Layout::SINGLE, [0.9, 1.5, 5.6], [-0.1, 0.45, -1.0]), (double, [0., 1.5, 5.6], [0., 0.45, -1.0])] {
+            assert!((layout.eye() - bevy::prelude::Vec3::from(eye)).length() < 1e-5, "{:?}", layout.eye());
+            assert!((layout.aim() - bevy::prelude::Vec3::from(look)).length() < 1e-5, "{:?}", layout.aim());
+            assert_eq!(layout.wide().lens, 42.);
+        }
+    }
+
     /// Beat 6 on the made lab: the rival's battle stands on the lab's own floor, from whichever cell of his line RED is stopped on. It runs
     /// where FR3D_WORLD_ZONES names a made world with layers.
     #[test]
@@ -2827,6 +2928,72 @@ mod tests {
     }
 
     use super::*;
+
+    /// The design: battles are fought in Let's Go's own arenas, never on a made zone's floor (its camera looks where nothing was made).
+    #[test]
+    fn a_made_zone_s_battle_is_never_on_its_floor() {
+        let mut map = firered_native_prototype::Map::empty("route1", vec![".".into()], firered_native_prototype::Cell(0, 0));
+        assert!(on_the_field(&map), "an old map's battle stands on the field as before");
+        map.heights = vec![0.];
+        assert!(!on_the_field(&map));
+    }
+
+    // Changed: the choice was by the kind of place and by names; Let's Go chooses by the ground, and the zone's file says it.
+    #[test]
+    fn a_made_zone_s_battle_is_fought_in_the_arena_of_its_ground() {
+        let arena = |kind: &str, cell: usize, surfing: bool, made: &[&str]| {
+            let mut map = firered_native_prototype::Map::empty("place", vec!["..".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.; 2]);
+            map.arenas = firered_native_prototype::Arenas { names: vec![String::new(), "btl_N_sand".into()], cells: vec![1, 0], water: Some("btl_N_sea".into()), other: Some("btl_N_road".into()) };
+            made_arena(&map, cell, surfing, |n| made.contains(&n))
+        };
+        let all = ["btl_N_grass", "btl_N_road", "btl_N_sand", "btl_N_sea"];
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &all).as_deref(), Some("btl_N_sand"), "the ground he stands on");
+        assert_eq!(arena("MAP_TYPE_ROUTE", 1, false, &all).as_deref(), Some("btl_N_road"), "the place's");
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, true, &all).as_deref(), Some("btl_N_sea"));
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass", "btl_N_road"]).as_deref(), Some("btl_N_road"), "the ground's is not made");
+        assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass"]).as_deref(), Some("btl_N_grass"), "out of doors never the walls");
+        assert_eq!(arena("MAP_TYPE_INDOOR", 0, false, &["btl_N_grass"]), None, "a room takes its far set, never grass");
+    }
+
+    /// A made gym or cave is fought in its arena with no sky over it.
+    #[test]
+    fn only_an_arena_under_the_open_sky_has_the_sky() {
+        let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb" } }));
+        let of = |set| stage_scenes(&stages, "btl_N_cave", set).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(of(FarSet::Outdoor), ["cave.glb", "sky.glb"]);
+        for set in [FarSet::Room, FarSet::Cave] {
+            assert_eq!(of(set), ["cave.glb"]);
+        }
+    }
+
+    /// A stage whose scene is not in yet holds the reveal; once it is, the reveal goes on.
+    #[test]
+    fn a_stage_that_is_not_loaded_holds_the_reveal() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        app.init_resource::<super::super::battle_director::Director>().add_systems(Update, hold_reveal);
+        let scene = app.world().resource::<Assets<Scene>>().reserve_handle();
+        app.world_mut().spawn((StagePart, SceneRoot(scene.clone())));
+        app.update();
+        assert!(app.world().resource::<super::super::battle_director::Director>().player.hold_reveal);
+        let _ = app.world_mut().resource_mut::<Assets<Scene>>().insert(scene.id(), Scene::new(World::new()));
+        app.update();
+        assert!(!app.world().resource::<super::super::battle_director::Director>().player.hold_reveal);
+    }
+
+    /// 39 arenas are not held at once: none is loaded until a battle needs it.
+    #[test]
+    fn no_arena_is_loaded_until_a_battle_needs_it() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let manifest = serde_json::json!({"btl_N_grass": {"path": "letsgo/battle/btl_N_grass.glb", "maps": []}});
+        let _stages = read_stages(&manifest);
+        assert!(server.get_handle::<Scene>(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("letsgo/battle/btl_N_grass.glb")).is_none());
+    }
     use bevy::ecs::system::RunSystemOnce;
 
     /// BUG-4aaecb82: at the catch's click (the real beats, stepped to it) the ball model's meshes are drawn with a copy of their material

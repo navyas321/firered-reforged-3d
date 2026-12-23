@@ -92,15 +92,20 @@ pub fn laid(present: &World, places: &[&str], by: Cell) -> World {
 pub fn yard(present: &World) -> World {
     let grid = |id: &str, kind: &str, rows: &[&str]| Zone { zone: id.into(), kind: kind.into(), cells: rows.iter().map(|r| r.to_string()).collect(),
         heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
-    let mut yard = grid("yard", "town", &[".........", "vvv......", ".........", ".........", ".........", ".........", ".........", ".........", "........."]);
+    let mut yard = grid("yard", "town", &[".........", "vvv......", ".........", ".........", ".........", ".........", ".........", ".....~~~.", "........."]);
     yard.heights[0] = vec![100; 9];
     let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, facing: None, way, floor };
+    yard.grass = vec![Cell(6, 1), Cell(7, 1)];
     yard.spots = vec![mover(Cell(2, 4), 3, 0), mover(Cell(5, 4), 4, 0)];
     yard.spots.extend([2, 3, 4, 5].map(|x| mover(Cell(x, 6), 0, 2)));
     let door = |at, to: &str, arrive| Door { cells: vec![at], dir: None, to: to.into(), arrive, face: Side::South };
     yard.doors = vec![door(Cell(1, 8), "yard", Cell(7, 8)), door(Cell(7, 8), "yard", Cell(1, 8)), door(Cell(8, 3), "shaft", Cell(4, 3))];
     let shaft = grid("shaft", "room", &[".......", ".....#.", ".......", ".......", ".......", ".......", "......."]);
+    let mut shaft = shaft;
+    shaft.doors = vec![door(Cell(1, 1), "yard", Cell(4, 1))];
     let car = Layer { zone: "shaft".into(), firered: "silph_co_elevator".into(), named: vec![[2, 5, 4, 3]],
+        // (and a hole, as FireRed's floors have them)
+        acts: vec![Act { cell: Cell(1, 1), behavior: 0x66 }],
         gates: vec![world_layer::Gate { cells: vec![Cell(5, 1)], model: None, at: [0.; 3], turn: 0. }], ..Default::default() };
     let zones = ZonePlaces(vec![yard, shaft]).world(&|_, _| true).expect("the zones hold together");
     world_layer::lay(zones, vec![car], present, &HashMap::new(), &HashMap::new()).expect("the layer lays")
@@ -310,6 +315,34 @@ mod tests {
         room.actors[i].at = boulder.offset(crate::WEST);
         room.load(&data, "safari_wardens_house", &state, &[]).unwrap();
         assert!(room.actors.iter().any(|a| a.at == boulder), "back on its cell");
+    }
+
+    #[test]
+    fn a_made_up_zone_s_water_grass_and_hole_are_its_own() {
+        let world = yard(&present());
+        let is = world.map("yard");
+        for x in [6, 7] {
+            assert_eq!((is.behavior(Cell(x, 1)), is.encounter_type(Cell(x, 1))), (0x02, 1), "tall grass at {x}");
+        }
+        let (shore, water, land) = (Cell(4, 7), Cell(5, 7), crate::surf::LAND);
+        assert!(is.water(water), "the zone's water");
+        assert!(crate::fishing::can_fish(&world, "yard", shore, EAST, land), "a bank to fish from");
+        let mut game = Game::new(&world, "yard");
+        (game.position, game.facing, game.elevation) = (shore, EAST, land);
+        assert_eq!(crate::surf::facing(&world, &game), Some(crate::surf::Ask::Surf));
+        assert!(game.start_surf(&world, crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 }));
+        for _ in 0..200 {
+            game.tick(&world, Input::default());
+        }
+        assert_eq!((game.position, game.surf.is_some()), (water, true));
+        game.elevation = is.elevation(water);
+        assert!(game.stop_surfing(&world, WEST));
+        for _ in 0..200 {
+            game.tick(&world, Input::default());
+        }
+        assert_eq!((game.position, game.surf.is_some()), (shore, false));
+        let fallen = go(&world, "shaft", Cell(1, 2), NORTH);
+        assert_eq!((fallen.map.as_str(), fallen.position), ("yard", Cell(4, 1)), "down the hole");
     }
 
     #[test]
