@@ -79,6 +79,9 @@ def emitter(name, block):
     # without keys a colour (and an alpha) is one for the whole life, written beside them
     e.setdefault('colour', [[0.0] + _three(block, 0x9a0)])
     e.setdefault('alpha', [[0.0, _f(block, 0x9ac)]])
+    second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
+    if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
+        e.setdefault('colour_2', [[0.0] + second])
     return e
 
 

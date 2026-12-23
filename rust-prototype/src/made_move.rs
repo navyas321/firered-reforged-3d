@@ -810,6 +810,19 @@ mod tests {
     }
 
     #[test]
+    fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"bright":2,"colour":[[0,1,1,0]],"colour_2":[[0,0.5,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
+                {"count":1,"life":20,"colour":[[0,1,1,0]],"colour_2":[[0,1,1,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
+                {"count":1,"life":20,"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let born = m.sprites(0., anchor);
+        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, None]);
+    }
+
+    #[test]
     fn a_shake_goes_up_and_down_and_dies_away() {
         let m = made();
         assert_eq!(m.shake(59.), 0.);

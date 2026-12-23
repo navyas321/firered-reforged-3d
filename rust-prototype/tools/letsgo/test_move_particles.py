@@ -157,3 +157,9 @@ def test_a_brilliant_diamond_systems_sheet_and_main_picture_are_found():
     envs = [['_MaskTex', {'m_Texture': {'m_FileID': 0, 'm_PathID': 3}}], ['_MainTex', {'m_Texture': flame}]]
     assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': envs}}) == flame
     assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': [['_MainTex', {'m_Texture': none}]]}}) is None
+
+
+def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something():
+    e = lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.25)]))
+    assert e['colour_2'] == [[0.0, 1.0, 0.25, 0.0]]
+    assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
