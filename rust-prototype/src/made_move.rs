@@ -148,6 +148,24 @@ pub struct Picture {
     /// Its move's colours are screen values: the picture is taken as it is stored, whoever loads it first. Set as the move reads.
     #[serde(skip)]
     pub screen: bool,
+    /// Let's Go, a mesh: the picture worn over this one, and both their wraps (`mirror`, `repeat`, `clamp`; across, down).
+    #[serde(default)]
+    pub second: Option<Box<Picture>>,
+    #[serde(default)]
+    pub wrap: Vec<[String; 2]>,
+}
+
+impl Picture {
+    /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
+    /// has it, 1 mirrored, 2 repeated, 3 the edge drawn out.
+    pub fn wraps(&self) -> [f32; 4] {
+        std::array::from_fn(|i| match self.wrap.get(i / 2).map(|w| w[i % 2].as_str()) {
+            Some("mirror") => 1.,
+            Some("repeat") => 2.,
+            Some("clamp") => 3.,
+            _ => 0.,
+        })
+    }
 }
 
 /// How a particle's picture is laid on what is behind it.
@@ -525,6 +543,8 @@ pub struct Sprite {
     pub through: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
+    /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
+    pub lie: Option<[[f32; 4]; 2]>,
 }
 
 impl Sprite {
@@ -748,6 +768,9 @@ impl Made {
         let (screen, mut files) = (game == "bdsp", file.files);
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
+            if let Some(second) = picture.second.as_mut() {
+                second.screen = screen;
+            }
         }
         Ok(Made { screen, rate, end, steps, hits, files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
@@ -1479,7 +1502,7 @@ impl Made {
             let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, through: e.through, strip: Vec::new() };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, through: e.through, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1560,6 +1583,15 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_wraps_reach_the_shader_in_its_own_order() {
+        let p: Picture = serde_json::from_str(r#"{"file":"a.png","across":1,"down":1,"frames":1,"wrap":[["repeat","mirror"],["clamp","repeat"]],
+            "second":{"file":"b.png","across":1,"down":1,"frames":1}}"#).unwrap();
+        assert_eq!(p.wraps(), [2., 1., 3., 2.]);
+        assert_eq!(p.second.as_ref().map(|s| s.file.as_str()), Some("b.png"));
+        assert_eq!(p.second.unwrap().wraps(), [0.; 4]);
+    }
 
     #[test]
     fn a_picture_that_slides_lies_as_often_as_it_says_and_moves_by_its_age() {

@@ -14,14 +14,38 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
+
+// A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
+fn wrapped(x: f32, mode: f32) -> f32 {
+    if (mode > 2.5) {
+        return clamp(x, 0.0, 1.0);
+    }
+    if (mode > 1.5) {
+        return fract(x);
+    }
+    if (mode > 0.5) {
+        return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
+    }
+    return x;
+}
+
+// Where a picture is read: laid `lie.xy` times over what wears it, slid by `lie.zw`.
+fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
+    let first = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // With no second picture the texture is plain white and changes nothing.
+    let t = first * textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     if (p.added.y > 1.5) {
@@ -61,6 +85,11 @@ pub(super) struct Particle {
     pub cell: Vec4,
     /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha.
     pub added: Vec4,
+    /// How the first and the second picture lie: times across and down, slid across and down (one, one, none, none: as they are).
+    pub lie: Vec4,
+    pub over: Vec4,
+    /// The wraps of both (`made_move::Picture::wraps`).
+    pub wrap: Vec4,
 }
 
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
@@ -83,6 +112,10 @@ pub(super) struct TwoColour {
     #[texture(1)]
     #[sampler(2)]
     pub picture: Handle<Image>,
+    /// The picture worn over the first, where there is one.
+    #[texture(3)]
+    #[sampler(4)]
+    pub worn: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
 }
