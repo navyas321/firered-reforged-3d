@@ -299,6 +299,9 @@ pub(super) fn draw(mut commands: Commands, session: Res<Session>, fonts: Option<
     *shown = now;
 }
 
+/// The recap's picture is grey (overworld.c QL_TINT_GRAYSCALE, palette.c TintPalette_GrayScale: 0.3 red, 0.59 green, 0.11 blue of the shown colour).
+pub(crate) const GRAY_WGSL: &str = "";
+
 /// The game's names for the quest log's sentences (FireRed's own spellings where the game has them).
 struct GameNames<'a> {
     data: &'a Data,
