@@ -36,7 +36,7 @@ def test_land_named_in_water_is_ground_with_a_sand_rim():
     for material, corners, uv in faces(model):
         (top if all(abs(c[1]) < 1e-6 for c in corners) else rim).append((material, corners, uv))
     # the top: the zone's own ground over every named cell at the walked level, its picture as large as on Let's Go's ground
-    assert {m for m, _, _ in top} == {0} and len(top) == 2 * len(land)
+    assert {m for m, _, _ in top} == {0}      # (not two triangles a cell any more: an outer corner is rounded, below)
     for _, corners, uv in top:
         for c, t in zip(corners, uv):
             assert abs(t[0] - c[0] / 4) < 1e-5 and abs(t[1] - c[2] / 4) < 1e-5
@@ -46,8 +46,26 @@ def test_land_named_in_water_is_ground_with_a_sand_rim():
     assert {m for m, _, _ in rim} == {1}
     assert all(min(c[1] for c in k) < -0.5 and max(c[1] for c in k) <= 1e-6 for _, k, _ in rim)
     middle = [(sum(c[0] for c in k) / 3, sum(c[2] for c in k) / 3) for _, k, _ in rim]
-    assert not any((int(x), int(z)) in land for x, z in middle)
+    # no sand lies over a cell's middle; at a rounded corner it starts inside the cell's square, no nearer its middle than the rounding
+    assert not any((int(x), int(z)) in land and ((x - int(x) - 0.5) ** 2 + (z - int(z) - 0.5) ** 2) ** 0.5 < made_land.ROUND for x, z in middle)
     assert any(int(x) == 1 and int(z) == 1 for x, z in middle) and any(int(x) == 2 and int(z) == 0 for x, z in middle)
+
+
+def test_the_made_land_s_outer_corners_are_round():
+    model = made_land.islet(source(), [(3, 1), (4, 1)], ZONE)
+    top = [c for _, k, _ in faces(model) if all(abs(c[1]) < 1e-6 for c in k) for c in k]
+    ends = [(3, 1), (3, 2), (5, 1), (5, 2)]      # the four outer corners of the two cells together
+    assert not any(abs(c[0] - x) < 0.05 and abs(c[2] - z) < 0.05 for c in top for x, z in ends)
+    # where the two cells meet, the sides are straight
+    assert any(abs(c[0] - 4) < 1e-5 and abs(c[2] - 1) < 1e-5 for c in top)
+    # the round corner: every top vertex of it lies ROUND from the point ROUND in from both sides
+    middle = (3 + made_land.ROUND, 1 + made_land.ROUND)
+    arc = [c for c in top if c[0] < middle[0] - 1e-6 and c[2] < middle[1] - 1e-6]
+    assert arc and all(abs(((c[0] - middle[0]) ** 2 + (c[2] - middle[1]) ** 2) ** 0.5 - made_land.ROUND) < 1e-5 for c in arc)
+    # and the sand runs REACH out from it, under the water
+    low = [c for _, k, _ in faces(model) for c in k if c[1] < -0.5 and c[0] < middle[0] and c[2] < middle[1]]
+    far = max(((c[0] - middle[0]) ** 2 + (c[2] - middle[1]) ** 2) ** 0.5 for c in low)
+    assert abs(far - (made_land.ROUND + made_land.REACH)) < 1e-5
 
 
 def test_land_beside_walked_ground_has_no_rim_there():
