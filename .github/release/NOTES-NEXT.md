@@ -35,7 +35,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
 - Setup no longer leaves its working folder in Windows' Temp folder.
-- Setup stopped part way goes on from the maps and rooms it had finished.
+- Setup stopped while making maps or rooms goes on from the finished ones, unless it stopped in the last passes over the maps.
 
 **Game**
 
@@ -48,10 +48,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ledges and banks**
 
 - A row of ledges ends square where you cannot walk on, with no thin wedge.
+- Where a cliff face runs into a bank over water it ends on the bank, with no flap or slit, as beside Route 12's boardwalk.
 
 **Maps: ground**
 
 - Rock and road edges laid on the ground are drawn over it, never level with it.
+- Map files are written whole, so the game no longer refuses one and leaves its scenery out, as could happen in Cerulean City and Saffron City.
 
 **Maps: caves**
 
