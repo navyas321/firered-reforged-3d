@@ -13,7 +13,7 @@ import make_payload  # noqa: E402
 
 
 # Named on purpose and used only in a developer's checkout (import_all.py: the machine lock, absent in Setup's folder).
-DEVELOPER_ONLY = {'pc_lock.py', 'test_script_coverage.py'}   # (the second: letsgo/test_tools_scripts.py names it to leave it out; a tools test, run in a checkout)
+DEVELOPER_ONLY = {'pc_lock.py', 'test_script_coverage.py', 'conftest.py'}   # (the second: letsgo/test_tools_scripts.py names it to leave it out; a tools test, run in a checkout. The third: a test writes one into a folder of its own)
 
 
 def staged_layout():

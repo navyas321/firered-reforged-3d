@@ -270,7 +270,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Some rooms have a black slit in the back wall, as in the Pokémon Mansion.
 - Maps: In the gate houses of Routes 11, 15, 16 and 18 a stair stands as a big grey block in front of you, with grey rails across the view; in the Rocket Hideout a grey wedge stands through a flight of stairs.
 - Maps: In the S.S. ANNE's kitchen some stove tops hang off the tables as loose sheets.
-- Maps: Some large machines are drawn wrong: on Silph Co. 2F a tall folded white sheet, on 9F a stack of see-through rings, in the Rocket Warehouse grey boxes with dark lids that stand apart, and on the Rocket Hideout's B3F plain grey boxes.
+- Maps: Some large machines are drawn wrong: on Silph Co. 2F a tall folded white sheet, on 9F a stack of see-through rings, in the Rocket Warehouse the large machine by the glass tables is grey boxes with dark lids that stand apart, and on the Rocket Hideout's B3F plain grey boxes.
 - Maps: On Silph Co. 1F the lobby's fountains are drawn as rows of white seats.
 - Maps: In Saffron City two yellow pillars stand across one house's door frame, and no door is seen.
 - Maps: In Celadon City the fountain is a dry stone ring.
@@ -317,9 +317,9 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
 - Game: Outdoor places with many trees run slower.
-- Game: Breeding and Egg hatching have not yet been tested right through to the end.
-- Game: The game may still close by itself at a Gym battle or as you walk into Route 1; the fix for it is not proven yet.
-- Game: Some puzzles have not been played through in testing: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.
+- Game: Breeding and Egg hatching may still have faults.
+- Game: The game may still close by itself at a Gym battle or as you walk into Route 1.
+- Game: Some puzzles may still have faults: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
 - Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
@@ -406,11 +406,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Battle: CROSS POISON draws a bent line where its two cuts should cross.
 - Battle: The cut and flash of CROSS POISON and WOOD HAMMER on their target are gone almost before you see them.
 - Battle: In some battle moves that darken the scene, as NUZZLE or CROSS POISON, the ground in front stays light.
-- Rooms: Some things in rooms are drawn as something else, as couches as doorways or nothing, counters and tables as walls, and pens' and roofs' railings as full walls.
+- Rooms: Some things in rooms are drawn as something else: a couch as a doorway or not at all, counters and tables as walls, and the railings of pens and roofs as solid walls.
 
 **Not built yet:**
 
-- Sevii Islands: Made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, topped in the cave's own ceiling picture where it has one. Outdoors, cells you cannot walk on are tall cliff walls with flat tops.
+- Sevii Islands: Let's Go has no Sevii Islands, so they are built from its other pieces. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, and some have a ceiling picture on top. Outdoors, ground you cannot walk on are tall cliff walls with flat tops.
 - Game: The quest log is coming in a later version.
 - Maps: In Cerulean City, Pewter City, Viridian City, Saffron City and on Route 24, bare tan earth lies where grass should be.
 - Maps: Loose stone blocks, boards and boulders lie on lawns, paving and open ground, as in Cerulean City, Saffron City, Lavender Town and the Safari Zone.
@@ -419,7 +419,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 10, west of the Power Plant, the two power pylons are missing and a tall black block stands there.
 - Maps: On Route 16 long clipped hedges stand where there should be a row of trees.
 - Maps: In Saffron City a loose ochre wall slab stands where there should be trees.
-- Maps: In Saffron City one long wall runs across the passage between two houses, and the mailbox there is missing.
+- Maps: In Saffron City one long wall runs across the passage between two houses.
 - Maps: On Route 16 a tan block with a tilted dark blue panel stands at the side of the gate house.
 - Maps: In Diglett's Cave wooden fences with rope rails run along the tops of the walls.
 - Maps: In Rock Tunnel a leafy green bush grows on a rock beside the way out.
@@ -430,5 +430,5 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's coming
 
-- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
+- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or built from simple pieces, and Let's Go's own buildings where another place's stand in.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
