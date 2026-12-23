@@ -561,6 +561,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         if bd_beside_wanted && tools.is_ok() {
             if let Some(bd) = &plan.bdsp {
                 let kinds = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).kinds;
+                bd_begin_made(&plan.dir, &format!("{bd_sources:?}"));
                 bd_beside_run = bd_beside(bd, &plan.dir, &work, kinds.as_deref());
             }
         }
@@ -620,6 +621,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         bd_remade = !nothing;
         if !nothing {
             crate::goes_on::bd_begin(&plan.dir, &format!("{bd_sources:?}"));
+            if bd_made_dir(&plan.dir).is_dir() {
+                bd_begin_made(&plan.dir, &format!("{bd_sources:?}"));
+            }
         }
         // What ran beside has said its own start and end.
         let alone = !nothing && matches!(bd_beside_run, BdBeside::Off | BdBeside::Waiting { .. });
@@ -950,7 +954,7 @@ fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner, faile
         take.arg("--keep-records");
     }
     run(cx, &mut take)?;
-    let _ = std::fs::remove_dir_all(bd_made_dir(dir));
+    let _ = std::fs::remove_dir_all(bd_made_root(dir));
     Ok(())
 }
 
@@ -1417,7 +1421,17 @@ fn claims_dir(work: &Path) -> PathBuf {
 /// Where the models made beside Let's Go wait for its end: an assets folder of its own, in the install so that a stopped Setup leaves it to the
 /// next one, records and all (D-1454). Gone once they are in the game.
 fn bd_made_dir(install: &Path) -> PathBuf {
+    bd_made_root(install).join("assets")
+}
+
+/// `bd_made_dir`'s folder: laid out as an install, so that the records in it are cleared by the same rule as the game's (`goes_on::bd_begin`: other game
+/// files, or the kinds a row added since names).
+fn bd_made_root(install: &Path) -> PathBuf {
     install.join(crate::romfs_cache::FOLDER).join("bdsp-made")
+}
+
+fn bd_begin_made(install: &Path, files: &str) {
+    crate::goes_on::bd_begin(&bd_made_root(install), files);
 }
 
 /// The list the models' run writes into `bd_made_dir` as it ends.
@@ -3016,6 +3030,21 @@ mod tests {
                 assert!(bd_made_dir(&game).is_dir());
             }
         }
+    }
+
+    /// What waits beside is cleared by the game's own rule: records made from other game files go, the same files keep them.
+    #[test]
+    fn records_waiting_beside_made_from_other_files_are_removed() {
+        let dir = crate::testdir::TestDir::new("beside-stale");
+        let game = dir.path().join("game");
+        bd_begin_made(&game, "these files");
+        let records = bd_made_dir(&game).join("models").join(".made");
+        let record = records.join("bd-bd0152.json");
+        std::fs::write(&record, "{}").unwrap();
+        bd_begin_made(&game, "these files");
+        assert!(record.is_file(), "the same run goes on");
+        bd_begin_made(&game, "other files");
+        assert!(!record.exists());
     }
 
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
