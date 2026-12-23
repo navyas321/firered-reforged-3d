@@ -8,6 +8,7 @@ import os
 import sys
 
 import alias
+import close
 import plan
 
 
@@ -20,7 +21,8 @@ def lay(world, data, read, rows=alias.ROWS):
         field = json.load(f)
     got = plan.run(world, maps, rows, field)
     plan.write(got, world)
-    return plan.report(got)
+    left = close.lay(world, maps)
+    return "\n".join([plan.report(got)] + left)
 
 
 def _read(world):
