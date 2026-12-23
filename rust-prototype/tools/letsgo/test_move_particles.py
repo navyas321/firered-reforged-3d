@@ -151,6 +151,32 @@ def test_a_brilliant_diamond_cone_gives_its_angle_its_filling_and_how_it_is_turn
     assert 'length' not in e and 'tilt' not in e
 
 
+def ramp(first, last):
+    keys = {'m_NumColorKeys': 2, 'm_NumAlphaKeys': 1, 'ctime0': 0, 'ctime1': 65535, 'atime0': 0}
+    for i, (r, g, b) in enumerate((first, last)):
+        keys['key%d' % i] = {'r': r, 'g': g, 'b': b, 'a': 1.0}
+    return {'maxGradient': keys}
+
+
+def test_brilliant_diamonds_material_says_whether_the_second_colour_is_mixed_in_by_the_picture():
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    made_of = lambda n: bd_particles.emitter('made', system(CustomDataModule=colours), {'_ColorTextureExpression': float(n)})
+    assert made_of(2)['mix'] is True and made_of(2)['colour_2']
+    assert all('mix' not in made_of(n) and 'colour_2' not in made_of(n) for n in (0, 1, 3))
+
+
+def test_brilliant_diamonds_picture_is_the_shaders_first_with_the_alpha_the_material_names():
+    from PIL import Image
+    env = lambda i: {'m_Texture': {'m_FileID': 0, 'm_PathID': i}}
+    assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': [('_Texture1', env(2)), ('_Texture0', env(1))]}})['m_PathID'] == 1
+    image = Image.new('RGBA', (1, 1), (10, 20, 30, 40))
+    assert bd_particles.picture_of(image, {'_AlphaTexture0Channel': 0.0}) == ('', image)
+    suffix, made = bd_particles.picture_of(image, {'_AlphaTexture0Channel': 1.0})
+    assert (suffix, made.getpixel((0, 0))) == ('-r', (10, 20, 30, 10))
+    suffix, made = bd_particles.picture_of(image, {'_ColorTextureExpression': 0.0})
+    assert (suffix, made.getpixel((0, 0))) == ('-w', (255, 255, 255, 40))
+
+
 def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_written_beside_them():
     floats = [(0x9a0, 1.0), (0x9a4, 0.5), (0x9a8, 0.25), (0x9ac, 0.75)]
     e = lg_particles.emitter('made', block(floats=floats))

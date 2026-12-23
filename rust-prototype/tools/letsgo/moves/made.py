@@ -94,10 +94,13 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES):
                 for i, e in enumerate(emitters):
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
+                    linear = e.pop('linear', False)
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
                         images[name].save(os.path.join(out_dir, rel))
                         e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down}
+                        if linear:
+                            e['picture']['linear'] = True
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue

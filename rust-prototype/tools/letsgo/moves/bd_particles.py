@@ -69,6 +69,8 @@ def emitter(name, t, material=None):
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
+    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
+    expression = (material or {}).get('_ColorTextureExpression')
     turn = _ends(start['startRotation'])
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
@@ -85,6 +87,11 @@ def emitter(name, t, material=None):
                               ('_2', custom.get('enabled'), custom.get('color1'))):
         if on and gradient and 'colour' + key not in e:
             e['colour' + key], e['alpha' + key] = _gradient(gradient)
+    if expression == 2 and 'colour_2' in e:
+        e['mix'] = True
+    elif expression is not None and expression != 2:    # the second colour is not used
+        e.pop('colour_2', None)
+        e.pop('alpha_2', None)
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
         e['sheet'] = [sheet['tilesX'], sheet['tilesY']]
@@ -110,11 +117,27 @@ def emitter(name, t, material=None):
 
 
 def main_texture(material):
-    """The pointer of a material's main picture, or None."""
-    for name, env in material['m_SavedProperties']['m_TexEnvs']:
-        if name == '_MainTex' and env['m_Texture']['m_PathID']:
-            return env['m_Texture']
+    """The pointer of a material's main picture (the game's particle shader's first), or None."""
+    envs = dict(material['m_SavedProperties']['m_TexEnvs'])
+    for name in ('_Texture0', '_MainTex'):
+        if name in envs and envs[name]['m_Texture']['m_PathID']:
+            return envs[name]['m_Texture']
     return None
+
+
+def picture_of(image, floats):
+    """(what the name is followed by, the picture as the material samples it): its alpha from the red channel where the material
+    says so (`_AlphaTexture0Channel` 1), white where the colour does not come from it (`_ColorTextureExpression` 0)."""
+    from PIL import Image
+    red, white = floats.get('_AlphaTexture0Channel') == 1, floats.get('_ColorTextureExpression') == 0
+    if not red and not white:
+        return '', image
+    r, g, b, a = image.convert('RGBA').split()
+    if red:
+        a = r
+    if white:
+        r = g = b = Image.new('L', image.size, 255)
+    return ('-r' if red else '') + ('-w' if white else ''), Image.merge('RGBA', (r, g, b, a))
 
 
 def fires(e):
@@ -135,22 +158,27 @@ def read(data, shared=(), images=None):
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
         if not material:
             continue
-        tree, picture = bundles.typetree(material), None
+        tree, picture, linear = bundles.typetree(material), None, False
+        floats = dict(tree['m_SavedProperties']['m_Floats'])
         pointer = main_texture(tree)
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
         if texture:
             held = texture.read()
-            picture = held.m_Name
-            images.setdefault(picture, held.image)
-        worn[t['m_GameObject']['m_PathID']] = dict(tree['m_SavedProperties']['m_Floats']), picture
+            suffix, image = picture_of(held.image, floats)
+            picture = held.m_Name + suffix
+            linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
+            images.setdefault(picture, image)
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture = worn.get(t['m_GameObject']['m_PathID'], (None, None))
+        floats, picture, linear = worn.get(t['m_GameObject']['m_PathID'], (None, None, False))
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats)
         if fires(made):
             if picture:
                 made['texture'] = picture
+                if linear:
+                    made['linear'] = True
             out.append(made)
     return out

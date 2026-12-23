@@ -128,6 +128,8 @@ pub struct Emitter {
     pub colour: Vec<[f32; 4]>,
     /// The other end a mask picture mixes towards where it is dark (guessed from the games' two-channel masks).
     pub colour_2: Vec<[f32; 4]>,
+    /// Brilliant Diamond: its shader mixes the two colours by the picture, whatever the picture is.
+    pub mix: bool,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
     pub picture: Option<Picture>,
@@ -665,7 +667,7 @@ impl Made {
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
-            let second = (!e.colour_2.is_empty() && e.picture.as_ref().is_some_and(|p| p.linear))
+            let second = (!e.colour_2.is_empty() && e.picture.as_ref().is_some_and(|p| p.linear || e.mix))
             .then(|| [1, 2, 3].map(|a| at_keys(&e.colour_2, t, a, 1.) * bright))
             .filter(|c| c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02));
         out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second });
@@ -1058,11 +1060,12 @@ mod tests {
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
                 {"count":1,"life":20,"bright":2,"colour":[[0,1,1,0]],"colour_2":[[0,0.5,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
                 {"count":1,"life":20,"colour":[[0,1,1,0]],"colour_2":[[0,1,1,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}},
-                {"count":1,"life":20,"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#,
+                {"count":1,"life":20,"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1}},
+                {"count":1,"life":20,"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"mix":true,"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#,
         )
         .expect("the made-up move reads");
         let born = m.sprites(0., anchor);
-        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, None]);
+        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, None, Some([1., 0., 0.])]);
     }
 
     #[test]

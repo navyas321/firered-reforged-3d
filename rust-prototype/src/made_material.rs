@@ -1,6 +1,7 @@
 //! A particle whose picture is a mask between two colours (made_move.rs, `second`): the first where the picture is light, the
-//! second where it is dark, see-through by its own alpha, laid over the scene or added to it. The games' own shaders are not
-//! read: the mix is what their two-channel masks suggest.
+//! second where it is dark, see-through by its own alpha, laid over the scene or added to it. Brilliant Diamond's materials
+//! name this mix (first times the picture plus second times one less the picture); for Let's Go's it is what their two-channel
+//! masks suggest, not read.
 use bevy::asset::uuid_handle;
 use bevy::pbr::{Material, MaterialPlugin};
 use bevy::prelude::*;
@@ -20,7 +21,7 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
-    let colour = mix(p.second.rgb, p.first.rgb, t.r);
+    let colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     let alpha = clamp(t.a * p.first.a, 0.0, 1.0);
     // An added picture is given multiplied by its own alpha, with none to cover what is behind.
     if (p.added.x > 0.5) {
