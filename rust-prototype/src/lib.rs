@@ -255,8 +255,9 @@ pub mod safari;
 mod water_rule;
 pub mod starter;
 pub mod metatile_scripts;
+pub mod world_zone;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Cell(pub i32, pub i32);
 impl Cell {
     pub fn offset(self, d: Cell) -> Self {
@@ -645,6 +646,12 @@ pub struct Map {
     #[serde(default)]
     pub dynamic_warps: Vec<Cell>,
     pub source: String,
+    /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
+    #[serde(default)]
+    pub heights: Vec<f32>,
+    /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
+    #[serde(default)]
+    pub door_faces: Vec<Cell>,
     /// FireRed's border pattern, 2x2 metatiles in row order, drawn outside the map (S2, SW-5). Empty for an
     /// import from before 0.7.1.
     #[serde(default)]
@@ -705,6 +712,18 @@ pub struct Respawn {
     #[serde(default)]
     pub fly_y: i32,
 }
+thread_local! {
+    static PLACE_READS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The one opening of a file that holds places (their grid, doors and joins): every one is noted, so a test can hold that none was opened.
+pub fn read_place_file(path: &std::path::Path) -> std::io::Result<String> {
+    PLACE_READS.with(|r| r.borrow_mut().push(path.to_owned()));
+    std::fs::read_to_string(path)
+}
+/// The place files this thread has opened, in order.
+pub fn place_reads() -> Vec<std::path::PathBuf> {
+    PLACE_READS.with(|r| r.borrow().clone())
+}
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         Self::load_keeping(path, &|_, n| n.always_there())
@@ -712,7 +731,7 @@ impl World {
     /// `load`, keeping on each map (its id first) the people `keep` says are there.
     pub fn load_keeping(path: &std::path::Path, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<Self, String> {
         let mut w: Self =
-            serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+            serde_json::from_str(&read_place_file(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         // Free play's rule for who is there (SO-7, D-273): with no story flags, an object FireRed hides behind a
         // flag is not placed, as before the import kept them. A Story game's people are the actors (actors.rs), the
@@ -936,6 +955,51 @@ pub const OPEN_SKY_TILESETS: [&str; 5] = [
 ];
 
 impl Map {
+    /// A place with nothing on it: the grid `tiles` with every cell open, no doors, joins or people.
+    pub fn empty(id: &str, tiles: Vec<String>, spawn: Cell) -> Self {
+        let count = tiles.iter().map(String::len).sum();
+        Map {
+            id: id.into(),
+            name: id.into(),
+            spawn,
+            tiles,
+            cells: vec![0; count],
+            behaviors: vec![0; count],
+            terrains: Vec::new(),
+            encounter_types: vec![0; count],
+            indoor: false,
+            map_type: String::new(),
+            weather: String::new(),
+            allow_running: true,
+            allow_escaping: false,
+            allow_cycling: false,
+            requires_flash: false,
+            region_section: String::new(),
+            floor_number: 0,
+            music: 0,
+            props: Vec::new(),
+            npcs: Vec::new(),
+            signs: Vec::new(),
+            hidden: Vec::new(),
+            warps: Vec::new(),
+            connections: Vec::new(),
+            shipped: Default::default(),
+            metatile_attributes: None,
+            dynamic_warps: Vec::new(),
+            source: String::new(),
+            heights: Vec::new(),
+            door_faces: Vec::new(),
+            border: Vec::new(),
+            tilesets: Vec::new(),
+            tree_metatiles: None,
+            bush_metatiles: Vec::new(),
+            fence_metatiles: Vec::new(),
+            stone_metatiles: Vec::new(),
+            alt_layouts: Vec::new(),
+            on_layout: None,
+            first_layout: None,
+        }
+    }
     /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
     /// types reads its indoor flag.
     pub fn outdoors(&self) -> bool {
@@ -1290,6 +1354,8 @@ impl Map {
             warps: vec![],
             connections: vec![],
             source: String::new(),
+            heights: vec![],
+            door_faces: vec![],
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
@@ -2067,7 +2133,9 @@ impl Game {
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
         // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken; where a hole drops him is not a way back. A directional
         // stairs only the way it leads (BUG-d65a974e, `Map::warp_taken_by`: the way he steps, which is the way he faces).
-        let ordinary = here.warp_taken_by(self.position, self.facing).map(|w| (w.map.clone(), w.to));
+        let taken = here.warp_taken_by(self.position, self.facing);
+        let door_face = taken.and_then(|w| here.door_faces.get(w.source_index).copied());
+        let ordinary = taken.map(|w| (w.map.clone(), w.to));
         if let Some((to_map, to)) = dynamic.or(ordinary) {
             // SetupWarp (field_control_avatar.c 982-983): a warp into a lift's door remembers the cell it was taken from, on the
             // map it was taken from, as the lift's dynamic warp: the way out of the lift goes back to the floor it came from.
@@ -2106,7 +2174,7 @@ impl Game {
             } else {
                 self.position = cell;
             }
-            if let Some(d) = facing {
+            if let Some(d) = door_face.or(facing) {
                 self.facing = d;
             }
             self.update_elevation(world);
