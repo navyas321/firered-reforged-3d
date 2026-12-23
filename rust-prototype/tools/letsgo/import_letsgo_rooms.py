@@ -4361,7 +4361,7 @@ def tone(colour, default, k=1.0):
     part of the piece; with no tile colour (None) the maker's own default."""
     if colour is None:
         return default
-    return tuple(min(1.0, c * k) for c in colour) + (1.0,)
+    return tuple(min(1.0, c * k) for c in colour[:3]) + (1.0,)      # red, green, blue of a colour that may carry its alpha already
 
 
 def cell_tone(proto, fr, cells):
