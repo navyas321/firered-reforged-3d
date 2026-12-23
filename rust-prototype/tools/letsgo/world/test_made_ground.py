@@ -69,3 +69,15 @@ def test_a_wall_faces_the_lower_side_and_the_ground_faces_up():
         out = [0.1 * (1 if c > 1e-9 else -1 if c < -1e-9 else 0) for c in n]
         before = at(faces, x + out[0], z + out[2])
         assert not before or before[0][1] <= min(p[1] for p in q) + 1e-9, (role, q)
+
+
+def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_three_states(tmp_path):
+    import make_zone
+    zone = dict(zone='z', cells=['...'], heights=[[0, 50, 0]], floor=['lon'], floor_kinds={'l': 'ladder', 'o': 'pit', 'n': 'thin_ice'})
+    pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
+    placed_, shown, files = make_zone.cell_things(zone, pieces)
+    assert [p['at'] for p in placed_] == [[0.5, 0.0, 0.5], [1.5, 0.5, 0.5]] and placed_[0]['model'] != placed_[1]['model']
+    assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('whole', 'cracked', 'broken')]
+    assert len({r['model'] for r in shown}) == 3 and {p['model'] for p in placed_ + shown} <= files
+    corners = [c for _, three in make_zone.made_triangles((tmp_path / placed_[0]['model']).read_bytes()) for c in three]
+    assert max(c[1] for c in corners) >= 0.7 and max(c[2] for c in corners) <= 0.0 + 1e-6      # the ladder stands, on the cell's north part

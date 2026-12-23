@@ -351,3 +351,13 @@ def test_a_gate_house_door_walked_to_from_another_way_leads_through_too():
     zones = {"z": zone("z", [".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,0": [1, 0], "warp:4,0": [4, 0], "npc:1": [0, 1], "npc:2": [3, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_firereds_own_pad_within_a_place_leads_on_firereds_side_too():
+    """Silph Co 8F: a warp pad whose way out is on the same floor joins two sections in FireRed as Let's Go's own pad does."""
+    maps = {"a": place("a", [".#..", ".#.."], npcs=[thing(1, 3, 1, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0)],
+                       warps=[{"at": [0, 0], "map": "a", "to": [2, 0]}])}
+    zones = {"z": zone("z", [".#..", ".#.."])}
+    zones["z"]["doors"] = [{"id": "d", "cells": [[0, 0]], "to": "z", "arrive": [2, 0]}]
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [3, 1], "npc:2": [3, 0]}}
+    assert held.leaks(maps, zones, [layer], {}) == {}

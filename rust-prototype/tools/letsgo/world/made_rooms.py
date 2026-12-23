@@ -55,7 +55,8 @@ def model_of(quads, material, source):
 
 
 def donor(zone, zones):
-    """The `source` a room's doors lead to, the nearest one first: a lift is a room of its building. `zones`: {name: zone file}."""
+    """make_zone.room_wear()'s row for the room a room's doors lead to, the nearest one first: a lift is a room of its building, and wears
+    its wall. `zones`: {name: zone file}. None where no room Let's Go has is reached."""
     seen, queue = {zone}, [zone]
     for name in queue:
         for door in zones.get(name, {}).get('doors', ()):
@@ -63,7 +64,7 @@ def donor(zone, zones):
             if to in seen or to not in zones:
                 continue
             if zones[to].get('source'):
-                return zones[to]['source']
+                return {'from': to, 'material': 'wall'}
             seen.add(to)
             queue.append(to)
     return None

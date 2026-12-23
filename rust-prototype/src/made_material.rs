@@ -14,14 +14,38 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
+
+// A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
+fn wrapped(x: f32, mode: f32) -> f32 {
+    if (mode > 2.5) {
+        return clamp(x, 0.0, 1.0);
+    }
+    if (mode > 1.5) {
+        return fract(x);
+    }
+    if (mode > 0.5) {
+        return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
+    }
+    return x;
+}
+
+// Where a picture is read: laid `lie.xy` times over what wears it, slid by `lie.zw`.
+fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
+    let first = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // With no second picture the texture is plain white and changes nothing.
+    let t = first * textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     if (p.added.y > 1.5) {
@@ -37,6 +61,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // w: the alpha is cut texel by texel: the particle's less twice what the picture's lacks of one.
     if (p.added.w > 0.5) {
         alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);
+    }
+    // w 2 and 3: the picture wears away: its alpha less the particle's (four times over at 3), times the alpha in second.w.
+    if (p.added.w > 1.5) {
+        alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
     if (p.added.x > 2.5) {
@@ -59,17 +87,41 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha.
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times).
     pub added: Vec4,
+    /// How the first and the second picture lie: times across and down, slid across and down (one, one, none, none: as they are).
+    pub lie: Vec4,
+    pub over: Vec4,
+    /// The wraps of both (`made_move::Picture::wraps`).
+    pub wrap: Vec4,
+}
+
+/// What a two-colour particle's pipeline depends on: whether it is laid over everything.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TwoKey {
+    through: bool,
+}
+
+impl From<&TwoColour> for TwoKey {
+    fn from(m: &TwoColour) -> Self {
+        TwoKey { through: m.through }
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(TwoKey)]
 pub(super) struct TwoColour {
     #[uniform(0)]
     pub particle: Particle,
     #[texture(1)]
     #[sampler(2)]
     pub picture: Handle<Image>,
+    /// The picture worn over the first, where there is one.
+    #[texture(3)]
+    #[sampler(4)]
+    pub worn: Option<Handle<Image>>,
+    /// No depth test.
+    pub through: bool,
 }
 
 impl Material for TwoColour {
@@ -86,9 +138,12 @@ impl Material for TwoColour {
         }
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides.
         descriptor.primitive.cull_mode = None;
+        if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+        }
         Ok(())
     }
 }
@@ -243,5 +298,6 @@ mod cut_tests {
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
+        assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
     }
 }

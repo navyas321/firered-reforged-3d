@@ -2,8 +2,11 @@
 a low islet of the zone's own ground, at the height its walked ground has, with a slope of its own sand into the water on every side that meets
 water. Built as a model of Let's Go's form, so it is drawn by the same materials as the ground around."""
 import math
+import os
 import struct
+import tempfile
 
+from PIL import Image
 import gf2glb
 import made_gates
 
@@ -160,3 +163,42 @@ def islet(model, cells, zone):
     return dict(textures=model['textures'], materials=model['materials'], bones=[bone], groups=[dict(bone=0, mesh=0)],
                 meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
 
+
+
+NEAR = 0.25      # cells: a flat face this near a cell's height is its ground
+ICE_PALE, ICE_SHARE = (205, 232, 255), 0.65      # what the rock's picture is mixed with for a sheet of our making, and how much of it
+
+
+def under_cells(triangles_, zone, kind):
+    """The number of the material that lies flat under most of the area of `zone`'s cells of floor kind `kind`; None where no cell is of it or
+    nothing lies under them. `triangles_`: (material, three corners in the zone's cells, ...)."""
+    rows, kinds, heights = zone.get('floor') or (), zone.get('floor_kinds', {}), zone.get('heights')
+    area = {}
+    for material, (a, b, c), _ in triangles_:
+        x, z = int((a[0] + b[0] + c[0]) // 3), int((a[2] + b[2] + c[2]) // 3)
+        if not (0 <= z < len(rows) and 0 <= x < len(rows[z])) or kinds.get(rows[z][x]) != kind:
+            continue
+        level = heights[z][x] / UNITS if heights else 0.0
+        size = abs((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) / 2
+        if size and max(abs(p[1] - level) for p in (a, b, c)) <= NEAR:
+            area[material] = area.get(material, 0.0) + size
+    return max(area, key=area.get) if area else None
+
+
+def iced(picture):
+    """`picture` mixed pale: the look of an ice sheet of our making."""
+    picture = picture.convert('RGB')
+    return Image.blend(picture, Image.new('RGB', picture.size, ICE_PALE), ICE_SHARE)
+
+
+def ice_sheet(settings, texdir, log):
+    """(model materials, settings, a texture folder) of an ice sheet of our making, for where Let's Go's files hold none: the picture of the
+    rock `settings` (a material's settings, its pictures in `texdir`) mixed pale."""
+    picture = next(m['picture'] for m in settings['maps'] if os.path.isfile(os.path.join(texdir, m['picture'] + '.png')))
+    folder = tempfile.mkdtemp()
+    with Image.open(os.path.join(texdir, picture + '.png')) as rock:
+        iced(rock).save(os.path.join(folder, 'ice_made.png'))
+    model = dict(textures=['ice_made'], materials=[dict(name='ice_made', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})])
+    made = [dict(name='ice_made', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='ice_made', sampler={})])]
+    log("world: an ice sheet is made from Let's Go's rock picture %s (its files hold no sheet of their own)" % picture)
+    return model, made, folder

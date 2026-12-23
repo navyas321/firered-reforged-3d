@@ -7112,7 +7112,11 @@ pub(super) fn rebuild(
             // FORM.md's `sea`: the sides that end in water with nothing past them.
             if let Some(folder) = folder {
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                if let Some(out) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                if let Some((level, strip)) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                    // A neighbour's sea is not carried over another drawn zone's ground.
+                    let lie: Vec<_> = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned())
+                        .map(|(zone, at)| { let zone = s.world.map(&zone); (at, zone.width() as i32, zone.height() as i32) }).collect();
+                    let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
                     // The sea carried past a zone's side wears that zone's own water, where its model holds it.
                     let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
                     spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
