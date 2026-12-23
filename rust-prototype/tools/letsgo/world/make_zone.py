@@ -554,7 +554,27 @@ def read_source(romfs, source, work):
     for sheet in sheets:
         bntx.export(sheet, out)
 
-    return gfbmdl.load(data), make_materials.settings(data), out
+    model, materials = gfbmdl.load(data), make_materials.settings(data)
+    for part in source.get('more', ()):      # a long zone is several packs (source.py `locate`): all of them are its model, as all are its collision
+        other, settings, theirs = read_source(romfs, dict(pack=part), work)
+        model, materials = joined(model, materials, out, other, settings, theirs, [(g['bone'], other['meshes'][g['mesh']]) for g in other['groups']])
+    return model, materials, out
+
+
+def joined(model, materials, texdir, other, settings, theirs, groups):
+    """(model, materials) with `groups` [(bone, mesh)] of the model `other` added: its materials, bones and pictures (copied into `texdir`) come
+    along."""
+    for name in os.listdir(theirs):
+        if not os.path.exists(os.path.join(texdir, name)):
+            shutil.copyfile(os.path.join(theirs, name), os.path.join(texdir, name))
+    pictures, worn_, meshes, bones = len(model['textures']), len(model['materials']), len(model['meshes']), len(model['bones'])
+    model = dict(
+        model, textures=list(model['textures']) + list(other['textures']),
+        materials=list(model['materials']) + [dict(m, maps=[(slot, at + pictures) for slot, at in m['maps']]) for m in other['materials']],
+        bones=list(model['bones']) + [dict(b, parent=b['parent'] + bones if b['parent'] >= 0 else -1) for b in other['bones']],
+        meshes=list(model['meshes']) + [dict(mesh, polys=[dict(p, material=p['material'] + worn_) for p in mesh['polys']]) for _, mesh in groups],
+        groups=list(model['groups']) + [dict(bone=bone + bones, mesh=meshes + i) for i, (bone, _) in enumerate(groups)])
+    return model, list(materials) + list(settings)
 
 
 def water_of(romfs, area, work):
@@ -624,20 +644,9 @@ def with_water(model, materials, texdir, waters, box):
         for group in water['groups']:
             mesh = cut_to_box(water['meshes'][group['mesh']], bones, group['bone'], box)
             if mesh:
-                kept[group['bone'], group['mesh']] = dict(mesh, polys=[dict(p, material=p['material'] + len(model['materials'])) for p in mesh['polys']])
-        if not kept:
-            continue
-        for name in os.listdir(theirs):
-            if not os.path.exists(os.path.join(texdir, name)):
-                shutil.copyfile(os.path.join(theirs, name), os.path.join(texdir, name))
-        pictures, mats, joints = len(model['textures']), len(model['meshes']), len(model['bones'])
-        model = dict(
-            model, textures=list(model['textures']) + list(water['textures']),
-            materials=list(model['materials']) + [dict(m, maps=[(slot, at + pictures) for slot, at in m['maps']]) for m in water['materials']],
-            bones=list(model['bones']) + [dict(b, parent=b['parent'] + joints if b['parent'] >= 0 else -1) for b in water['bones']],
-            meshes=list(model['meshes']) + list(kept.values()),
-            groups=list(model['groups']) + [dict(bone=bone + joints, mesh=mats + i) for i, (bone, _) in enumerate(kept)])
-        materials = list(materials) + list(settings)
+                kept[group['bone'], group['mesh']] = mesh
+        if kept:
+            model, materials = joined(model, materials, texdir, water, settings, theirs, [(bone, mesh) for (bone, _), mesh in kept.items()])
     return model, materials
 
 
