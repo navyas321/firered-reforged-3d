@@ -1829,3 +1829,16 @@ def test_a_walked_cell_with_nothing_drawn_under_it_is_shut():
     zone = {"cells": ["....", ".~..", "...."], "doors": [{"cells": [[0, 2]]}], "spots": [{"cell": [1, 2]}]}
     drawn = {(0, 0), (1, 0), (0, 1), (2, 1)}
     assert make_zone.undrawn(zone, drawn, [{"cells": {"npc:1": [2, 2]}, "open": [[3, 0]]}]) == [".. .", ".~. ", "... "]
+
+
+def test_a_door_two_cells_deep_is_one_door():
+    """Rocket Hideout B4F: FireRed's two-by-two door stood as two rows of leaves one behind the other."""
+    class Made:
+        wide = {}
+
+        def piece(self, *a, **k):
+            return "pieces/door.glb", {"pieces/door.glb"}, None
+
+    gate = {"make": "shutter", "cells": [[2, 3], [3, 3], [4, 3], [2, 4], [3, 4], [4, 4]]}
+    got, _ = make_zone.gate_pieces(gate, {"zone": "t007r0804"}, Made(), print)
+    assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]
