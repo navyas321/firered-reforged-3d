@@ -1,0 +1,57 @@
+"""The plan checks of design 2.0.0, section 4 (test 2), for one FireRed place laid on its zone: what is wrong, one line each, or nothing.
+Not checked here: the ends of scripted walks (they come with the walk lists) and a door's two ends across zones (with the zone's form)."""
+import anchors
+
+BLOCKS = ("cut_tree", "boulder")
+FACES = {"MOVEMENT_TYPE_FACE_UP": (0, -1), "MOVEMENT_TYPE_FACE_DOWN": (0, 1), "MOVEMENT_TYPE_FACE_LEFT": (-1, 0), "MOVEMENT_TYPE_FACE_RIGHT": (1, 0)}
+
+
+def _lines(found):
+    """What can shut a way: each cut tree and boulder alone, and trigger cells side by side as one line."""
+    lines = [[e] for e in found if e["kind"] in BLOCKS]
+    triggers = []
+    for e in (e for e in found if e["kind"] == "trigger"):
+        near = [t for t in triggers if any(abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]) == 1 for o in t)]
+        triggers = [t for t in triggers if t not in near] + [[e] + [o for t in near for o in t]]
+    return lines + triggers
+
+
+def _covers(event, zone, plan):
+    """The zone's cells an event fills: its cell, or the whole of its step box."""
+    box = next((s.get("cells") for s in zone["spots"] if s["id"] == plan.spot_of.get(event["id"])), None)
+    return set(box or [plan.cells[event["id"]]])
+
+
+def _reaches(walked, ledges, shut, start, cell):
+    return anchors._met(anchors.distances(walked - shut, start, ledges), cell) < anchors.FAR
+
+
+def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
+    found = anchors.events(place)
+    walked, there, here = zone["walked"], tuple(zone_entrance), tuple(fr_entrance)
+    ledges = zone.get("ledges")
+    faults = ["%s has no cell" % ident for ident in plan.unplaced]
+    placed = [e for e in found if e["id"] in plan.cells]
+    reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
+    faults += ["%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]) for e in placed if e not in reached]
+    for line in _lines(found):
+        if not all(e["id"] in plan.cells for e in line):
+            continue
+        fr_shut = {e["at"] for e in line}
+        shut = set().union(*(_covers(e, zone, plan) for e in line))
+        for other in reached:
+            if other["kind"] in BLOCKS + ("trigger",) or other["at"] in fr_shut:
+                continue
+            if _reaches(fr_walked, fr_ledges, set(), here, other["at"]) and not _reaches(fr_walked, fr_ledges, fr_shut, here, other["at"]):
+                if _reaches(walked, ledges, shut, there, plan.cells[other["id"]]):
+                    faults.append("%s does not shut the way to %s" % (min(e["id"] for e in line), other["id"]))
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        face = FACES.get(n.get("movement"))
+        spot = next((s for s in zone["spots"] if s["id"] == plan.spot_of.get(ident)), {})
+        face = tuple(spot.get("facing") or face or ())
+        if int(n.get("trainer_sight") or 0) > 0 and face and ident in plan.cells:
+            x, y = plan.cells[ident]
+            if (x + face[0], y + face[1]) not in walked:
+                faults.append("%s sees no walked cell" % ident)
+    return faults
