@@ -995,6 +995,37 @@ mod tests {
         assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 
+    /// Wave 2's first places beyond the six, on a made world that holds them: from Route 1's north end into Viridian City, into its Center
+    /// to the nurse across her counter, and on into Route 2 (one map though Let's Go cuts it in two, D-1535).
+    #[test]
+    fn the_made_world_is_walked_from_route_1_into_viridian_to_the_nurse_and_on_to_route_2() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let has = |id: &str| world.maps.iter().any(|m| m.id == id);
+        if !["route1", "viridian", "viridian_center", "route2"].iter().all(|id| has(id)) {
+            eprintln!("skipped: {} holds no Viridian City", folder.display());
+            return;
+        }
+        let map = world.map("route1");
+        let start = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y))).find(|c| map.terrain_walkable(*c)).unwrap();
+        let way = |from: (&str, Cell), to: &str, cell: Option<Cell>| {
+            let at = route::At { map: from.0.to_owned(), cell: from.1, elevation: world.map(from.0).elevation(from.1) };
+            assert!(route::route(&world, &at, to, cell).is_some(), "no way from {} {:?} to {to} {cell:?}", from.0, from.1);
+        };
+        way(("route1", start), "viridian", None);
+        let door = world.map("viridian").warps.iter().find(|w| w.map == "viridian_center").expect("Viridian City has no door to its Center");
+        let inside = door.to;
+        let nurse = world.map("viridian_center").npcs.iter().find(|n| n.graphics == "OBJ_EVENT_GFX_NURSE").expect("the Center has its nurse");
+        let (counter, stand) = (nurse.at.offset(SOUTH), nurse.at.offset(SOUTH).offset(SOUTH));
+        assert_eq!(world.map("viridian_center").behavior(counter), crate::MB_COUNTER, "she is talked to across the counter");
+        way(("viridian_center", inside), "viridian_center", Some(stand));
+        way(("viridian_center", inside), "viridian", None);
+        way(("viridian", door.at), "route2", None);
+    }
+
     #[test]
     fn each_cell_of_a_trigger_line_fires_its_own_event_s_script() {
         let coord = |x: i32, script: &str| json!({"at": [x, 1], "elevation": 3, "variable": 0, "value": 0, "script": script});
