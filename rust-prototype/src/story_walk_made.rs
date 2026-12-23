@@ -182,7 +182,7 @@ fn the_story_walks_over_the_loaded_world() {
         }
         held.extend(step.held.iter().cloned());
     }
-    eprintln!("{} steps, {} did not walk", story.steps.len(), faults.len());
+    eprintln!("{} steps, {} did not walk", story.steps.len(), faults.iter().filter(|f| !f.starts_with(' ')).count());
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
