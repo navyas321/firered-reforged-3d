@@ -215,7 +215,12 @@ pub(super) fn draw(
     let pose = |shot: Option<Shot>| {
         shot.map_or((eye, eye + forward * AHEAD_M, lens), |s| {
             let a = anchor(s.who, s.node);
-            (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { lens })
+            let fov = if s.fov > 0. { s.fov.to_radians() } else { lens };
+            if s.own {
+                let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
+                return (eye + by(s.eye), eye + forward * AHEAD_M + by(s.look), fov);
+            }
+            (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), fov)
         })
     };
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).

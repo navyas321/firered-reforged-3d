@@ -309,6 +309,8 @@ pub struct Shot {
     pub eye: [f32; 3],
     pub look: [f32; 3],
     pub fov: f32,
+    /// `eye` and `look` are offsets from the battle's own camera, along the user's axes; `who` and `node` say nothing.
+    pub own: bool,
 }
 
 /// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
@@ -623,14 +625,16 @@ impl Made {
         let mut now = Camera { from: None, to: None, k: 1., smooth: false };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov }),
+                "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov, own: false }),
                 "camera_reset" => None,
-                // Beside (or instead of) the camera before it; over the battle's own it says nothing we can place.
+                // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
+                // reading: the axes taken are the user's); a place instead of it says nothing we can place.
                 "camera_pos" => match now.to {
                     Some(was) => {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
                     }
+                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true }),
                     None => continue,
                 },
                 _ => continue,
@@ -1547,6 +1551,22 @@ mod tests {
         .expect("the made-up move reads");
         let shot = m.camera(10.).to.expect("a camera");
         assert_eq!((shot.who, shot.eye, shot.look, shot.fov), (1, [100., 50., 0.], [0., 10., 0.], 40.));
+    }
+
+    /// With no shot of its own yet, a place beside the camera is beside the battle's own: the step's offsets, and the battle's
+    /// own again at the reset.
+    #[test]
+    fn a_camera_step_beside_the_battles_own_moves_that_one() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":10,"do":"camera_pos","pos":[0,50,80],"look":[0,-10,0],"fov":30,"relative":1},
+                {"at":20,"to":30,"do":"camera_reset"}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let shot = m.camera(10.).to.expect("a camera");
+        assert_eq!((shot.own, shot.eye, shot.look, shot.fov), (true, [0., 50., 80.], [0., -10., 0.], 30.));
+        assert!((m.camera(5.).k - 0.5).abs() < 1e-4 && m.holds_camera(5.));
+        assert_eq!(m.camera(40.).to, None);
     }
 
     #[test]
