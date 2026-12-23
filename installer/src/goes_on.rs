@@ -189,7 +189,9 @@ fn take_as(install: &Path, again: Option<Again>, into: &Path) -> bool {
             }
         }
         for folder in PIECES.into_iter().filter(|f| !again.folders.contains(f)) {
-            taken |= hand_over(&root.join(folder), &into.join(folder), "") > 0;
+            // The models folder holds copies of Brilliant Diamond's records too; theirs is the game's own folder, so only Let's Go's are handed.
+            let prefix = if folder == "models" { "lg-" } else { "" };
+            taken |= hand_over(&root.join(folder), &into.join(folder), prefix) > 0;
         }
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -326,6 +328,27 @@ mod tests {
         assert_eq!(fs::read(into.join("pallet_0.glb")).unwrap(), b"whole map");
         assert!(into.join("rooms/.made/bedroom.json").is_file(), "the importer reads its records");
         assert!(!kept(&install).exists(), "handed over once");
+    }
+
+    /// Brilliant Diamond's records have one home, the game's own models folder: a copy of them that went into the kept folder with Let's Go's is
+    /// never laid back over the game's, which may be newer by then.
+    #[test]
+    fn a_kept_copy_of_brilliant_diamonds_records_is_not_laid_back() {
+        let t = TestDir::new("goes-on-bd-copy");
+        let (install, work, _) = folders(&t);
+        let models = assets(&work).join("models");
+        fs::create_dir_all(models.join(RECORDS)).unwrap();
+        for name in ["lg-pm0001", "bd-bd0152"] {
+            fs::write(models.join(format!("{name}.glb")), b"x").unwrap();
+            fs::write(models.join(RECORDS).join(format!("{name}.json")), format!("{{\"sizes\": {{\"{name}.glb\": 1}}}}")).unwrap();
+        }
+        let s = stamp("game", &["a.py"], None, None);
+        begin(&work, &install, &s);
+        keep(&work);
+        let next = t.path().join("next");
+        assert!(take(&install, &s, &next));
+        assert!(next.join("models/lg-pm0001.glb").is_file());
+        assert!(!next.join("models/bd-bd0152.glb").exists() && !next.join("models").join(RECORDS).join("bd-bd0152.json").exists());
     }
 
     #[test]
