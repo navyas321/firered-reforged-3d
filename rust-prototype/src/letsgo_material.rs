@@ -1730,8 +1730,10 @@ pub(super) fn soil_lawns(
             c.entity(entity).try_insert(SoilSeen);
             continue;
         };
-        let kind = serde_json::from_str::<serde_json::Value>(&extras.value).ok().and_then(|j| j["lg"]["kind"].as_u64()).unwrap_or(0) as u32;
-        if !is_soil_layer(kind, name) {
+        let said = serde_json::from_str::<serde_json::Value>(&extras.value).unwrap_or_default();
+        let kind = said["lg"]["kind"].as_u64().unwrap_or(0) as u32;
+        // lawn-band (BUG-352e0dbe): a made world's zone (`lg_world`) holds Let's Go's own blend weights, drawn as they are.
+        if said.get("lg_world").is_some() || !is_soil_layer(kind, name) {
             c.entity(entity).try_insert(SoilSeen);
             continue;
         }
