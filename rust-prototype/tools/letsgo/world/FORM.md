@@ -48,13 +48,13 @@ walk of the world alone begins (the bedroom).
 | `floor_kinds` | `{"<character>": "<kind>"}`: Let's Go's floor kinds used here (`ground`, `grass`, `sand`, `woodenfloor`, `carpet`, ...) |
 | `floor` | `height` strings of `width` characters, keys of `floor_kinds`; a blank where no floor lies |
 | `heights` | `height` lists of `width` whole numbers: the floor's height at the cell's centre, in hundredths of a cell (0 where no floor) |
-| `walls` | only an added town or route: `height` strings, what FireRed draws on each blocked cell, from its metatile lists (`layers/wall_kinds.py`): `t` tree, `b` bush, `f` fence, `s` sign, `r` stone, `h` a building's front, `w` rocky shore or a rock in water, `g` a path's sand edge, `?` none of these; a blank where the cell is not blocked. The maker stands `dress.json`'s `edges` for the letters it has them for |
+| `walls` | only an added town or route: `height` strings, what FireRed draws on each blocked cell, from its metatile lists (`layers/wall_kinds.py`): `t` tree, `b` bush, `f` fence, `s` sign, `r` stone, `h` a building's front, `m` a market stall's goods, `w` rocky shore or a rock in water, `g` a path's sand edge, `?` none of these; a blank where the cell is not blocked. The maker stands `dress.json`'s `edges` for the letters it has them for |
 | `grass` | cells of tall grass, where wild Pokemon appear |
 | `doors` | see below |
 | `joins` | see below |
 | `spots` | see below |
 | `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
-| `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...], "at": [x, y, z]}]`, the model's named parts (the hashes left out), the cells their faces lie over and the middle of the part at its top; the layers lay FireRed's answering furniture by it |
+| `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...], "at": [x, y, z]}]`, the model's named parts (the hashes left out), the cells their faces lie over and the middle of the part at its top; the layers lay FireRed's answering furniture by it. A piece that holds two or more equal stands (cups, pedestals, a tray's beds, found by shape) also has `points`: `[[x, y, z], ...]`, each stand's middle at the height under it, along the piece's longer side: where FireRed's things on it are drawn |
 | `light` | a name in `lights.json` |
 | `toward` | that set's directions as numbers: `{"directed": [[x, y, z], x4], "shadow": [x, y, z]}`, the way each light travels |
 | `model` | `"models/<zone>.glb"`, from the folder above |
