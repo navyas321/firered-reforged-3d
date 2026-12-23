@@ -125,7 +125,10 @@ def make_variant(unit):
     except Exception as ex:      # BD-10: one bad kind is listed, never fatal
         error = '%s: %s' % (type(ex).__name__, ex)
         traceback.print_exc(limit=2)
-    return dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+    result = dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+    if error is None:
+        st.keep(models, v['key'], unit['of'], result)
+    return result
 
 
 # The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
@@ -198,7 +201,12 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
         units.append(dict(romfs=romfs, models=models, v=v, origin_hash=origin_hash, reader=reader, number=numbers.get(key_n), hit=hits.get(key_h),
                           female_hit=hits.get(key_f) if key_f else None))
-    done = [0]
+    code = st.code_stamp()
+    for u in units:
+        u['of'] = st.stamp_of(code, [u['v'], u['number'], u['hit'], u['female_hit']])
+    stood = {u['v']['key']: st.kept(models, u['v']['key'], u['of']) for u in units}
+    todo = [u for u in units if stood[u['v']['key']] is None]
+    done = [len(units) - len(todo)]
 
     def progress(i, unit, made):
         """One line as each variant comes back (the order they finish in is no matter), so a log shows the loop moving and its pace."""
@@ -206,7 +214,11 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], ('failed: ' + made['error']) if made['error'] else 'made', time.time() - t0), flush=True)
 
     print('bdsp: %d variants to make' % len(units), flush=True)
-    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress):
+    if done[0]:
+        print('bdsp: %d of them made whole by the run that stopped' % done[0], flush=True)
+    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress))
+    for u in units:      # in the variants' own order, made now or before
+        made = stood[u['v']['key']] or next(new)
         per_kind[made['key']] = made['looks']
         blends += made['blends']
         if made['error'] is None:
@@ -235,6 +247,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     if report:      # a 2 MB file nothing reads: written only when asked for (--report); the failures are in the log lines above and in the last line
         with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
             json.dump(summary, f, indent=1)
+    if not failed:
+        st.forget(models)
     print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
 
