@@ -90,3 +90,18 @@ def test_a_made_move_carries_its_own_sounds_where_the_banks_are_given(tmp_path):
     out = json.load(open(tmp_path / 'made' / '5.json'))
     assert out['move']['steps'] == [{'at': 4, 'to': 4, 'do': 'sound', 'cue': 'one', 'waves': ['made/sounds/bd-7.wav']}]
     assert (tmp_path / 'made' / 'sounds' / 'bd-7.wav').read_bytes() == b'w'
+
+
+def test_a_folder_of_banks_and_loose_waves_is_read_and_only_where_setup_brings_a_decoder(tmp_path, monkeypatch):
+    folder = tmp_path / 'banks' / 'deep'
+    folder.mkdir(parents=True)
+    (folder / 'a.bnk').write_bytes(bank(event('one', 10), action(10, 20), sound(20, 7), media=[(7, b'start')]))
+    (folder / '7.wem').write_bytes(b'whole')
+    exe = tmp_path / 'decoder.exe'
+    exe.write_bytes(b'')
+    monkeypatch.delenv(wwise.DECODER, raising=False)
+    assert wwise.of_game(str(tmp_path / 'banks')) is None      # no decoder: the moves keep our sounds
+    monkeypatch.setenv(wwise.DECODER, str(exe))
+    assert wwise.of_game(str(tmp_path / 'nowhere')) is None
+    table, decode = wwise.of_game(str(tmp_path / 'banks'))
+    assert (table.waves('one'), table.wave(7)) == ([7], b'whole') and callable(decode)
