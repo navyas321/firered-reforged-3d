@@ -1696,7 +1696,7 @@ mod tests {
     /// floors, tools/letsgo/layers/small_world.py), so these are never skipped.
     fn made_folder() -> std::path::PathBuf {
         crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING))
-            .unwrap_or_else(|| crate::game_data("world.json").parent().unwrap().parent().unwrap().join("tests").join("fixtures").join("made-world"))
+            .unwrap_or_else(|| std::path::Path::new(crate::PROJECT_ROOT).join("tests").join("fixtures").join("made-world"))
     }
 
     /// The checks that only a made world of the real files can hold: its Centers' healing machines and Let's Go's own lab floor. Where none
