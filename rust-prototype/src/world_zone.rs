@@ -242,9 +242,13 @@ impl Zone {
         }
         let index = |c: Cell| (c.0 >= 0 && c.1 >= 0 && (c.0 as usize) < width && (c.1 as usize) < height).then(|| c.1 as usize * width + c.0 as usize);
         let (mut cells, mut behaviors, mut encounters, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for row in &self.cells {
+        for (y, row) in self.cells.iter().enumerate() {
             let mut line = String::new();
-            for c in row.chars() {
+            for (x, c) in row.chars().enumerate() {
+                // A ledge jumps two cells: with a cell there that is not walked, it is a wall.
+                let step = match c { '^' => Some((0, -1)), 'v' => Some((0, 1)), '>' => Some((1, 0)), '<' => Some((-1, 0)), _ => None };
+                let landing = step.and_then(|(dx, dy): (i64, i64)| self.cells.get(usize::try_from(y as i64 + dy).ok()?)?.chars().nth(usize::try_from(x as i64 + dx).ok()?));
+                let c = if landing.is_some_and(|l| !matches!(l, '.' | ' ')) { '#' } else { c };
                 let (word, behavior, encounter, tile) = match c {
                     '.' => (LAND, 0, 0, '.'),
                     '#' => (LAND | BLOCKED, 0, 0, 'X'),
@@ -733,6 +737,34 @@ mod tests {
         assert_eq!(arenas.at(0, false), Some("btl_N_grass"));
         assert_eq!(arenas.at(1, false), Some("btl_N_road"), "a ground with no arena of its own");
         assert_eq!(arenas.at(0, true), Some("btl_N_sea"));
+    }
+
+    /// A bank more than a metre over the water is none: no surfer gets on from it or off onto it (the Cycling Road's deck over the sea).
+    #[test]
+    fn surf_is_got_on_and_off_at_a_low_bank_only() {
+        let who = crate::surf::Surfer { species: 131, slot: 0, pid: 0 };
+        for (deck, low) in [(100, true), (103, false), (200, false)] {
+            let mut shore = zone("shore", &[".~"]);
+            shore.heights = vec![vec![deck, 0]];
+            let world = ZonePlaces(vec![shore]).world(&|_, _| true).unwrap();
+            let mut game = Game::new(&world, "shore");
+            (game.position, game.facing) = (Cell(0, 0), EAST);
+            game.elevation = world.map("shore").elevation(game.position);
+            assert_eq!(game.start_surf(&world, who), low, "on from a bank {deck} cm up");
+            (game.surf, game.motion, game.position, game.facing) = (Some(who), None, Cell(1, 0), WEST);
+            game.elevation = world.map("shore").elevation(game.position);
+            assert_eq!(game.stop_surfing(&world, WEST), low, "off onto a bank {deck} cm up");
+        }
+    }
+
+    /// A ledge with no cell to land on is a wall: nobody is jumped into the rock behind it.
+    #[test]
+    fn a_ledge_with_nowhere_to_land_is_a_wall() {
+        let world = ZonePlaces(vec![zone("drop", &["...", "vvv", ".#v", ".#."])]).world(&|_, _| true).unwrap();
+        let at = |x, y| collision(&world, "drop", Cell(x, y), 3, SOUTH);
+        assert_eq!(at(0, 0), Collision::Ledge);
+        assert_eq!(at(1, 0), Collision::Impassable, "a blocked landing");
+        assert_eq!(at(2, 0), Collision::Impassable, "a ledge under a ledge");
     }
 
     /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one
