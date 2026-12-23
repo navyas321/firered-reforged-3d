@@ -34,14 +34,22 @@ def events(place):
     return out
 
 
+class Ledges(dict):
+    """FireRed's ledges {cell: way}, with `walls`: the (cell, way) steps a cell's one-way wall shuts (from either side)."""
+    walls = frozenset()
+
+
 def distances(walked, start, ledges=None):
     """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto. A ledge is jumped its one way."""
     far = {start: 0}
+    walls = getattr(ledges, "walls", ())
     queue = deque([start])
     while queue:
         x, y = queue.popleft()
         for dx, dy in STEPS:
             cell = (x + dx, y + dy)
+            if walls and (((x, y), (dx, dy)) in walls or (cell, (-dx, -dy)) in walls):
+                continue
             if ledges and ledges.get(cell) == (dx, dy):
                 cell = (cell[0] + dx, cell[1] + dy)
             if cell in walked and cell not in far:
@@ -72,6 +80,24 @@ def _free(walked, taken, want):
     return min(walked - taken, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]), default=None)
 
 
+def _by_place(doors, spots):
+    """Which of several doors to one neighbour is which: the pairing under one move of the whole that leaves them nearest. {index of door: spot}"""
+    ats = [d[0]["at"] for d in doors]
+    best = None
+    for a in ats:
+        for s in spots:
+            dx, dy = s["cell"][0] - a[0], s["cell"][1] - a[1]
+            left, pairs, cost = list(spots), {}, 0
+            for apart, i, n in sorted((abs(at[0] + dx - o["cell"][0]) + abs(at[1] + dy - o["cell"][1]), i, n) for i, at in enumerate(ats) for n, o in enumerate(spots)):
+                if i not in pairs and spots[n] in left:
+                    pairs[i] = spots[n]
+                    left.remove(spots[n])
+                    cost += apart
+            if best is None or (cost, abs(dx) + abs(dy)) < best[0]:
+                best = ((cost, abs(dx) + abs(dy)), pairs)
+    return best[1] if best else {}
+
+
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
@@ -98,10 +124,17 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     held = {cells[i] for i in cells}  # one thing a cell: two of Let's Go's spots may share one
     free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
     open_events = sorted((e for e in all_events if e["id"] not in cells and e["id"] not in {r["event"] for r in beside}), key=met)
-    for door in sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d))):
-        want = (alias or {}).get(door[0]["to"]) or ()
+    doors = sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d)))
+    placed = {}
+    for to in dict.fromkeys(d[0]["to"] for d in doors):
+        want = (alias or {}).get(to) or ()
         want = (want,) if isinstance(want, str) else want
-        spot = next((s for s in free if s["kind"] == "warp" and s["id"] not in used and s.get("to") in want), None)
+        same = [i for i, d in enumerate(doors) if d[0]["to"] == to]
+        there = [s for s in free if s["kind"] == "warp" and s["id"] not in used and s.get("to") in want]
+        for n, spot in _by_place([doors[i] for i in same], there).items():
+            placed[same[n]] = spot
+    for i, door in enumerate(doors):
+        spot = placed.get(i)
         if spot:
             used.add(spot["id"])
             for e in door:

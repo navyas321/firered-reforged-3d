@@ -45,7 +45,7 @@ def _door_faults(zones):
             if to is None:
                 continue
             x, z = door["arrive"]
-            if not (0 <= z < len(to["cells"]) and 0 <= x < len(to["cells"][z]) and to["cells"][z][x] == "."):
+            if not (0 <= z < len(to["cells"]) and 0 <= x < len(to["cells"][z]) and to["cells"][z][x] in ".~"):
                 faults.append("%s arrives on a cell of %s that is not walked" % (door["id"], door["to"]))
             if not any(d["to"] == data["zone"] for d in to["doors"]):
                 faults.append("%s leads to %s, which has no door back" % (door["id"], door["to"]))

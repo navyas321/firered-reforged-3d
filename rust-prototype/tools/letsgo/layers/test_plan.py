@@ -112,3 +112,9 @@ def test_a_place_on_two_zones_is_laid_part_by_part(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     low = json.loads((tmp_path / "lg" / "layers" / "made005.json").read_text(encoding="utf-8"))
     assert low["firered"] == "made_long"
+
+
+def test_a_door_may_arrive_on_water():
+    """Seafoam: one is put down in the current."""
+    zones = {z: dict(made_zone(z, to, [1, 1]), cells=["#####", "#~..#", "#...#", "##.##"]) for z, to in (("made001", "made002"), ("made002", "made001"))}
+    assert plan._door_faults(zones) == []
