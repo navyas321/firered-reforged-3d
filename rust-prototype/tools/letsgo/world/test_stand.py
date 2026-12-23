@@ -95,3 +95,25 @@ def test_a_way_lets_go_has_no_door_for_gets_its_own_door_in_the_wall_north_of_th
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['hall']
     (door,) = json.loads((world / 'models' / 'hall.json').read_text())['pieces']
     assert (door['at'], door['turn'], door['scale']) == ([2.5, 0.0, 1], 0, [1, 1, 1])
+
+
+def test_each_cell_s_highest_solid_point_leaves_out_walked_ground_water_and_grass():
+    """D-1561: the camera never stands inside a solid piece: the zone's file says how high each cell is solid."""
+    cells, heights = ['.#.', '...'], [[0, 0, 0], [50, 0, 0]]
+    quad = lambda x, z, y, shader: (shader, [(x + 0.1, y, z + 0.1), (x + 0.9, y, z + 0.1), (x + 0.5, y, z + 0.9)])
+    triangles = [
+        quad(1, 0, 2.5, 'FieldTreeShader04'),                    # a crown on its shut cell
+        quad(0, 0, 0.0, 'FieldGroundShader01'),                  # walked ground: not solid
+        quad(0, 0, 0.0, 'FieldCliffShader01'),                   # nothing above the floor
+        quad(2, 0, 1.7, 'FieldTreeShader04'),                    # a crown over a walked cell counts for it
+        quad(2, 1, 3.0, 'FieldWaterShader01'), quad(2, 1, 3.0, 'FieldGrassShader02'),
+        quad(0, 1, 0.55, 'FieldObjectShader'),                   # within a tenth of its raised floor
+        ('FieldCliffShader01', [(1.3, 0.0, 1.5), (1.7, 0.0, 1.5), (1.5, 1.4, 1.5)]),      # a face standing on edge
+    ]
+    assert stand.solids(cells, heights, triangles) == [[1, 0, 250], [2, 0, 170], [1, 1, 140]]
+
+
+def test_a_shut_cell_s_raised_ground_is_solid_at_its_top():
+    cells, heights = ['.#'], [[0, 200]]
+    top = [('FieldGroundShader01', [(1.1, 2.0, 0.1), (1.9, 2.0, 0.1), (1.5, 2.0, 0.9)])]
+    assert stand.solids(cells, heights, top) == [[1, 0, 200]]

@@ -4,6 +4,7 @@ import os
 import json
 import math
 import struct
+import shutil
 
 import pytest
 from PIL import Image
@@ -11,6 +12,8 @@ from PIL import Image
 import make_materials
 import made_buildings
 import make_zone
+import made_land
+import made_gates
 from test_door_leaves import clip as door_clip, fixed_trans, rot_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
@@ -411,7 +414,8 @@ def test_a_shut_cell_says_the_top_of_what_stands_in_it(tmp_path, monkeypatch):
     zone = dict(origin=[0, 0], width=4, height=3, cells=['....', '.##.', '....'], heights=[[0] * 4] * 3, source=dict(pack='made/up'))
     (tmp_path / 'zones' / 'A.json').write_text(json.dumps(zone))
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
-    assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]])
+    # D-1561: the file also says how high each cell is solid (`solid`), the roof and the table over the walked cell too
+    assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]], solid=[[1, 1, 80], [2, 1, 300], [3, 1, 80]])
 
 
 def test_a_step_of_a_moving_object_is_a_clip_named_start_or_end(tmp_path):
@@ -1195,3 +1199,147 @@ def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tm
     monkeypatch.setattr(make_zone, 'footprint', lambda tree: 1.0)
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
     assert dress['floor']['ground'] != dress['floor']['path'] and dress['floor']['path'] in files
+
+
+def test_a_ground_s_second_picture_and_blend_picture_are_marked_to_be_laid(tmp_path):
+    """Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex."""
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200)):
+        data += struct.pack('<3f2f4f', x, 0, z, 0.25, 0.75, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    slots = (('GrassTex01', 'grass'), ('GrassTex02', 'grass2'), ('GroundTex01', 'soil'), ('GroundTex02', 'soil2'), ('GrassBlendTex', 'noise'))
+    made = []
+    for names in (slots, slots[:1] + slots[2:3]):      # all five, then a ground with neither second picture nor blend picture
+        model = dict(textures=[n for _, n in names], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                     materials=[dict(name='lawn', shader='FieldGroundShader01', maps=[(s, i) for i, (s, _) in enumerate(names)], switches={}, values={}, colors={})],
+                     meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='lawn', shader='FieldGroundShader01', switches={}, values={}, colors={}, render={},
+                         maps=[dict(slot=s, picture=p, sampler={}) for s, p in names])]
+        tex = folder(tmp_path / ('tex%d' % len(names)), grass=(40, 140, 40, 255), grass2=(90, 160, 40, 255), soil=(180, 130, 60, 255), soil2=(190, 140, 60, 255),
+                     noise=(128, 128, 128, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / ('world%d' % len(names))), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        made.append([j['materials'][p['material']]['extras']['lg'].get('mix') for p in j['meshes'][0]['primitives']])
+    assert made == [[1, 2], [None, None]]
+
+
+def test_a_path_s_side_against_grass_is_a_leaf_edged_strip_of_let_s_go_s_blend_picture(tmp_path):
+    """Added places' paths ended in a straight line: Let's Go opens the soil over the grass along each path side by its mask's leaf band."""
+    maps = (('GrassTex01', 'grass'), ('GroundTex01', 'soil'), ('BlendTex', 'holes'))
+    textures = [n for _, n in maps]
+    material = dict(name='road', shader='FieldGroundShader01', maps=[(s, i) for i, (s, _) in enumerate(maps)], switches={}, values={'UV_tex02': 2}, colors={})
+    settings = [dict(name='road', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in maps])]
+    tex = folder(tmp_path / 'tex', grass=(40, 140, 40, 255), soil=(180, 130, 60, 255), holes=(255, 255, 255, 128))
+    model = made_land.path_tile(0, textures, [material], 1 | 4, 1.0)      # grass west and east
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 1, 1)})[0])
+    ground, soil = j['meshes'][0]['primitives']
+    assert j['materials'][soil['material']]['extras']['lg']['soil_mask'] == 1
+    at = list(zip(rows(soil['attributes']['POSITION']), rows(soil['attributes']['TEXCOORD_1'])))
+    out = {(round(p[0], 2), round(p[2], 2)) for p, uv in at if uv[1] == pytest.approx(0.09)}
+    assert out == {(-0.5, -0.5), (-0.5, 0.5), (0.5, -0.5), (0.5, 0.5)}
+    inner = [uv[1] for p, uv in at if (round(p[0], 2), round(p[2], 2)) == (0.0, 0.0)]
+    assert len(inner) == 4 and inner == pytest.approx([0.01] * 4)
+    south = [uv[1] for p, uv in at if (round(p[0], 2), round(p[2], 2)) in ((-0.5, 0.5), (0.5, 0.5))]
+    assert south.count(pytest.approx(0.01)) == 2, 'the south side meets no grass: its corners are soil there'
+
+
+def test_a_path_cell_takes_the_tile_whose_strips_meet_its_grass(tmp_path):
+    zone = dict(cells=['...', '...', '.#~'], floor=['apa', 'ppa', 'aaa'], floor_kinds=dict(a='grass', p='path'))
+    dress = dict(floor={'ground': 'g', 'path': 'p0'}, wall='w', path_sides={m: 'p%d' % m for m in range(1, 16)})
+    at = {(r['at'][0], r['at'][2]): r['model'] for r in make_zone.dressed(zone, dress)}
+    assert at[1.5, 0.5] == 'p%d' % (1 | 4), 'grass west and east, path south, the zone ends north'
+    assert at[0.5, 1.5] == 'p%d' % (2 | 8), 'grass north and south'
+    assert at[1.5, 1.5] == 'p%d' % (4 | 2), 'grass east, a wall south, path north and west'
+
+
+def test_the_route_s_dress_makes_a_path_tile_for_every_set_of_grass_sides(tmp_path, monkeypatch):
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    entry = dict(table['kinds']['route'], tree=dict(trunk='trunk', crown='crown'))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['route'], kinds=dict(route=entry))))
+    floor = dict(name=entry['floor'], shader='FieldGroundShader01', maps=[('BlendTex', 0)], values={'UV_tex02': 2})
+    model = dict(materials=[floor] + [dict(name=n) for n in (entry['path'], 'trunk', 'crown')], textures=[])
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (repr(built).encode(), []))
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    monkeypatch.setattr(make_zone, 'one_tree', lambda *a: ('tree', (0, 0), 0.0))
+    monkeypatch.setattr(make_zone, 'footprint', lambda tree: 1.0)
+    dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
+    assert sorted(dress['path_sides']) == list(range(1, 16)) and len(set(dress['path_sides'].values())) == 15
+    assert set(dress['path_sides'].values()) <= files and dress['wall_scale'] == 1
+
+
+def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell():
+    """22 arrow doors of the added towns and routes stood as bare openings: a dark doorway of Let's Go's stands beyond the cell, open to it."""
+    zone = dict(zone='isle', kind='route', cells=['.' * 8] * 8, heights=[[50] * 8] * 8, doors=[
+        dict(id='isle:door:0', cells=[[3, 6], [4, 6]], dir='south', to='far'),
+        dict(id='isle:door:1', cells=[[1, 3]], dir='west', to='far'),
+        dict(id='isle:door:2', cells=[[5, 2]], dir=None, to='far')])
+
+    class Doors:
+        def doorway(self):
+            return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='route')}, Doors())
+    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
+                                                             ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
+    assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
+
+
+def test_one_piece_is_the_smallest_run_of_a_material_s_faces_that_share_corners():
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200), (900, 900), (1000, 900), (900, 1000), (1000, 1000)):
+        data += struct.pack('<3f', x, 30.0, z)
+    model = dict(materials=[dict(name='doorway01_com')], textures=[], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5, 4, 6, 5])], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    found, (mx, mz), low = make_zone.one_piece(model, 'doorway01_com')
+    assert found['meshes'][0]['polys'][0]['faces'] == [0, 1, 2] and (mx, mz, low) == (1.5, 1.5, 0.3)
+    assert make_zone.one_piece(model, 'no_such') is None
+
+
+def test_a_zone_s_solid_heights_are_read_from_its_written_model_and_its_placed_pieces(tmp_path):
+    world = tmp_path / 'world'
+    (world / 'pieces').mkdir(parents=True)
+    wall = made_land.path_tile(0, [], [dict(name='m', shader='FieldObjectShader', maps=[], switches={}, values={}, colors={})], 0, 1.0)
+    settings = [dict(name='m', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[])]
+    data, _ = make_zone.zone_glb(wall, settings, make_zone.Pictures(str(world), str(tmp_path)), 'piece', {'piece': (0, 0, 1, 1)})
+    (world / 'pieces' / 'a.glb').write_bytes(data)
+    zone = dict(cells=['...', '...'], heights=[[0] * 3] * 2)
+    rows = [dict(model='pieces/a.glb', at=[2.5, 1.5, 0.5], turn=90, scale=[1, 1, 1])]
+    assert make_zone.solid_of(str(world), zone, None, rows) == [[2, 0, 150]]
+    assert make_zone.solid_of(str(world), zone, 'pieces/a.glb', []) == []      # as the zone's own model it lies at the origin, at the floor
+
+
+def test_a_market_stall_s_two_poles_carry_its_awning_cloth():
+    """Two Island's stall stood as two bare posts: FireRed draws a yellow awning from them over the two rows behind (R15: made by rule)."""
+    walls = ['      ', '      ', ' i  i ']
+    zone = dict(zone='isle', walls=walls, heights=[[20] * 6] * 3)
+    asked = []
+
+    class Rule:
+        def by_rule(self, kind, length=1):
+            asked.append((kind, length))
+            return 'pieces/%s%d.glb' % (kind, length), set(), 0, True
+
+        def part(self, *a):
+            return None
+    rows, files, taken = make_zone.goods(zone, Rule(), lambda line: None)
+    assert ('awning', 4) in asked
+    assert [r for r in rows if r['model'] == 'pieces/awning4.glb'] == [dict(model='pieces/awning4.glb', at=[3.0, 0.2, 1.75], turn=0, scale=[1, 1, 1])]
+    assert 'pieces/awning4.glb' in files and taken == {(1, 2), (4, 2)}, 'the cloth takes no cell: it hangs over walked ones'
+
+
+def test_the_awning_is_a_cloth_at_the_poles_height_with_an_edge_in_front():
+    model, _, folder_ = made_gates.own('awning', 4)
+    shutil.rmtree(folder_)
+    assert [m['name'] for m in model['materials']] == ['awning_cloth', 'awning_edge']
+    assert made_gates.parts('awning', 4) == [('awning_cloth', (-2.0, 2.0, 1.25, 1.33, -0.75, 0.75)), ('awning_edge', (-2.0, 2.0, 1.07, 1.25, 0.69, 0.75))]

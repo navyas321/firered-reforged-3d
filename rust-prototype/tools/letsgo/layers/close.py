@@ -1,6 +1,7 @@
 """A gate Let's Go's ground is walked round is widened to the gap (D-1546's path check, LEAKS): the fewest cells that part a way from
 what FireRed keeps behind the gate, near the gate, added to what shuts there and opens with it."""
 import json
+import copy
 import itertools
 import os
 from collections import deque
@@ -127,10 +128,51 @@ def _touches(cell, region):
     return cell in region or any((cell[0] + dx, cell[1] + dy) in region for dx, dy in STEPS)
 
 
+def _walk(floor, sources, sinks, shun, pads=()):
+    """The cells of a shortest walk from `sources` to `sinks` over `floor` that touches no `shun` cell; empty where there is none."""
+    beside = {(x + dx, y + dy) for x, y in shun for dx, dy in STEPS} | set(shun)
+    back = {c: None for c in sorted(sources)}
+    queue = list(back)
+    for c in queue:
+        if c in sinks:
+            out = set()
+            while c is not None:
+                out.add(c)
+                c = back[c]
+            return out
+        for to in [(c[0] + dx, c[1] + dy) for dx, dy in STEPS] + [b for a, b in pads if a == c]:
+            if to in floor and to not in back and (to not in beside or to in sinks):
+                back[to] = c
+                queue.append(to)
+    return set()
+
+
+def _rewalk(layer, actor, was, to, floor):
+    """A walking person moved from `was` to `to`: the walks laid from his cell start at the new one (a short one takes its own steps from
+    there, another still ends where it did). -> whether every one can be walked; nothing is changed where not."""
+    new = []
+    for walk in layer.get("walks", []):
+        if walk.get("actor") != actor or walk.get("kind") == "still":
+            continue
+        for end in walk.get("ends", []):
+            if tuple(end["from"]) != was:
+                continue
+            at = tuple(end["to"])
+            if walk["kind"] == "short":
+                at = (at[0] + to[0] - was[0], at[1] + to[1] - was[1])
+            if at not in floor or (_walk(floor, {was}, {tuple(end['to'])}, ()) and not _walk(floor, {to}, {at}, ())):  # as walkable as before
+                return False
+            new.append((end, {"from": list(to), "to": list(at)}))
+    for end, now in new:
+        end.update(now)
+    return bool(new)
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
     got = _holders(case)
+    got_held = bool(got)  # walls that cannot be had leave it to those who hold it
     held_by_nothing = not got  # then only what FireRed has for good can part the ways
     now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
@@ -143,6 +185,12 @@ def widen_one(case):
         joined = [g for g in members if g & linked]
         members = [g for g in members if not g & linked] + [set().union(*joined)]
     members = sorted(sorted(g) for g in members)
+    # ways FireRed never joins inside the place, whatever is held, are walled apart for good: no gate, and nobody is moved for it
+    never = case.get("never", ())
+    walled = bool(never) and len(members) > 1 and all(all((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
+    if walled and not held_by_nothing:
+        held_by_nothing, now, take = True, [], None
+        floor = case["floor"] | set(got[0])
     stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
     cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
@@ -154,45 +202,53 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
-    left, more = [], set()
     pads = case.get("pads", ())
-    for i, mine in enumerate(cells):
-        others = apart[i] - mine
-        got = cut(floor - more, mine, others, weight, pads)
-        if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
-            far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay}
-            got = cut(floor - more, mine, others, far, pads)
-        if got is None:  # only a cell a thing stands on parts them: the gate takes it, and the thing is moved to its side below
-            under = {tuple(c) for i, c in layer["cells"].items() if i.startswith(("npc", "sign", "hidden")) and i not in case["people"]} - at_ways
-            got = cut(floor - more, mine, others, weight | {c: 5000 for c in under & floor}, pads)
-        if got is None:
-            left.append("no cells part %s from the other ways" % ", ".join(members[i]))
-            continue
-        # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
-        moved = case["things"].items() if take or held_by_nothing else ()
-        for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
-            if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+    through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
+    for _ in range(4):
+        left, more = [], set()
+        free = {c: w for c, w in weight.items() if c not in through}
+        for i, mine in enumerate(cells):
+            mine = mine | {c for c in through if any(_walk(through, stood[w], {c}, ()) for w in members[i])}
+            others = apart[i] - mine
+            got = cut(floor - more, mine, others, free, pads)
+            if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
+                far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay - through}
+                got = cut(floor - more, mine, others, far, pads)
+            if got is None:  # only a cell a thing stands on parts them: the gate takes it, and the thing is moved to its side below
+                under = {tuple(c) for i, c in layer["cells"].items() if i.startswith(("npc", "sign", "hidden")) and i not in case["people"]} - at_ways
+                got = cut(floor - more, mine, others, free | {c: 5000 for c in (under & floor) - through}, pads)
+            if got is None:
+                left.append("no cells part %s from the other ways" % ", ".join(members[i]))
                 continue
-            own_side = mine | ({tuple(layer["cells"][ident])} & floor)
-            x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
-            kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
-            if kept is not None:
-                mine, got = own_side, kept
-        for ident, reaching in sorted(moved):  # what FireRed keeps from this side and Let's Go already has beyond the gap
-            if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
-                continue
-            x, y = layer["cells"][ident]
-            beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
-            wider = cut(floor - more, mine, beyond, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
-            if wider is not None:
-                others, got = beyond, wider
-        more |= got
+            # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
+            moved = case["things"].items() if take or held_by_nothing else ()
+            for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
+                if not set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):
+                    continue
+                own_side = mine | ({tuple(layer["cells"][ident])} & floor)
+                x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
+                kept = cut(floor - more, own_side, others, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                if kept is not None:
+                    mine, got = own_side, kept
+            for ident, reaching in sorted(moved):  # what FireRed keeps from this side and Let's Go already has beyond the gap
+                if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
+                    continue
+                x, y = layer["cells"][ident]
+                beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
+                wider = cut(floor - more, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                if wider is not None:
+                    others, got = beyond, wider
+            more |= got
+        lost = [(a, b) for g in members for a, b in itertools.permutations(g, 2) if b in case["connected"][a]
+                and _walk(floor, stood[a], stood[b], (), pads) - through and not _walk(floor - more, stood[a], stood[b], (), pads)]
+        if not lost:
+            break
+        for a, b in lost:
+            through |= _walk(floor, stood[a], stood[b], set().union(set(), *(stood[w] for w in ways if w not in (a, b) and b not in case["connected"][w])), pads) or _walk(floor, stood[a], stood[b], (), pads)
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
-        never = case.get("never", ())
-        walled = bool(never) and all(any((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
         if not more or not walled and any(not shut_for_good(c) for c in more):
-            return ["nothing of the layer holds it"]
+            return widen_one(dict(case, never=())) if walled and got_held else ["nothing of the layer holds it"]
     if held_by_nothing:  # walled for good
         stood = {c: shut_for_good(c) or "wall" for c in more}
     elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
@@ -246,7 +302,7 @@ def widen_one(case):
     walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
     for ident, reaching in sorted(case["things"].items()):
-        if ident in case["people"] or ident.startswith(("trigger", "warp")):
+        if ident in case["people"] or ident in case.get("under", {}) or ident.startswith(("trigger", "warp")):
             continue
         at = tuple(layer["cells"][ident])
         own = [i for i, g in enumerate(members) if set(g) & reaching]
@@ -258,18 +314,90 @@ def widen_one(case):
         fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)]
         if not fits:
             left.append("%s has no cell on its own side" % ident)
-        elif ident in walkers:
-            left.append("%s walks and stands on the wrong side" % ident)
         else:
-            cell = min(fits, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            fits.sort(key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            cell = next((c for c in fits if ident not in walkers or _rewalk(layer, int(ident[4:]), at, c, case["floor"] | set(now))), None)
+            if cell is None:
+                left.append("%s walks and stands on the wrong side" % ident)
+                continue
             layer["cells"][ident] = list(cell)
             taken.add(cell)
     return left
 
 
+def _shut(case, layer):
+    """What of a layer is shut while the case's thing is not held."""
+    cells = {tuple(c) for c in layer.get("trees", [])} if case["kind"] == "cut" else set()
+    cells |= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    if case.get("gate") == case["kind"]:
+        cells |= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    cells |= {tuple(c) for line in layer.get("triggers", []) if set(line["events"]) & case["lines"] for c in line["cells"]}
+    cells |= {tuple(layer["cells"][i]) for i in list(case["people"]) + [t for t in case["lines"] if t in layer.get("cells", {})]}
+    return cells
+
+
+def _lost(case, layer, was=()):
+    """What FireRed reaches with the thing not held that the layer's plan does not: ways from ways, things from ways."""
+    open_floor, pads = (case["floor"] | set(was)) - _shut(case, layer), case.get("pads", ())  # `was`: where the holders stood
+    at = {}
+    for way, cells in case["ways"].items():
+        at[way] = set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells))
+    out = set()
+    for way, cells in at.items():
+        far = _flood(open_floor, cells, pads)
+        out |= {(way, b) for b in case["connected"].get(way, ()) if b != way and at.get(b) and not any(_touches(c, far) for c in at[b])}
+        out |= {(way, i) for i, reaching in case["things"].items() if way in reaching and i in layer["cells"] and i not in case["people"] and i not in case["lines"] and i not in case.get("under", {}) and not _touches(tuple(layer["cells"][i]), far)}
+    return out
+
+
+def _orphans(case, before, after, was):
+    """THE rule for every wall: with all open (the case's gate, trees, lines and holders gone), what the plan reached from a way before the
+    walls is still reached after them: every way from every way FireRed joins to it, every thing from some way. -> what is not."""
+    walls = [{tuple(b["cell"]) for b in layer.get("blocked", [])} for layer in (before, after)]
+    if walls[1] <= walls[0]:
+        return set()
+    full = case["floor"] | set(was) | _shut(case, before) | _shut(case, after)
+    pads, never = case.get("pads", ()), case.get("never", ())
+    at = {way: set().union(set(), *(({c} & full) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & full) for c in cells)) for way, cells in case["ways"].items()}
+    far = [{way: _flood(full - shut, cells, pads) for way, cells in at.items()} for shut in walls]
+    out = set()
+    for a in at:
+        for b in at:
+            if a != b and "never" in case and (a, b) not in never and not ((b, a) in never and b not in case["connected"].get(a, ())) and any(_touches(c, far[0][a]) for c in at[b]) and not any(_touches(c, far[1][a]) for c in at[b]):
+                out.add(b)
+    for i in case["things"]:
+        if i not in case["ways"] and i in before.get("cells", {}):
+            reached = [any(_touches(tuple(layer["cells"][i]), region) for region in far[k].values()) for k, layer in enumerate((before, after))]
+            if reached[0] and not reached[1]:
+                out.add(i)
+    return out
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
-    return [(case["place"], case["kind"], why) for case in cases for why in widen_one(case)]
+    out = []
+    for case in cases:
+        before = copy.deepcopy(case["layer"])
+        was = {tuple(before["cells"][i]) for i in case["people"]}
+        had = _lost(case, before, was)
+        # walls first; where one would shut something for good, the gate takes every cell (it opens with its flag); else the leak stays
+        first = set()
+        for attempt in (case, dict(case, never=(), fr_shut=lambda cell: None)):
+            why = widen_one(attempt)
+            for ident, who in case.get("under", {}).items():
+                case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
+            orphaned = _orphans(case, before, case["layer"], was)
+            lost = _lost(case, case["layer"], was) - had
+            if not orphaned and not lost and (not first or case["layer"] != before):
+                out += [(case["place"], case["kind"], one) for one in why]
+                break
+            first = first or set(orphaned or {i for _, i in lost})
+            case["layer"].clear()
+            case["layer"].update(copy.deepcopy(before))
+        else:
+            what = sorted(first)[:3]
+            out.append((case["place"], case["kind"], "not widened: it would shut what FireRed reaches, left open (%s for good)" % ", ".join(what)))
+    return out
 
 
 def approach(layer, place, walked):
@@ -295,6 +423,23 @@ def approach(layer, place, walked):
                 have.add((x, y))
 
 
+def underfoot(place, layer, people):
+    """What FireRed hides under one who holds: {its event: his}. It lies where he is laid."""
+    at = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", [])}
+    under = {"hidden:%d,%d" % tuple(h["at"]): at.get(tuple(h["at"])) for h in place.get("hidden_items", [])}
+    return {ident: who for ident, who in under.items() if who in people and ident in layer["cells"]}
+
+
+def own_walls(layer, zone):
+    """Out of doors a wall on open ground is the place's own tree, in water its rock."""
+    if zone.get("kind") not in ("town", "route"):
+        return
+    for row in layer.get("blocked", []):
+        if row["what"] == "wall":
+            x, z = row["cell"]
+            row["what"] = "rock" if zone["cells"][z][x] == "~" else "tree"
+
+
 def lay(world, maps):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import held
@@ -318,8 +463,10 @@ def lay(world, maps):
     held.leaks(maps, zones, layers, gates, cases)
     for case in cases:
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
+        case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
     left = widen(cases)
     for layer in layers:
+        own_walls(layer, zones[layer["zone"]])
         rows = zones[layer["zone"]]["cells"]
         shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
         approach(layer, maps[layer["firered"]], {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - shut)

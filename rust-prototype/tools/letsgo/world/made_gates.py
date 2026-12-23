@@ -9,7 +9,7 @@ from PIL import Image
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_rim': (110, 94, 76, 255), 'hole_dark': (16, 12, 14, 255), 'stall_pole': (156, 116, 150, 255)}
+OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_rim': (110, 94, 76, 255), 'hole_dark': (16, 12, 14, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
 
@@ -26,6 +26,8 @@ def parts(kind, length):
         return [('hole_rim', (-0.44, 0.44, 0.0, 0.012, -0.44, 0.44)), ('hole_dark', (-0.34, 0.34, 0.012, 0.016, -0.34, 0.34))]
     if kind == 'stall_pole':      # a market awning's thin post
         return [('stall_pole', (-0.06, 0.06, 0.0, 1.25, -0.06, 0.06))]
+    if kind == 'awning':      # a market stall's cloth at its poles' height, its edge hanging in front; its middle a quarter cell north of them
+        return [('awning_cloth', (a, b, 1.25, 1.33, -0.75, 0.75)), ('awning_edge', (a, b, 1.07, 1.25, 0.69, 0.75))]
     if kind == 'dress_floor':
         return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
     if kind == 'dress_wall':
