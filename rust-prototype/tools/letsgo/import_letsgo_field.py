@@ -6474,6 +6474,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         built = sevii_built(fm, world_fit.building_boxes(building_tris), gate_cells)
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps, world_fit.building_plan(building_tris)))
         rock_cells = made_rock_cells(fm, built)
+        open_ = cave_plan.open_falls(fm, lambda x, z: terrain.sample(res, grid, x, z))     # FireRed's falling water, never lawn
+        if open_:
+            work = os.path.join(models.work, 'sevii')
+            os.makedirs(work, exist_ok=True)
+            entries_out.append(sevii_fall_sheet(out, mid, models, stand[0]['rec']['area'], open_, work))
+            log(f"{mid}: {len(open_)} waterfall(s) one walks round: a sheet of water on the cells")
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
