@@ -722,6 +722,14 @@ impl Field {
     pub fn entering(&self) -> bool {
         self.entering
     }
+    /// The label the running script's next command lies after, for a log; empty with no script.
+    pub(super) fn standing_at(&self) -> String {
+        let Some(pc) = self.vm.as_ref().and_then(|v| v.pc) else { return String::new() };
+        match self.data.labels.iter().filter(|(_, at)| **at <= pc).max_by_key(|(label, at)| (**at, (*label).clone())) {
+            Some((label, at)) => format!("{label}+{:#x}", pc - at),
+            None => format!("{pc:#x}"),
+        }
+    }
     /// The number of the trainer a person's script battles (None where it battles nobody): what a high flyer's landing question reads
     /// to know who has not yet been fought and watches the way (flight_field.rs, FL-10).
     pub(super) fn trainer_of(&self, script: &str) -> Option<u16> {
@@ -8831,10 +8839,19 @@ pub(crate) mod trainer_battle_tests {
 
     #[test]
     fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
+        sees_and_walks_up(firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap());
+    }
+
+    #[test]
+    fn a_trainer_of_a_made_zone_sees_the_player_and_walks_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        sees_and_walks_up(firered_native_prototype::made_grids::laid(&world, &["viridian_forest"], firered_native_prototype::Cell(1, 1)));
+    }
+
+    fn sees_and_walks_up(world: firered_native_prototype::World) {
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = Session::open(Default::default(), false, &mut game, &world);
-        let mut field = Field::new(0);
+        let mut field = Field::new(0).on(&world);
         field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
         let (i, sight) = field
             .actors
@@ -12643,6 +12660,8 @@ mod songs_reach_the_music_tests {
         assert_eq!(left_after_a_step(&laid, "safari_zone_center"), start, "the layer says no step here");
         assert_eq!(left_after_a_step(&laid, "safari_zone_east"), start - 1, "counted on a map the layer says nothing of");
         assert_eq!(left_after_a_step(&world, "safari_zone_center"), start - 1, "and counted with no layer");
+        let made = firered_native_prototype::made_grids::laid(&world, &["safari_zone_center"], Cell(0, 0));
+        assert_eq!(left_after_a_step(&made, "safari_zone_center"), start - 1, "and counted on a made zone");
     }
 
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).

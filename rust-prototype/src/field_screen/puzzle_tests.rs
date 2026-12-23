@@ -213,8 +213,48 @@ fn every_quiz_door_of_the_cinnabar_gym_opens_by_the_right_answer_or_the_trainer(
 /// switch runs it) opens it, sets the floor's variable to 100, and the barrier stays open on entering again.
 #[test]
 fn every_floor_switch_of_victory_road_opens_its_barrier_and_keeps_it_open() {
+    floor_switches(false);
+}
+
+#[test]
+fn a_floor_switch_opens_its_barrier_on_a_made_zone_and_keeps_it_open_on_entering_again() {
+    floor_switches(true);
+}
+
+/// The made world takes the old one's place, also as what the field loads a map afresh from (in the game it is the world from the start).
+fn made_world(app: &mut App, made: firered_native_prototype::World) {
+    app.world_mut().resource_mut::<Simulation>().world = made;
+    app.world_mut().resource_mut::<Field>().fixture = None;
+}
+
+/// A gate of a made-up zone that a script opens (`setmetatile`) is walkable, and shut again when the map is entered again, as FireRed
+/// loads its layout afresh (that it is drawn while shut and gone while open: zone_scene's gate tests).
+#[test]
+fn a_gate_a_script_opens_on_a_made_up_zone_is_shut_again_on_entering() {
+    let (car, gate) = ("silph_co_elevator".to_string(), Cell(5, 1));
+    let (mut app, dir) = rig("pallet", world().map("pallet").spawn, false, &[]);
+    std::mem::forget(dir);
+    let yard = firered_native_prototype::made_grids::yard(world());
+    made_world(&mut app, yard);
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    (sim.game.map, sim.game.position) = (car.clone(), Cell(4, 2));
+    enter_again(&mut app);
+    let open = |app: &App| app.world().resource::<Simulation>().world.map(&car).terrain_walkable(gate);
+    assert!(!open(&app), "shut as the zone is made");
+    app.world_mut().resource_mut::<Simulation>().world.maps.iter_mut().find(|m| m.id == car).unwrap().set_metatile(gate, 1, false);
+    assert!(open(&app), "opened: it is walked");
+    enter_again(&mut app);
+    assert!(!open(&app), "shut again on entering");
+}
+
+fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);
+        if made {
+            let laid = firered_native_prototype::made_grids::laid(&app.world().resource::<Simulation>().world, &[&id], Cell(0, 0));
+            made_world(&mut app, laid);
+            enter_again(&mut app);
+        }
         assert_eq!(cells_off(&app, &id, s.closed), Vec::<String>::new(), "{}: the barrier is up on entering", s.script);
         assert_ne!(var(&app, s.var), 100);
         run(&mut app, s.script, true);

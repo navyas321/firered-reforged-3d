@@ -1140,7 +1140,10 @@ impl Actors {
     /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
     pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
         let (at, facing) = self.displayed(id)?;
-        let standing = |a: &Actor| a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none();
+        // Only people are bodies a cell wide: a thing (a ball, a tree) stands where it is put and pushes nobody (BUG-f3d4a4ba).
+        let table = crate::people_models::table();
+        let standing = |a: &Actor| table.is_person(&a.object.graphics) && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0)
+            && a.walk.step.is_none();
         if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
             return Some((at, facing));
         }
@@ -1534,6 +1537,23 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// BUG-f3d4a4ba: the lab's three balls stand on three pedestals a little over half a cell apart. A thing is no body a cell wide:
+    /// drawn from its own cell (the layer's point is laid on top of that), it is never eased apart and it eases nobody.
+    #[test]
+    fn a_thing_is_never_eased_apart_and_eases_nobody() {
+        let object = |id: u16, x: i32, graphics: &str| serde_json::json!({"local_id": id, "at": [x, 11], "elevation": 3, "flag": 0,
+            "movement": 8, "graphics": graphics, "script": "", "trainer_type": 0, "trainer_sight": 0});
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "", "inanimate": [], "maps": {"lab": {"number": [0, 0], "script": "",
+            "objects": [object(5, 15, "OBJ_EVENT_GFX_ITEM_BALL"), object(6, 16, "OBJ_EVENT_GFX_ITEM_BALL"), object(7, 17, "OBJ_EVENT_GFX_ITEM_BALL"),
+                object(1, 14, "OBJ_EVENT_GFX_BOY")], "coords": [], "hidden": []}}})).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut actors = super::Actors::default();
+        actors.load(&data, "lab", &state, &[]).unwrap();
+        for (id, x) in [(5, 15.), (6, 16.), (7, 17.), (1, 14.)] {
+            assert_eq!(actors.displayed_apart(id).expect("drawn").0, [x, 11.], "object {id}");
+        }
+    }
+
     /// A shot run's people are a new game's: both sleeping SNORLAX are there, the free play load has neither, and a person the
     /// new game hides (OAK in PALLET TOWN) is in neither.
     #[test]
@@ -2577,12 +2597,24 @@ mod tests {
     /// with the badge but no Pokemon that knows CUT, the script ends at FireRed's one refusal.
     #[test]
     fn cut_on_a_tree_runs_the_script_removes_the_tree_for_the_visit_and_the_map_brings_it_back() {
+        cut_on(World::load(&crate::game_data("world.json")).unwrap(), Data::source(), Cell(0, 0));
+    }
+
+    #[test]
+    fn cut_on_a_made_zone_takes_the_tree_for_the_visit_and_entering_again_brings_it_back() {
+        let by = Cell(1, 1);
+        let world = crate::made_grids::laid(&World::load(&crate::game_data("world.json")).unwrap(), &["vermilion"], by);
+        let mut data = Data::source();
+        world.laid.as_deref().expect("laid").lay_actors(&mut data);
+        cut_on(world, data, by);
+    }
+
+    /// Vermilion's tree, `by` cells further than FireRed's on a made zone.
+    fn cut_on(world: World, data: Data, by: Cell) {
         use crate::field::{Host, Step};
-        let world = World::load(&crate::game_data("world.json")).unwrap();
-        let data = Data::source();
         let scripts = Scripts::source();
         let core = crate::core::Data::source();
-        let tree_cell = Cell(19, 24);
+        let tree_cell = Cell(19, 24).offset(by);
         // One visit: A on the tree; the party and the badge as given; yes to the question. Returns what the script did.
         struct Visit {
             asked: bool,
@@ -2645,7 +2677,7 @@ mod tests {
             mon.nickname = Some("SKY".into());
             state.party = vec![mon];
             let mut game = Game::new(&world, "vermilion");
-            game.position = Cell(19, 25);
+            game.position = Cell(19, 25).offset(by);
             game.facing = NORTH;
             game.field_scripts = true;
             let mut actors = Actors::default();

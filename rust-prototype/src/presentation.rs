@@ -7044,7 +7044,7 @@ pub(super) fn rebuild(
             let seat = under.filter(|(piece, _)| piece.stand && !n.is_doll() && people.row(&n.graphics).is_some_and(|r| r.kind == firered_native_prototype::people_models::Kind::Pokemon));
             let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
-            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
+            let mut ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
             let mut shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
             // D-1539: on a made zone a thing whose cell holds furniture stands on the model's top there; a layer's `shown` point says
             // where that rule cannot place it.
@@ -7052,6 +7052,8 @@ pub(super) fn rebuild(
             if zone {
                 let laid = s.world.laid.as_deref();
                 if let Some([x, y, z]) = laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                    // The point's own height: measured from the ground under the point, which every later frame adds again there.
+                    ground = scenery.ground(preferences.letsgo_scenery, &m.id, x - 0.5, z - 0.5);
                     (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
                 } else if !m.terrain_walkable(n.at) {
                     let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
