@@ -789,6 +789,57 @@ mod tests {
         assert_eq!(with_it(&mut app, true), (Some(-1.), false), "shut again: backwards");
     }
 
+    /// What stands of the made zones: each drawn root by its file, with where it stands.
+    fn standing(app: &mut App) -> Vec<(String, Entity, Vec3)> {
+        let w = app.world_mut();
+        let mut out: Vec<(String, Entity, Vec3)> = w.query_filtered::<(Entity, &SceneRoot, &Transform), With<ZonePiece>>().iter(w)
+            .map(|(e, r, t)| (r.0.path().map(|p| p.to_string()).unwrap_or_default(), e, t.translation)).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// A redraw of the zone one stands in (a script moved or turned somebody, shut or opened a cell, a person came or went) keeps its
+    /// model and pieces: they are not spawned again, and what moves on them goes on from where it stood.
+    #[test]
+    fn a_redraw_of_the_same_zone_keeps_its_model_and_pieces() {
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}, {"model": "pieces/tree.glb", "at": [9.5, 0, 4.5]}]}"#).unwrap();
+        });
+        let first = standing(&mut app);
+        assert_eq!(first.len(), 3, "the model and two pieces of one file");
+        app.update();
+        app.update();
+        assert_eq!(standing(&mut app), first);
+    }
+
+    /// The step over a seam: what was standing for both sides stays, moved to the new origin; nothing of the two is spawned again.
+    #[test]
+    fn a_step_over_a_seam_keeps_both_zones_standing() {
+        use crate::Simulation;
+        let dir = firered_native_prototype::TestPath::new(format!("zone-seam-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        for zone in ["pallet", "route1"] {
+            std::fs::write(dir.join("world").join("models").join(format!("{zone}.glb")), b"fixture").unwrap();
+        }
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, other, by) in [("pallet", "route1", Cell(0, -40)), ("route1", "pallet", Cell(0, 40))] {
+            let map = world.maps.iter_mut().find(|m| m.id == id).unwrap();
+            map.heights = vec![0.; map.width() * map.height()];
+            map.connections.clear();
+            map.joined = vec![(other.to_string(), by)];
+        }
+        let (mut app, _dir) = five_frames_of(world, "pallet", Default::default(), dir);
+        let before = standing(&mut app);
+        assert_eq!(before.len(), 2);
+        app.world_mut().resource_mut::<Simulation>().game.map = "route1".into();
+        app.update();
+        let after = standing(&mut app);
+        assert_eq!(after.iter().map(|s| (&s.0, s.1)).collect::<Vec<_>>(), before.iter().map(|s| (&s.0, s.1)).collect::<Vec<_>>(), "the same roots");
+        for (now, was) in after.iter().zip(&before) {
+            assert_eq!(now.2 - was.2, Vec3::new(0., 0., 40.), "{}: moved with the origin", now.0);
+        }
+    }
+
     #[test]
     fn the_made_world_is_named_from_the_asset_folder() {
         let dir = firered_native_prototype::TestPath::new(format!("zone-scene-{}", firered_native_prototype::test_run_id()));
