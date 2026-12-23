@@ -710,7 +710,8 @@ def past_levels(fm, maps, files, heights, sea):
     harbour sea (`water` of its height file), else the level of the nearest sample of its water (`sea` of `plan`, as for W2), else none
     (-inf: all of it is cut)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    cells = drawn_past(files, w, h) & past_water(fm, maps)
+    past = past_water(fm, maps)
+    cells = drawn_past(files, w, h) & past if past else set()      # (no water past the edge: no file is read for what is drawn there)
     out = {}
     for (x, z) in sorted(cells):
         if heights.get('water') is not None:
@@ -1605,7 +1606,7 @@ def lowest_water(files, heights):
     for path in files:
         if not os.path.exists(path):
             continue
-        for _, mat, t in world_fit.glb_triangles(path, materials=True):
+        for _, mat, t in world_fit.glb_triangles(path, materials=True, standing=False):
             if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
                 lows.append(min(v[1] for v in t))
     return min(lows) if lows else None
@@ -1993,7 +1994,7 @@ def pier_cells(files):
     """The cells the bridge pieces (a pier's deck, kind 'bridge') of these files cover, by their corners and middles."""
     out = set()
     for f in files:
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+        for _, mat, t in world_fit.glb_triangles(f, materials=True, standing=False):
             if scenery_kinds.kind((mat or '').split('|')[0]) == 'bridge':
                 out |= {area_rules.cell_of(v[0], v[2]) for v in list(t) + [tuple(sum(v[k] for v in t) / 3 for k in range(3))]}
     return out
