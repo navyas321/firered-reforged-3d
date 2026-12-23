@@ -424,6 +424,8 @@ def test_ways_firered_joins_through_a_gate_house_are_one_side():
 
 
 def test_a_gate_house_joins_the_two_doors_of_the_road():
-    road = {"warps": [{"at": [1, 1], "map": "made_gate_1f"}, {"at": [2, 9], "map": "made_gate_1f"}, {"at": [3, 3], "map": "made_house"}]}
-    maps = {"made_gate_1f": {"warps": [{"at": [0, 0], "map": "made_road"}]}, "made_house": {"warps": [{"at": [0, 0], "map": "made_road"}]}}
-    assert held.round_ways(road, maps) == {"warp:1,1": {"warp:2,9"}, "warp:2,9": {"warp:1,1"}}
+    road = {"warps": [{"at": [1, 1], "map": "made_gate_1f", "to": [0, 0]}, {"at": [2, 9], "map": "made_gate_1f", "to": [2, 0]},
+                      {"at": [8, 8], "map": "made_gate_1f", "to": [0, 2]}, {"at": [3, 3], "map": "made_house", "to": [0, 0]}]}
+    # the house's top corridor joins the first two doors; a wall row parts it from the third (Route 16's house: two corridors)
+    house = {"tiles": [[0] * 3] * 3, "cells": [0, 0, 0, 0x400, 0x400, 0x400, 0, 0, 0]}
+    assert held.round_ways(road, {"made_gate_1f": house, "made_house": house}) == {"warp:1,1": {"warp:2,9"}, "warp:2,9": {"warp:1,1"}}

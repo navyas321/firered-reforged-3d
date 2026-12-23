@@ -333,3 +333,12 @@ def test_a_road_block_whose_man_a_script_places_shuts_the_whole_way():
     [line] = [l for l in checks._lines(anchors.events(maps["a"])) if l[0]["kind"] == "trigger"]
     assert checks.closers(maps["a"], line) == {(1, 1), (2, 1), (3, 1)} and checks.felled(maps["a"], line) == {(5, 1)}
     assert not any(y == 0 for _, y in anchors.distances(held.fr_world(maps, {}, set())[0]["a"][0], (0, 2), {}))
+
+
+def test_what_firered_reaches_through_a_gate_house_is_no_leak():
+    """Route 12: the south part is reached from the north way through the gate house, so Let's Go's open road gives nothing early."""
+    doors = [{"at": [0, 0], "map": "b_gate_1f", "to": [0, 0]}, {"at": [4, 0], "map": "b_gate_1f", "to": [1, 0]}]
+    maps = {"a": place("a", ["..#.."], npcs=[thing(1, 1, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0)], warps=doors), "b_gate_1f": place("b_gate_1f", [".."])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "npc:1": [1, 0], "npc:2": [3, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}
