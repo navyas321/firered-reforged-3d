@@ -126,19 +126,24 @@ fn lay_actors(map: &mut actors::Map, layer: &Layer, events: &[(Cell, Cell)]) {
     let mut lines = Vec::new();
     for coord in &mut map.coords {
         let id = event("trigger", coord.at);
-        if let Some(to) = layer.cells.get(&id).copied().or_else(|| plan_cell(&known, coord.at)) {
-            coord.at = to;
-        }
-        // A line of trigger cells fires on any cell of the zone's line: the same coord, once on each of them.
-        for line in layer.triggers.iter().filter(|t| t.events.contains(&id)) {
-            lines.extend(line.cells.iter().map(|&at| actors::Coord { at, ..coord.clone() }));
+        // On a line, cell k of it is event `k * events / cells`'s own (FORM.md): each cell fires one script.
+        let mine: Vec<Cell> = layer.triggers.iter().find_map(|t| {
+            let e = t.events.iter().position(|e| *e == id)?;
+            Some(t.cells.iter().enumerate().filter(|(k, _)| k * t.events.len() / t.cells.len() == e).map(|(_, c)| *c).collect())
+        }).unwrap_or_default();
+        match mine.split_first() {
+            Some((first, rest)) => {
+                coord.at = *first;
+                lines.extend(rest.iter().map(|&at| actors::Coord { at, ..coord.clone() }));
+            }
+            None => {
+                if let Some(to) = layer.cells.get(&id).copied().or_else(|| plan_cell(&known, coord.at)) {
+                    coord.at = to;
+                }
+            }
         }
     }
-    for extra in lines {
-        if !map.coords.iter().any(|c| c.at == extra.at && c.variable == extra.variable && c.value == extra.value) {
-            map.coords.push(extra);
-        }
-    }
+    map.coords.append(&mut lines);
 }
 
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
