@@ -138,3 +138,28 @@ def test_a_floor_fallen_to_is_come_into_where_the_ice_above_breaks():
     made = make.zone(below, {"floor": "f", "light": "l"})
     assert make.landings(above) == [(4, 3)]
     assert make.faults(below, made) == [] and make.faults(below, made, above=above) == []
+
+
+def test_a_place_the_story_gives_other_layouts_carries_each_form_s_cells():
+    """A tower floor made by rule for another kind of challenge: the same size, other walls."""
+    walls = list(CELLS)
+    walls[1 * W + 3] = 0x3400
+    z = make.zone(dict(PLACE, alt_layouts=[{"name": "knockout", "cells": walls, "behaviors": BEHAVIORS, "terrains": TERRAINS}]), {"floor": "f", "light": "l"})
+    assert z["forms"] == {"knockout": {"cells": ["######", "#..#..", "#~..v.", "#.....", "#....."]}}
+    assert "forms" not in make.zone(PLACE, {"floor": "f", "light": "l"})
+
+
+def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
+    from test_walks import build
+    field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("end",)]})
+    fr = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/cave"])
+    layer = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}), field)
+    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier"}]
+    assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
+
+
+def test_a_made_place_s_furniture_answers_on_its_own_cells():
+    behaviors = list(BEHAVIORS)
+    behaviors[3] = 0x81
+    fr = dict(PLACE, behaviors=behaviors)
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81}]

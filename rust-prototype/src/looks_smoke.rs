@@ -622,7 +622,7 @@ pub(super) fn drive(
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
     sound: Res<super::sound_device::SoundPlayer>,
-    parts: Query<(), With<move_look::LookPart>>,
+    parts: Query<(), Or<(With<move_look::LookPart>, With<super::made_play::MadeSprite>)>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
     (mats, draw, stars, view, catalog, boards, uploads, mips, asked): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>, Query<&super::battle_stage::BattleBoard>, Res<super::gpu_uploads::GpuUploads>, Option<Res<super::letsgo_material::MipWork>>, Query<(), With<crate::flat_check::PendingShot>>),

@@ -1,0 +1,7 @@
+{
+  "id": "moves-three-first",
+  "areas": "all",
+  "changes": "JUMP KICK and FLAMETHROWER are read from Let's Go's own files as Let's Go made them: their camera, their particles and their timing",
+  "gains": "JUMP KICK and FLAMETHROWER with Let's Go's own camera, particles and timing",
+  "at": "2.0.0"
+}

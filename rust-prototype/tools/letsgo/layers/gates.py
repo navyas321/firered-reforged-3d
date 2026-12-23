@@ -5,7 +5,8 @@ PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that
 NEAR = 2
 # What FireRed shows where Let's Go has no piece, by the place's second tileset: seat 2 makes it (nothing shuts unseen, nothing dropped).
 MAKES = {"cave": "rock_barrier", "mart": "counter", "vermilion_gym": "electric_beam", "silph_co": "shutter",
-         "cinnabar_gym": "gym_barrier", "pokemon_mansion": "mansion_gate", "pokemon_league": "league_door"}
+         "cinnabar_gym": "gym_barrier", "pokemon_mansion": "mansion_gate", "pokemon_league": "league_door",
+         "sevii_islands_123": "rock_barrier", "sevii_islands_67": "rock_barrier"}
 
 
 def made(tilesets):
