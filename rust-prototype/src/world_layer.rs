@@ -1036,6 +1036,67 @@ mod tests {
         assert_eq!(world.map("house").warps[0].map, "town");
     }
 
+    /// The template town's one way leads to the house, on a cell of behaviour `b`; the zone's door cell is stepped into from below.
+    fn sounds_out(b: u16) -> (World, Vec<&'static str>) {
+        let (zones, layers, mut present) = made();
+        present.maps[0].warps[0].map = "house".into();
+        present.maps[0].behaviors[9] = b;
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut game = crate::Game::new(&world, "town");
+        (game.position, game.previous) = (Cell(2, 1), ("town".into(), Cell(2, 1)));
+        let mut heard = Vec::new();
+        for i in 0..200 {
+            game.tick(&world, crate::Input { direction: (i < 12).then_some(crate::NORTH), run: false, interact: false });
+            heard.extend(game.step_sounds.drain(..));
+        }
+        assert_eq!(game.map, "house", "the way was taken");
+        (world, heard)
+    }
+
+    #[test]
+    fn a_way_that_is_firered_s_door_sounds_as_one() {
+        let (world, heard) = sounds_out(0x69);
+        assert_eq!(world.map("town").door_sounds, [Cell(2, 0)]);
+        assert!(heard.contains(&"door") && !heard.contains(&"exit"), "{heard:?}");
+        assert!(world.map("house").door_sounds.is_empty(), "the way back out is a mat");
+        let (world, heard) = sounds_out(0x60);
+        assert!(world.map("town").door_sounds.is_empty());
+        assert!(heard.contains(&"exit") && !heard.contains(&"door"), "{heard:?}");
+    }
+
+    #[test]
+    fn a_cave_s_floor_meets_wild_pokemon_on_the_zone_s() {
+        let cave = |b: u16| {
+            let (mut zones, layers, mut present) = made();
+            let house = zones.maps.iter_mut().find(|m| m.id == "mh").unwrap();
+            // One cell of water, one blocked.
+            (house.cells[4], house.behaviors[4], house.encounter_types[4]) = (1 << 12, 0x12, 2);
+            house.cells[5] |= BLOCKED;
+            (present.maps[1].behaviors[3], present.maps[1].encounter_types[3]) = (b, 1);
+            lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap()
+        };
+        let world = cave(0x08);
+        let house = world.map("house");
+        let at = |x, y| (house.encounter_type(Cell(x, y)), house.behavior(Cell(x, y)));
+        assert_eq!(at(0, 0), (1, 0x08), "a walked cell");
+        assert_eq!((at(0, 1), at(1, 1).0), ((2, 0x12), 0), "water keeps its own, a blocked cell has none");
+        assert_eq!(at(1, 2).0, 0, "no wild on a way out");
+        let world = cave(0x02);
+        assert_eq!(world.map("house").encounter_type(Cell(0, 0)), 0, "tall grass is the zone's own to say");
+    }
+
+    #[test]
+    fn fly_and_teleport_land_outside_the_center_s_door() {
+        let (zones, layers, mut present) = made();
+        (present.respawns[0].fly_map, present.respawns[0].fly_x, present.respawns[0].fly_y) = (Some("town".into()), 9, 1);
+        present.respawns[1].fly_map = Some("far".into());
+        let world = lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))]), &HashMap::new()).unwrap();
+        let out = world.map("house").warps.iter().find(|w| w.map == "town").unwrap().to;
+        let spot = &world.respawns[0];
+        assert_eq!((spot.fly_map.as_deref(), Cell(spot.fly_x, spot.fly_y)), (Some("town"), out));
+        assert_eq!(world.respawns[1].fly_map, None, "a place that is not in this world");
+    }
+
     #[test]
     fn people_and_signs_stand_on_the_layer_s_cells() {
         let world = laid_world();
