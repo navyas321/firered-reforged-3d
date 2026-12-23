@@ -4357,7 +4357,8 @@ mod picture_turn_tests {
         assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
         assert_eq!(gleam_of(&serde_json::json!({})), Vec4::ZERO);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert_eq!(shader.matches("+ gleam(in, pbr_input)").count(), 2, "on object shading and on the standard lighting");
+        // A flat shadow ramp (material-parts e) has a way of its own, and it keeps the highlight.
+        assert_eq!(shader.matches("+ gleam(in, pbr_input)").count(), 3, "on object shading, on a flat ramp's way and on the standard lighting");
         let body = shader.split("fn gleam(").nth(1).expect("gleam").split("\n}\n").next().unwrap();
         assert!(body.contains("lg.gleam.rgb * lg.gleam.w") && body.contains("t3_tex") && body.contains("t5_tex") && body.contains("l.open"), "{body}");
     }
@@ -4982,7 +4983,8 @@ mod ground_mix_tests {
         let of = |v: serde_json::Value| ground_mix(&v);
         assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("if (lg.kind == 1u && lg.white.w > 0.5) {"), "only a ground that says so");
+        // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
         assert!(shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
     }
