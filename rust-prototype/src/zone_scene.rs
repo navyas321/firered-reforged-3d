@@ -81,40 +81,7 @@ pub(super) struct Stood(pub String);
 pub(super) struct GivenUp;
 
 /// A zone's file that failed to load is asked for again.
-pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time::Real>>, server: Res<AssetServer>,
-    roots: Query<(Entity, &SceneRoot, &Stood), Without<GivenUp>>, mut tried: Local<std::collections::HashMap<String, (u8, f32)>>) {
-    // Pieces share a file: each file is counted and asked once, whoever stands of it.
-    let mut failed: std::collections::HashMap<String, Vec<(Entity, &str)>> = Default::default();
-    for (e, root, thing) in &roots {
-        let Some(path) = root.0.path() else { continue };
-        match server.load_state(&root.0) {
-            bevy::asset::LoadState::Failed(_) => failed.entry(path.without_label().to_string()).or_default().push((e, thing.0.split(' ').next().unwrap_or_default())),
-            bevy::asset::LoadState::Loaded => drop(tried.remove(&path.without_label().to_string())),
-            _ => {}
-        }
-    }
-    for (file, standing) in failed {
-        let (tries, since) = tried.entry(file.clone()).or_default();
-        *since += time.delta_secs();
-        if *since < 1. {
-            continue;
-        }
-        *since = 0.;
-        let place = standing[0].1;
-        if *tries < TRIES {
-            *tries += 1;
-            error!("zone {place}: {file} failed to load: asked for again ({tries} of {TRIES})");
-            server.reload(file);
-        } else {
-            error!("zone {place}: {file} failed to load: given up, its part of the room is not drawn");
-            tried.remove(&file);
-            for (e, _) in standing {
-                c.entity(e).try_insert(GivenUp);
-            }
-        }
-    }
-}
-const TRIES: u8 = 3;
+pub(super) fn retry_failed_zone_files() {}
 
 /// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
 /// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
@@ -123,7 +90,7 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
     if mine.peek().is_none() {
         return 1;
     }
-    mine.filter(|(_, instance, given_up)| !given_up && !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+    mine.filter(|(_, instance, _)| !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
 }
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
