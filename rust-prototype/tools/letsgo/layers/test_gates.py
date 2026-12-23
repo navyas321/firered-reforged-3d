@@ -72,3 +72,12 @@ def test_a_gate_says_what_is_true_when_it_is_open():
     when = {(1, 1): {"flag": 7, "set": True}, (2, 1): {"flag": 7, "set": True}, (5, 5): {"trainers": [3, 4]}}
     got = gates.lay({(1, 1): {1}, (2, 1): {1}, (3, 6): {1}}, [[1, 1, 1, 1], [2, 1, 2, 1], [3, 6, 3, 6]], {"spots": []}, walked, when=when)
     assert [g.get("opens") for g in got] == [[{"flag": 7, "set": True}], None]
+
+
+def test_a_gate_starts_shut_or_open_as_a_new_game_s_flags_have_it():
+    """Fixer 4: 33 gates could be walked through where FireRed starts them shut."""
+    assert gates.starts_shut([{"flag": 612, "set": True}], False), "open once the flag is set"
+    assert not gates.starts_shut([{"flag": 620, "set": False}], False)
+    assert gates.starts_shut([{"var": 16484, "op": "==", "value": 100}], True) and not gates.starts_shut([{"var": 16488, "op": "!=", "value": 4}], True)
+    assert gates.starts_shut([{"trainers": [362]}], True)
+    assert gates.starts_shut([], True) and not gates.starts_shut([], False), "no on-load script says: FireRed's own cells"

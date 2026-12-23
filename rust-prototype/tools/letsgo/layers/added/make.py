@@ -146,7 +146,8 @@ def _scripted(place, made, field):
     laid = walks.lay(found, place, zone_form.zone(made), _plan(place, made))
     # The grid being FireRed's, what a script sets or opens stands on its own cell, wall or not.
     laid = laid._replace(named=[[c[0], c[1], c[0], c[1]] for c in sorted({(n[0], n[1]) for n in laid.named})])
-    return laid, gates.lay(found.tiles, laid.named, made, zone_form.fr_grid(place)[0], place.get("tilesets"), opened_of(place, field), exact=True)
+    walked = zone_form.fr_grid(place)[0]
+    return laid, gates.started(gates.lay(found.tiles, laid.named, made, walked, place.get("tilesets"), opened_of(place, field), exact=True), laid.named, walked)
 
 
 HOLES = {"icefall_cave_b1f": "icefall_cave_1f"}  # a floor fallen to -> the floor above it (FireRed's hole warps)

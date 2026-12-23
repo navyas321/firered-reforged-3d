@@ -203,6 +203,8 @@ def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, 
     covered = {tuple(c) for f in furniture if "_obj/" in f["name"] for c in f["cells"]}  # a placed thing stands on it, not the room's shell
     covered |= {tuple(s["cell"]) for s in spots if s.get("kind") == "object" and s.get("model")}
 
+    busy = {tuple(c) for f in furniture if re.search("window|picture|icebox|fridge", f["name"].lower().split("/")[-1]) for c in f["cells"]}
+
     def sides_of(behavior, piece, own):
         if behavior in FACING_NORTH or (behavior in HUNG and not own):  # a wall's face looks south
             return [(0, 1)]
@@ -241,7 +243,7 @@ def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, 
         elif behavior in SMALL:  # onto a table's top, where the room has one
             pool = holders(furniture) & shut or pool
         cell = min((c for c in shut - taken if _beside(c, floor, sides)),
-                   key=lambda c: (c not in pool, abs(c[0] - want[0]) + abs(c[1] - want[1]), c[0] != want[0], c[1], c[0]), default=None)  # in its column: in front
+                   key=lambda c: (c not in pool, behavior in HUNG and c in busy, abs(c[0] - want[0]) + abs(c[1] - want[1]), c[0] != want[0], c[1], c[0]), default=None)  # in its column: in front
         if cell is None:
             left.append({"behavior": behavior, "from": list(piece[0])})
         else:
