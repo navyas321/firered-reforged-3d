@@ -153,6 +153,30 @@ fn image_as(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture, l
         .clone()
 }
 
+/// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
+/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight as seen (still: up).
+/// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
+fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
+    let [wide, long] = s.size;
+    let back = eye * Vec3::Z;
+    let rotation = match draw {
+        "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
+        "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),
+        "stretched" => {
+            let way = s.along.map_or(Vec3::Y, Vec3::from);
+            let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
+            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back))
+        }
+        _ => eye * Quat::from_rotation_z(s.turn),
+    };
+    let translation = Vec3::from(s.pos) + rotation * (Vec3::from(pivot) * Vec3::new(wide, long, wide));
+    if quarter {
+        Transform { translation, rotation: rotation * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), scale: Vec3::new(long, wide, 1.) }
+    } else {
+        Transform { translation, rotation, scale: Vec3::new(wide, long, 1.) }
+    }
+}
+
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
 fn cell_of(picture: &made_move::Picture, cell: u32) -> (Vec2, Vec2) {
     let (across, down) = (picture.across.max(1), picture.down.max(1));
@@ -331,13 +355,17 @@ pub(super) fn draw(
         if step[3] == 0 {
             continue;
         }
-        // A sprite faces the eye; a mesh lies as it was made and turns about the upright.
+        // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
+        // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
-            Some(data) => (
-                made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
-                Transform { translation: Vec3::from(s.pos), rotation: Quat::from_rotation_y(s.turn), scale: Vec3::splat(s.size[0]) },
-            ),
-            None => (quad.clone(), Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) }),
+            Some(data) => {
+                let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+                (
+                    made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
+                    Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
+                )
+            }
+            None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
         };
         // What bends the scene behind it shows no colour of its own.
         if let Some([x, y]) = emitter.bend {

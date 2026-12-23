@@ -126,6 +126,14 @@ pub struct Picture {
     /// Its values are not sRGB ones (a mask, which is its own alpha).
     #[serde(default)]
     pub linear: bool,
+    /// Brilliant Diamond: the picture's across runs along the quad's length (a stretched particle; a reading).
+    #[serde(default)]
+    pub quarter: bool,
+    /// Brilliant Diamond: `held` (the cell `first` all its life), `random` (one cell a particle); else once through.
+    #[serde(default)]
+    pub play: String,
+    #[serde(default)]
+    pub first: u32,
 }
 
 /// How a particle's picture is laid on what is behind it.
@@ -220,6 +228,19 @@ pub struct Emitter {
     pub tint_alpha_low: Vec<[f32; 2]>,
     /// Brilliant Diamond: how the material puts the picture and the two colours together (moves/FORM.md, `combine`).
     pub combine: String,
+    /// Brilliant Diamond, when not a billboard: `stretched`, `flat`, `upright`, `mesh`, `none`; the quad moved by these shares of
+    /// its size; a stretched one's length in its own sizes and the frames of flight added to it.
+    pub draw: String,
+    pub pivot: [f32; 3],
+    pub stretch: [f32; 2],
+    /// Brilliant Diamond, a mesh: its start turn as (radians, share it may fall short) about x, y and z, Unity's values.
+    pub turn3: Option<[[f32; 2]; 3]>,
+    /// Brilliant Diamond: units a frame along the emitter's axes and out from it, radians a frame about its axes, Unity's
+    /// values; and the low end of the share of its speed a particle keeps.
+    pub velocity: [f32; 3],
+    pub radial: f32,
+    pub orbit: [f32; 3],
+    pub speed_share: Option<f32>,
 }
 
 /// How a particle's picture and its two colours make its colour.
@@ -422,6 +443,10 @@ pub struct Sprite {
     pub combine: Combine,
     /// Its colours are screen values: they are put together with the picture as they are said, then made linear light.
     pub screen: bool,
+    /// A stretched particle: the way it flies in the world, one long (none: it stands still).
+    pub along: Option<[f32; 3]>,
+    /// A mesh with a whole start turn: radians about x, y and z (z, then x, then y), mirrored as its points are.
+    pub turn3: Option<[f32; 3]>,
 }
 
 impl Sprite {
@@ -1194,15 +1219,35 @@ impl Made {
             if e.tilt != [0.; 3] {
                 (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
             }
-            let (run, fell) = travel(e.drag, age);
-            // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
-            let moved = along_path(&e.path, if follows { frame } else { born } - s.at - e.delay);
-            let local: [f32; 3] = std::array::from_fn(|a| {
-                let speed = out_of[a] + e.direction[a] * e.push;
-                scale[a] * (moved[a] + start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
-            });
-            let (world, yaw) = origin(if follows { frame } else { born });
-            let pos = Anchor { pos: world, yaw }.place(local);
+            // The share of its speed this particle keeps, and the way straight out from the emitter.
+            let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
+            let from_middle = if start == [0.; 3] { way } else { start };
+            let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+            // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
+            let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
+            let place = |age: f32| {
+                let (run, fell) = travel(e.drag, age);
+                // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
+                let moved = along_path(&e.path, if follows { born + age } else { born } - s.at - e.delay);
+                let mut own: [f32; 3] = std::array::from_fn(|a| {
+                    let speed = out_of[a] * keeps + e.direction[a] * e.push;
+                    start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
+                });
+                if orbit != [0.; 3] {
+                    own = tilted(own, orbit.map(|v| v * age));
+                }
+                let local: [f32; 3] = std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell));
+                let (world, yaw) = origin(if follows { born + age } else { born });
+                Anchor { pos: world, yaw }.place(local)
+            };
+            let pos = place(age);
+            // The way it flies, from a frame of its own path.
+            let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
+                let (a, b) = (place((age - 1.).max(0.)), place(age.max(1.)));
+                let way: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+                let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+                (far > 1e-5).then(|| (way.map(|v| v / far), far))
+            }).flatten();
             let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
@@ -1221,7 +1266,13 @@ impl Made {
             let rgba = [own[0], own[1], own[2], alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low)];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
-                if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
+                let any = (r(8) * cells as f32) as u32 % cells;
+                match p.play.as_str() {
+                    "held" => p.first % cells,
+                    "random" => any,
+                    _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
+                    _ => any,
+                }
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
@@ -1240,7 +1291,21 @@ impl Made {
         let tint = self.particle_tint(frame);
         let rgba = std::array::from_fn(|i| rgba[i] * tint[i]);
         let second = second.map(|c| std::array::from_fn(|i| c[i] * tint[i]));
-        out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen });
+        if e.draw == "none" {
+            continue;
+        }
+        // A stretched particle is its own length long and as much more as it flies in the frames the file says.
+        let long = if e.draw == "stretched" {
+            let [length, frames] = if e.stretch == [0.; 2] { [1., 0.] } else { e.stretch };
+            grown(1) * length + flight.map_or(0., |f| f.1) * frames
+        } else {
+            grown(1)
+        };
+        let turn3 = e.turn3.map(|three| {
+            let [x, y, _] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
+            [x, -y, -turn]
+        });
+        out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3 });
         }
     }
 }
@@ -2400,6 +2465,38 @@ mod tests {
         // A colour said as two: between them, the particle's own.
         let [x, y, z] = born[2].second.expect("mixed");
         assert!((0. ..=1.).contains(&x) && y == 0. && z == 0. && born[2].combine == Combine::Mix);
+    }
+
+    fn brilliant(emitter: &str) -> Made {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
+        Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+    }
+
+    #[test]
+    fn a_stretched_particle_lies_along_its_flight() {
+        let m = brilliant(r#"{"count":1,"life":20,"size":[2,5,5],"draw":"stretched","velocity":[-3,0,0]}"#);
+        let s = &m.sprites(4., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0];
+        let along = s.along.expect("it flies");
+        assert!((along[0] - 1.).abs() < 1e-4 && along[1].abs() < 1e-4 && along[2].abs() < 1e-4, "{along:?}");
+        assert!((s.size[0] - 0.02).abs() < 1e-5 && (s.size[1] - 0.05).abs() < 1e-5, "{:?}", s.size);
+        let m = brilliant(r#"{"count":1,"life":20,"size":[2,5,5],"draw":"none"}"#);
+        assert!(m.sprites(4., anchor).is_empty());
+    }
+
+    #[test]
+    fn a_mesh_particle_stands_as_its_start_turn_says() {
+        let m = brilliant(r#"{"count":1,"life":20,"size":[1,1,1],"rotation":1.5708,"turn3":[[0,0],[0,0],[1.5708,0]]}"#);
+        let turn = m.sprites(0., anchor)[0].turn3.expect("a whole turn");
+        let x = tilted([1., 0., 0.], turn);
+        assert!(x[0].abs() < 1e-3 && (x[1].abs() - 1.).abs() < 1e-3 && x[2].abs() < 1e-3, "{x:?}");
+    }
+
+    #[test]
+    fn a_particle_goes_round_its_emitters_axis() {
+        // Born at the middle and going up; a quarter turn about x has it along z.
+        let m = brilliant(r#"{"count":1,"life":40,"size":[1,1,1],"velocity":[0,10,0],"orbit":[0.15708,0,0]}"#);
+        let p = m.sprites(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].pos;
+        assert!(p[1].abs() < 1e-3 && (p[2].abs() - 1.).abs() < 1e-3, "{p:?}");
     }
 
     #[test]

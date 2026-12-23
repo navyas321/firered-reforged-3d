@@ -225,7 +225,8 @@ STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
-                   'colour_2_low', 'alpha_2_low', 'colour_pick'))
+                   'colour_2_low', 'alpha_2_low', 'colour_pick',
+                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share')
 # Records with nothing to show.
