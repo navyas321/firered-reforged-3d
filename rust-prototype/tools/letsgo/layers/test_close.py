@@ -78,7 +78,11 @@ def test_a_person_who_holds_a_way_stands_in_its_narrowest_cell():
     one = case("flute", room, {"cells": {"npc:1": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1"])
     assert close.widen([one]) == [] and one["layer"]["cells"]["npc:1"] in ([3, 1], [4, 1])
     wide = case("flute", ROOM, {"cells": {"npc:1": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1"])
-    assert close.widen([wide]) == [("town", "flute", "a gap of 2 cells and 1 to stand in it")]
+    assert close.widen([wide]) == []  # Route 12: he holds one cell, FireRed's way being one wide; a wall stands on the others
+    stood = [tuple(wide["layer"]["cells"]["npc:1"])]
+    shut = [tuple(b["cell"]) for b in wide["layer"]["blocked"]]
+    assert len(shut) == 1 and not close._flood(ROOM - set(shut) - set(stood), {(0, 0)}) & {(6, 0)}
+    assert close._flood(ROOM - set(shut), {(0, 0)}) & {(6, 0)}, "with him gone the way is open"
 
 
 def test_what_firered_has_on_a_cell_stands_there_for_good_and_open_ground_widens_the_gate():
@@ -189,3 +193,23 @@ def test_where_no_cells_near_the_gate_part_the_ways_they_are_parted_farther_off(
     one = case("cut", road, {"trees": [[40, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:79,0": (79, 0)}, {})
     assert close.widen([one]) == []
     assert not close._flood(road - {tuple(c) for c in one["layer"]["trees"]}, {(0, 0)}) & {(79, 0)}
+
+
+def test_a_pad_inside_the_zone_is_a_way_the_gate_has_to_shut_too():
+    """Silph Co: two rooms no floor joins, and a pad from one into the other."""
+    floor_ = {(x, 0) for x in range(10) if x not in (4, 5)}
+    one = case("cardkey", floor_, {"gates": [{"cells": [[2, 0]], "model": None, "make": "barrier"}], "cells": {}}, {"warp:0,0": (0, 0), "warp:9,0": (9, 0)}, {},
+               gate="cardkey", pads=[((3, 0), (6, 0))])
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(floor_ - shut, {(0, 0)}, [((3, 0), (6, 0))]) & {(9, 0)}
+
+
+def test_where_only_a_thing_s_own_cell_parts_the_ways_the_gate_takes_it_and_the_thing_moves_aside():
+    """Route 16's gate: the one cell between the lanes has a person on it."""
+    room = floor(".....")
+    one = case("cardkey", room, {"gates": [{"cells": [[0, 9]], "model": None, "make": "barrier"}], "cells": {"npc:1": [2, 0]}},
+               {"warp:0,0": (0, 0), "warp:4,0": (4, 0)}, {"npc:1": ["warp:4,0"]}, gate="cardkey")
+    one["ways"] = {"warp:0,0": {(0, 0), (1, 0)}, "warp:4,0": {(3, 0), (4, 0)}}
+    assert close.widen([one]) == []
+    assert [c for g in one["layer"]["gates"][1:] for c in g["cells"]] == [[2, 0]] and one["layer"]["cells"]["npc:1"] == [3, 0]

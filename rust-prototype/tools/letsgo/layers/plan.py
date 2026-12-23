@@ -42,6 +42,7 @@ class Place(NamedTuple):
     gates: list = []  # what a script opens or shuts: [{"cells", "model", "spot", "at", "turn"}]
     shown: dict = {}  # things drawn on a point of their furniture: {event: [x, y, z]}
     grass: list = []  # FireRed's tall grass laid by cell where the zone has none: [[x, z]]
+    land: list = []  # FireRed land with something on it, where Let's Go has sea: [[x, z]]
 
 
 class Plan(NamedTuple):
@@ -192,6 +193,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     ground = data[zone_id]["cells"]
     if part:  # the zone's other place has its own half
         ground = ["".join(c if part[0] <= x < part[2] and part[1] <= z < part[3] else " " for x, c in enumerate(row)) for z, row in enumerate(ground)]
+    land, tall = acts.land(place, data[zone_id]["cells"], made.cells, part)
+    zone["walked"] |= {tuple(c) for c in land}
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()))
     for cell in sorted(made.cells[i] for i in shown if made.cells[i] in zone["walked"]):  # the furniture's end: shut as the table it was
@@ -207,8 +210,10 @@ def _lay(key, place, table, zone_id, data, firered, field):
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
     return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes], answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown,
-                 acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held}, [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
-                            + [((n[0], n[1]), (n[2], n[3])) for n in laid.named]))
+                 tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
+                                   [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
+                                   + [((n[0], n[1]), (n[2], n[3])) for n in laid.named])[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
+                 land)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -259,6 +264,8 @@ def write(got, folder):
             made["shown"] = p.shown
         if p.grass:
             made["grass"] = p.grass
+        if p.land:
+            made["land"] = p.land
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

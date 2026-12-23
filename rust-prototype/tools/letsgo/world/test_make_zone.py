@@ -1007,14 +1007,41 @@ def test_a_fire_red_building_with_no_door_is_built_and_no_roof_cell_is_left_bare
     assert roof - taken - hedged == set() and (9, 3) in hedged
 
 
-def test_a_harbour_s_hall_is_no_larger_than_its_blocked_cells(tmp_path):
-    """One Island's hall stood over three walked cells: Let's Go's hall is deeper than FireRed's blocked cells there."""
-    cells = ['.' * 13] * 4 + ['....#####....', '....#####....', '.' * 13]
-    zone = dict(zone='isle', kind='town', width=13, height=7, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+def test_a_harbour_s_hall_is_full_size_where_its_blocked_cells_are_few(tmp_path):
+    """One Island's hall stood at 0.3 of its size, a toy: a building is never made smaller than Let's Go's. Three blocked cells under the pier's
+    door, water round them: the hall stands there whole, its north edge at the door, on no walked cell. (This test asked for a hall shrunk
+    into the blocked cells before.)"""
+    cells = ['~~~~~...~~~~~'] * 4 + ['~~~~~###~~~~~'] + ['~~~~~~~~~~~~~'] * 6
+    zone = dict(zone='isle', kind='town', width=13, height=11, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
 
     class Halls:
         def building(self, source, to, *cut):
             return 'pieces/hall.glb', set(), (-3.0, -4.0, 4.0, 1.0), 0.0, None
     rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
-    blocked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
-    assert rows[0]['house'] == 'isle:door:0' and taken and taken <= blocked, 'no walked cell under the hall'
+    walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    assert rows[0]['house'] == 'isle:door:0' and rows[0]['scale'] == [1, 1, 1] and not taken & walked
+    assert min(z for _, z in taken) == 4 and {(5, 4), (6, 4), (7, 4)} <= taken, 'it stands on FireRed\'s cells, up to the door'
+
+
+
+def test_tall_grass_the_layers_lay_where_the_zone_has_none_is_let_s_go_s_clump_on_each_cell(tmp_path):
+    """Route 21's north has FireRed's grass and Let's Go's zone none: the layers list the cells (`grass`), the maker stands the clumps."""
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(grass=[[1, 0], [2, 0]], also=[dict(grass=[[3, 1]])])))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert asked == [('grass', [1, 0]), ('grass', [2, 0]), ('grass', [3, 1])]
+    stood = []
+
+    class Grass:
+        def piece(self, name, *a, **k):
+            stood.append(name)
+            return 'pieces/clump.glb', set(), []
+    zone = dict(zone='z', kind='route', width=4, height=2, cells=['....', '....'], heights=[[0] * 4, [0, 0, 0, 200]], spots=[])
+    said = []
+    made, files = make_zone.make_things(asked, zone, None, None, None, Grass(), str(tmp_path), said.append)
+    assert [(row['model'], row['at']) for row in made] == [('pieces/clump.glb', [1.5, 0.0, 0.5]), ('pieces/clump.glb', [2.5, 0.0, 0.5]), ('pieces/clump.glb', [3.5, 2.0, 1.5])]
+    assert set(stood) == {'enc_grass01.gfbmdl'} and 'pieces/clump.glb' in files and not said
+    zone['spots'] = [dict(kind='plant', model='enc_grass02.gfbmdl', cells=[[0, 0]])]      # a zone with grass of its own lays its own kind
+    stood.clear()
+    make_zone.make_things(asked, zone, None, None, None, Grass(), str(tmp_path), said.append)
+    assert set(stood) == {'enc_grass02.gfbmdl'}
