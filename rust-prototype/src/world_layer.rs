@@ -1129,6 +1129,32 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// After the first battle: one wakes before Mom in the made home, and Route 1 lets one through to its north end with the parcel not yet
+    /// fetched (FireRed stops nobody there: no step script of Route 1's).
+    #[test]
+    fn the_made_world_wakes_before_mom_and_route_1_is_open() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let (place, wake) = world.respawn(1).expect("Pallet's heal place");
+        let home = world.map("home");
+        assert_eq!(place, "home");
+        let mut actors = actors::Data::source();
+        laid.lay_actors(&mut actors);
+        let mom = actors.maps["home"].objects.iter().find(|o| o.local_id == 1).expect("Mom").at;
+        assert!(home.terrain_walkable(wake), "one wakes on the floor: {wake:?}");
+        assert_eq!(mom, wake.offset(crate::NORTH), "before Mom, she to the north");
+        assert!(actors.maps["route1"].coords.is_empty(), "nothing fires on a step on Route 1");
+        let lab_door = world.map("lab").warps.iter().find(|w| w.map == "pallet").expect("the lab's way out").to;
+        let route = world.map("route1");
+        let north = (0..route.height() as i32).find(|y| (0..route.width() as i32).any(|x| route.terrain_walkable(Cell(x, *y)))).unwrap();
+        let at = route::At { map: "pallet".to_owned(), cell: lab_door, elevation: world.map("pallet").elevation(lab_door) };
+        assert!((0..route.width() as i32).any(|x| route::route(&world, &at, "route1", Some(Cell(x, north))).is_some()), "from the lab's door to Route 1's north end");
+    }
+
     /// Wave 2's first places beyond the six, on a made world that holds them: from Route 1's north end into Viridian City, into its Center
     /// to the nurse across her counter, and on into Route 2 (one map though Let's Go cuts it in two, D-1535).
     #[test]
