@@ -111,6 +111,8 @@ an id stays the same from one making to the next. `cell` of a spot may be blocke
 "shadow": {"color": [r, g, b], "toward": [x, y, z]}}}}`. `toward` is the way the light travels, a unit vector in the zone's
 directions. A material picks one of the four by its light number.
 
+An added room's zone file also says `tileset`: FireRed's second tileset of the place (`pokemon_center`, `mart`, `generic_building_1`...), by which the maker chooses the room's walls (dress.json `room_sets`).
+
 ## The layers' part: `layers/<zone>.json` (seat 3, `tools/letsgo/layers/plan.py`)
 What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 

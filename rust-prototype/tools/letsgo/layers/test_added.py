@@ -199,3 +199,9 @@ def test_a_made_place_s_gate_stands_on_firereds_own_cell_wall_or_not():
     field = build({"Made_OnLoad": [("setmetatile", (2, 0), (2, 2), (2, 0), (2, 0)), ("end",)]})
     place = dict(PLACE, source="Made")
     assert make.layer(place, make.zone(place, {"floor": "f", "light": "room"}), field)["gates"][0]["cells"] == [[0, 2]]
+
+
+def test_an_added_zone_says_fire_red_s_second_tileset_for_the_maker_s_wall():
+    place = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/pokemon_center"])
+    assert make.zone(place, {"floor": "ground", "light": "room"})["tileset"] == "pokemon_center"
+    assert "tileset" not in make.zone(dict(place, tilesets=[]), {"floor": "ground", "light": "room"})
