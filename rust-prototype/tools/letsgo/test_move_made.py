@@ -326,3 +326,13 @@ def test_a_slot_whose_picture_the_file_does_not_name_is_said():
     struct.pack_into('<Q', block, lg_particle.SLOT_ID, 7)
     struct.pack_into('<Q', block, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 8)
     assert lg_particle.unnamed(bytes(block), {8: 'here'}) == [(0, 7)]
+
+
+def test_an_emitter_with_an_unread_colour_or_drawing_holds_its_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    held = lambda e: made.lacks(move, {'a.ptcl': [e]}, {})
+    assert held({'unread': ['colour state']}) == ["an emitter's colour state is not read"]
+    assert held({'draw': 'stretched'}) == ['an emitter drawn stretched is not drawn']
+    assert held({'combine': 'add', 'picture': {'quarter': True}}) == ['combined add is not drawn', 'quarter is not played']
+    assert held({'unread': ['noise'], 'combine': 'mix', 'draw': 'mesh'}) == []
+

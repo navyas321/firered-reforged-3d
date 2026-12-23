@@ -222,6 +222,11 @@ PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos cam
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
 STOOD_IN = frozenset(('damage',))
+# What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
+# sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
+DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix'))
+ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
+        'velocity', 'radial', 'orbit', 'turn3', 'speed_share')
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
@@ -304,10 +309,28 @@ def lacks(move, files, models, states=None):
                 out.add('fires as it travels, spacing unknown')
             if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
+            out |= not_drawn(e)
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:
         out.add('none of its effects are in the game')
     return sorted(out)
+
+
+def not_drawn(e):
+    """What the player would leave out of one emitter."""
+    from . import bd_particles
+    out = {"an emitter's %s is not read" % name for name in e.get('unread', ()) if name in bd_particles.HOLDS}
+    if e.get('draw') and e['draw'] not in DRAWN:
+        out.add('an emitter drawn %s is not drawn' % e['draw'])
+    if e.get('combine') and e['combine'] not in DRAWN:
+        out.add('combined %s is not drawn' % e['combine'])
+    picture = e.get('picture') or e                     # the made file's picture, or the reader's own record
+    out.update('%s is not played' % key for key in ASKS if key in e and key not in DRAWN)
+    if picture.get('quarter') and 'quarter' not in DRAWN:
+        out.add('quarter is not played')
+    if picture.get('play') and picture['play'] not in DRAWN:
+        out.add('a sheet %s is not played' % picture['play'])
+    return out
 
 
 def whole_list(numbers, lets_go_has, diamond_has, read):
@@ -377,10 +400,11 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
                     linear = e.pop('linear', False)
+                    cells = {k: e.pop(k) for k in ('quarter', 'play', 'first') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
                         images[name].save(os.path.join(out_dir, rel))
-                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down}
+                        e['picture'] = {'file': rel, 'across': across, 'down': down, 'frames': across * down, **cells}
                         if linear:
                             e['picture']['linear'] = True
         except Exception as e:                          # the move keeps our look; Setup goes on

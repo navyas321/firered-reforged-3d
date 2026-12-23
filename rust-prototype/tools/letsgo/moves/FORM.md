@@ -126,6 +126,18 @@ not give, or the reader does not know in that game, is left out.
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |
 | `alpha`, `alpha_2` | `[[time, a], ...]` |
 | `grow` | `[[time, x, y, z], ...]`: the size's share over a life |
+| `tint`, `tint_alpha` | Brilliant Diamond: the start colour times the colour over life, over the finished colour (a reading); without custom data the colour over life is `colour` and the tint is the start colour alone |
+| `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
+| `colour_pick` | Brilliant Diamond: each particle takes one colour of the keys |
+| `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second); `picture` and `add` are a reading |
+| `draw`, `pivot` | Brilliant Diamond, when not a billboard: `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
+| `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
+| `turn3` | Brilliant Diamond, a mesh: the start turn `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
+| `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
+| `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |
+| `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
+| `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
+| `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `sub-emitter` and `trail`; the others are only said |
 
 The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
 

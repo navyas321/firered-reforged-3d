@@ -23,11 +23,180 @@ def _curve(module_curve):
     return [(_n(k['time']), _n(k['value'] * top)) for k in keys]
 
 
-def _gradient(g):
-    g = g['maxGradient']
+def _keys(g):
+    """(the colour keys, the alpha keys) of a Unity gradient."""
     colour = [[_n(g['ctime%d' % i] / 65535)] + [_n(g['key%d' % i][c]) for c in 'rgb'] for i in range(g['m_NumColorKeys'])]
     alpha = [[_n(g['atime%d' % i] / 65535), _n(g['key%d' % i]['a'])] for i in range(g['m_NumAlphaKeys'])]
     return colour, alpha
+
+
+def _one(c):
+    return [[0.0] + [_n(c[k]) for k in 'rgb']], [[0.0, _n(c['a'])]]
+
+
+def colour_record(rec):
+    """(colour keys, alpha keys, the low end as such a pair or None, one colour of them a particle) of a Unity colour record, by its
+    state (`minMaxState`): 0 one colour, 1 a gradient, 2 between two colours, 3 between two gradients, 4 any colour of a gradient.
+    None: a state not known."""
+    state = rec.get('minMaxState', 1)
+    if state == 0:
+        return _one(rec['maxColor']) + (None, False)
+    if state == 1:
+        return _keys(rec['maxGradient']) + (None, False)
+    if state == 2:
+        return _one(rec['maxColor']) + (_one(rec['minColor']), False)
+    if state == 3:
+        return _keys(rec['maxGradient']) + (_keys(rec['minGradient']), False)
+    if state == 4:
+        return _keys(rec['maxGradient']) + (None, True)
+    return None
+
+
+def _at(keys, t):
+    """The values of `keys` ([[time, value, ...], ...]) at `t`, straight between two keys and held past the ends."""
+    before = keys[0]
+    for key in keys:
+        if key[0] >= t:
+            span = key[0] - before[0]
+            share = (t - before[0]) / span if span > 0 else 1.0
+            return [a + (b - a) * share for a, b in zip(before[1:], key[1:])] if key is not before else list(key[1:])
+        before = key
+    return list(before[1:])
+
+
+def _times(a, b):
+    """Two runs of keys multiplied, at every time either has one."""
+    return [[t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))] for t in sorted({k[0] for k in a} | {k[0] for k in b})]
+
+
+WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
+
+
+def colours(e, t):
+    """The colours of a system: the game's own shader takes its two from the system's custom data where that is on; the start
+    colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour)."""
+    custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
+
+    def read(rec):
+        got = colour_record(rec)
+        if got is None:
+            e['unread'].add('colour state')
+        return got
+
+    def put(key, got):
+        colour, alpha, low, pick = got
+        e['colour' + key], e['alpha' + key] = colour, alpha
+        if low:
+            e['colour%s_low' % key], e['alpha%s_low' % key] = low
+        if pick:
+            e['colour_pick'] = True
+
+    on = custom.get('enabled')
+    for key, name in (('', 'color0'), ('_2', 'color1')):
+        got = read(custom[name]) if on and custom.get(name) else None
+        if got:
+            put(key, got)
+    life = read(over['gradient']) if over.get('enabled') and over.get('gradient') else None
+    tints = [read(t['InitialModule']['startColor'])] if t['InitialModule'].get('startColor') else []
+    if life and 'colour' not in e:
+        put('', life)
+    elif life:
+        tints.append(life)
+    tint = WHITE
+    for more in filter(None, tints):
+        low = None
+        if tint[2] or more[2]:
+            low = tuple(_times(a, b) for a, b in zip(tint[2] or tint[:2], more[2] or more[:2]))
+        tint = (_times(tint[0], more[0]), _times(tint[1], more[1]), low, tint[3] or more[3])
+    colour, alpha, low, pick = tint
+    plain = lambda keys: all(v == 1.0 for k in keys for v in k[1:])
+    if not (plain(colour) and plain(alpha) and (low is None or plain(low[0]) and plain(low[1]))):
+        e['tint'], e['tint_alpha'] = colour, alpha
+        if low:
+            e['tint_low'], e['tint_alpha_low'] = low
+        if pick:
+            e['colour_pick'] = True
+
+
+# how the material puts the picture and the two colours together (`_ColorTextureExpression`): the first alone (the picture white),
+# the first times the picture, that plus the second times one less the picture, that plus the second (1 and 3 are a reading)
+COMBINES = {0: 'colour', 1: 'picture', 2: 'mix', 3: 'add'}
+DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 'none'}
+# (`_SrcColor`, `_DestColor`): source alpha with one adds, with one less the source alpha lies over
+BLENDS = {(5.0, 1.0): 'add', (5.0, 10.0): 'over'}
+# What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
+HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sub-emitter', 'trail')
+MODULES = (('SubModule', 'sub-emitter'), ('TrailModule', 'trail'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
+# (the start of a material number's name, the values that ask nothing, what is said of any other)
+NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
+           ('_MultiTextureMode', (0,), 'multi texture'), ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+
+
+def renderer_said(e, renderer):
+    """How a particle is drawn, by its renderer's record; a billboard is not said."""
+    draw = DRAWS.get(renderer.get('m_RenderMode', 0))
+    if draw is None:
+        e['unread'].add('render mode')
+        return
+    if draw != 'billboard':
+        e['draw'] = draw
+    pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
+    if any(pivot):
+        e['pivot'] = pivot
+    if draw == 'stretched':             # the quad's length in its own sizes, and the frames of flight added to it
+        e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
+
+
+def sheet_said(e, sheet, picture):
+    """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
+    two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
+    only where it gives square cells and the said grid does not, and a grid square neither way is not settled."""
+    across, down = sheet['tilesX'], sheet['tilesY']
+    if across * down > 1:
+        swap = e.get('draw') == 'stretched'
+        if picture:
+            w, h = picture
+            said, turned = w * down == h * across, w * across == h * down
+            if not said and not turned:
+                e['unread'].add('sheet grid')
+            swap = swap and turned and not said
+        if swap:
+            across, down, e['quarter'] = down, across, True
+    e['sheet'] = [across, down]
+    cells = across * down
+    over, first = sheet.get('frameOverTime'), sheet.get('startFrame')
+    cell = lambda curve: min(max(int(curve['scalar'] * (cells if curve['scalar'] <= 1 else 1)), 0), cells - 1)
+    if cells < 2 or not over:
+        return
+    if over['minMaxState'] == 3 or (first or {}).get('minMaxState') == 3 and over['minMaxState'] == 0:
+        e['play'] = 'random'
+    elif over['minMaxState'] == 0:
+        e['play'], e['first'] = 'held', cell(over if over['scalar'] else first or over)
+    if sheet.get('cycles', 1) != 1:
+        e['unread'].add('sheet cycles')
+
+
+def motion_said(e, velocity):
+    """The velocity module: units a frame along and away from the emitter, radians a frame about its axes, and the low end of the
+    share of its speed a particle keeps."""
+    if not velocity or not velocity.get('enabled'):
+        return
+    far = lambda name: _ends(velocity[name])[0] if name in velocity else 0.0
+    along = [_n(far(a) * UNIT / RATE) for a in 'xyz']
+    if any(along):
+        e['velocity'] = along
+    orbit = [_n(far('orbital' + a) / RATE) for a in 'XYZ']
+    if any(orbit):
+        e['orbit'] = orbit
+    if far('radial'):
+        e['radial'] = _n(far('radial') * UNIT / RATE)
+    if 'speedModifier' in velocity:
+        high, short = _ends(velocity['speedModifier'])
+        low = _n(high * (1 - short))
+        if low != 1.0:
+            e['speed_share'] = low
+        if high != 1.0:
+            e['unread'].add('speed modifier')
 
 
 # Unity's shape numbers, in the words Let's Go's are told in (FORM.md)
@@ -35,15 +204,25 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
 
 
-def emitter(name, t, material=None):
+def emitter(name, t, material=None, renderer=None, picture=None):
+    """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
-    size = _ends(start['startSize'])
-    sizes = [size] + [_ends(start[k]) if start.get('size3D') else size for k in ('startSizeY', 'startSizeZ')]
+    unread = set()
+
+    def sized(curve):
+        if curve['minMaxState'] not in (1, 2):
+            return _ends(curve)
+        unread.add('start size curve')              # a size that changes as the emitter runs: its largest
+        keys = curve.get('maxCurve', {}).get('m_Curve') or []
+        return curve['scalar'] * max((k['value'] for k in keys), default=1.0), 0.0
+
+    size = sized(start['startSize'])
+    sizes = [size] + [sized(start[k]) if start.get('size3D') else size for k in ('startSizeY', 'startSizeZ')]
     e = {'name': name, 'delay': round(_ends(t['startDelay'])[0] * RATE), 'duration': round(t['lengthInSec'] * RATE),
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
-         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': bool(t['moveWithTransform'])}
+         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': bool(t['moveWithTransform']), 'unread': unread}
     bursts = out.get('m_Bursts') or [] if out.get('enabled') else []
     if bursts:
         first = bursts[0]
@@ -67,6 +246,12 @@ def emitter(name, t, material=None):
         e['fall'] = fall
     if material:
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
+        pair = (material.get('_SrcColor', 5.0), material.get('_DestColor', 10.0))
+        if pair not in BLENDS:
+            unread.add('blend pair')
+        for start_of, asks_nothing, said in NUMBERS:
+            if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
+                unread.add(said)
         if material.get('_ColorScale', 1.0) != 1.0:
             e['bright'] = _n(material['_ColorScale'])
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
@@ -80,24 +265,37 @@ def emitter(name, t, material=None):
     spin = t.get('RotationModule') or {}
     if spin.get('enabled') and abs(spin['curve']['scalar']) >= 0.001:
         e['spin'] = _n(spin['curve']['scalar'] / RATE)
-    if t.get('SizeModule', {}).get('enabled'):
-        keys = _curve(t['SizeModule']['curve'])
-        if keys:
+    size_over = t.get('SizeModule') or {}
+    if size_over.get('enabled'):
+        keys = _curve(size_over['curve'])
+        if keys and size_over.get('separateAxes'):      # each axis by its own curve
+            axes = [[[at, v] for at, v in (_curve(size_over[k]) if k in size_over else keys)] or [[0.0, 1.0]] for k in ('curve', 'y', 'z')]
+            e['grow'] = [[at] + [_n(_at(axis, at)[0]) for axis in axes] for at in sorted({k[0] for axis in axes for k in axis})]
+        elif keys:
             e['grow'] = [[at, v, v, v] for at, v in keys]
-    # the game's own shader takes its colour from the system's custom data where there is one
-    custom, colour = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
-    for key, on, gradient in (('', custom.get('enabled'), custom.get('color0')), ('', colour.get('enabled'), colour.get('gradient')),
-                              ('_2', custom.get('enabled'), custom.get('color1'))):
-        if on and gradient and 'colour' + key not in e:
-            e['colour' + key], e['alpha' + key] = _gradient(gradient)
+    colours(e, t)
+    if expression is not None:
+        if expression in COMBINES:
+            e['combine'] = COMBINES[expression]
+        else:
+            unread.add('combine')
     if expression == 2 and 'colour_2' in e:
         e['mix'] = True
-    elif expression is not None and expression != 2:    # the second colour is not used
-        e.pop('colour_2', None)
-        e.pop('alpha_2', None)
+    elif expression in (0, 1):                          # the second colour is not used
+        for k in ('colour_2', 'alpha_2', 'colour_2_low', 'alpha_2_low'):
+            e.pop(k, None)
+    renderer_said(e, renderer or {})
+    if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
+        three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
+        if three[0][0] or three[1][0]:
+            e['turn3'] = three
+    motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
-        e['sheet'] = [sheet['tilesX'], sheet['tilesY']]
+        sheet_said(e, sheet, picture)
+    for module, said in MODULES:
+        if (t.get(module) or {}).get('enabled'):
+            unread.add(said)
     shape = t.get('ShapeModule') or {}
     if shape.get('enabled'):
         e['shape'] = SHAPES.get(shape.get('type', 0), 'point')
@@ -118,6 +316,10 @@ def emitter(name, t, material=None):
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
             if any(tilt):
                 e['tilt'] = tilt
+    if unread:
+        e['unread'] = sorted(unread)
+    else:
+        del e['unread']
     return e
 
 
@@ -244,13 +446,13 @@ def read(data, shared=(), images=None):
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
-        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t)
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture, linear, mesh = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None))
-        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats)
+        floats, picture, linear, mesh, renderer, size = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None))
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
         if fires(made):
             if mesh:
                 made['mesh'] = mesh

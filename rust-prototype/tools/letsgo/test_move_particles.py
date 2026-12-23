@@ -285,3 +285,73 @@ def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
                     'tris': [0, 1, 2]}
     assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
+
+
+def one_colour(r, g, b, a=1.0):
+    return {'r': r, 'g': g, 'b': b, 'a': a}
+
+
+def white_gradient():
+    return {'m_NumColorKeys': 1, 'm_NumAlphaKeys': 1, 'key0': one_colour(1.0, 1.0, 1.0), 'ctime0': 0, 'atime0': 0}
+
+
+def custom(**over):
+    return dict({'enabled': True, 'color1': {'minMaxState': 0, 'maxColor': one_colour(1.0, 0.42, 0.0), 'maxGradient': white_gradient()}}, **over)
+
+
+def test_a_colour_record_is_read_by_its_state():
+    e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': 2.0})
+    assert e['colour_2'] == [[0.0, 1.0, 0.42, 0.0]] and e['alpha_2'] == [[0.0, 1.0]] and e['mix'] is True
+    two = {'minMaxState': 2, 'maxColor': one_colour(1.0, 0.0, 0.0), 'minColor': one_colour(0.0, 0.0, 1.0, 0.5)}
+    e = bd_particles.emitter('made', system(CustomDataModule=custom(color1=two)), {'_ColorTextureExpression': 2.0})
+    assert e['colour_2_low'] == [[0.0, 0.0, 0.0, 1.0]] and e['alpha_2_low'] == [[0.0, 0.5]]
+    e = bd_particles.emitter('made', system(CustomDataModule=custom(color1={'minMaxState': 9})))
+    assert 'colour_2' not in e and 'colour state' in e['unread']
+
+
+def test_the_start_colour_and_the_colour_over_life_are_the_tint():
+    t = system(CustomDataModule=custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.5, 0.5, 0.5)}),
+               ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': white_gradient()}})
+    t['InitialModule']['startColor'] = {'minMaxState': 0, 'maxColor': one_colour(1.0, 1.0, 1.0, 0.639)}
+    e = bd_particles.emitter('made', t)
+    assert e['tint_alpha'] == [[0.0, 0.639]] and e['tint'] == [[0.0, 1.0, 1.0, 1.0]] and e['colour'] == [[0.0, 0.5, 0.5, 0.5]]
+    assert 'tint' not in bd_particles.emitter('made', system(CustomDataModule=custom()))
+
+
+def test_the_renderer_says_how_a_particle_is_drawn():
+    stretched = {'m_RenderMode': 1, 'm_LengthScale': 1.0, 'm_VelocityScale': 0.021, 'm_Pivot': {'x': 0.0, 'y': 0.25, 'z': 0.0}}
+    e = bd_particles.emitter('made', system(), renderer=stretched)
+    assert e['draw'] == 'stretched' and e['stretch'] == [1.0, 0.63] and e['pivot'] == [0.0, 0.25, 0.0]
+    assert bd_particles.emitter('made', system(), renderer={'m_RenderMode': 5})['draw'] == 'none'
+    assert 'render mode' in bd_particles.emitter('made', system(), renderer={'m_RenderMode': 7})['unread']
+    assert 'draw' not in bd_particles.emitter('made', system(), renderer={'m_RenderMode': 0})
+
+
+def test_a_stretched_particles_sheet_is_counted_along_its_length():
+    t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1})
+    assert e['sheet'] == [8, 1] and e['quarter'] is True
+    e = bd_particles.emitter('made', t)
+    assert e['sheet'] == [1, 8] and 'quarter' not in e
+    assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
+    square = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(128, 1024))
+    assert square['sheet'] == [1, 8] and 'quarter' not in square
+    assert 'sheet grid' in bd_particles.emitter('made', t, picture=(512, 512))['unread']
+
+
+def test_the_material_says_how_the_two_colours_and_the_picture_combine():
+    for expression, word, second in ((0, 'colour', False), (1, 'picture', False), (2, 'mix', True), (3, 'add', True)):
+        e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': float(expression)})
+        assert (e['combine'], 'colour_2' in e) == (word, second)
+    assert 'combine' in bd_particles.emitter('made', system(), {'_ColorTextureExpression': 4.0})['unread']
+    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 1.0, '_DestColor': 1.0})['unread']
+
+
+def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
+    spread = {'minMaxState': 3, 'scalar': 3.1416, 'minScalar': -3.1416}
+    t = system(VelocityModule={'enabled': True, 'x': constant(0.0), 'y': constant(0.6), 'z': constant(0.0), 'orbitalX': constant(5.0)})
+    t['InitialModule'].update(rotation3D=True, startRotationX=spread, startRotationY=constant(0.0), startRotation=constant(1.5708))
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+    assert e['turn3'] == [[3.1416, 2.0], [0.0, 0.0], [1.5708, 0.0]]
+    assert e['orbit'] == [0.1667, 0.0, 0.0] and e['velocity'] == [0.0, 2.0, 0.0]
+
