@@ -149,6 +149,7 @@ mod tests {
         let w = app.world_mut();
         let models = w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w).filter(|r| r.0.path().is_some_and(|p| p.to_string().contains("pallet.glb"))).count();
         assert_eq!(models, 1, "the zone's model stands, once");
+        // (the water is no block of the cells: the game lays it because the models hold no water surface)
         let blocks = w.query_filtered::<(), (With<presentation::Geometry>, With<Mesh3d>, Without<PlayerPart>, Without<presentation::NpcPart>, Without<presentation::OuterWater>)>().iter(w).count();
         assert_eq!(blocks, 0, "nothing is built from FireRed's cells on a zone");
         assert!(w.query::<&PlayerPart>().iter(w).next().is_some(), "the player stands in it");
