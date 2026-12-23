@@ -25,8 +25,7 @@ A reader passes over keys and kinds it does not know.
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
 - `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
-  the lower number: Brilliant Diamond's camera of the same move is that one (where the two differ, 112 matched in 37 of 57 and 113 in 14
-  of 58). What makes Let's Go take the other is not in the files.
+  the lower number (of two cameras numbered 112 and 113, the nearer: see below). What makes Let's Go take the other is not in the files.
 - A key the game's record does not give is left out.
 
 | `do` | keys | what |
