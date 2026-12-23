@@ -83,6 +83,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
         if fr_from is not None and zone_from is not None:
+            zone_from = anchors.door_of(place, zone, fr_from, source, table.zones_of) or zone_from
             break
     else:
         if ways and not any(z in data for w in ways for z in table.zones_of[w]):

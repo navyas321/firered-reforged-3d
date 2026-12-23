@@ -130,3 +130,13 @@ def test_a_way_firered_shuts_on_one_side_of_a_cell_is_not_walked_through():
     assert (2, 3) in far and (2, 2) not in far, "north of row 3 is shut"
     assert (7, 3) in anchors.distances(room(), (7, 7), ledges) and (7, 2) not in anchors.distances(room(), (7, 7), ledges)
     assert (2, 3) not in anchors.distances(room(), (2, 0), ledges), "and shut from the other side"
+
+
+def test_one_comes_in_by_the_door_that_stands_where_firereds_did():
+    """Mt. Moon B2F again: the entrance was taken as the first door to the floor above, not the one come in by."""
+    ups = [{"at": [2, 1], "map": "made_up"}, {"at": [9, 1], "map": "made_up"}]
+    z = zone([spot("a", "warp", (14, 9), to="up"), spot("b", "warp", (7, 9), to="up")])
+    fr = place(warps=ups)
+    assert anchors.door_of(fr, z, (2, 1), "made_up", {"made_up": ["up"]}) == (7, 9)
+    assert anchors.door_of(fr, z, (9, 1), "made_up", {"made_up": ["up"]}) == (14, 9)
+    assert anchors.door_of(fr, z, (5, 5), "made_up", {"made_up": ["up"]}) is None

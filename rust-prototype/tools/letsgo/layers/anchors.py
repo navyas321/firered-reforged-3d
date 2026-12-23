@@ -98,6 +98,15 @@ def _by_place(doors, spots):
     return best[1] if best else {}
 
 
+def door_of(place, zone, at, to, alias):
+    """The zone's cell of the door that stands where FireRed's door at `at` to `to` did; None when there is none."""
+    doors = [d for d in _doors([e for e in events(place) if e["kind"] == "warp"]) if d[0]["to"] == to]
+    want = alias.get(to) or ()
+    want = (want,) if isinstance(want, str) else want
+    pairs = _by_place(doors, [s for s in zone["spots"] if s["kind"] == "warp" and s.get("to") in want]) if doors else {}
+    return next((tuple(spot["cell"]) for i, spot in pairs.items() if any(tuple(e["at"]) == tuple(at) for e in doors[i])), None)
+
+
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
