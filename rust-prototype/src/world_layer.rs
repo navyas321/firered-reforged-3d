@@ -1455,4 +1455,95 @@ mod tests {
         }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
+
+    /// Where one stands to be served by a person behind a counter: two cells from him, the counter between, and there is a way there from
+    /// where the place's first door sets one down.
+    fn served(world: &World, place: &str, at: Cell) -> bool {
+        let map = world.map(place);
+        let Some(door) = map.warps.first() else { return false };
+        // One comes in on the door.s own cell.
+        let inside = door.at;
+        let from = route::At { map: place.to_owned(), cell: inside, elevation: map.elevation(inside) };
+        [NORTH, SOUTH, WEST, EAST].into_iter().any(|d| {
+            let (between, stand) = (at.offset(d), at.offset(d).offset(d));
+            map.in_bounds(stand) && map.behavior(between) == crate::MB_COUNTER && map.terrain_walkable(stand) && route::route(world, &from, place, Some(stand)).is_some()
+        })
+    }
+
+    /// Every made Center: the nurse across her counter; the PC where the layer's `pc` says, used from the cell south of it; the healing
+    /// machine's piece with its three steps, `l`, `r`, `s`. Names every Center that lacks one.
+    #[test]
+    fn the_made_worlds_centers_have_their_nurse_their_pc_and_their_healing_machine() {
+        let Some((folder, world, _)) = made_laid() else { return };
+        let laid = world.laid.as_deref().unwrap();
+        let (mut faults, mut centers) = (Vec::new(), 0);
+        for place in laid_places(&world) {
+            let Some(map) = world.maps.iter().find(|m| m.id == place) else { continue };
+            let Some(nurse) = map.npcs.iter().find(|n| n.graphics == "OBJ_EVENT_GFX_NURSE") else { continue };
+            centers += 1;
+            if !served(&world, place, nurse.at) {
+                faults.push(format!("{place}: the nurse at {:?} is not reached across a counter", nurse.at));
+            }
+            let pc = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y))).find(|c| map.behavior(*c) == crate::MB_PC);
+            match pc {
+                None => faults.push(format!("{place}: no PC (the layer says no `pc`)")),
+                Some(c) if !map.terrain_walkable(c.offset(SOUTH)) => faults.push(format!("{place}: the PC at {c:?} has no cell south of it")),
+                Some(_) => {}
+            }
+            let steps: Vec<Vec<String>> = laid.drawn(place, Cell(0, 0)).iter().flat_map(|(zone, offset)| {
+                let machines = crate::world_zone::machines(&folder, zone, *offset);
+                let pieces = crate::world_zone::drawing(&folder, zone, *offset).unwrap();
+                machines.iter().flat_map(|at| pieces.iter().filter(move |p| p.at == *at).map(|p| {
+                    let mut names = crate::world_zone::motions(&folder.join(&p.file));
+                    names.sort();
+                    names
+                })).collect::<Vec<_>>()
+            }).collect();
+            if steps != [["l", "r", "s"]] {
+                faults.push(format!("{place}: its healing machine's steps are {steps:?}"));
+            }
+        }
+        assert!(centers > 0, "the made world has no Center");
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// Every clerk of a made place is reached across a counter.
+    #[test]
+    fn the_made_worlds_clerks_serve_across_their_counters() {
+        let Some((_, world, _)) = made_laid() else { return };
+        let (mut faults, mut clerks) = (Vec::new(), 0);
+        for place in laid_places(&world) {
+            let Some(map) = world.maps.iter().find(|m| m.id == place) else { continue };
+            for clerk in map.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_CLERK") {
+                clerks += 1;
+                if !served(&world, place, clerk.at) {
+                    faults.push(format!("{place}: the clerk at {:?} is not reached across a counter", clerk.at));
+                }
+            }
+        }
+        assert!(clerks > 0, "the made world has no clerk");
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// Every ball on the ground and hidden item of a made map lies inside it, on a floor with a height, with a walked cell beside it (a
+    /// hidden one may be walked onto) to take it from. Names every one that cannot be taken.
+    #[test]
+    fn the_made_worlds_items_can_be_taken_where_they_lie() {
+        let Some((_, world, actors)) = made_laid() else { return };
+        let mut faults = Vec::new();
+        for place in laid_places(&world) {
+            let (Some(map), Some(data)) = (world.maps.iter().find(|m| m.id == place), actors.maps.get(place)) else { continue };
+            let balls = data.objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL").map(|o| ("ball", o.at, false));
+            let hidden = data.hidden.iter().map(|h| ("hidden item", h.at, true));
+            for (what, at, onto) in balls.chain(hidden) {
+                let beside = [NORTH, SOUTH, WEST, EAST].into_iter().any(|d| map.in_bounds(at.offset(d)) && map.terrain_walkable(at.offset(d)));
+                if !map.in_bounds(at) || !(beside || onto && map.terrain_walkable(at)) {
+                    faults.push(format!("{place}: the {what} at {at:?} cannot be taken"));
+                } else if crate::world_zone::height_at(map, at.0 as f32, at.1 as f32).is_none() {
+                    faults.push(format!("{place}: the {what} at {at:?} has no height under it"));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
 }
