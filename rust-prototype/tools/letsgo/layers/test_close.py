@@ -479,3 +479,14 @@ def test_a_sign_no_floor_cell_of_its_side_can_take_hangs_on_the_wall_there():
     assert close.widen([one]) == [], "the sign has a wall beside its own side"
     x, y = one["layer"]["cells"]["sign:9,9"]
     assert y == 1 and x <= 1, "on the door's near side"
+
+
+def test_what_firered_keeps_behind_smash_rocks_gets_a_spare_rock_before_it_and_rock_round_it():
+    """Cerulean Cave 2F: the item no wall parts; a rock that holds no gap stands on one side of it, rock that stays on the others."""
+    one = case("smash", floor(".......", ".......", "......."), {"cells": {"npc:1": [6, 2], "npc:2": [3, 1]}}, {"warp:0,0": (0, 0)}, {"npc:2": []}, people=["npc:1"])
+    assert close.widen([one]) == []
+    rock = tuple(one["layer"]["cells"]["npc:1"])
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]}
+    ring = {(2, 1), (4, 1), (3, 0), (3, 2)}
+    assert rock in ring and ring - {rock} == shut and one["layer"]["cells"]["npc:2"] == [3, 1]
+    assert not close._flood(floor(".......", ".......", ".......") - shut - {rock}, {(0, 0)}) & {(3, 1)}
