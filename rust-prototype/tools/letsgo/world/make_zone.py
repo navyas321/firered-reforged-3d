@@ -798,6 +798,35 @@ def buildings(zone, zones, pieces, log=print):
             at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
             rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
+    # FireRed's roof and house-wall cells no door's building covers are a building too, one with no door: scenery
+    walls = zone.get('walls') or []
+    roof = {(x, z) for z, row in enumerate(walls) for x, c in enumerate(row) if c == 'h'}
+    while roof:
+        group, todo = set(), [min(roof)]
+        while todo:
+            c = todo.pop()
+            if c in roof:
+                roof.discard(c)
+                group.add(c)
+                todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        xs, zs = sorted(c[0] for c in group), sorted(c[1] for c in group)
+        wide, deep = xs[-1] - xs[0] + 1, zs[-1] - zs[0] + 1
+        if group & cells or wide < 2:      # a door's building holds it, or it is too narrow for one: dressed() hedges what stays bare
+            continue
+        kind = 'hall' if wide >= 5 else 'house'
+        found = kind in table and pieces.building(table[kind]['from'], table[kind]['door'])
+        if not found:
+            continue
+        uri, pictures, covers, lift, _ = found
+        size = round(min(1.0, wide / (covers[2] - covers[0]), max(deep, 2) / (covers[3] - covers[1])), 4)
+        # the door cell this footprint would have, so that its middle is the group's
+        x = (xs[0] + xs[-1] + 1) / 2 - size * (covers[0] + covers[2]) / 2
+        z = (zs[0] + zs[-1] + 1) / 2 - size * (covers[1] + covers[3]) / 2
+        height = heights[zs[-1]][xs[0]] / UNITS if heights else 0.0
+        rows.append(dict(model=uri, at=[round(x + 0.5, 4), round(height + lift * size, 4), round(z + 0.5, 4)], turn=0, scale=[size, size, size]))
+        files |= {uri, *pictures}
+        walked = {(a, b) for b, row in enumerate(zone.get('cells', [])) for a, c in enumerate(row) if c not in '# '}
+        cells |= made_buildings.covered((x, z), [v * size for v in covers]) - walked
     return rows, files, cells
 
 
@@ -813,8 +842,10 @@ def dressed(zone, dress, taken=()):
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
         out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     edges, walls = dress.get('edges', {}), zone.get('walls')
-    worn_as = {(x, z): walls[z][x] for z, row in enumerate(cells) for x, c in enumerate(row)
-               if walls and c == '#' and walls[z][x] in edges and (x, z) not in taken}
+    # a roof cell no building stands on (buildings()) wears a hedge: nothing blocks unseen
+    letter_of = lambda x, z: 'b' if walls[z][x] == 'h' and edges.get('b', {}).get('model') else walls[z][x]
+    worn_as = {(x, z): letter_of(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
+               if walls and c == '#' and letter_of(x, z) in edges and (x, z) not in taken}
     floor = next(iter(dress['floor'].values()))
     every = {(x, z) for z, row in enumerate(cells) for x in range(len(row))}
     for letter, edge in edges.items():

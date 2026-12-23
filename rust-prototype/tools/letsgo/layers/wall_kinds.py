@@ -10,7 +10,11 @@ BEHAVES = {0x84: 's', 0x69: 'h', 0x10: 'w', 0x11: 'w', 0x12: 'w', 0x15: 'w'}
 LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_123', 0x2f1): 'h',
              # the Sevii houses' walls, windows and roofs; a ruin's stonework; a sand path's grassy edge ('g': ground alone)
              **{('secondary/sevii_islands_123', m): 'h' for m in (0x28e, 0x296, 0x29e, 0x2ad, 0x2ae, 0x2af)},
-             ('secondary/sevii_islands_67', 0x2e9): 'h', ('secondary/sevii_islands_67', 0x2d9): 'r', ('primary/general', 0xdb): 'g', ('primary/general', 0xdd): 'g'}
+             ('secondary/sevii_islands_67', 0x2e9): 'h', ('secondary/sevii_islands_67', 0x2d9): 'r', ('primary/general', 0xdb): 'g', ('primary/general', 0xdd): 'g',
+             # a Center's front wall; a harbour's roof; small and great trees; a boulder ('w': low rocks); a ruin's stone front
+             **{('primary/general', m): 'h' for m in (0x60, 0x61, 0x186)}, ('secondary/sevii_islands_45', 0x2cc): 'h',
+             ('primary/general', 0x23): 't', ('secondary/fuchsia_city', 0x30b): 't', ('secondary/sevii_islands_45', 0x309): 'w',
+             ('secondary/sevii_islands_67', 0x2e0): 'r', ('secondary/sevii_islands_67', 0x2e2): 'r'}
 
 
 def of(place, cells):
