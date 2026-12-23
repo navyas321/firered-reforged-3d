@@ -978,6 +978,17 @@ fn letsgo_made(scripts: &[&str]) -> u64 {
     LETSGO_MADE + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
 }
 
+/// What the world stage asks of the PC before each step and each place (import_letsgo_world.py NEEDS): under it the stage stops.
+const WORLD_NEEDS: u64 = 3 << 30;
+
+/// What Setup says ahead of a run when the PC can give less memory (`free`, system::free_memory) than the world stage asks. None when
+/// it can, or does not say.
+pub(crate) fn world_memory_note(free: Option<u64>) -> Option<String> {
+    let free = free.filter(|free| *free < WORLD_NEEDS)?;
+    let gb = ((free * 10) >> 30) as f64 / 10.;      // (never rounded up to the figure it is short of)
+    Some(format!("Making the world needs about 3 GB of free memory, and this PC has {gb:.1} GB free now. Close other programs (a browser, a game) before you start, or Setup stops while it makes the world."))
+}
+
 /// What Setup says of Let's Go once its files are chosen, `program` their program files' size.
 pub(crate) fn letsgo_note(program: u64) -> String {
     let gb = letsgo_peak(program, false).div_ceil(1 << 30);
@@ -2987,6 +2998,14 @@ mod tests {
 
     /// The figure is the sum of the parts on the drive at the worst moment, for the real files' 4,294 MiB of program: a first install, a run that
     /// reuses the kept unpacked game, and files so large that the unpack itself is the worst moment.
+    #[test]
+    fn a_pc_short_of_memory_is_told_before_the_run() {
+        let note = super::world_memory_note(Some((3 << 30) - 1)).unwrap();
+        assert!(note.contains("needs about 3 GB of free memory") && note.contains("this PC has 2.9 GB free now"), "{note}");
+        assert!(super::world_memory_note(Some(3 << 30)).is_none());
+        assert!(super::world_memory_note(None).is_none(), "a PC that does not say is not warned");
+    }
+
     #[test]
     fn lets_gos_disk_figure_is_counted_from_the_parts() {
         let program = 4_294u64 << 20;
