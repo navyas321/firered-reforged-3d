@@ -6476,6 +6476,11 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
         .unwrap_or(pitch.max(PITCH_MOST))
 }
 
+/// The one angle of a made room. -> (pitch, the cells still hidden at it).
+pub(super) fn room_pitch(_triangles: &[[[f32; 3]; 3]], _cells: &[(Cell, f32)], _west: i32, _east: i32) -> (f32, Vec<Cell>) {
+    (firered_native_prototype::riding::CAMERA_PITCH_ROOM, Vec::new())
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -11548,6 +11553,63 @@ mod solid_camera_tests {
         assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
         assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
         assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
+
+    /// An upright wall across x `from`..`to` at depth `z`, `height` high, as the two triangles of its face.
+    fn wall(from: f32, to: f32, z: f32, height: f32) -> [[[f32; 3]; 3]; 2] {
+        [[[from, 0., z], [to, 0., z], [to, height, z]], [[from, 0., z], [to, height, z], [from, height, z]]]
+    }
+    /// How high the line from RED's middle (on (x, z)) to the camera of a room seen at `pitch` passes the depth `at`, x held in no way.
+    fn line_at(pitch: f32, z: f32, at: f32) -> f32 {
+        use firered_native_prototype::riding::{view_of, CAMERA_TARGET};
+        let boom = view_of("a_room", Some(true)).unwrap().boom;
+        0.6 + (CAMERA_TARGET + boom * pitch.sin() - 0.6) * (at - z) / (boom * pitch.cos())
+    }
+    const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
+
+    /// The four cells where the player was not seen at all, their walls behind him as the rooms' solid files have them: (cells south
+    /// of him, height), each a face standing at the near edge of its cell.
+    #[test]
+    fn a_room_s_one_angle_sees_the_player_from_each_of_the_four_cells() {
+        let rooms: [(&str, &[(i32, f32)]); 4] = [
+            ("hideout b1f (18,18)", &[(1, 1.8), (3, 1.8)]),
+            ("silph co 11f (10,17)", &[(1, 1.8), (4, 0.2)]),
+            ("celadon mansion 1f (10,19)", &[(1, 1.8), (5, 0.2)]),
+            ("hideout b4f (9,20)", &[(1, 1.8), (2, 2.1), (3, 1.8)]),
+        ];
+        for (room, walls) in rooms {
+            let faces: Vec<_> = walls.iter().flat_map(|&(south, top)| wall(0., 20., 10. + south as f32 - 0.5, top)).collect();
+            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20);
+            assert!(hidden.is_empty(), "{room}: still hidden at {}", pitch.to_degrees());
+            for &(south, top) in walls {
+                assert!(line_at(pitch, 10., 10. + south as f32 - 0.5) >= top, "{room}: the wall {top} high {south} south hides him at {}", pitch.to_degrees());
+            }
+            assert!(pitch > LET_S_GO_S && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
+        }
+    }
+
+    /// A house with low furniture keeps Let's Go's angle.
+    #[test]
+    fn a_house_keeps_let_s_go_s_angle() {
+        let cells: Vec<_> = (2..8).map(|x| (Cell(x, 3), 0.)).collect();
+        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, 0, 10), (LET_S_GO_S, Vec::new()));
+    }
+
+    /// One angle for the whole room: the cell that needs the most sets it, so it does not change as he walks.
+    #[test]
+    fn a_room_s_angle_is_the_whole_room_s() {
+        let faces = wall(9.4, 10.6, 10.5, 1.8);
+        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20).0;
+        let all: Vec<_> = (4..16).map(|x| (Cell(x, 10), 0.)).collect();
+        assert!(one > LET_S_GO_S);
+        assert_eq!(room_pitch(&faces, &all, 0, 20).0, one, "the open cells beside it change nothing");
+    }
+
+    /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's).
+    #[test]
+    fn a_cell_no_angle_under_the_cap_sees_is_listed() {
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20);
+        assert_eq!((pitch.to_degrees().round(), hidden), (55., vec![Cell(10, 10)]));
     }
 
     /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
