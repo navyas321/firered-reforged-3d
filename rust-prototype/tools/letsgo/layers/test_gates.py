@@ -34,3 +34,7 @@ def test_a_gate_the_zone_has_no_piece_for_says_what_is_made_there():
     got = gates.lay({(1, 1): {1}, (3, 3): {1}}, [[1, 1, 5, 5], [3, 3, 7, 7]], {"spots": []}, walked, ["primary/building", "secondary/vermilion_gym"])
     assert [g["make"] for g in got] == ["electric_beam", "electric_beam"]
     assert gates.lay({(1, 1): {1}}, [[1, 1, 5, 5]], {"spots": []}, walked)[0]["make"] == "barrier", "a tileset with no name of its own still shuts with something"
+
+
+def test_what_shuts_outdoors_in_the_islands_is_rock():
+    assert [gates.made(["secondary/sevii_islands_%s" % n]) for n in ("123", "67")] == ["rock_barrier"] * 2
