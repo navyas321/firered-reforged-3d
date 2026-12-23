@@ -3,6 +3,7 @@
 (src/made_move.rs); a move without the file keeps our look."""
 import json
 import os
+import re
 
 import lg_particle
 
@@ -15,6 +16,7 @@ BD_MOVES = (172,)           # FLAME WHEEL, the third test move: Brilliant Diamon
 SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
 LG_BANKS = 'bin/sound/NX64/wwise/bank'                              # where each game's sound banks and loose waves lie
 BD_BANKS = 'Data/StreamingAssets/Audio/GeneratedSoundBanks/Switch'
+SEQUENCES = 'Data/StreamingAssets/AssetAssistant/Battle/btlv/waza/sequence'  # Brilliant Diamond's moves, one file each
 
 
 def merge(move, records, manifest):
@@ -104,6 +106,33 @@ STOOD_IN = frozenset(('damage',))
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
 
+# THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
+# (`lacks`), written by that rule and by no list (the player plays whatever made file is there). It stays 'three' until the three
+# read well.
+SETUP_MOVES = 'three'
+
+
+def bd_numbers(names, lets_go):
+    """Brilliant Diamond's moves for Setup, of the sequence files `names` of its listing: the test move, or once widened every move it
+    has a sequence for that Let's Go (`lets_go`: its moves' numbers) does not."""
+    if SETUP_MOVES == 'three':
+        return BD_MOVES
+    has = {int(m.group(1)) for m in (re.fullmatch(r'ew(\d{3})', n) for n in names) if m}
+    return tuple(sorted(has - set(lets_go)))
+
+
+def prune(out_dir, game, kept):
+    """Takes away the made files of `game`'s moves that are not in `kept`: an older run's list leaves no move playing."""
+    folder = os.path.join(out_dir, 'made')
+    for name in os.listdir(folder) if os.path.isdir(folder) else ():
+        stem, kind = os.path.splitext(name)
+        if kind == '.json' and stem.isdigit() and int(stem) not in kept:
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                mine = json.load(f).get('move', {}).get('game') == game
+            if mine:
+                os.remove(os.path.join(folder, name))
+
+
 def own_clip(step, steps):
     """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
     name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts."""
@@ -165,7 +194,7 @@ def whole_list(numbers, lets_go_has, diamond_has, read):
     return tuple(out)
 
 
-def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
@@ -173,7 +202,10 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
     done, absent = [], set()
     for number in moves:
         try:
-            move = bd.convert(sequence(number), number)
+            commands = sequence(number)
+            if gated and bd.empty(commands):               # a label alone: the game has no such move
+                continue
+            move = bd.convert(commands, number)
             files, images = {}, {}
             models, animated = {}, []
             for step in move['steps']:
@@ -219,6 +251,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        if gated and lacks(move, files, models):
+            continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated}, f, separators=(',', ':'))
         done.append(number)
@@ -227,7 +261,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
     return done
 
 
-def make_bd_from(romfs, out_dir, moves=BD_MOVES):
+def make_bd_from(romfs, out_dir, moves=None):
     """make_bd on Brilliant Diamond's own files under `romfs`."""
     from . import bd_particles
     assets = os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant')
@@ -251,17 +285,34 @@ def make_bd_from(romfs, out_dir, moves=BD_MOVES):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
         return bd_model.read(held('Effects', 'effmodel', stem), shared)
 
-    return make_bd(sequence, system, out_dir, moves, model=model,   # `moves`: others, to look at by hand
+    setups = moves is None                              # `moves` given: others, to look at by hand
+    if setups:
+        lets_go = set()
+        if SETUP_MOVES == 'gated':                       # the Let's Go stage wrote which moves it has, before this one runs
+            with open(os.path.join(out_dir, 'effects.json'), encoding='utf-8') as f:
+                lets_go = {int(k) for k in json.load(f)['moves']}
+        folder = os.path.join(romfs, *SEQUENCES.split('/'))
+        moves = bd_numbers(os.listdir(folder) if os.path.isdir(folder) else (), lets_go)
+    done = make_bd(sequence, system, out_dir, moves, model=model, gated=setups and SETUP_MOVES == 'gated',
                    sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"))
+    if setups:
+        prune(out_dir, 'bdsp', set(done))
+    return done
+
+
+def listed(game):
+    """Brilliant Diamond's moves whose files Setup reads from `game` (`bd_numbers`, before Let's Go's are known)."""
+    return bd_numbers([p.rsplit('/', 1)[-1] for p in game.list(SEQUENCES + '/')], ()) if SETUP_MOVES == 'gated' else BD_MOVES
 
 
 def needed_bd(game):
     """The RomFS files make_bd_from opens, of a game listed by `game.list` and `game.files`."""
     assets = 'Data/StreamingAssets/AssetAssistant/'
     want = [assets + 'Effects/' + name for name in SHARED if assets + 'Effects/' + name in game.files]
-    for number in BD_MOVES:
+    # Once widened, every sequence's files: which of them Let's Go has is not known where this is asked.
+    for number in listed(game):
         stem = 'ew%03d' % number
-        want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
+        want += [p for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
     want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
     if wwise.program():                                 # the sound banks; their waves follow once the banks say which
@@ -279,7 +330,7 @@ def needed_bd_worn(game, romfs, commands=None):
             with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
                 return bd.load(f.read())
     want = set()
-    for number in BD_MOVES:
+    for number in listed(game):
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -304,7 +355,7 @@ def needed_bd_waves(game, romfs, commands=None):
                 return bd.load(f.read())
     there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
     want = set()
-    for number in BD_MOVES:
+    for number in listed(game):
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -315,9 +366,12 @@ def needed_bd_waves(game, romfs, commands=None):
     return sorted(want - {None})
 
 
-def make(waza, out_dir, manifest, moves=MOVES, sounds=None):     # `moves`: others, to look at by hand
-    """Writes made/<number>.json for the MOVES from the game's files under `waza`; returns the numbers made. A move whose files do
-    not read is left out (it keeps our look) and said."""
+def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: others, to look at by hand
+    """Writes made/<number>.json from the game's files under `waza` for Setup's list (`SETUP_MOVES`; `moves` None) or for `moves`;
+    returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
+    setups, gated = moves is None, moves is None and SETUP_MOVES == 'gated'
+    if setups:
+        moves = sorted(int(k) for k in manifest['moves']) if gated else MOVES
     done = []
     for number in moves:
         try:
@@ -340,8 +394,12 @@ def make(waza, out_dir, manifest, moves=MOVES, sounds=None):     # `moves`: othe
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        if gated and lacks(made['move'], made['files'], made['models']):
+            continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
         done.append(number)
+    if setups:
+        prune(out_dir, 'letsgo', set(done))
     return done

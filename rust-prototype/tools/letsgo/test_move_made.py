@@ -181,3 +181,45 @@ def test_a_models_animation_steps_pass_when_they_name_its_own_clip_from_its_star
 
 def test_a_pokemons_cry_is_played_and_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'cry', 'at': 5, 'to': 5}], 'unread': []}, {}, {}) == []
+
+
+def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_the_gate_passes(tmp_path, monkeypatch):
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    whole = timeline(record(30, 30, 10, 0x14, (0, 41)))
+    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):     # 0x1b: a record nobody reads
+        (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
+    manifest = {'particles': {}, 'models': {}, 'moves': {'26': {}, '45': {}, '46': {}}}
+    out = tmp_path / 'out'
+    (out / 'made').mkdir(parents=True)
+
+    def left(name, game):
+        (out / 'made' / name).write_text('{"move":{"game":"%s"}}' % game)
+
+    def held():
+        return sorted(p.name for p in (out / 'made').glob('*.json'))
+
+    assert made.SETUP_MOVES == 'three'
+    left('99.json', 'letsgo')
+    left('172.json', 'bdsp')
+    assert made.make(str(waza), str(out), manifest) == [26]            # of the three, those there are
+    assert held() == ['172.json', '26.json']                           # an older run's file of this game's goes, the other game's stays
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    left('46.json', 'letsgo')
+    assert made.make(str(waza), str(out), manifest) == [26, 45]        # 46 keeps our look: something would be left out
+    assert held() == ['172.json', '26.json', '45.json']
+    # Moves named by hand are written as they are, and nothing else is touched.
+    assert made.make(str(waza), str(out), manifest, moves=(46,)) == [46]
+    assert held() == ['172.json', '26.json', '45.json', '46.json']
+
+
+def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeypatch):
+    names = ['ew001', 'ew005', 'ew005_turn', 'ew172', 'readme']
+    assert made.bd_numbers(names, lets_go={1}) == made.BD_MOVES
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    assert made.bd_numbers(names, lets_go={1}) == (5, 172)
+    command = {'Macro': {'Name': 'MadeUpCommand', 'Values': []}, 'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+    assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,), gated=True) == []
+    assert not (tmp_path / 'made' / '5.json').exists()
+    assert made.make_bd(lambda n: [command], None, str(tmp_path), moves=(5,)) == [5]
