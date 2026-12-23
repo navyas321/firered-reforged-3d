@@ -1303,8 +1303,9 @@ mod tests {
         };
         let plain = made("").sprites(20., anchor)[0].pos;
         let turning = made(r#"{"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1},"#).sprites(20., anchor)[0].pos;
-        // The emitter travels sideways (+x): what it pushes out goes further that way, no longer the way the user faces (-z).
-        assert!(turning[0] > plain[0] + 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+        // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes out goes that way,
+        // no longer the way the user faces (-z).
+        assert!(turning[0] < plain[0] - 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
     }
 
     /// A particle system sent to an effect model stands where that model stands at that frame, and stays there.
