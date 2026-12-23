@@ -11,7 +11,7 @@ use bevy::shader::{Shader, ShaderRef};
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
 
-const WGSL: &str = r#"
+pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 
 struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32> };
@@ -69,7 +69,7 @@ impl Material for TwoColour {
 
 const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");
 
-const GLOW_WGSL: &str = r#"
+pub(super) const GLOW_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
@@ -134,7 +134,7 @@ const BEND_SHADER: Handle<Shader> = uuid_handle!("6c1e9b52-04a7-4d3f-8e56-1b9a7f
 /// The scene's own colour, taken from a little beside where the particle stands: the offset is the map's red and green about
 /// their middle, fading to nothing at the particle's rim, so no edge of it shows. How far the game's strength reaches is not
 /// known: a share `REACH` of it is taken for the picture's width.
-const BEND_WGSL: &str = r#"
+pub(super) const BEND_WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
 
@@ -143,6 +143,7 @@ struct Bend { strength: vec4<f32>, cell: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 
+// A stand-in: no field of the material says how far its strength reaches (the game's shader does, and it is not read).
 const REACH: f32 = 0.25;
 
 @fragment
