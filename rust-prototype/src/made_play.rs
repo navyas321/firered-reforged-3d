@@ -73,7 +73,7 @@ pub(super) struct Made {
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
-fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
+pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
     let path = format!("letsgo_effects/{}", picture.file);
     let linear = picture.linear;
     kit.external

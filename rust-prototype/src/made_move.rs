@@ -806,6 +806,16 @@ impl Made {
         now
     }
 
+    /// The files a look of this move draws: its particles' pictures (each once) and its models' .glb files. The battle asks for
+    /// them when it sees the move among a battler's, so none is still loading when its step comes.
+    pub fn files_drawn(&self) -> (Vec<&Picture>, Vec<&str>) {
+        let pictures: std::collections::BTreeMap<&str, &Picture> = self.files.values().flatten().filter_map(|e| e.picture.as_ref()).map(|p| (p.file.as_str(), p)).collect();
+        let mut models: Vec<&str> = self.models.values().map(String::as_str).collect();
+        models.sort_unstable();
+        models.dedup();
+        (pictures.into_values().collect(), models)
+    }
+
     /// The lights the move has on a model at a frame (see `Model::light`), turned as the user faces. The file gives the way only:
     /// that it is the way the light travels, and that of two at one frame the second is a fill, are readings.
     fn light(&self, handle: u32, frame: f32, yaw: f32) -> Option<[[f32; 3]; 2]> {
@@ -1731,6 +1741,21 @@ mod tests {
         assert_eq!(m.particle_tint(15.), [1., 0.75, 0.5, 0.5]);
         assert_eq!(m.particle_tint(30.), [1., 0.5, 0., 0.]);
         assert_eq!(m.particle_tint(45.), [1.; 4]);
+    }
+
+    /// Every picture and model a move draws is named once, whatever draws it, and a move with neither asks for nothing.
+    #[test]
+    fn a_moves_files_are_each_named_once() {
+        let emitter = r#"{"count":1,"life":1,"picture":{"file":"pictures/a.png","across":1,"down":1,"frames":1}}"#;
+        let made = |files: String, models: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":10,"steps":[]}},"files":{{{files}}},"models":{{{models}}}}}"#);
+            Made::parse(&text).expect("the made-up move reads")
+        };
+        let m = made(format!(r#""one.ptcl":[{emitter},{emitter}],"two.ptcl":[{emitter},{{"count":1,"life":1}}]"#), r#""a.gfbmdl":"models/a.glb","b.gfbmdl":"models/a.glb""#);
+        let (pictures, models) = m.files_drawn();
+        assert_eq!((pictures.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(), models), (vec!["pictures/a.png"], vec!["models/a.glb"]));
+        let none = made(String::new(), "");
+        assert_eq!((none.files_drawn().0.len(), none.files_drawn().1.len()), (0, 0));
     }
 
     /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts
