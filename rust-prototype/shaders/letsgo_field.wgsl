@@ -758,7 +758,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // An object's second picture (a wall's trim) multiplies its first, as strongly as its alpha says, on the second coordinates from the picture's bottom.
     if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
         let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
-        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a), pbr_input.material.base_color.a);
+        var laid = pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a);
+        // A picture of light on black (white.w below zero) is added instead: a gate house's window light, the Mansion carpet's glow.
+        if (lg.white.w < -0.5) {
+            laid = pbr_input.material.base_color.rgb + over.rgb * over.a;
+        }
+        pbr_input.material.base_color = vec4<f32>(laid, pbr_input.material.base_color.a);
     }
 #endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).

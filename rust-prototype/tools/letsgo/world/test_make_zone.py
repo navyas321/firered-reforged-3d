@@ -1659,6 +1659,30 @@ def test_a_second_picture_with_a_clear_part_is_laid_over_the_first_at_the_second
     assert all('TEXCOORD_1' in p['attributes'] for p in j['meshes'][0]['primitives'])
 
 
+def test_a_second_picture_of_light_is_written_to_be_added(tmp_path, monkeypatch):
+    """TextureBlendType 1: nothing was written, and the gate houses' floor light and the Mansion carpet's glow were not drawn."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f4f', x, 0, z, 0, 0, 0, 0) for x, z in ((100, 100), (200, 100), (100, 200)))
+    kinds = dict(floor=('FieldObjectShader_Emission', 1), carpet=('FieldObjectShader_room', 1), dirt=('FieldObjectShader_room', 2))
+    model = dict(textures=['wood'], materials=[dict(name=n, shader=s, maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n, (s, _) in kinds.items()],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=i, faces=[0, 1, 2]) for i in range(3)], attrs=attrs, data=data)])
+    settings = [dict(name=n, shader=s, switches={}, values={}, colors={}, common=dict(switches=dict(TextureBlend=True), values=dict(TextureBlendType=t, Tex02_UV=1)),
+                     render={}, maps=[dict(slot='Texture01', picture='wood', sampler={}), dict(slot='Texture02', picture='glow', sampler={})]) for n, (s, t) in kinds.items()]
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255), glow=(40, 40, 40, 255))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'), spots=[])))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['z'], said
+    j, _ = read((world / 'models' / 'z.glb').read_bytes())
+    lg = {m['name']: m['extras']['lg'] for m in j['materials']}
+    for n in kinds:
+        assert lg[n]['tex'][2] >= 0, (n, lg[n])
+        assert j['images'][j['textures'][lg[n]['tex'][2]]['source']]['name'] == 'glow', (n, lg[n])
+    assert [lg[n].get('mix') for n in kinds] == [4, 4, None]
+
+
 def test_a_place_the_design_names_a_set_for_wears_it_on_floor_and_shut_cells():
     """Mt. Ember's outside wore Route 1's grass and Rock Tunnel's rock, Icefall's back cave Rock Tunnel's, the Rocket Warehouse a house: the
     design's rows name Victory Road, Seafoam and the Rocket Hideout."""
@@ -1847,7 +1871,7 @@ def test_an_object_s_second_picture_lies_over_its_first(tmp_path):
     assert slot('wall', 'FieldObjectShader', on, over) == 'trim'
     assert slot('glow', 'FieldObjectShader_Emission', on, over) == 'trim'
     assert slot('off', 'FieldObjectShader', {}, over) is None, 'the switch off'
-    assert slot('other', 'FieldObjectShader', on, dict(over, TextureBlendType=1)) is None, 'another kind of blend'
+    assert slot('other', 'FieldObjectShader', on, dict(over, TextureBlendType=0)) is None, 'another kind of blend'      # (type 1 is written too: added)
     assert slot('first', 'FieldObjectShader', on, dict(over, Tex02_UV=0)) is None, 'read at the first coordinates'
 
 
