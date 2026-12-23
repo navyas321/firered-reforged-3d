@@ -42,7 +42,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 29
+MADE = 30
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -798,7 +798,7 @@ def dressed(zone, dress, taken=()):
         out += [dict(model=floor, at=[x + 0.5, round(height(x, z) + edge['top'], 4), z + 0.5], turn=0, scale=[1, 1, 1], dress=True) for x, z in mine]
         # a raised length shows wherever its kind ends; one at the ground, only to the floor and the water
         low = every - set(mine) if edge['top'] else open_ | wet
-        for (x, z), turn, scale in made_edges.along(mine, low, edge['length']):
+        for (x, z), turn, scale in made_edges.through(mine, edge['length']) if edge.get('line') else made_edges.along(mine, low, edge['length']):
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             out.append(dict(model=edge['model'], at=[x, round(h + edge.get('lift', 0), 4), z], turn=turn, scale=[scale, 1, 1], dress=True))
     for z, row in enumerate(cells):
@@ -930,7 +930,7 @@ def kind_dress(romfs, world, work, kind):
             found = edge_piece(romfs, world, work, asked)
             if found:
                 uri, theirs, level = found
-                edges[letter] = dict(model=uri, length=asked['length'], top=asked['top'], lift=-level)
+                edges[letter] = dict(model=uri, length=asked['length'], top=asked['top'], lift=-level, line=asked.get('line', False))
                 files |= theirs
         extra['edges'] = edges
     return dict(floor={'ground': uris['floor']}, wall=uris['wall'], **extra), files

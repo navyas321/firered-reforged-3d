@@ -52,3 +52,14 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     assert tops == [0.5, 1.5, 2.5, 3.5]
     trees = [p for p in pieces if 'tree001_newsha1' in worn_by[p['model']]]
     assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
+
+
+def test_a_fence_or_a_hedge_runs_through_the_middle_of_its_cells_along_the_way_they_touch():
+    row, column = [(1, 2), (2, 2), (3, 2)], [(6, 0), (6, 1)]
+    got = made_edges.through(row + column + [(9, 9)], 2)
+    assert got == [((1.75, 2.5), 0, 0.75), ((3.25, 2.5), 0, 0.75), ((9.5, 9.5), 0, 0.5), ((6.5, 1.0), 90, 1.0)]
+
+
+def test_the_table_has_a_length_of_let_s_go_s_own_for_each_kind_that_is_no_tree():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        assert sorted(json.load(f)['edges']) == ['b', 'f', 'r', 'w']

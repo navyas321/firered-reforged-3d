@@ -78,3 +78,20 @@ def along(cells, open_, length):
                 edge = line + (1 if dx + dz > 0 else 0)
                 out.append(((mid, edge) if dz else (edge, mid), turn, round(each / length, 4)))
     return out
+
+
+def through(cells, length):
+    """[(middle (x, z), turn, scale along the run)] of the pieces standing through the middle of `cells`: the cells that touch along x as runs that
+    way, the rest as runs along z (a cell alone lies along x), each cut into as few lengths of at most `length` as cover it."""
+    cells = set(cells)
+    flat = {(x, z) for x, z in cells if (x - 1, z) in cells or (x + 1, z) in cells}
+    lone = {(x, z) for x, z in cells - flat if (x, z - 1) not in cells and (x, z + 1) not in cells}
+    out = []
+    for turn, keyed in ((0, [(z, x) for x, z in flat | lone]), (90, list(cells - flat - lone))):
+        for line, start, n in runs(keyed):
+            count = -(-n // length)
+            each = n / count
+            for i in range(count):
+                mid = start + each * (i + 0.5)
+                out.append(((mid, line + 0.5) if not turn else (line + 0.5, mid), turn, round(each / length, 4)))
+    return out
