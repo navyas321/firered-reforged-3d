@@ -384,3 +384,10 @@ def test_nobody_of_a_gym_s_stands_on_floor_no_one_can_come_to():
 
     plan.opened_where_needed("p", {}, None, "g", {"g": zone}, {}, None, lay)
     assert set(seen) == {"#####"}
+
+
+def test_a_wall_between_two_floor_levels_is_never_opened():
+    """Seafoam and Victory Road: a cell opened for a boulder's way joined the floor at 100 to the floor at 0: a step and a push went through."""
+    import plan
+    zone = {"cells": [".#.", "###", ".#."], "heights": [[0, 0, 100], [100, 0, 100], [0, 0, 75]]}
+    assert plan.level_walls(zone) == {(1, 0)}, "0 beside 100; the ledge column between 100 and 100, and a slope's 75 to 0, are no level apart"
