@@ -55,7 +55,7 @@ pub struct Coord {
     pub value: u16,
     pub script: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Map {
     pub number: [u8; 2],
     pub script: String,

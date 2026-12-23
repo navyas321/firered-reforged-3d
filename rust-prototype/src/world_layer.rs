@@ -1089,7 +1089,7 @@ mod tests {
         let (zones, mut layers, present) = made();
         layers[0].stands = vec![Cell(1, 1)];
         layers[0].pc = Some(Pc { cell: Cell(3, 1) });
-        layers[0].doors_made = vec![DoorMade { cell: Cell(0, 2), event: "warp:9,0".into() }];
+        layers[0].doors_made = vec![DoorMade { cell: Cell(0, 2), event: "warp:9,0".into(), to: None }];
         let mut present = present;
         present.maps[0].warps[0].map = "house".into();
         present.maps[0].warps[0].to = Cell(9, 0);
