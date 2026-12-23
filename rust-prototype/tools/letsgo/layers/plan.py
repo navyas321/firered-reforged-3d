@@ -10,6 +10,7 @@ import anchors
 import centre
 import doors
 import floors
+import gates
 import checks
 import lines
 import split
@@ -33,6 +34,7 @@ class Place(NamedTuple):
     entrance: tuple  # FireRed's cell the place was walked from
     opened: list  # the zone's `shut` cells: ground where FireRed's layer is on (its story opens the walls before them)
     part: object  # of a zone that holds two places, this one's cells [x0, z0, x1, z1] (half open), else None
+    gates: list = []  # what a script opens or shuts: [{"cells", "model", "spot", "at", "turn"}]
 
 
 class Plan(NamedTuple):
@@ -130,11 +132,22 @@ def _lay(key, place, table, zone_id, data, firered, field):
             zone_from = door or zone_from
             break
     else:
-        if ways and not any(z in data for w in ways for z in table.zones_of[w]):
+        fr_from = zone_from = None
+        ends = data[zone_id]["doors"] or data[zone_id].get("joins")
+        if not ends and place.get("warps") and zone["walked"]:  # a room read with no door at all: entered at its foot; its ways are made
+            fr_from = zone_form.fr_entrance(place, place["warps"][0]["map"], walked)
+            zone_from = min(zone["walked"], key=lambda c: (-c[1], abs(c[0] - data[zone_id]["width"] // 2)))
+        if fr_from is not None and zone_from is not None:
+            pass
+        elif ways and not any(z in data for w in ways for z in table.zones_of[w]):
             return ("not made", "%s (%s)" % (key, zone_id))
-        return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
+        else:
+            return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
+    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
+        made.cells[ident] = cell
+        made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
     arrivals = {}
     for w in place.get("warps", []):
@@ -153,8 +166,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
         zone["walked"] -= {pc["cell"]}
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
-    laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part)
+    found_walks = walks.read(place, field) if field else walks.Found([], [], {})
+    laid = walks.lay(found_walks, place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets")))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -197,6 +211,8 @@ def write(got, folder):
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
         if p.opened:
             made["open"] = p.opened
+        if p.gates:
+            made["gates"] = p.gates
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

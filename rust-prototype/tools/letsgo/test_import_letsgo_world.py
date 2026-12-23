@@ -62,8 +62,9 @@ def test_no_memory_stops_the_run_and_is_no_zone_s_fault(tmp_path, monkeypatch):
     def no_memory(romfs, source, work):
         raise MemoryError()
     monkeypatch.setattr(make_zone, 'read_source', no_memory)
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'zones' / 'a.json').write_text(json.dumps(dict(origin=[0, 0], width=1, height=1, source=dict(pack='made/up'))))
     with pytest.raises(MemoryError):
         make_zone.make_world('romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
-    assert make_zone.MADE == 1
+    assert make_zone.goes_on.read_model(str(tmp_path), 'a') is None      # no record of it: the next run makes it
