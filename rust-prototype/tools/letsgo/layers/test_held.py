@@ -269,3 +269,14 @@ def test_a_puzzle_s_boulder_holds_no_gap_either():
     assert held.holders(holed, "strength", cells) == ["npc:1"]
     holed["behaviors"][5] = 0x66
     assert held.holders(holed, "strength", cells) == []
+
+
+def test_a_line_s_cell_on_firered_s_wall_is_judged_by_crossing_not_as_a_thing_reached():
+    """A guard's line runs on into FireRed's walls (Route 23): those cells lie on Let's Go's floor, and the line is leaked only when crossed."""
+    coords = [{"at": [2, y], "script": "X_EventScript_CascadeBadgeGuard"} for y in (0, 1)]
+    maps = {"a": place("a", [".....", "##.##"], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=coords)}
+    zones = {"z": zone("z", [".....", "....."])}
+    cells = {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0], "trigger:2,1": [2, 1]}
+    maps["a"]["cells"][7] = 0x400  # (the row under the line: no floor on FireRed's side either)
+    layer = {"zone": "z", "firered": "a", "cells": cells, "triggers": [{"events": ["trigger:2,0", "trigger:2,1"], "cells": [[2, 0], [2, 1]]}]}
+    assert held.leaks(maps, zones, [layer], {}) == {} and held.story_leaks(maps, zones, [layer]) == []
