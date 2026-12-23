@@ -2236,11 +2236,25 @@ def removable(world, zone):
     return out
 
 
-def place(zone, pieces, log, shut=None, taken=None):
+def idle(world, zone, taken):
+    """The spot ids of Let's Go's cut trees and boulders that do not stand: where FireRed lays on a zone its own objects are the things, drawn on
+    its cells; one of Let's Go's that no object is (`taken`, removable) stood beside them for good and was walked through. A shut cell's stays."""
+    path = os.path.join(world, 'layers', zone['zone'] + '.json') if zone.get('zone') else ''
+    if not os.path.isfile(path) or not zone.get('cells'):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    if not any(each.get('firered') for each in [layer] + layer.get('also', [])):
+        return set()
+    return {s['id'] for s in zone.get('spots', []) if str(s.get('model', '')).startswith(('iaigiri_tree', 'kairiki_rock'))
+            and s['id'] not in taken and zone['cells'][s['cell'][1]][s['cell'][0]] != '#'}
+
+
+def place(zone, pieces, log, shut=None, taken=None, idle=()):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
     for spot in zone.get('spots', []):
-        if not spot.get('model'):
+        if not spot.get('model') or spot.get('id') in idle:
             continue
         made = pieces.piece(spot['model'], opens=True)
         if made is None:
@@ -2460,7 +2474,8 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if missing:
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
                 shut = {g['spot']: g['cells'] for what, g in asked[name] if what == 'gate' and g.get('model') and g.get('spot')}
-                placed_, used = place(zones[name], pieces, log, shut=shut, taken=removable(world, zones[name]))
+                taken_ = removable(world, zones[name])
+                placed_, used = place(zones[name], pieces, log, shut=shut, taken=taken_, idle=idle(world, zones[name], taken_))
                 for gate, cells in built:
                     zone = zones[name]
                     middle = [zone['origin'][i] + sum(c[i] for c in cells) / len(cells) + 0.5 for i in (0, 1)]
