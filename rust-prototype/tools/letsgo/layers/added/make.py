@@ -15,7 +15,7 @@ KINDS = {"MAP_TYPE_TOWN": "town", "MAP_TYPE_CITY": "town", "MAP_TYPE_ROUTE": "ro
 ARROWS = {0x62: "east", 0x63: "west", 0x64: "north", 0x65: "south"}
 LEDGES = {(1, 0): ">", (-1, 0): "<", (0, -1): "^", (0, 1): "v"}
 SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
-WAY_CODES = {way: code for code, way in zone_form.WAYS.items()}
+WAY_CODES = {kind: {way: code for code, way in ways.items()} for kind, ways in (("arrow", zone_form.ARROW_WAYS), ("current", zone_form.CURRENT_WAYS))}
 TALL_GRASS = 0x02  # MB_TALL_GRASS
 SPOTS = {"person": "person", "trainer": "trainer", "item": "item", "sign": "a", "trigger": "step", "cut_tree": "object", "boulder": "object"}
 MODELS = {"cut_tree": "iaigiri_tree", "boulder": "kairiki_rock"}
@@ -71,7 +71,7 @@ def _spots(place, name):
     movers = zone_form.fr_grid(place)[1].movers
     for n, (cell, (way, kind)) in enumerate(sorted(movers.items(), key=lambda m: (m[0][1], m[0][0]))):
         out.append({"id": "%s:mover:%d" % (name, n), "kind": "mover", "cell": list(cell), "at": [cell[0] + 0.5, 0.0, cell[1] + 0.5],
-                    "way": WAY_CODES[way], "type": 1 if kind == "current" else 0})
+                    "way": WAY_CODES[kind][way], "type": 1 if kind == "current" else 0})
     return out
 
 

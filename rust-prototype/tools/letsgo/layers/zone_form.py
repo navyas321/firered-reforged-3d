@@ -10,7 +10,10 @@ FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
 # A one-way wall's sides (MB_IMPASSABLE_EAST 0x30 .. SOUTHWEST 0x37).
 _E, _W, _N, _S = (1, 0), (-1, 0), (0, -1), (0, 1)
 FR_WALLS = {0x30: (_E,), 0x31: (_W,), 0x32: (_N,), 0x33: (_S,), 0x34: (_N, _E), 0x35: (_N, _W), 0x36: (_S, _E), 0x37: (_S, _W)}
-WAYS = {0: None, 1: _N, 2: _W, 3: _E, 4: _S}  # a mover spot's `way`
+# A mover spot's `way`, by its `type`. 0, an arrow floor: seen in Let's Go's own picture of Viridian's gym (D-1536).
+ARROW_WAYS = {0: _N, 1: _S, 2: _W, 3: _E, 4: None}
+# 1, a water current: NOT CONFIRMED by that picture. FORM.md's first reading, kept apart until a current is seen.
+CURRENT_WAYS = {0: None, 1: _N, 2: _W, 3: _E, 4: _S}
 # FireRed's forced floors: MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT, MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING.
 FR_MOVERS = {0x50: (_E, "current"), 0x51: (_W, "current"), 0x52: (_N, "current"), 0x53: (_S, "current"),
              0x54: (_E, "arrow"), 0x55: (_W, "arrow"), 0x56: (_N, "arrow"), 0x57: (_S, "arrow"), 0x58: (None, "arrow")}
@@ -20,7 +23,7 @@ FR_SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
 def movers(spots):
     """The zone's moving floors and currents (FORM.md, "mover"), for anchors.distances."""
     out = anchors.Ledges()
-    out.movers = {tuple(s["cell"]): (WAYS[s["way"]], "current" if s.get("type") == 1 else "arrow") for s in spots if s["kind"] == "mover"}
+    out.movers = {tuple(s["cell"]): (CURRENT_WAYS[s["way"]], "current") if s.get("type") == 1 else (ARROW_WAYS[s["way"]], "arrow") for s in spots if s["kind"] == "mover"}
     return out
 
 

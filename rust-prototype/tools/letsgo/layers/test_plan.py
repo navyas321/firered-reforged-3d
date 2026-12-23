@@ -18,7 +18,7 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0x69 if i == 17 else 0 for i in range(20)], "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=()):
+def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=(), house=None):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
     put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": list(rows)})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
@@ -26,7 +26,7 @@ def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), tow
         town = json.loads((tmp_path / "lg" / "zones" / "made001.json").read_text(encoding="utf-8"))
         put(tmp_path / "lg" / "zones" / "made001.json", dict(town, doors=town["doors"] + list(town_doors)))
     put(tmp_path / "lg" / "zones" / "made002.json", made_zone("made002", "made001", [2, 2]))
-    fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
+    fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [house or {"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
     fr[0]["coords"] = list(coords)
     fr += list(extra)
     return plan.run(str(tmp_path / "lg"), {m["id"]: m for m in fr}, str(tmp_path / "rows"), field)
@@ -148,3 +148,78 @@ def test_two_places_on_one_zone_are_each_laid_on_their_part(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     out = json.loads((tmp_path / "lg" / "layers" / "made007.json").read_text(encoding="utf-8"))
     assert out["firered"] == "made_north" and [a["firered"] for a in out["also"]] == ["made_south"]
+
+
+def shared_zone(tmp_path, rows):
+    put(tmp_path / "rows" / "made007.json", {"zone": "made007", "firered": "made_north", "also": ["made_south"], "rows": rows})
+    data = made_zone("made007", "made001", [2, 2])
+    data.update(height=8, cells=["#####", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "##.##"])
+    data["joins"] = [{"to": "made001", "side": "north"}]
+    put(tmp_path / "lg" / "zones" / "made007.json", data)
+    who = [{"local_id": 1, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_BOY"}]
+    north = dict(firered("made_north", "made_town", who), warps=[], connections=[{"map": "made_town", "direction": "up"}, {"map": "made_south", "direction": "down"}])
+    south = dict(firered("made_south", "made_town", who), warps=[], connections=[{"map": "made_north", "direction": "up"}])
+    return world(tmp_path, extra=[north, south])
+
+
+def test_each_place_of_a_shared_zone_is_told_which_cells_are_its_own(tmp_path):
+    got = shared_zone(tmp_path, [{"event": "npc:1", "cell": [2, 5], "place": "made_south"}])
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made007.json").read_text(encoding="utf-8"))
+    assert out["part"] == [0, 0, 5, 4] and out["also"][0]["part"] == [0, 4, 5, 8]
+    assert out["also"][0]["cells"]["npc:1"] == [2, 5], "the row is the south place's"
+    assert out["cells"].get("npc:1", [0, 0])[1] < 4, "the south row does not move the north place's npc:1 (nothing anchors it here: unplaced)"
+
+
+def test_a_shared_zones_row_names_its_place_and_stays_in_its_part(tmp_path):
+    import pytest
+    with pytest.raises(ValueError, match="names no place"):
+        shared_zone(tmp_path, [{"event": "npc:1", "cell": [2, 5]}])
+    with pytest.raises(ValueError, match="outside made_north"):
+        shared_zone(tmp_path, [{"event": "npc:1", "cell": [2, 5], "place": "made_north"}])
+
+
+def test_a_block_row_shuts_cells_and_names_what_stands_there(tmp_path):
+    """One tree or boulder cannot shut a way Let's Go left wide: a row says which cells more are shut, and by what (nothing shuts unseen)."""
+    got = world(tmp_path, rows=[{"block": [[1, 1], [2, 1]], "what": "made_rock", "why": "made"}])
+    assert got.hand_rows == 1
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert out["blocked"] == [{"cell": [1, 1], "what": "made_rock"}, {"cell": [2, 1], "what": "made_rock"}]
+    assert out["cells"]["npc:1"] not in ([1, 1], [2, 1])
+
+
+def test_a_block_row_that_goes_with_a_cut_tree_is_more_trees(tmp_path):
+    put_rows = [{"block": [[1, 1]], "what": "iaigiri_tree", "with": "npc:1", "why": "made"}]
+    tree = {"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}
+    got = world(tmp_path, rows=put_rows, house=tree)
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert out["trees"] == [[1, 1]] and "blocked" not in out, "CUT on the tree beside takes these too (the trees' own key)"
+
+
+def test_a_block_row_names_what_stands_there(tmp_path):
+    import pytest
+    with pytest.raises(ValueError, match="what stands"):
+        world(tmp_path, rows=[{"block": [[1, 1]]}])
+
+
+def test_the_entrance_in_firered_is_the_door_lets_gos_one_door_stands_for(tmp_path):
+    """Route 16's gate: two passages in FireRed, one door in Let's Go. The walk starts at that door in both games, not at one door here and the other there."""
+    put(tmp_path / "rows" / "made009.json", {"zone": "made009", "firered": "made_gate_side", "from": "made_town", "rows": []})
+    data = made_zone("made009", "made001", [2, 2])
+    data.update(width=5, height=8, cells=["#####", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "##.##"])
+    data["doors"][0]["cells"] = [[2, 7]]
+    put(tmp_path / "lg" / "zones" / "made009.json", data)
+    fr = dict(firered("made_gate_side", "made_town"), tiles=["a" * 5] * 8, cells=[0x3000] * 40, behaviors=[0x69 if i in (2, 37) else 0 for i in range(40)],
+              warps=[{"at": [2, 0], "map": "made_town"}, {"at": [2, 7], "map": "made_town"}])
+    got = world(tmp_path, extra=[fr])
+    assert got.places["made_gate_side"].entrance == (2, 7), "FireRed's door that Let's Go's door is: the near one"
+
+
+def test_a_warp_a_row_puts_where_lets_go_has_no_door_is_a_made_door(tmp_path):
+    fr = dict(firered("made_two", "made_town"), warps=[{"at": [2, 3], "map": "made_town"}, {"at": [2, 0], "map": "made_attic"}])
+    put(tmp_path / "rows" / "made009.json", {"zone": "made009", "firered": "made_two", "from": "made_town", "rows": [{"event": "warp:2,0", "cell": [2, 1], "why": "made"}]})
+    put(tmp_path / "lg" / "zones" / "made009.json", made_zone("made009", "made001", [2, 2]))
+    got = world(tmp_path, extra=[fr])
+    assert got.places["made_two"].doors_made == [{"cell": (2, 1), "to": "made_attic", "event": "warp:2,0"}]
