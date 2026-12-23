@@ -472,3 +472,30 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
     assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
+
+
+def test_a_gate_the_layers_name_no_model_for_is_stood_by_its_kind_along_its_cells():
+    """A script's set-tile wall: one Let's Go gate piece for each straight run of its cells, as wide as the run, saying whose cells it shuts."""
+    class Pieces:
+        wide = {('t009r02_door01.gfbmdl', None): 2.0, ('t007r08_door02.gfbmdl', None): 1.6, ('t011r04_door02.gfbmdl', None): 1.6}
+
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/%s.glb' % name.replace('.gfbmdl', ''), set(), []
+
+    asked = [('gate', dict(cells=[[2, 5], [3, 5], [4, 5]], model=None, make='mansion_gate')),
+             ('gate', dict(cells=[[7, 1], [7, 2]], model=None, make='shutter'))]
+    rows, files = make_zone.make_things(asked, dict(zone='t007r0801', area='t007r08'), None, None, None, Pieces(), 'w', None)
+    assert [(r['model'], r['at'], r['turn'], r['gate']) for r in rows] == [
+        ('pieces/t009r02_door01.glb', [3.5, 0.0, 5.5], 0, [[2, 5], [3, 5], [4, 5]]),
+        ('pieces/t007r08_door02.glb', [7.5, 0.0, 2.0], 90, [[7, 1], [7, 2]])]
+    assert [r['scale'] for r in rows] == [[1.5, 1, 1], [1.25, 1, 1]]
+    assert files == {'pieces/t009r02_door01.glb', 'pieces/t007r08_door02.glb'}
+    two, _ = make_zone.make_things([('gate', dict(cells=[[1, 1], [2, 1], [5, 1]], make='shutter', model=None))], dict(zone='t011r0405'), None, None, None, Pieces(), 'w', None)
+    assert [r['gate'] for r in two] == [[[1, 1], [2, 1]], [[5, 1]]] and two[0]['model'] == 'pieces/t011r04_door02.glb'
+
+
+def test_the_layers_gates_without_a_model_are_asked_for(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    gates = [dict(cells=[[1, 1]], model=None, make='shutter'), dict(cells=[[2, 2]], model='x.gfbmdl')]
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(gates=gates)))
+    assert make_zone.asked_of(str(tmp_path), 'z') == [('gate', gates[0])]

@@ -129,6 +129,8 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `acts` | `[{"cell": [x, z], "behavior": n}]`: FireRed furniture that answers by its cell's behaviour (bookshelf, Mart shelf, TV, trash can, ...; `metatile_scripts.rs`): A facing `cell` runs what behaviour `n` runs there, when no person, sign or hidden item answers first (FireRed's own order and facing rule) |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
+For a gate with `make` the maker adds to `models/<zone>.json` one piece for each straight run of its cells: a Let's Go gate piece as wide as the run, turned 90 for a run down a column, with `gate`: the cells it shuts. The game shows it while one of those cells is shut.
+
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
 when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` by the path finder.
 **FireRed cell to plan cell**: the event's cell (`cells`), else `named`, else the nearest of those two by FireRed distance, moved

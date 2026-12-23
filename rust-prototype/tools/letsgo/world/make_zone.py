@@ -37,7 +37,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 9
+MADE = 12
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -591,7 +591,8 @@ def asked_of(world, zone):
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
     doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
-    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc
+    gates = [('gate', g) for g in layer.get('gates', []) if not g.get('model')]      # one with a model is the zone's own object spot
+    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates
 
 
 def footprint(model):
@@ -600,10 +601,58 @@ def footprint(model):
     return max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) if points else 0.0
 
 
+# What stands for a gate the layers name no model for (their `make`): a Let's Go gate piece; a shutter is the hideout's or Silph's own card door.
+# Let's Go has no piece we know for a counter's flap, an electric beam, a gym's barrier or a nameless one: the Mansion-like Silph door stands in.
+GATE_PIECES = {'mansion_gate': 't009r02_door01', 'league_door': 't010champ_door01', 'rock_barrier': 'kairiki_wall'}
+
+
+def runs(cells):
+    """[(cells of one straight run, turned)]: rows of cells side by side first (turn 0), what is left in columns (turn 90)."""
+    left = {tuple(c) for c in cells}
+    out = []
+    for step, turn in (((1, 0), 0), ((0, 1), 90)):
+        for c in sorted(left, key=lambda c: (c[1], c[0])):
+            if c not in left:
+                continue
+            run = [c]
+            while (run[-1][0] + step[0], run[-1][1] + step[1]) in left:
+                run.append((run[-1][0] + step[0], run[-1][1] + step[1]))
+            if len(run) > 1:
+                out.append((run, turn))
+                left.difference_update(run)
+    return out + [([c], 0) for c in sorted(left, key=lambda c: (c[1], c[0]))]
+
+
+def gate_pieces(gate, zone, pieces, log):
+    """(the pieces of one gate, their files): a piece for each straight run of its cells, as wide as the run, naming the cells it shuts."""
+    name = GATE_PIECES.get(gate.get('make'))
+    if name is None:
+        shutter = gate.get('make') == 'shutter' and zone.get('zone', '').startswith('t007')
+        name = 't007r08_door02' if shutter else 't011r04_door02' if gate.get('make') == 'shutter' else 't011r04_door01'
+    made = pieces.piece(name + '.gfbmdl', None, opens=True)
+    if made is None:
+        log('world: no model %s for the gate at %s' % (name, gate.get('cells')))
+        return [], set()
+    uri, used, _ = made
+    wide = pieces.wide.get((name + '.gfbmdl', None))
+    out = []
+    for run, turn in runs(gate.get('cells', [])):
+        x = sum(c[0] for c in run) / len(run) + 0.5
+        z = sum(c[1] for c in run) / len(run) + 0.5
+        floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[round(len(run) / wide, 4) if wide else 1, 1, 1], gate=[list(c) for c in run]))
+    return out, {uri, *used}
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     for what, cell in asked:
+        if what == 'gate':
+            made_, used_ = gate_pieces(cell, zone, pieces, log)
+            out += made_
+            files.update(used_)
+            continue
         x, z = cell
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         scale = 1
