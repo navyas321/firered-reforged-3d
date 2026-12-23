@@ -1585,3 +1585,21 @@ def test_a_nameless_part_is_cut_by_its_bone_s_name():
     from world import made_furniture
     model = dict(bones=[dict(name='fb2558fe0', parent=-1), dict(name='c2f6bf9d0', parent=-1)], groups=[dict(bone=0), dict(bone=1)])
     assert made_furniture.part_of(model, ('fb2558fe',))['groups'] == [dict(bone=0)]
+
+
+def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
+    """A shut cell standing free was a lump of cliff: Seafoam's own rock, its foot on the floor, the floor under it."""
+    class Pieces:
+        low = {}
+
+        def part(self, zone, word):
+            uri = 'pieces/%s.glb' % word[-10:]
+            self.low[uri] = 0.5
+            return uri, set(), 2.0, False
+    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
+    zone = dict(zone='icefall_cave_1f', cells=cells)
+    rows, files, taken = make_zone.mounds(zone, 'cave_seafoam', Pieces(), lambda line: None)
+    assert taken == {(2, 2)} and len(rows) == 1 and rows[0]['model'] in files
+    assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
+    assert make_zone.floored(cells, taken)[2] == '#...#'
+    assert make_zone.mounds(zone, 'cave', Pieces(), lambda line: None) == ([], set(), set())

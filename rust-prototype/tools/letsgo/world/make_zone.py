@@ -1148,6 +1148,32 @@ def furnished(zone, pieces, log):
     return out, files, taken
 
 
+def mounds(zone, kind, pieces, log):
+    """(pieces, files, shut cells they stand in) for the lone shut cells of a place whose dress names rocks for them (dress.json `lone`:
+    Icefall's mounds, Seafoam's rocks): a shut cell with walked floor on all four sides wears one rock, shrunk to the cell, on the floor."""
+    with open(DRESS, encoding='utf-8') as f:
+        lone = json.load(f)['kinds'].get(kind, {}).get('lone')
+    out, files, taken = [], set(), set()
+    cells = zone.get('cells', []) if lone else []
+    open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c != '#' or not all(open_at(x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                continue
+            word = lone['parts'][(x + z) % len(lone['parts'])]
+            made = pieces.part(lone['from'], word)
+            if not made:
+                log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
+                continue
+            uri, used, wide, _ = made
+            scale = min(1, round(1 / wide, 4)) if wide else 1
+            floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+            out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
+            files |= {uri, *used}
+            taken.add((x, z))
+    return out, files, taken
+
+
 def floored(cells, taken):
     """`cells` with the shut cells `taken` by furniture open: dressed() floors them and walls what lies behind them."""
     return [''.join('.' if (x, z) in taken else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
@@ -1181,12 +1207,12 @@ def goods(zone, pieces, log):
     return out, files, taken
 
 
-def carried(zone, under, tile):
+def carried(zone, under, tile, zones=None):
     """(pieces, the sides that are water) of an outdoor zone's ground carried past its open edges (skirt.py); `under`: the cells its own model's
     ground covers, `tile`: the piece of one cell of ground."""
     if 'width' not in zone or 'height' not in zone:
         return [], []
-    cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under))
+    cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under, zones), zones=zones)
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
 
@@ -1949,7 +1975,9 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     room, room_files, filled = furnished(zone, pieces, log)
+                    rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
+                    placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=floored(other['cells'], filled)), dress, taken) + placed_
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
@@ -1973,7 +2001,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     else:
                         tile, theirs = next(iter(dress['floor'].values())), worn_dress
                     if tile:
-                        out_there, sea = carried(zone, under, tile)
+                        out_there, sea = carried(zone, under, tile, zones)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 if placed_ or tops or sea or solid or water:
