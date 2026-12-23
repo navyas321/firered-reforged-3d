@@ -8915,6 +8915,8 @@ def keyed_plan(out, romfs, named, maps_):
     if carried['passing'] and goes_on.on() and goes_on.restore(out):      # D-1454: it stopped inside the steps after the maps: the maps as they were before them
         carried = map_keys.unpassed(out)
         print(f'field: the steps after the maps stopped: {len(carried["maps"])} maps put back as they were before them', flush=True)
+    if goes_on.on() and goes_on.forget_rows(out):      # D-1457: a newer Setup's rows name these: made again
+        carried = map_keys.unpassed(out)
     if carried['passing']:      # it stopped inside the passes over them: their files are part passed, so they are made again
         map_keys.forget(out, carried['maps'], fragments=False)
         map_keys.set_unpassed(out, [])

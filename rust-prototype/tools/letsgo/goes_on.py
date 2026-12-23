@@ -15,6 +15,7 @@ import map_keys
 
 RECORDS = '.made'
 WHOLE = '.whole'
+REMAKE = '.remake.json'
 LISTS = ('scenery.json', map_keys.FILE, map_keys.UNPASSED)
 
 
@@ -94,6 +95,22 @@ def snapshot(dest):
     except (OSError, ValueError) as e:      # no room for it: the steps run as ever, and a stop inside them makes the maps again
         print(f'field: no copy of the maps kept: {e}', flush=True)
         drop_snapshot(dest)
+
+
+def forget_rows(dest):
+    """D-1457: a newer Setup handed this folder back and named the maps its new recipe rows touch (`.remake.json`, `*` is every map): their keys
+    are forgotten, so they are made again. Called after `restore`, which would bring the keys back."""
+    path = os.path.join(dest, REMAKE)
+    try:
+        with open(path, encoding='utf-8') as f:
+            names = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if '*' in names:
+        names = sorted(set(map_keys.load(dest)) | set(map_keys.unpassed(dest)['maps']))
+    map_keys.forget(dest, names, fragments=False)
+    os.remove(path)
+    return names
 
 
 def restore(dest):
