@@ -19,7 +19,10 @@ extra = [l for l in listed if l not in known]
 assert not extra, 'the README lists something known-faults.json does not: %r' % extra
 assert listed == want, 'the README list differs from the file (run: python -I tools/known_faults.py write-readme)\nREADME: %r\nfile:   %r' % (listed, want)
 notes = kf.notes_section(faults)
-assert notes.startswith('### Known problems') and all(f['sees'] in notes for f in faults if f['kind'] != 'left-out'), 'the notes section leaves an entry out'
+assert notes.startswith('### Known problems') and all(f['sees'] in notes for f in faults if f['kind'] != 'left-out' and not f.get('mended')), 'the notes section leaves an entry out'
+# an entry closed on the line stays in the file for the published versions that have it, and is no known problem of the next notes
+closed = [{'kind': 'fault', 'area': 'Battle', 'sees': 'A mended one.', 'mended': True}, {'kind': 'fault', 'area': 'Maps', 'sees': 'An open one.'}]
+assert 'A mended one.' not in kf.notes_section(closed) and 'An open one.' in kf.notes_section(closed), 'the notes print what is mended'
 # owner 12-22: the release pages have no "left out on purpose" section; the entries stay in the file (README, the report form)
 assert 'Left out' not in notes and not any(f['sees'] in notes for f in faults if f['kind'] == 'left-out'), 'the notes print what is left out on purpose'
 # The owner's rule: an entry stays only while it is being fixed or the owner has approved it, so the list shrinks as faults are
