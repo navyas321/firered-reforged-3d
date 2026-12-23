@@ -4368,6 +4368,18 @@ mod picture_turn_tests {
         assert!(band.contains("textureSample(t5_tex, t5_smp, in.uv_b)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
     }
 
+    /// material-parts (e): where a material's shadow ramp is flat white (make_zone: `flat`), Let's Go shades no face by its direction:
+    /// the picture stands as bright as the sun-lit white and only a cast shadow tints it.
+    #[test]
+    fn a_flat_shadow_ramp_leaves_no_face_darker_for_its_direction() {
+        assert_eq!((flat_says(&serde_json::json!({"flat": 1})), flat_says(&serde_json::json!({}))), (2., 1.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("} else if (lg.base.w > 1.5) {"), "a way of its own, ahead of the standard lighting");
+        let body = shader.split("fn flat_shading(").nth(1).expect("flat_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), l.open)") && body.contains("l.full / lg.light_ref"), "{body}");
+        assert!(!body.contains("l.turn") && !body.contains("l.facing"), "nothing of the face's direction: {body}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]
