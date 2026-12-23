@@ -887,7 +887,7 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         let map = world.maps.iter().find(|m| m.id == place.map).ok_or_else(|| format!("{} is no map", place.map))?;
         // On a made world FireRed's cell is the made world's own.
         let cell = Cell(place.cell[0], place.cell[1]);
-        let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell(map, cell));
+        let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1])));
         if !map.terrain_walkable(cell) {
             return Err(format!("{} {cell:?} is not a cell to stand on", place.map));
         }

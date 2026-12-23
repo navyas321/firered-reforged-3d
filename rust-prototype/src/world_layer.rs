@@ -211,8 +211,13 @@ pub fn plan_cell(known: &[(Cell, Cell)], at: Cell) -> Option<Cell> {
 /// Where a scene that begins by a step or a press starts: `found` when it is walked and short of `line` (the cell it steps onto or
 /// faces), else the walked cell short of the line nearest `found`, the one straight behind first.
 fn walked_before(map: &Map, found: Cell, line: Cell, facing: Cell) -> Option<Cell> {
-    let _ = (line, facing);
-    walked_near(map, found)
+    // How far short of the line a cell lies, along the way walked.
+    let short = |c: Cell| (line.0 - c.0) * facing.0 + (line.1 - c.1) * facing.1;
+    let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)));
+    let off = |c: Cell| ((c.0 - found.0) * facing.1 - (c.1 - found.1) * facing.0).abs();
+    cells.filter(|c| map.terrain_walkable(*c) && short(*c) > 0)
+        .min_by_key(|c| ((c.0 - found.0).abs() + (c.1 - found.1).abs(), off(*c), c.1, c.0))
+        .or_else(|| walked_near(map, found))
 }
 
 /// The walked cell nearest `at`.
@@ -316,6 +321,13 @@ impl Laid {
     pub fn cell(&self, map: &Map, at: Cell) -> Cell {
         let Some(found) = self.known.get(&map.id).and_then(|k| plan_cell(k, at)) else { return at };
         walked_near(map, found).unwrap_or(found)
+    }
+
+    /// Where a scene starts that begins at FireRed's cell `at`, looking or walking `facing` (`walked_before`).
+    pub fn cell_before(&self, map: &Map, at: Cell, facing: Cell) -> Cell {
+        let Some(known) = self.known.get(&map.id) else { return at };
+        let (Some(found), Some(line)) = (plan_cell(known, at), plan_cell(known, at.offset(facing))) else { return at };
+        walked_before(map, found, line, facing).unwrap_or(found)
     }
 
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
