@@ -9,6 +9,7 @@ import alias
 import anchors
 import checks
 import lines
+import split
 import walks
 import zone_form
 
@@ -55,6 +56,42 @@ def come_from(place, zone_of, made=None):
     return next((w for w in listed if made is None or zone_of[w] in made), next(iter(listed), None))
 
 
+def _ways(place, file, table, data):
+    """The places a place may be come into from: what its rows file says, else every way of its own to a place of the table, made ones first."""
+    if file.get("from"):
+        return [file["from"]]
+    ways = [w["map"] for w in place.get("warps", [])] + [c["map"] for c in place.get("connections", [])]
+    listed = [w for w in ways if w in table.zone_of]
+    return sorted(listed, key=lambda w: not any(z in data for z in table.zones_of[w]))
+
+
+def _lay(key, place, table, zone_id, data, firered, field):
+    """One place, or a part of one, on one zone: the Place, or ("not made" or "no way", why)."""
+    name, file = key.split("@")[0], table.files[zone_id]
+    zone = zone_form.zone(data[zone_id])
+    stands = sorted(tuple(r["cell"]) for r in file["rows"] if r.get("stand"))
+    zone["walked"] -= set(stands)
+    walked, ledges = zone_form.fr_grid(place)
+    if "walked_part" in place:
+        x0, y0, x1, y1 = place["walked_part"]
+        walked = {(x, y) for x, y in walked if x0 <= x < x1 and y0 <= y < y1}
+    ways = _ways(place, file, table, data)
+    for source in ways:
+        fr_from = zone_form.fr_entrance(place, source, walked)
+        zone_from = next((c for c in (zone_form.entrance(zone, z) for z in table.zones_of.get(source, ())) if c is not None), None)
+        if fr_from is not None and zone_from is not None:
+            break
+    else:
+        if ways and not any(z in data for w in ways for z in table.zones_of[w]):
+            return ("not made", "%s (%s)" % (key, zone_id))
+        return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
+    made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
+    triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
+    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
+    laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands)
+
+
 def run(folder, firered, rows=alias.ROWS, field=None):
     """`firered`: FireRed place id -> its map of world.json; `field`: field.json, for the scripts' walks."""
     table = alias.read(rows)
@@ -65,27 +102,22 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             with open(path, encoding="utf-8") as f:
                 data[zone] = json.load(f)
     places, not_made, no_way = {}, [], []
-    for name, zone_id in table.zone_of.items():
-        place, file = firered[name], table.files[zone_id]
-        source = file.get("from") or come_from(place, table.zone_of, data)
-        if zone_id not in data or (source and table.zone_of.get(source) not in data):
-            not_made.append("%s (%s)" % (name, zone_id))
+    place_of = {zone_id: file["firered"] for zone_id, file in table.files.items()}
+    for name, zone_ids in table.zones_of.items():
+        if any(z not in data for z in zone_ids):
+            not_made += ["%s (%s)" % (name, z) for z in zone_ids]
             continue
-        zone = zone_form.zone(data[zone_id])
-        stands = sorted(tuple(r["cell"]) for r in file["rows"] if r.get("stand"))
-        zone["walked"] -= set(stands)
-        walked, ledges = zone_form.fr_grid(place)
-        fr_from = zone_form.fr_entrance(place, source, walked)
-        zone_from = zone_form.entrance(zone, table.zone_of.get(source))
-        if fr_from is None or zone_from is None:
-            why = "no way in from a place of the table" if source is None else "no way from %s on %s side" % (source, "FireRed's" if fr_from is None else "the zone's")
-            no_way.append("%s (%s): %s" % (name, zone_id, why))
+        cut = split.parts(firered[name], zone_ids, data, place_of) if len(zone_ids) > 1 else {zone_ids[0]: firered[name]}
+        if cut is None:
+            no_way.append("%s: on %d zones and no join says which end each is" % (name, len(zone_ids)))
             continue
-        made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zone_of, ledges)
-        triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
-        faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
-        laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-        places[name] = Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands)
+        for zone_id in zone_ids:
+            key = name if len(zone_ids) == 1 else name + "@" + zone_id
+            got = _lay(key, cut[zone_id], table, zone_id, data, firered, field)
+            if isinstance(got, Place):
+                places[key] = got
+            else:
+                (not_made if got[0] == "not made" else no_way).append(got[1])
     return Plan(places, _door_faults(data), alias.hand_rows(table), not_made, no_way)
 
 
@@ -93,7 +125,7 @@ def write(got, folder):
     """What the game lays on each zone: layers/<zone>.json, FireRed's events by id on the zone's cells. An unplaced event is named, not guessed."""
     os.makedirs(os.path.join(folder, "layers"), exist_ok=True)
     for name, p in got.places.items():
-        made = {"format": 1, "zone": p.zone, "firered": name, "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
+        made = {"format": 1, "zone": p.zone, "firered": name.split("@")[0], "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
                 "stands": [list(c) for c in p.stands]}

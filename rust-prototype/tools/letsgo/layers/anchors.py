@@ -73,7 +73,7 @@ def _free(walked, taken, want):
 
 
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
-    """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> zone. `rows`: {"event", "spot"} or {"event", "cell"}."""
+    """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
     spots = {s["id"]: dict(s, cell=tuple(s["cell"])) for s in zone["spots"]}
     cells, spot_of, beside = {}, {}, []
@@ -98,8 +98,9 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
     open_events = sorted((e for e in all_events if e["id"] not in cells and e["id"] not in {r["event"] for r in beside}), key=met)
     for door in sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d))):
-        want = (alias or {}).get(door[0]["to"])
-        spot = next((s for s in free if s["kind"] == "warp" and s["id"] not in used and s.get("to") == want and want), None)
+        want = (alias or {}).get(door[0]["to"]) or ()
+        want = (want,) if isinstance(want, str) else want
+        spot = next((s for s in free if s["kind"] == "warp" and s["id"] not in used and s.get("to") in want), None)
         if spot:
             used.add(spot["id"])
             for e in door:

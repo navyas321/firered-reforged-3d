@@ -110,3 +110,5 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` by the path finder.
 **FireRed cell to plan cell**: the event's cell (`cells`), else `named`, else the nearest of those two by FireRed distance, moved
 by the same offset.
+
+A FireRed place Let's Go cuts in two (route2, route4) has a layer file on each of its two zones, both with that `firered`, each with its own part's events: the two files together are the place.
