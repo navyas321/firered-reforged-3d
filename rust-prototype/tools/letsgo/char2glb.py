@@ -132,6 +132,14 @@ def shade_table(g, m, mat, texdir):
     return out[1], out[0]
 
 
+def fx_alpha(mat):
+    """The alpha an effect model's material is blended at, where its file says BlendMode 5 (alpha blending, as the world's maker
+    reads it): its `Tex01_Alpha` where it gives one, over the picture's own alpha; None for every other material (drawn as before)."""
+    if not (mat['shader'] or '').startswith('Fx') or mat['values'].get('BlendMode', 0) != 5:
+        return None
+    return mat['values'].get('Tex01_Alpha', 1.0)
+
+
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
@@ -1279,6 +1287,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                                  [*fx_factor[:3], 1.0] if fx_factor else None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
+                alpha = fx_alpha(mat)
+                if alpha is not None:
+                    blended = g.j['materials'][mid]
+                    blended['alphaMode'] = 'BLEND'
+                    blended.pop('alphaCutoff', None)
+                    factor = blended['pbrMetallicRoughness'].get('baseColorFactor', [1.0, 1.0, 1.0, 1.0])
+                    blended['pbrMetallicRoughness']['baseColorFactor'] = factor[:3] + [round(float(alpha), 4)]
                 # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).
                 pbr = g.j['materials'][mid]['pbrMetallicRoughness']
                 if 'baseColorTexture' in pbr:
