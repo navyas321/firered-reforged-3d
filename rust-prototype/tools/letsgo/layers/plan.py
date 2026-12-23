@@ -196,6 +196,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     leads = {"warp:%d,%d" % tuple(w["at"]): w["map"] for w in place.get("warps", [])}
     for row in (r for r in file["rows"] if r.get("event") in leads and "cell" in r and tuple(r["cell"]) not in doored):  # a row's way with no door there
         doors_made.append({"cell": tuple(row["cell"]), "to": leads[row["event"]], "event": row["event"]})
+    doors.unled(place, zone, made.cells, doors_made, table.zones_of, {e["id"] for e in found if e.get("arrival")})
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
@@ -215,6 +216,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
         if row:
             made.spot_of.pop("sign:%d,%d" % STARTS[place["id"]][1], None)
             laid.named[:] = [n for n in laid.named if n[:2] != row[:2]] + [row]
+    for ident in anchors.fossils(place, made.cells, data[zone_id]["spots"], zone["walked"]):
+        made.spot_of.pop(ident, None)
     led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
     made.spot_of.update(led)
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,

@@ -303,6 +303,52 @@ def starts(maps, layers):
     return earlier, later
 
 
+def story_leaks(maps, zones, layers):
+    """Each FireRed trigger line that parts two ways of its place, its scene walked round on the zone: from the one way to the other with
+    the line's cells shut. -> [{"place", "line", "layer", "sources", "sinks", "floor", "shut"}], one a line."""
+    out = []
+    for layer in layers:
+        name = layer["firered"]
+        place, data = maps.get(name), zones.get(layer["zone"])
+        if not place or data is None or not place.get("coords") or not place.get("warps"):
+            continue
+        zone = zone_form.zone(data)
+        walked = (zone["walked"] | zone["water"]) - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        fr, ledges = zone_form.fr_grid(place)
+        cells = {k: tuple(v) for k, v in layer["cells"].items()}
+        ways = {"warp:%d,%d" % tuple(w["at"]): ([tuple(w["at"])], ["warp:%d,%d" % tuple(w["at"])]) for w in place["warps"]}
+        ways = {k: (theirs, [cells[k]]) for k, (theirs, _) in ways.items() if k in cells}
+        for side, (theirs, ours) in checks.joins(place, zone, fr, walked, tuple(place["warps"][0]["at"]), ledges).items():
+            ways[side] = (sorted(theirs), sorted(ours))
+        met = lambda far, at, floor: at in far if at in floor else anchors._met(far, at) < anchors.FAR
+        for line in checks._lines(anchors.events(place)):
+            if line[0]["kind"] != "trigger" or not all(e["id"] in cells for e in line):
+                continue
+            ident = min(e["id"] for e in line)
+            laid = next((t["cells"] for t in layer.get("triggers", []) if line[0]["id"] in t["events"]), None)
+            shut = {tuple(c) for c in laid} if laid else {cells[e["id"]] for e in line}
+            theirs_shut = checks.closers(place, line)
+            stood = [cells.get("npc:%d" % n["local_id"]) for n in place.get("npcs", []) if tuple(n["at"]) in theirs_shut]
+            shut |= {c for c in stood if c and any(abs(c[0] - x) + abs(c[1] - y) == 1 for x, y in shut)}
+            found = None
+            for a, (from_fr, from_zone) in sorted(ways.items()):
+                if found or from_fr[0] in theirs_shut:
+                    continue
+                full = anchors.distances(fr, from_fr[0], ledges)
+                cut = anchors.distances(fr - theirs_shut, from_fr[0], ledges)
+                far = {}
+                for start in (c for c in from_zone if c not in shut):
+                    far.update(anchors.distances(walked - shut, start, zone["ledges"]))
+                for b, (to_fr, to_zone) in sorted(ways.items()):
+                    if b != a and any(met(full, c, fr) for c in to_fr) and not any(met(cut, c, fr) for c in to_fr) and any(met(far, c, walked) for c in to_zone):
+                        found = {"place": name, "line": ident, "layer": layer, "sources": [c for c in from_zone if c not in shut],
+                                 "sinks": [c for c in to_zone], "floor": walked, "shut": shut,
+                                 "jumps": [((c[0] - d[0], c[1] - d[1]), (c[0] + d[0], c[1] + d[1])) for c, d in zone["ledges"].items()]}
+                        out.append(found)
+                        break
+    return out
+
+
 def late(maps, zones, layers):
     """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
     later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
