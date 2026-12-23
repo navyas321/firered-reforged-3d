@@ -332,7 +332,8 @@ const CATCH_SIDE: f32 = 0.16;
 const CATCH_UP: f32 = 0.11;
 const CATCH_FOV_DEGREES: f32 = 30.;
 /// Where the wide view stands, in numbers, one row each case: how far behind the point it looks at, how high the eye, how far to the side,
-/// and that point (metres, the stage's frame). Its lens is `FOV_Y_DEGREES`; the trainer's opening and the catch have their own numbers
+/// and that point (metres, the stage's frame). The fifth number is its lens (the fitting
+/// of the other shots reads the single's); the trainer's opening and the catch have their own numbers
 /// (`VERSUS_*`, `CATCH_*`). Ours until Let's Go's own are measured: the measure goes in here.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Wide {
@@ -340,6 +341,8 @@ pub(super) struct Wide {
     pub height: f32,
     pub side: f32,
     pub look: Vec3,
+    /// The vertical lens, in degrees.
+    pub lens: f32,
 }
 impl Wide {
     pub(super) const fn eye(self) -> Vec3 {
@@ -347,9 +350,9 @@ impl Wide {
     }
 }
 /// One against one: 0.9 m to the side puts its one Pokemon beside the foe.
-pub(super) const WIDE_SINGLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0.9, look: Vec3::new(-0.1, 0.45, -1.0) };
+pub(super) const WIDE_SINGLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0.9, look: Vec3::new(-0.1, 0.45, -1.0), lens: 42. };
 /// Two against two: straight on, the pair framing the foes.
-pub(super) const WIDE_DOUBLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0., look: Vec3::new(0., 0.45, -1.0) };
+pub(super) const WIDE_DOUBLE: Wide = Wide { distance: 6.6, height: 1.5, side: 0., look: Vec3::new(0., 0.45, -1.0), lens: 42. };
 /// The player's camera, relative to the stage (the main view's eye).
 const MAIN_EYE: Vec3 = WIDE_SINGLE.eye();
 
@@ -1049,7 +1052,7 @@ pub(super) fn battle_boards(
 }
 
 /// The camera's vertical field of view.
-const FOV_Y_DEGREES: f32 = 42.;
+const FOV_Y_DEGREES: f32 = WIDE_SINGLE.lens;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
 /// name cards, above the text box (the box's top edge is about 0.74 of the way down).
 pub(super) const SAFE_TOP: f32 = 0.17;
@@ -2809,6 +2812,7 @@ mod tests {
         for (layout, eye, look) in [(super::Layout::SINGLE, [0.9, 1.5, 5.6], [-0.1, 0.45, -1.0]), (double, [0., 1.5, 5.6], [0., 0.45, -1.0])] {
             assert!((layout.eye() - bevy::prelude::Vec3::from(eye)).length() < 1e-5, "{:?}", layout.eye());
             assert!((layout.aim() - bevy::prelude::Vec3::from(look)).length() < 1e-5, "{:?}", layout.aim());
+            assert_eq!(layout.wide().lens, 42.);
         }
     }
 
