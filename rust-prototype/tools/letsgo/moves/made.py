@@ -340,7 +340,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 continue
             move = bd.convert(commands, number)
             files, images = {}, {}
-            models, animated = {}, []
+            models, animated, glbs = {}, [], {}
             for step in move['steps']:
                 if step['do'] != 'model' or not model or step['file'] in models:
                     continue
@@ -357,8 +357,10 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 with open(os.path.join(out_dir, rel), 'wb') as f:
                     f.write(made[0])
                 models[step['file']] = rel
+                glbs[step['file']] = made[0]
                 if made[1]:
                     animated.append(rel)
+            points.bake_glb(move, glbs)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'bd')
             for step in move['steps']:

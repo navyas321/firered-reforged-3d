@@ -1,5 +1,6 @@
 import math
 
+from moves import bd_model
 from moves import points as move_points
 
 
@@ -54,3 +55,21 @@ def test_bake_puts_the_named_points_places_on_the_follow_step(tmp_path, monkeypa
                       {'do': 'particle_follow_model', 'handle': 3, 'model': -1, 'at': 8, 'to': 8}]}
     move_points.bake(move, str(tmp_path))
     assert [s.get('point') for s in move['steps']] == [None, [[5, 10, 0]], [], None]
+
+
+def test_a_brilliant_diamond_follower_takes_the_place_of_the_node_its_number_names():
+    """'#2' is the third node of the model's own order; its place follows its parent and the clip, in the game's units (100 to a
+    metre) and in the space the model is drawn in (x mirrored)."""
+    one = (1.0, 1.0, 1.0)
+    still = (0.0, 0.0, 0.0, 1.0)
+    nodes = [dict(name='root', parent=None, t=(0.0, 1.0, 0.0), q=still, s=one),
+             dict(name='arm', parent=0, t=(0.5, 0.0, 0.0), q=still, s=one),
+             dict(name='tip', parent=1, t=(0.0, 0.0, 2.0), q=still, s=one)]
+    clip = ([0.0, 1.0 / 30], {1: {'translation': [(-0.5, 0.0, 0.0), (-0.5, 0.5, 0.0)]}})
+    move = {'rate': 30, 'steps': [
+        {'at': 4, 'to': 6, 'do': 'model', 'handle': 9, 'file': 'm'},
+        {'at': 4, 'to': 6, 'do': 'particle_follow_model', 'handle': 1, 'model': 9, 'point_of': '#2'},
+        {'at': 4, 'to': 6, 'do': 'particle_follow_model', 'handle': 2, 'model': 9, 'point_of': '#7'}]}
+    move_points.bake_glb(move, {'m': bd_model.glb(nodes, [], tracks=clip)})
+    assert move['steps'][1]['point'] == [[-50.0, 100.0, 200.0], [-50.0, 150.0, 200.0], [-50.0, 150.0, 200.0]]
+    assert 'point' not in move['steps'][2]
