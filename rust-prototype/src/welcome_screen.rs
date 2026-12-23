@@ -105,22 +105,25 @@ impl WelcomeScreen {
             return vec![];
         }
         let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
-        [key("OBJ_EVENT_GFX_PROF_OAK"), key("OBJ_EVENT_GFX_BLUE")].into_iter().flatten().map(str::to_string).chain([NIDORAN_F.to_string(), PIKACHU.to_string()]).collect()
+        // (her figure is drawn ahead too, where it is installed: GIRL is chosen on the page before it is shown)
+        let her = catalog.filter(|c| c.has(super::models::GIRL)).map(|_| super::models::GIRL);
+        [key("OBJ_EVENT_GFX_PROF_OAK"), key("OBJ_EVENT_GFX_BLUE"), her].into_iter().flatten().map(str::to_string).chain([NIDORAN_F.to_string(), PIKACHU.to_string()]).collect()
     }
     /// The model keys of the figures the page shows now (the person, the Pokémon): the hidden run expects a drawn figure for
     /// each that is in the game's models.
     pub fn shown_keys(&self, catalog: Option<&Catalog>) -> Vec<&'static str> {
         let Some(w) = &self.welcome else { return vec![] };
-        let person = w.figure().and_then(|f| Self::figure_key(f, catalog));
+        let person = w.figure().and_then(|f| Self::figure_key(f, w.gender, catalog));
         let mon = if w.pikachu_shown() { Some(PIKACHU) } else if w.nidoran_shown() { Some(NIDORAN_F) } else { None };
         person.into_iter().chain(mon).collect()
     }
     /// The model key of who stands on the stage (Welcome::figure).
-    fn figure_key(figure: Figure, catalog: Option<&Catalog>) -> Option<&'static str> {
+    fn figure_key(figure: Figure, gender: firered_native_prototype::intro::Who, catalog: Option<&Catalog>) -> Option<&'static str> {
         let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
         match figure {
             Figure::Oak => key("OBJ_EVENT_GFX_PROF_OAK"),
             Figure::Rival => key("OBJ_EVENT_GFX_BLUE"),
+            Figure::Player if gender == firered_native_prototype::intro::Who::Girl && catalog.is_some_and(|c| c.has(super::models::GIRL)) => Some(super::models::GIRL),
             Figure::Player => key("OBJ_EVENT_GFX_RED_NORMAL"),
         }
     }
@@ -269,7 +272,7 @@ pub(super) fn draw(
     // The stage: who FireRed shows (OAK, the player, the rival) once that model is drawn (no stand-in picture of a
     // person), and NIDORAN F while it is out: its model's picture; its other picture (the ROM's, else its letter) only
     // when no model of it is installed, so a model on its way never shows as a letter.
-    let person = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref()));
+    let person = w.figure().and_then(|f| WelcomeScreen::figure_key(f, w.gender, catalog.as_deref()));
     let person_model = person.map(|k| model_of(installed(k), pictures.stage_pic(k)));
     // The Pokémon on the stage: NIDORAN F with OAK, PIKACHU on the adventure pages.
     let mon_key = if w.pikachu_shown() { PIKACHU } else { NIDORAN_F };

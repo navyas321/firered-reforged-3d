@@ -3033,12 +3033,25 @@ pub(super) fn spawn_sized(c: &mut Commands, catalog: &Catalog, key: &str, role: 
 /// The player's model keys: RED's, and the girl's (people-models.json "player" and "girl").
 pub(super) const PLAYER: &str = "red";
 pub(super) const GIRL: &str = "green";
-/// The key that draws the player.
-pub(super) fn player_key(_girl: bool, _has: impl Fn(&str) -> bool) -> &'static str {
-    PLAYER
+/// The key that draws the player: the girl's where the save is a girl's and her model is installed, else RED's.
+pub(super) fn player_key(girl: bool, has: impl Fn(&str) -> bool) -> &'static str {
+    if girl && has(GIRL) { GIRL } else { PLAYER }
 }
-/// The field's one player model is the save's.
-pub(super) fn dress_player() {}
+/// The field's one player model is the save's: it is made at start as RED's, before a save is loaded, and made again here when the game
+/// loaded or begun says otherwise. (A model preview keeps the model it was asked for.)
+pub(super) fn dress_player(mut c: Commands, catalog: Option<Res<Catalog>>, session: Option<Res<super::persistence::Session>>, players: Query<(Entity, &Character)>) {
+    let (Some(catalog), Some(session)) = (catalog, session) else { return };
+    for (e, drawn) in &players {
+        if !matches!(drawn.role, Role::Player) || drawn.key != PLAYER && drawn.key != GIRL {
+            continue;
+        }
+        let want = player_key(session.state.girl, |k| catalog.has(k));
+        if drawn.key != want {
+            c.entity(e).despawn();
+            spawn(&mut c, &catalog, want, Role::Player, Vec3::ZERO);
+        }
+    }
+}
 pub(super) fn setup(
     mut c: Commands,
     server: Res<AssetServer>,
@@ -3547,7 +3560,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -3585,7 +3598,7 @@ pub(super) fn update(
     // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
     let own_trainer: Option<&str> = match &battle.demo {
         Some(lesson) => lesson.man,
-        None => Some("red").filter(|_| p.red_model),
+        None => Some(player_key(session.as_ref().is_some_and(|s| s.state.girl), |k| catalog.has(k))).filter(|_| p.red_model),
     };
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {

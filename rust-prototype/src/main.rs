@@ -1418,6 +1418,7 @@ fn main() {
         .add_systems(Update, presentation::animate_water)
         .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
+        .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
         .add_systems(Update, zone_scene::draw.after(input).before(presentation::rebuild))
