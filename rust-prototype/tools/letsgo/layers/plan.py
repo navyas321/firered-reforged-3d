@@ -132,9 +132,17 @@ def _lay(key, place, table, zone_id, data, firered, field):
             zone_from = door or zone_from
             break
     else:
-        if ways and not any(z in data for w in ways for z in table.zones_of[w]):
+        fr_from = zone_from = None
+        ends = data[zone_id]["doors"] or data[zone_id].get("joins")
+        if not ends and place.get("warps") and zone["walked"]:  # a room read with no door at all: entered at its foot; its ways are made
+            fr_from = zone_form.fr_entrance(place, place["warps"][0]["map"], walked)
+            zone_from = min(zone["walked"], key=lambda c: (-c[1], abs(c[0] - data[zone_id]["width"] // 2)))
+        if fr_from is not None and zone_from is not None:
+            pass
+        elif ways and not any(z in data for w in ways for z in table.zones_of[w]):
             return ("not made", "%s (%s)" % (key, zone_id))
-        return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
+        else:
+            return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
     for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
