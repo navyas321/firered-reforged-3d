@@ -143,7 +143,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Past Bond Bridge, Water Path, Tanoby and Kindle Road far land can lie flat to the horizon, with no wall down to the sea.
 - Maps: Beside the Route 23 gate torn brown wedges lie on the ground.
 - Maps: In Icefall Cave, Altering Cave, the other caves made for the Sevii Islands and Seafoam Islands B4F the walls show black slits, thin see-through slabs stand beside them or cross in front of RED, and brown or orange squares show on some floors.
-- Maps: Flat dark sheets lie on the path in places, as on Route 7.
+- Maps: In front of the Pewter Museum a jagged dark band runs along its low wall, a white slab hangs over the lawn and flat bright tiles lie behind the flower bed.
 - Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
 - Maps: Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
@@ -157,6 +157,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
+- Game: Outdoor places with many trees run slower.
+- Game: Breeding and Egg hatching have not yet been tested right through to the end.
+- Game: The game may still close by itself at a Gym battle or as you walk into Route 1; the fix for it is not proven yet.
+- Game: Some puzzles have not been played through in testing: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.
+- Game: The game uses more memory than it needs; a PC with 16 GB may slow down with other programs open.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
 - Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
@@ -197,10 +202,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Bill's cottage a bright green card floats above each of the two machines.
 - Caves: The caves Let's Go does not have look plain, with rocks, holes and steps of FireRed's missing, and some cave mouths are not drawn.
 - Caves: In Cerulean Cave 1F the grey floor shows flat sheets with straight edges.
+- Caves: In the caves made for the Sevii Islands, FireRed's floor and wall marks are not drawn: the braille plates, the pale squares and ringed floors, Lost Cave's patch of yellow sand and the Dotted Hole's round hollows.
 - Sevii Islands: On One Island a dark mass of rock runs into a house.
 - Maps: In the Two Island Game Corner a thin wooden post stands in the corner.
 - Maps: On the S.S. ANNE's third floor a dark gap runs along the floor of the corridor.
-- Maps: In the Pewter Museum brown squares lie on a ledge, an orange disc floats over a chair and a plain beige block stands by the stairs on the upper floor.
+- Maps: In the Pewter Museum brown squares lie on a ledge and an orange disc floats over a chair on the ground floor, and a plain beige block stands by the stairs on the upper floor.
 - Maps: On the Rocket Hideout's B2F a white panel stands in the middle of the floor and hides RED's legs.
 - Sevii Islands: On some Sevii Islands cliff faces show black slits and torn slabs, as at Cape Brink, and torn pieces of cliff and lawn hang over the ground.
 - Maps: In some rooms the lower half of a wall juts out like a bench, as in the Safari Zone Warden's house and Two Island's harbor house.
@@ -209,6 +215,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Sevii Islands: In Berry Forest a pond lies wrong in its bank.
 - Sevii Islands: Some shores have no foam along the water's edge.
 - Sevii Islands: On the Sevii Islands FireRed's rock steps are drawn as flat brown ground.
+- Sevii Islands: In Berry Forest the trees with yellow leaves are green like the rest.
+- Sevii Islands: At Sevault Canyon's cave gate a grey slab stands in the doorway.
+- Sevii Islands: At Sevault Canyon's cave gate a black tear runs down the gate's cliff.
+- Sevii Islands: At the Trainer Tower's landing your following Pokémon shows as a flat blue shape under the water.
 - Maps: In the Celadon Game Corner some players sit at red boxes instead of slot machines.
 - Maps: In the Celadon Hotel the top edge of a wall is ragged.
 - Maps: In Cerulean City's Pokémon Center a dark see-through frame stands behind the nurse.
@@ -230,11 +240,34 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Two Island's Game Corner stands as an ordinary house.
 - Maps: Some furniture is missing, as the first-aid box beside the nurse and things on the S.S. ANNE's deck.
 - Maps: Four Island's Day Care and Two Island's Game Corner show no doorway in the back wall.
+- Maps: On Route 17 FireRed's red street lamps along the Cycling Road are not drawn.
+- Maps: In many rooms things are drawn with parts missing, as a bookcase with no case, a counter with no lamps at its ends or a table with no cloth; rugs are not there, and a low ledge stands along some back walls.
+- Maps: In a few rooms a chair with no table faces down, whatever it stands beside, as at the restaurant counter and the Game Corner machines.
+- Battle: Moves that use a shape, as the two whips of POWER WHIP, draw it grey-white instead of in their colour.
+- Battle: Some moves that wear a colour of their own, as CROSS POISON, show their type's colour at the middle.
+- Battle: CROSS POISON draws a bent line where its two cuts should cross.
+- Battle: The cut and flash of CROSS POISON and WOOD HAMMER on their target are gone almost before you see them.
+- Battle: In some battle moves that darken the scene, as NUZZLE or CROSS POISON, the ground in front stays light.
+- Rooms: Some things in rooms are drawn as something else, as couches as doorways or nothing, counters and tables as walls, and pens' and roofs' railings as full walls.
 
 **Not built yet:**
 
 - Sevii Islands: Made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, topped in the cave's own ceiling picture where it has one. Outdoors, cells you cannot walk on are tall cliff walls with flat tops.
 - Game: The quest log is coming in a later version.
+- Maps: In Cerulean City, Pewter City, Viridian City, Saffron City and on Route 24, bare tan earth lies where grass should be.
+- Maps: Loose stone blocks, boards and boulders lie on lawns, paving and open ground, as in Cerulean City, Saffron City, Lavender Town and the Safari Zone.
+- Maps: In Celadon City a paved walk is drawn as dark lawn with a raised brown border round it.
+- Maps: On Route 21 the sand island is drawn as grass, with torn patches of sand on it.
+- Maps: On Route 10, west of the Power Plant, the two power pylons are missing and a tall black block stands there.
+- Maps: On Route 16 long clipped hedges stand where there should be a row of trees.
+- Maps: In Saffron City a loose ochre wall slab stands where there should be trees.
+- Maps: In Saffron City one long wall runs across the passage between two houses, and the mailbox there is missing.
+- Maps: On Route 16 a tan block with a tilted dark blue panel stands at the side of the gate house.
+- Maps: In Diglett's Cave wooden fences with rope rails run along the tops of the walls.
+- Maps: In Rock Tunnel a leafy green bush grows on a rock beside the way out.
+- Maps: In the Rocket Warehouse low glass coffee tables stand where FireRed has rows of orange machines.
+- Maps: In Bill's sea cottage the two plan sheets that lie on the floor are missing.
+- Maps: In the Vermilion Pokémon Fan Club a row of pot plants stands where two fish tanks should be.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
 
 **Left out on purpose:**
