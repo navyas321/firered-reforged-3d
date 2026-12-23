@@ -176,7 +176,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     if part:  # the zone's other place has its own half
         ground = ["".join(c if part[0] <= x < part[2] and part[1] <= z < part[3] else " " for x, c in enumerate(row)) for z, row in enumerate(ground)]
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
-    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc)
+    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
     return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, *answers, gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets")))
 
 
