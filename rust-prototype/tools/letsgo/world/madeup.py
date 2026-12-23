@@ -20,6 +20,10 @@ class Bytes(bytes):
     """A vector of bytes."""
 
 
+class Floats(tuple):
+    """Floats written inside the table."""
+
+
 class U16s(list):
     """A vector of 2-byte numbers."""
 
@@ -36,7 +40,7 @@ def buffer(root):
         offs, size = [0] * count, 4
         for k in sorted(fields):
             offs[k] = size
-            size += 8 if isinstance(fields[k], U64) else 4
+            size += 8 if isinstance(fields[k], U64) else 4 * len(fields[k]) if isinstance(fields[k], Floats) else 4
         pad(4)
         if (len(out) + 4 + 2 * count) % 4:
             out.extend(bytes(2))
@@ -48,7 +52,9 @@ def buffer(root):
         struct.pack_into('<i', out, start, start - vtable)
         for k in sorted(fields):
             v, at = fields[k], start + offs[k]
-            if isinstance(v, F):
+            if isinstance(v, Floats):
+                struct.pack_into('<%df' % len(v), out, at, *v)
+            elif isinstance(v, F):
                 struct.pack_into('<f', out, at, v)
             elif isinstance(v, U64):
                 struct.pack_into('<Q', out, at, v)
@@ -80,18 +86,20 @@ def buffer(root):
     return bytes(out)
 
 
-def pack(files):
-    """A GFLXPACK holding `files` (bytes), not compressed."""
+def pack(files, names=()):
+    """A GFLXPACK holding `files` (bytes), not compressed; `names` their file names, for a pack that is read by name."""
     n = len(files)
     hash_off = 48
     info_off = hash_off + 8 * n
-    off = info_off + 24 * n
-    head = b'GFLXPACK' + struct.pack('<IIIIQQQ', 0, 0, n, 0, info_off, hash_off, off)
+    folder_off = info_off + 24 * n
+    folder = struct.pack('<QII', 0, len(names), 0) + b''.join(struct.pack('<QII', code(name), i, 0) for i, name in enumerate(names))
+    off = folder_off + len(folder)
+    head = b'GFLXPACK' + struct.pack('<IIIIQQQ', 0, 0, n, 1, info_off, hash_off, folder_off)
     infos, body = b'', b''
     for f in files:
         infos += struct.pack('<HHIIIQ', 0, 0, len(f), len(f), 0, off + len(body))
         body += f
-    return head + bytes(8 * n) + infos + body
+    return head + bytes(8 * n) + infos + folder + body
 
 
 def quad(x0, z0, x1, z1, y=0.0):
@@ -126,13 +134,41 @@ def warp(x, z, to, arrive, size=(100.0, 50.0), face=0.0):
     return {0: w}
 
 
+def row(x, z, strings=(), y=0.0, yaw=0.0, depth=1, **shape):
+    """A row of a placement list: its transform `depth` tables down the first fields. `width`/`depth_` make a step box (list 14) or,
+    with `spot`, an A spot (list 17)."""
+    holder = {0: place(x, z, y, yaw)}
+    for i, text in enumerate(strings):
+        holder[11 + i] = text
+    if 'box' in shape:
+        holder[2] = {6: F(shape['box'][0]), 7: F(100), 8: F(shape['box'][1])}
+    if 'spot' in shape:
+        holder[2] = {4: F(shape.get('turn', 0))} if shape.get('turn') else {10: U32(0)}
+        holder[4], holder[6] = F(shape['spot'][0]), F(shape['spot'][1])
+    for _ in range(depth):
+        holder = {0: holder}
+    return holder
+
+
+def lights(root):
+    """The three light sets: white, one direction, the shadow straight down."""
+    for name in ('default', 'dungeon', 'room'):
+        folder = os.path.join(root, 'bin', 'field', 'draw_env', name)
+        os.makedirs(folder, exist_ok=True)
+        light = buffer({3: F(1), 5: Floats((1, 1, 1)), 6: Floats((0, -1, 0))})
+        for file in ['EnvShadowLight'] + ['Env%sLight%d' % (k, i) for k in ('Amb', 'Dir') for i in range(4)]:
+            with open(os.path.join(folder, file + '.gfblt'), 'wb') as f:
+                f.write(light)
+
+
 def code(name):
     import gfpak
     return gfpak.fnv1a64(name)
 
 
-def romfs(root, zones):
-    """Writes a made-up Let's Go folder. `zones`: {name: dict(folder, box=(x0, z0, x1, z1), room=bool, lists={number: [rows]})}."""
+def romfs(root, zones, shared=()):
+    """Writes a made-up Let's Go folder. `zones`: {name: dict(folder, box=(x0, z0, x1, z1), room=bool, lists={number: [rows]},
+    floor=[meshes], walls=[meshes])}; `shared`: {file name: bytes} of the placed objects' pack."""
     def write(data, *parts):
         path = os.path.join(root, 'bin', *parts)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -148,6 +184,13 @@ def romfs(root, zones):
         records.append(record)
         write(collision([('col_zone', quad(*z['box']))]), 'field', 'model', z['folder'], name + '_00_zone.gfbcol')
         if not z.get('room'):
-            write(pack([]), 'archive', 'field', z['folder'], name + '_00.gfpak')
+            meshes = [collision(z[part]) for part in ('floor', 'walls') if z.get(part)]
+            write(pack(meshes), 'archive', 'field', z['folder'], name + '_00.gfpak')
+        else:
+            for part, key in (('_floor', 'floor'), ('_wall', 'walls')):
+                if z.get(key):
+                    write(collision(z[key]), 'field', 'model', z['folder'], name + '_00' + part + '.gfbcol')
+    shared = dict(shared)
+    write(pack(list(shared.values()), list(shared)), 'archive', 'field', 'buildmodel.gfpak')
     write(pack([buffer({0: records})]), 'archive', 'field', 'placement.gfpak')
     return root

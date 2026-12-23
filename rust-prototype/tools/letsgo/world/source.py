@@ -84,3 +84,136 @@ def warps(romfs, lists=None):
             rows.append(dict(at=(here['at'][0], here['at'][2]), yaw=here['yaw'] + ca._f(b, shape, 4), size=(ca._f(b, shape, 6), ca._f(b, shape, 8)),
                              to=names.get(ca._q(b, w, 1)), arrive=(ca._f(b, w, 2), ca._f(b, w, 4)), face=ca._f(b, w, 5)))
     return out
+
+
+def _is_table(b, o):
+    if o < 4 or o + 4 > len(b) or o % 4:
+        return False
+    vt = o - struct.unpack_from('<i', b, o)[0]
+    if vt < 0 or vt + 4 > len(b) or vt % 2:
+        return False
+    size, data = struct.unpack_from('<HH', b, vt)
+    return (4 <= size <= 64 and size % 2 == 0 and 4 <= data <= 256 and vt + size <= len(b)
+            and all(struct.unpack_from('<H', b, vt + 4 + 2 * k)[0] < data for k in range((size - 4) // 2)))
+
+
+def _strings(b, t, depth=0):
+    """The strings a row holds, in the order met."""
+    out = []
+    if depth > 4 or not _is_table(b, t):
+        return out
+    for _, at in sorted(ca._tab(b, t).items()):
+        if at + 4 > len(b):
+            continue
+        v = ca._u32(b, at)
+        q = at + v
+        if not 0 < v < len(b) or q + 4 > len(b):
+            continue
+        if _is_table(b, q):
+            out += _strings(b, q, depth + 1)
+            continue
+        n = ca._u32(b, q)
+        s = b[q + 4:q + 4 + n]
+        if 2 < n < 200 and len(s) == n and all(32 <= c < 127 for c in s):
+            out.append(s.decode())
+    return out
+
+
+def _is_place(b, t):
+    """A transform: three scales in fields 6 to 8."""
+    f = ca._tab(b, t)
+    return all(k in f and 0.001 < abs(ca._f(b, f, k)) < 1000 for k in (6, 7, 8))
+
+
+def _placed(b, row):
+    """(the table that holds the row's transform in its field 0, the transform), going down the row's first fields; None."""
+    t = row
+    for _ in range(4):
+        f = ca._tab(b, t)
+        if 0 not in f:
+            return None
+        u = ca._ref(b, f[0])
+        if not _is_table(b, u):
+            return None
+        if _is_place(b, u):
+            return f, ca._tab(b, u)
+        t = u
+    return None
+
+
+def rows(b, record, number):
+    """The rows of one list of a zone's record, in the file's order: None for a row with no place, else dict(at=(x, y, z), yaw, scale,
+    strings, size=(x, z) or None, turn (the shape's own)). The list number says where a row keeps its shape."""
+    out = []
+    for row in (ca._vec(b, record[number]) if number in record else []):
+        found = _placed(b, row) if _is_table(b, row) else None
+        if found is None:
+            out.append(None)
+            continue
+        holder, place = found
+        here = transform(b, place)
+        here['strings'] = _strings(b, row)
+        here['size'], here['turn'] = None, 0.0
+        if number in (14, 17) and 2 in holder:
+            shape = _child(b, holder, 2)
+            x, z = (4, 6) if number == 17 else (6, 8)         # list 17 keeps width and depth in the row's own fields
+            where = holder if number == 17 else shape
+            here['size'] = (ca._f(b, where, x), ca._f(b, where, z))
+            here['turn'] = ca._f(b, shape, 4)
+        out.append(here)
+    return out
+
+
+def buildmodel(romfs):
+    """{a placed object's file name: its bytes} is read by name: returns get(name) -> bytes, or None."""
+    path = os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')
+    if not os.path.exists(path):
+        return lambda name: None
+    files, names = gfpak.read(path), gfpak.name_hashes(path)
+
+    def get(name):
+        i = names.get(gfpak.fnv1a64(name))
+        return None if i is None else files[i][1]
+    return get
+
+
+def collision(romfs, zone, where):
+    """(floor, walls): the zone's collision, each [(kind name, triangles)]. `where` is locate()'s source."""
+    meshes = []
+    if 'pack' in where:
+        for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', *(where['pack'] + '.gfpak').split('/'))):
+            found = gfbcol.load(b) if len(b) < 400000 else None
+            if found and any(k.startswith('col') for k, _ in found):
+                meshes += found
+    else:
+        base = os.path.join(romfs, 'bin', 'field', 'model', *where['room'].split('/'))
+        for part in ('_floor', '_wall'):
+            if os.path.exists(base + part + '.gfbcol'):
+                meshes += gfbcol.load(open(base + part + '.gfbcol', 'rb').read()) or []
+    walls = ('col_wall', 'col_sky', 'col_water', 'col_jump', 'col_safety', 'col_sekichiku', 'col_zone')
+    floor, wall = [m for m in meshes if m[0] not in walls], [m for m in meshes if m[0] in walls]
+    if not floor:
+        raise WorldError('%s: no floor in its collision' % zone)
+    return floor, wall
+
+
+LIGHT_SETS = ('default', 'dungeon', 'room')
+
+
+def lights(romfs):
+    """The light sets as lights.json holds them."""
+    def one(name, file):
+        b = open(os.path.join(romfs, 'bin', 'field', 'draw_env', name, file + '.gfblt'), 'rb').read()
+        t = ca._tab(b, ca._u32(b, 0))
+
+        def vec(k):
+            return [round(ca.struct.unpack_from('<f', b, t[k] + 4 * i)[0], 6) if k in t else 0.0 for i in range(3)]
+        strength = ca._f(b, t, 3) if 3 in t else 1.0
+        return {'color': [round(c * strength, 6) for c in vec(5)], 'toward': vec(6)}
+
+    out = {}
+    for name in LIGHT_SETS:
+        out[name] = {'ambient': [one(name, 'EnvAmbLight%d' % i)['color'] for i in range(4)],
+                     'directed': [one(name, 'EnvDirLight%d' % i) for i in range(4)],
+                     'shadow': one(name, 'EnvShadowLight')}
+    return {'format': 1, 'sets': out}
