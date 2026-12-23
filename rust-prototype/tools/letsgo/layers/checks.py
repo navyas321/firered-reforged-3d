@@ -74,6 +74,8 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
         fr_shut = {e["at"] for e in line}
         laid = next((t["cells"] for t in triggers if line[0]["id"] in t["events"]), None)
         shut = set(laid) if laid else set().union(*(_covers(e, zone, plan) for e in line))
+        if line[0]["kind"] == "cut_tree":
+            shut |= set(plan.trees)
         for other in reached:
             if other["kind"] in BLOCKS + ("trigger",) or other["at"] in fr_shut:
                 continue

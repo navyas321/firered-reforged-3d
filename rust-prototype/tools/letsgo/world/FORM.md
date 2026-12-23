@@ -109,6 +109,7 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `named` | `[[FireRed x, y, zone x, z], ...]`: the other cells the place's scripts name (set an object's place, a door to open, a tile to change) |
 | `stands` | `[[x, z], ...]`: a small stand the maker makes there by rule, under what the layer puts on it; the cell is blocked |
 | `faces` | `{"npc:N": "north" / "south" / "west" / "east"}`: a trainer who is turned this way whatever his spot's `facing` says (Let's Go's own would meet a wall where FireRed's sees); the loader applies it over the spot |
+| `trees` | `[[x, z], ...]`: more cut trees than FireRed has, across a way its one tree shut and Let's Go leaves wider: the maker stands `iaigiri_tree` on each, and CUT on the tree beside them takes them all |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps

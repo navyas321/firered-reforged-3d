@@ -136,7 +136,7 @@ def write(got, folder):
         made = {"format": 1, "zone": p.zone, "firered": name.split("@")[0], "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
-                "stands": [list(c) for c in p.stands], "faces": p.faces, "pc": p.pc}
+                "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "pc": p.pc}
         with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
 

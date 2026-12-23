@@ -2,6 +2,24 @@
 else the shortest straight run of walked cells that parts them; a line that parts nothing stays on the cells it was anchored to."""
 import anchors
 import checks
+import cut
+
+NEAR = (2, 4, 8, 1000)  # a narrowest way is looked for this near FireRed's thing first
+
+
+def _narrowest(walked, parted, there, start, here, held, ledges):
+    """The fewest cells near `here` that part exactly what is in `parted` from the rest; None when there are none."""
+    def beside(cell):
+        return [c for c in [cell] + [(cell[0] + dx, cell[1] + dy) for dx, dy in anchors.STEPS] if c in walked][:1 if cell in walked else 4]
+
+    near = [start] + [c for name, at in there.items() if name not in parted for c in beside(at)]
+    far = [c for name in parted for c in beside(there[name])]
+    for reach in NEAR:
+        out = {c for c in walked if abs(c[0] - here[0]) + abs(c[1] - here[1]) > reach}
+        cells = cut.narrowest(walked, near, far, set(held) | out)
+        if cells and _parted(walked, ledges, set(cells), start, there) == parted:
+            return cells
+    return None
 
 
 def _parted(walked, ledges, shut, start, cells):
@@ -54,10 +72,14 @@ def _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entra
             return (open_sides, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])
 
         near = sorted(zone["walked"] - taken, key=narrow)
-        cell = next((c for c in near if parts(c)), None)
-        if cell:
-            plan.cells[block["id"]] = cell
+        cells = [next((c for c in near if parts(c)), None)]
+        if cells[0] is None and block["kind"] == "cut_tree":  # a way wider than one: more trees across it
+            cells = _narrowest(zone["walked"], parted, there, tuple(zone_entrance), here, set(doors), zone.get("ledges"))
+        if cells and cells[0]:
+            first = min(cells, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+            plan.cells[block["id"]] = first
             plan.spot_of.pop(block["id"], None)
+            plan.trees.extend(c for c in cells if c != first)
 
 
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):

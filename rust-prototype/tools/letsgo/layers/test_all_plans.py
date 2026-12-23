@@ -37,9 +37,9 @@ def test_every_made_zone_is_checked_and_the_rest_are_named_as_not_made(tmp_path)
     assert sorted(got.places) == ["made_house", "made_town"] and got.not_made == ["made_later (made003)"]
 
 
-def test_a_tree_the_zone_lets_one_walk_round_is_a_fault(tmp_path):
+def test_a_tree_the_zone_lets_one_walk_round_is_moved_to_shut_it(tmp_path):
     got = made_world(tmp_path, [".....", ".#.##", ".....", "##.##"], [TREE, BALL], SPOTS)
-    assert faults_of(got) == ["made_town: npc:1 does not shut the way to npc:2"]
+    assert faults_of(got) == []
 
 
 def test_a_thing_across_water_is_reached_by_surfing(tmp_path):

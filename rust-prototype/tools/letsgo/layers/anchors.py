@@ -2,17 +2,19 @@
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
 from collections import deque
-from typing import NamedTuple
+from dataclasses import dataclass, field
 
 GRAPHICS = {"OBJ_EVENT_GFX_ITEM_BALL": "item", "OBJ_EVENT_GFX_CUT_TREE": "cut_tree", "OBJ_EVENT_GFX_PUSHABLE_BOULDER": "boulder"}
 STEPS = ((0, -1), (-1, 0), (1, 0), (0, 1))
 FAR = 1 << 30
 
 
-class Anchored(NamedTuple):
+@dataclass
+class Anchored:
     cells: dict  # event id -> the zone's cell
     spot_of: dict  # event id -> the spot it stands on, where it stands on one
     unplaced: list  # event ids that need a hand row
+    trees: list = field(default_factory=list)  # cells of more cut trees than FireRed has, where its one tree's way is wider (lines.py)
 
 
 def events(place):
