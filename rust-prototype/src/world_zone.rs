@@ -428,6 +428,24 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
 }
 
+/// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
+pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
+    let json = || -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?).ok() };
+    let spots = json().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
+    spots.iter().filter(|s| s["model"] == "pc_machine.gfbmdl").filter_map(|s| serde_json::from_value::<[f32; 3]>(s["at"].clone()).ok())
+        .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
+}
+
+/// The names of a GLB's motions, in the file's order.
+pub fn motions(file: &Path) -> Vec<String> {
+    let json = || -> Option<serde_json::Value> {
+        let glb = std::fs::read(file).ok()?;
+        let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+        serde_json::from_slice(glb.get(20..20 + long)?).ok()
+    };
+    json().and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
+}
+
 /// Whether a GLB holds a motion of its own.
 pub fn animated(file: &Path) -> bool {
     let json = || -> Option<serde_json::Value> {

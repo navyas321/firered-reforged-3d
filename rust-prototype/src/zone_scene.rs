@@ -77,6 +77,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its doors' leaves: {e}");
                     Vec::new()
                 });
+                let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
@@ -86,6 +87,11 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let mut root = c.spawn((super::presentation::geo(), SceneRoot(scene), at));
                     if let Some((_, cells)) = gates.iter().find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
                         root.insert(ZoneGate(cells.clone()));
+                    }
+                    if p.file != model && healers.iter().any(|at| Vec3::from(*at).distance(Vec3::from(p.at)) < 0.01) {
+                        let steps = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
+                        let steps = (0..steps.len()).map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)))).collect();
+                        root.insert(ZoneMachine(steps)).observe(machine_ready);
                     }
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
@@ -163,7 +169,33 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
 #[derive(Component)]
 pub(super) struct MachineNodes(Vec<AnimationNodeIndex>);
 
-pub(super) fn play_machines() {}
+/// The machine's model has loaded: its steps are put on the player the model came with.
+fn machine_ready(event: On<bevy::scene::SceneInstanceReady>, machines: Query<&ZoneMachine>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>,
+    graphs: Option<ResMut<Assets<AnimationGraph>>>, mut c: Commands) {
+    let (Ok(machine), Some(mut graphs)) = (machines.get(event.entity), graphs) else { return };
+    for part in children.iter_descendants(event.entity).filter(|e| players.contains(*e)) {
+        let (graph, nodes) = AnimationGraph::from_clips(machine.0.iter().cloned());
+        c.entity(part).try_insert((AnimationGraphHandle(graphs.add(graph)), MachineNodes(nodes)));
+    }
+}
+
+/// A healing machine as it stands: its steps.
+#[derive(Component)]
+pub(super) struct ZoneMachine(Vec<Handle<AnimationClip>>);
+
+/// The nurse's heal starts every step of the machine, once.
+pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut machines: Query<(&MachineNodes, &mut AnimationPlayer)>, mut was: Local<bool>) {
+    let heals = field.is_some_and(|f| f.healing());
+    if heals && !*was {
+        for (nodes, mut player) in &mut machines {
+            player.stop_all();
+            for &node in &nodes.0 {
+                player.play(node);
+            }
+        }
+    }
+    *was = heals;
+}
 
 /// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
 const AT_DOOR: f32 = 1.2;
