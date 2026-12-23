@@ -683,7 +683,7 @@ THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cu
 
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
-    or null), `gates`, and of the zone's every place (`also`) its `acts` and `blocked` ({cell, what}) rows."""
+    or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}) and `grass` (cells) rows."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
         return []
@@ -696,7 +696,8 @@ def asked_of(world, zone):
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
-    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers + lain + shut
+    grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
+    return grass + [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers + lain + shut
 
 
 # Let's Go's own gates built into an area's model (the hideout's, the Mansion's, Silph's shutters, the League's gate): their floor strips are floor.
@@ -1117,6 +1118,7 @@ def gate_pieces(gate, zone, pieces, log):
     return out, {uri, *used}
 
 
+TALL_GRASS = 'enc_grass01.gfbmdl'      # Let's Go's tall grass, for a zone that stands none of its own
 LIES_ON = 'what the thing lies on'      # layers/plan.py's word for it
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
@@ -1184,8 +1186,17 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
     out += blocked
     files.update(theirs)
+    laid = [cell for what, cell in asked if what == 'grass']
+    if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
+        model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
+        made = pieces.piece(model, opens=True)
+        if not made:
+            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), model))
+        for x, z in laid if made else []:
+            out.append(dict(model=made[0], at=[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5], turn=0, scale=[1, 1, 1]))
+            files.update([made[0], *made[1]])
     for what, cell in asked:
-        if what in ('act', 'blocked'):
+        if what in ('act', 'blocked', 'grass'):
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
