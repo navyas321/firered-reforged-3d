@@ -4394,7 +4394,11 @@ mod picture_turn_tests {
         assert!(shader.contains("} else if (lg.base.w > 1.5) {"), "a way of its own, ahead of the standard lighting");
         let body = shader.split("fn flat_shading(").nth(1).expect("flat_shading").split("\n}\n").next().unwrap();
         assert!(body.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), l.open)") && body.contains("l.full / lg.light_ref"), "{body}");
-        assert!(!body.contains("l.turn") && !body.contains("l.facing"), "nothing of the face's direction: {body}");
+        // (Changed with the rocks' light ramp: a light colour is ADDED on faces turned at the light, so the turn is read for that term alone;
+        // nothing is taken from a face for its direction.)
+        assert!(body.contains("return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);"), "{body}");
+        let without: String = body.lines().filter(|line| !line.contains("high = srgb_encode(textureSampleLevel(t2_tex")).collect();
+        assert!(!without.contains("l.turn") && !without.contains("l.facing"), "nothing of the face's direction: {body}");
     }
 
     /// material-parts, the light ramp: a rock or a cliff with a flat shadow ramp that names a light ramp has it in slot 2 (make_zone), read
