@@ -520,9 +520,9 @@ def test_a_layer_joins_by_its_own_colour_and_alpha_blends():
     first = Image.new('RGBA', (1, 1), (100, 50, 200, 100))
     layer = Image.new('RGBA', (1, 1), (60, 60, 60, 60))
     of = lambda colour, alpha: bd_particles.combined(first, [(layer, (1.0, 1.0), colour, alpha)]).getpixel((0, 0))
-    assert of(1, 0) == (160, 110, 255, 24)
+    assert of(1, 0) == (160, 110, 255, 23)
     assert of(2, 1) == (40, 0, 140, 160)
-    assert of(0, 2) == (24, 12, 47, 40)
+    assert of(0, 2) == (23, 11, 47, 40)
 
 
 def test_a_keyword_without_a_row_holds_its_move():

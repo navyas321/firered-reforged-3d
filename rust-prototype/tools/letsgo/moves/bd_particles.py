@@ -128,11 +128,31 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
-HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail')
+HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
+         'primitive alpha')
+# The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
+KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
+                  '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
+                  '_LIGHTCOLORENABLED_')
+# ...and these stand alone. Any other keyword is one the reader has no row for: it holds its move.
+KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
+                      '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
+
+
+def unknown_keywords(words):
+    """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
+    return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
+            for w in words if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+
+
+def holds(name):
+    """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
+    return name in HOLDS or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
 MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
-           ('_MultiTextureMode', (0,), 'multi texture'), ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+           ('_ColorPrimitive', (0,), 'primitive colour'), ('_AlphaPrimitive', (0,), 'primitive alpha'),
+          ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
 
 
 def trail_said(e, trail):
@@ -288,6 +308,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
                 e[also] = True
         else:
             unread.add('blend pair')
+        unread |= unknown_keywords(material.get('_keywords', ()))
         for start_of, asks_nothing, said in NUMBERS:
             if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
                 unread.add(said)
@@ -373,45 +394,57 @@ def main_texture(material):
     return None
 
 
-def picture_of(image, floats):
-    """(what the name is followed by, the picture as the material samples it): its alpha from the red channel where the material
-    says so (`_AlphaTexture0Channel` 1), white where the colour does not come from it (`_ColorTextureExpression` 0)."""
-    from PIL import Image
-    red, white = floats.get('_AlphaTexture0Channel') == 1, floats.get('_ColorTextureExpression') == 0
-    if not red and not white:
+# `_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha,
+# OneMinusR (the shader's names, by their numbers): what each is followed by in the made picture's name
+COLOUR_CHANNELS = ('', '-w', '-n', '-a', '-na')
+ALPHA_CHANNELS = ('', '-r', '-o', '-i', '-ir')
+
+
+def picture_of(image, floats, k=0):
+    """(what the name is followed by, the picture as the material samples it) for its picture `k`: its colour and its alpha each by
+    its own channel; the first is white where the colour does not come from it (`_ColorTextureExpression` 0)."""
+    from PIL import Image, ImageChops
+    colour, alpha = int(floats.get('_ColorTexture%dChannel' % k, 0)), int(floats.get('_AlphaTexture%dChannel' % k, 0))
+    if k == 0 and floats.get('_ColorTextureExpression') == 0:
+        colour = 1
+    if not colour and not alpha:
         return '', image
     r, g, b, a = image.convert('RGBA').split()
-    if red:
-        a = r
-    if white:
-        r = g = b = Image.new('L', image.size, 255)
-    return ('-r' if red else '') + ('-w' if white else ''), Image.merge('RGBA', (r, g, b, a))
+    full = Image.new('L', image.size, 255)
+    rgb = [(r, g, b), (full,) * 3, tuple(map(ImageChops.invert, (r, g, b))), (a,) * 3, (ImageChops.invert(a),) * 3][colour]
+    own = [a, r, full, ImageChops.invert(a), ImageChops.invert(r)][alpha]
+    return ALPHA_CHANNELS[alpha] + COLOUR_CHANNELS[colour], Image.merge('RGBA', (*rgb, own))
 
 
 def multiplied(floats):
-    """The further pictures of a material that multiply its first (`_ColorTexture<k>BlendType` 0: that 0 is multiply is read
-    from the order the game's effect tool lists the three ways in, multiply, add, subtract); the other ways are not read."""
-    return ['_Texture%d' % k for k in (1, 2) if floats.get('_ColorTexture%dBlendType' % k) == 0]
+    """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
+    13, three). One bound past the count is left over from the effect tool and is not drawn."""
+    mode = int(floats.get('_MultiTextureMode', 0))
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)]
 
 
 def combined(image, layers):
-    """`image` times each of `layers` ((picture, (across, down))): a layer lies over the picture that many times. It is held
-    still: the game's scrolling of it is not read."""
+    """`image` with each of `layers` ((picture, (across, down), colour blend, alpha blend)) joined to it: 0 multiplied, 1 added,
+    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read."""
     from PIL import Image, ImageChops
+    joins = (ImageChops.multiply, ImageChops.add, ImageChops.subtract)
     out = image.convert('RGBA')
     w, h = out.size
-    for layer, (across, down) in layers:
+    for layer, (across, down), *blends in layers:
+        colour, alpha = blends or (0, 0)
         tile = layer.convert('RGBA').resize((max(1, round(w / (across or 1))), max(1, round(h / (down or 1)))))
         sheet = Image.new('RGBA', (w, h))
         for x in range(0, w, tile.width):
             for y in range(0, h, tile.height):
                 sheet.paste(tile, (x, y))
-        out = ImageChops.multiply(out, sheet)
+        rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
+        rgb.putalpha(joins[alpha](out.getchannel('A'), sheet.getchannel('A')))
+        out = rgb
     return out
 
 
 def layers_of(bundles, material, tree, floats):
-    """(what the picture's name is followed by, the layers `combined` lays over it) of a material."""
+    """(what the picture's name is followed by, the layers `combined` joins to it) of a material."""
     import hashlib
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     layers, said = [], []
@@ -420,9 +453,12 @@ def layers_of(bundles, material, tree, floats):
         texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
         if texture:
             held = texture.read()
+            k = int(name[-1])
             scale = (env['m_Scale']['x'], env['m_Scale']['y'])
-            layers.append((held.image, scale))
-            said.append('%s:%g:%g' % (held.m_Name, *scale))
+            channels, image = picture_of(held.image, floats, k)
+            blends = (int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)))
+            layers.append((image, scale, *blends))
+            said.append('%s%s:%g:%g:%d%d' % (held.m_Name, channels, *scale, *blends))
     return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
 
 
@@ -541,6 +577,7 @@ def read(data, shared=(), images=None, grids=None):
             continue
         tree, picture, linear, raw = bundles.typetree(material), None, False, None
         floats = dict(tree['m_SavedProperties']['m_Floats'])
+        floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
         pointer = main_texture(tree)
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
         if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them

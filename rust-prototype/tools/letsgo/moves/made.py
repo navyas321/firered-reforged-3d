@@ -330,7 +330,7 @@ def lacks(move, files, models, states=None):
 def not_drawn(e):
     """What the player would leave out of one emitter."""
     from . import bd_particles
-    out = {"an emitter's %s is not read" % name for name in e.get('unread', ()) if name in bd_particles.HOLDS}
+    out = {"an emitter's %s is not read" % name for name in e.get('unread', ()) if bd_particles.holds(name)}
     if e.get('draw') and e['draw'] not in DRAWN:
         out.add('an emitter drawn %s is not drawn' % e['draw'])
     if e.get('combine') and e['combine'] not in DRAWN:
