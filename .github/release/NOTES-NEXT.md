@@ -24,7 +24,7 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 ### Report a problem
 
-Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
 ### What's new in <version>
 

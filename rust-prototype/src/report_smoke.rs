@@ -169,30 +169,30 @@ pub(super) fn drive(
                     None => sm.typed = true,
                 }
             } else if sm.typed && screen.line == LINE && sm.t % 4 == 1 {
+                sm.check("SEND IT is under the cursor", screen.cursor == 0, format!("cursor {}", screen.cursor));
                 keys.press(KeyCode::Enter);
             }
             if screen.page == report::Page::Done {
                 sm.check("the typed line is the line", screen.line == LINE, screen.line.clone());
                 sm.next();
             } else if sm.t > 400 {
-                sm.check("the line page goes on to DONE", false, format!("line {:?}", screen.line));
+                sm.check("SEND IT under the line goes to the last page", false, format!("line {:?}", screen.line));
                 sm.step = 98;
                 sm.t = 0;
             }
         }
-        // DONE: SEND IT is first, A.
+        // Sent (in a smoke: recorded).
         4 => {
-            if sm.t == 6 {
-                sm.check("DONE has SEND IT under the cursor", screen.cursor == 0, format!("cursor {}", screen.cursor));
-                keys.press(KeyCode::Space);
-            } else if sm.t > 6 && !screen.sent.is_empty() {
+            if sm.t > 6 && !screen.sent.is_empty() {
                 let saved = std::fs::read_dir(sm.saves.join("reports")).into_iter().flatten().flatten().map(|e| e.path().join("report.txt")).find(|p| p.exists());
                 let saved = saved.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
                 sm.check("the report on disk holds the kind and the line", saved.contains("Kind: STUCK OR CANNOT GO ON") && saved.contains(&format!("The player's line: {LINE}")), format!("{} letters", saved.len()));
                 sm.check_pair("ingame", &["Kind: STUCK OR CANNOT GO ON", &format!("The player's line: {LINE}"), "The game's last"]);
                 let (a, t) = (sm.read("ingame", "address").unwrap_or_default(), sm.read("ingame", "text").unwrap_or_default());
-                sm.check("the copied text is report.txt as saved, whole", t == saved, format!("{} and {} letters", t.len(), saved.len()));
-                sm.check("the address names the chosen kind", a.contains("kind=STUCK%20OR%20CANNOT%20GO%20ON"), a);
+                sm.check("the recorded text is report.txt as saved, whole", t == saved, format!("{} and {} letters", t.len(), saved.len()));
+                let files = sm.read("ingame", "files").unwrap_or_default();
+                sm.check("the clipboard would hold the picture and the report, never the state", files.lines().any(|f| f == "report.txt") && !files.contains("state.json"), files);
+                sm.check("the address holds the report, with the kind and the place", a.contains("&kind=STUCK+OR+CANNOT+GO+ON&") && a.contains("&report=Kind%3A+STUCK+OR+CANNOT+GO+ON") && a.contains("Where%3A+"), a);
                 sm.step = 98;
                 sm.t = 0;
             } else if sm.t > 300 {

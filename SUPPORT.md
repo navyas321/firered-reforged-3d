@@ -4,7 +4,7 @@
 
 Use the project's **Issues** page on GitHub and choose **Report a problem**. That form is the only one. There is no other place to report: no chat server and no e-mail address.
 
-The fastest way to fill it in is from the game: press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen and a text file of the details. Paste the text into the form and drag the picture onto its last box.
+The fastest way to fill it in is from the game: press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen and a text file of the details. **SEND IT** opens the form in your browser with everything filled in, so you only press **Submit** (you need a GitHub account; Ctrl+V in **Anything to add** attaches the picture, if you like).
 
 ## What to attach
 
