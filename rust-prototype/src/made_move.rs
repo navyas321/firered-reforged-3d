@@ -57,6 +57,8 @@ pub struct Step {
     pub ease: u32,
     /// A Pokemon's clips run this many times as fast.
     pub speed: f32,
+    /// The way a light travels (`model_light`).
+    pub dir: [f32; 3],
     /// The motion a model is asked for (`model_state`), by name.
     pub state: String,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
@@ -238,6 +240,9 @@ pub struct Model {
     /// The motion of its .glb that plays (0: its own), and where that stands, in seconds since it began; `None`: it has none.
     pub clip: usize,
     pub secs: Option<f32>,
+    /// The move's own light on it: the ways the main and the second light travel in the world (all nothing: that one is off).
+    /// `None`: the scene's light, as on every model.
+    pub light: Option<[[f32; 3]; 2]>,
 }
 
 /// Where a Pokemon's point stands and which way its owner faces (radians about the up axis; 0 looks along +z).
@@ -788,6 +793,25 @@ impl Made {
         now.unwrap_or(none)
     }
 
+    /// The lights the move has on a model at a frame (see `Model::light`), turned as the user faces. The file gives the way only:
+    /// that it is the way the light travels, and that of two at one frame the second is a fill, are readings.
+    fn light(&self, handle: u32, frame: f32, yaw: f32) -> Option<[[f32; 3]; 2]> {
+        let (mut lights, mut set_at, mut n) = ([[0.; 3]; 2], f32::NEG_INFINITY, 0);
+        let (sin, cos) = yaw.sin_cos();
+        for s in self.steps.iter().filter(|s| s.what == "model_light" && s.handle == handle && s.at <= frame) {
+            if s.at != set_at {
+                (lights, set_at, n) = ([[0.; 3]; 2], s.at, 0);
+            }
+            let length = s.dir.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if n < 2 && length > 0. {
+                let [x, y, z] = s.dir.map(|v| v / length);
+                lights[n] = [x * cos + z * sin, y, z * cos - x * sin];
+            }
+            n += 1;
+        }
+        (lights != [[0.; 3]; 2]).then_some(lights)
+    }
+
     /// The effect models standing at a frame. `anchor` as in `sprites`. One Setup did not make whole is not drawn.
     pub fn models(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
         let mut out = Vec::new();
@@ -824,6 +848,7 @@ impl Made {
                 rot: [x, yaw + y, z],
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
                 clip,
+                light: self.light(s.handle, frame, anchor(0, 0).yaw),
                 secs: self.animated.contains(file).then(|| (frame - began) / self.rate),
             });
         }
@@ -1675,6 +1700,25 @@ mod tests {
         assert_eq!((at(3.).clip, at(3.).secs), (0, Some(0.1)));
         assert_eq!((at(36.).clip, at(36.).secs), (1, Some(0.7)));
         assert_eq!((at(48.).clip, at(48.).secs), (0, Some(0.1)));
+    }
+
+    /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts
+    /// it back under the scene's.
+    #[test]
+    fn a_model_takes_the_moves_light() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"model","handle":3,"file":"made/coin.gfbmdl"},
+                {"at":10,"to":10,"do":"model_light","handle":3,"dir":[0,-2,0]},
+                {"at":10,"to":10,"do":"model_light","handle":3,"dir":[0,3,0]},
+                {"at":40,"to":40,"do":"model_light","handle":3,"dir":[0,0,0]}]},
+              "files":{},"models":{"made/coin.gfbmdl":"models/coin.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.models(f, anchor).remove(0).light;
+        assert_eq!(at(5.), None);
+        assert_eq!(at(20.), Some([[0., -1., 0.], [0., 1., 0.]]));
+        assert_eq!(at(45.), None);
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.

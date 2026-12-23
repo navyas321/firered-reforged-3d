@@ -242,3 +242,8 @@ def test_a_model_asked_for_a_state_it_has_is_whole():
     assert made.lacks(move, {}, models, {'x/made.gfbmdl': ['Play', 'made_shut']}) == ['step model_state']
     held = {'made': {'file': 'models/made.glb', 'complete': True, 'clips': ['Play', 'made_open']}}
     assert made.states_of(models, held) == {'x/made.gfbmdl': ['Play', 'made_open']}
+
+
+def test_a_models_light_leaves_nothing_out():
+    steps = [{'do': 'model_light', 'at': 5, 'to': 5, 'handle': 3, 'dir': [0.0, -1.0, 0.0]}]
+    assert made.lacks({'steps': steps, 'unread': []}, {}, {}) == []

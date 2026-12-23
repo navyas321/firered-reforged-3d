@@ -44,6 +44,7 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_light;
 mod made_material;
 mod made_play;
 mod move_screen;
@@ -1434,6 +1435,9 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(made_light::plugin())
+        .add_systems(Startup, made_light::setup)
+        .add_systems(Update, made_light::apply.after(made_play::draw))
         .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())

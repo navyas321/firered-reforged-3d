@@ -1,6 +1,7 @@
 //! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
+use super::made_light;
 use super::made_material::{Particle, TwoColour};
 use super::move_kit::Kit;
 use super::*;
@@ -199,7 +200,8 @@ pub(super) fn draw(
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
-            Some((_, mut was, mut transform)) => {
+            Some((entity, mut was, mut transform)) => {
+                c.entity(entity).try_insert(made_light::Lit(s.light));
                 was.secs = s.secs.unwrap_or(0.);
                 if was.motion != s.clip && was.clip.is_some() {
                     was.motion = s.clip;
@@ -211,7 +213,7 @@ pub(super) fn draw(
                 let path = format!("letsgo_effects/{}", s.file);
                 let clip = s.secs.map(|_| motion(&s.file, s.clip));
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
-                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place));
+                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place, made_light::Lit(s.light)));
             }
         }
     }
