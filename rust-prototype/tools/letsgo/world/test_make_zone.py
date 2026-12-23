@@ -473,28 +473,6 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
 
 
-def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordinates(tmp_path):
-    """Let's Go lays grass over soil by BlendTex's alpha: brown patches and paths are its holes. The soil layer carries those coordinates."""
-    data = b''
-    for x, z, u, v in ((100, 100, 0.1, 0.2), (200, 100, 0.3, 0.2), (100, 200, 0.1, 0.9)):
-        data += struct.pack('<3f2f2f2f4f', x, 0, z, 0.25, 0.75, 9.0, 9.0, u, v, 255.0, 255.0, 255.0, 255.0)
-    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
-    maps = [('GrassTex01', 0), ('GroundTex01', 1), ('BlendTex', 2)]
-    model = dict(textures=['grass', 'soil', 'holes'], materials=[dict(name='lawn', shader='FieldGroundShader01', maps=maps, switches={}, values={'UV_tex02': 2}, colors={})],
-                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
-    settings = [dict(name='lawn', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
-                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('GrassTex01', 'grass'), ('GroundTex01', 'soil'), ('BlendTex', 'holes'))])]
-    tex = folder(tmp_path / 'tex', grass=(40, 140, 40, 255), soil=(180, 130, 60, 255), holes=(255, 255, 255, 128))
-    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
-    ground, soil = j['meshes'][0]['primitives']
-    assert rows(soil['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))      # counted from the picture's bottom, as every Let's Go model counts
-    assert rows(ground['attributes']['TEXCOORD_1'])[0] == pytest.approx((9.0, 9.0))
-    lg = j['materials'][soil['material']]['extras']['lg']
-    assert lg['soil_mask'] == 1
-    assert j['images'][j['textures'][lg['tex'][5]]['source']]['name'] == 'holes'
-    assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
-
-
 def test_a_gate_the_layers_name_no_model_for_is_stood_by_its_kind_along_its_cells():
     """A script's set-tile wall: one Let's Go gate piece for each straight run of its cells, as wide as the run, saying whose cells it shuts."""
     class Pieces:
@@ -664,33 +642,6 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
     made = [p for p in pieces if box_of(tmp_path / p['model'])[1] == ['s']]
     assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
-    assert any('telephone' in line or '0x96' in line for line in said), 'a kind nothing is made of yet is named'
-
-
-def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
-    """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
-    maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
-    colours = {'Shadow_Color': (0.45, 0.45, 0.45), 'lightColor': (0.3, 0.25, 0.15)}
-    switches = {'LightDir_Hilight': True}
-    model = dict(textures=['shade', 'high', 'wall'], materials=[
-        dict(name='wall', shader='FieldObjectShader_room', maps=maps, switches=switches, values={}, colors=colours),
-        dict(name='card', shader='FieldObjectShader', maps=[('Texture01', 2)], switches={}, values={}, colors={})],
-        groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)], bones=[part()],
-        meshes=[mesh(((100, 100), (200, 100), (100, 200))), dict(mesh(((200, 200), (300, 200), (200, 300))))])
-    model['meshes'][1]['polys'][0]['material'] = 1
-    said_ = lambda name, of, on, c: dict(name=name, shader=of, switches=on, values={}, colors=c, render={})
-    settings = [dict(said_('wall', 'FieldObjectShader_room', switches, colours), maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('ShadowToonTable', 'shade'), ('lightToonTable', 'high'), ('Texture01', 'wall'))]),
-                dict(said_('card', 'FieldObjectShader', {}, {}), maps=[dict(slot='Texture01', picture='wall', sampler={})])]
-    tex = folder(tmp_path / 'tex', shade=(90, 90, 90, 255), high=(0, 0, 0, 255), wall=(200, 200, 150, 255))
-    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
-    wall, card = (next(m for m in j['materials'] if m['name'] == n) for n in ('wall', 'card'))
-    lg = wall['extras']['lg']
-    assert lg['toon'] == 1 and lg['deep_color'] == pytest.approx([0.3, 0.25, 0.15]) and lg['shadow'][:3] == pytest.approx([0.45, 0.45, 0.45])
-    assert [j['images'][j['textures'][lg['tex'][i]]['source']]['name'] for i in (3, 4)] == ['shade', 'high']
-    assert [j['samplers'][j['textures'][lg['tex'][i]]['sampler']]['wrapS'] for i in (3, 4)] == [33071, 33071]
-    assert 'toon' not in card['extras']['lg']
-
-
     # (the unmade kind was the telephone until it was made by rule; a cabinet has no part named yet)
     assert any('0x89' in line for line in said), 'a kind nothing is made of yet is named'
 
@@ -801,3 +752,49 @@ def test_a_sign_is_pallet_s_signboard_and_a_telephone_is_made_by_rule(tmp_path, 
     assert [(p['at'], p['turn']) for p in phone] == [([1.0, 0.0, 1.5], 90)], said      # at its wall's face, facing the floor
     box, _ = box_of(tmp_path / phone[0]['model'])
     assert box[1] - box[0] < 0.5 and not any('nothing made' in line for line in said)
+
+
+def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordinates(tmp_path):
+    """Let's Go lays grass over soil by BlendTex's alpha: brown patches and paths are its holes. The soil layer carries those coordinates."""
+    data = b''
+    for x, z, u, v in ((100, 100, 0.1, 0.2), (200, 100, 0.3, 0.2), (100, 200, 0.1, 0.9)):
+        data += struct.pack('<3f2f2f2f4f', x, 0, z, 0.25, 0.75, 9.0, 9.0, u, v, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    maps = [('GrassTex01', 0), ('GroundTex01', 1), ('BlendTex', 2)]
+    model = dict(textures=['grass', 'soil', 'holes'], materials=[dict(name='lawn', shader='FieldGroundShader01', maps=maps, switches={}, values={'UV_tex02': 2}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='lawn', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('GrassTex01', 'grass'), ('GroundTex01', 'soil'), ('BlendTex', 'holes'))])]
+    tex = folder(tmp_path / 'tex', grass=(40, 140, 40, 255), soil=(180, 130, 60, 255), holes=(255, 255, 255, 128))
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    ground, soil = j['meshes'][0]['primitives']
+    assert rows(soil['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))      # counted from the picture's bottom, as every Let's Go model counts
+    assert rows(ground['attributes']['TEXCOORD_1'])[0] == pytest.approx((9.0, 9.0))
+    lg = j['materials'][soil['material']]['extras']['lg']
+    assert lg['soil_mask'] == 1
+    assert j['images'][j['textures'][lg['tex'][5]]['source']]['name'] == 'holes'
+    assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
+
+
+def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
+    """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
+    maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
+    colours = {'Shadow_Color': (0.45, 0.45, 0.45), 'lightColor': (0.3, 0.25, 0.15)}
+    switches = {'LightDir_Hilight': True}
+    model = dict(textures=['shade', 'high', 'wall'], materials=[
+        dict(name='wall', shader='FieldObjectShader_room', maps=maps, switches=switches, values={}, colors=colours),
+        dict(name='card', shader='FieldObjectShader', maps=[('Texture01', 2)], switches={}, values={}, colors={})],
+        groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)], bones=[part()],
+        meshes=[mesh(((100, 100), (200, 100), (100, 200))), dict(mesh(((200, 200), (300, 200), (200, 300))))])
+    model['meshes'][1]['polys'][0]['material'] = 1
+    said_ = lambda name, of, on, c: dict(name=name, shader=of, switches=on, values={}, colors=c, render={})
+    settings = [dict(said_('wall', 'FieldObjectShader_room', switches, colours), maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('ShadowToonTable', 'shade'), ('lightToonTable', 'high'), ('Texture01', 'wall'))]),
+                dict(said_('card', 'FieldObjectShader', {}, {}), maps=[dict(slot='Texture01', picture='wall', sampler={})])]
+    tex = folder(tmp_path / 'tex', shade=(90, 90, 90, 255), high=(0, 0, 0, 255), wall=(200, 200, 150, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    wall, card = (next(m for m in j['materials'] if m['name'] == n) for n in ('wall', 'card'))
+    lg = wall['extras']['lg']
+    assert lg['toon'] == 1 and lg['deep_color'] == pytest.approx([0.3, 0.25, 0.15]) and lg['shadow'][:3] == pytest.approx([0.45, 0.45, 0.45])
+    assert [j['images'][j['textures'][lg['tex'][i]]['source']]['name'] for i in (3, 4)] == ['shade', 'high']
+    assert [j['samplers'][j['textures'][lg['tex'][i]]['sampler']]['wrapS'] for i in (3, 4)] == [33071, 33071]
+    assert 'toon' not in card['extras']['lg']
