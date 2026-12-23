@@ -33,9 +33,11 @@ import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_land  # noqa: E402
+import made_water  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
+from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
@@ -266,6 +268,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 out['normalTexture'] = dict(index=at)
         if lg['kind'] == gf2glb.KIND_WATER and {'Base_Color1', 'Base_Color2'} <= set(s['colors']):
             lg['water_own'] = 1      # the shader draws the deep and the shallow water in these two (letsgo_material::own_water)
+        if lg['kind'] == gf2glb.KIND_WATER:      # the sheet's own numbers: its two nets' strength, its light, the crests' band and the third speed
+            colors = s['colors']
+            lg['net_color'] = [colors.get('WaterNetTex0%d_Color' % n, (0.0,))[0] for n in (1, 2)]
+            lg['light_color'] = list(colors.get('WaterLight_Color', (0.0, 0.0, 0.0))[:3])
+            lg['fleck'] = [values.get(k, 0.0) for k in ('Min', 'Max', 'Strength')]
+            lg['scroll'][4:6] = [values.get('tex03_U', 0.0), values.get('tex03_V', 0.0)]
         # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
         if switches.get('CastShadow') is False:
             lg['no_cast'] = 1
@@ -492,6 +500,86 @@ def read_source(romfs, source, work):
         bntx.export(sheet, out)
 
     return gfbmdl.load(data), make_materials.settings(data), out
+
+
+def water_of(romfs, area, work):
+    """The area's water packs as read_source gives them: a pack no zone names whose model wears Let's Go's water (the water design's W4)."""
+    out = []
+    for name in source_.area_packs(romfs, area):
+        model, materials, texdir = read_source(romfs, dict(pack='%s/%s' % (area, name)), work)
+        if any((m['shader'] or '').startswith('FieldWaterShader') for m in model['materials']):
+            out.append((model, materials, texdir))
+    return out
+
+
+def with_water(model, materials, texdir, waters, box):
+    """(model, materials) with every triangle of `waters` whose middle lies in `box` (x0, z0, width, height in the area's cells): sheet, band and
+    bed as the pack holds them, each with its own materials, bones and pictures (copied beside the zone's)."""
+    x0, z0, width, height = box
+    for water, settings, theirs in waters:
+        bones, kept = water['bones'], {}
+        for group in water['groups']:
+            mesh = water['meshes'][group['mesh']]
+            _, cols = gf2glb.decoded(mesh)
+            polys = []
+            for poly in mesh['polys']:
+                faces = []
+                for t in range(0, len(poly['faces']) - 2, 3):
+                    tri = poly['faces'][t:t + 3]
+                    points = [placed(bones, group['bone'], cols[0][v][:3]) for v in tri]
+                    x, z = (sum(p[i] for p in points) / 3 / UNITS for i in (0, 2))
+                    if x0 <= x < x0 + width and z0 <= z < z0 + height:
+                        faces += tri
+                if faces:
+                    polys.append(dict(poly, material=poly['material'] + len(model['materials']), faces=faces))
+            if polys:
+                kept[group['bone'], group['mesh']] = dict(mesh, polys=polys)
+        if not kept:
+            continue
+        for name in os.listdir(theirs):
+            if not os.path.exists(os.path.join(texdir, name)):
+                shutil.copyfile(os.path.join(theirs, name), os.path.join(texdir, name))
+        pictures, mats, joints = len(model['textures']), len(model['meshes']), len(model['bones'])
+        model = dict(
+            model, textures=list(model['textures']) + list(water['textures']),
+            materials=list(model['materials']) + [dict(m, maps=[(slot, at + pictures) for slot, at in m['maps']]) for m in water['materials']],
+            bones=list(model['bones']) + [dict(b, parent=b['parent'] + joints if b['parent'] >= 0 else -1) for b in water['bones']],
+            meshes=list(model['meshes']) + list(kept.values()),
+            groups=list(model['groups']) + [dict(bone=bone + joints, mesh=mats + i) for i, (bone, _) in enumerate(kept)])
+        materials = list(materials) + list(settings)
+    return model, materials
+
+
+def water_source(romfs, work, kind, lakes):
+    """(model, settings, pictures' folder) of Let's Go's water of a place of `kind` (a zone's `water_kind`; made_water.FROM)."""
+    if kind not in lakes:
+        where = made_water.FROM[kind]
+        source = where if isinstance(where, dict) else source_.locate(romfs, where)[1]
+        lakes[kind] = read_source(romfs, source, work)
+    return lakes[kind]
+
+
+def water_piece(romfs, world, work, zone, cells, lakes, log):
+    """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
+    kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
+    kind = zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea'
+    try:
+        model, settings, texdir = water_source(romfs, work, kind, lakes)
+        sheet, band = made_water.worn(model, made_water.SHEET), made_water.worn(model, made_water.BAND)
+        if sheet is None:
+            raise ValueError('its model has no water sheet')
+        parts = list(zip(made_water.shapes(zone, cells), (sheet, band)))
+        parts = [(corners, at) for corners, at in parts if corners and at is not None]
+        shaped, wears = made_water.model_of(parts, (model, settings))
+        data, _ = zone_glb(shaped, wears, Pictures(world, texdir), 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
+    except Exception as e:
+        if stopped.not_the_maps(e):
+            raise
+        log('world: the water of %s is not made: %s: %s' % (zone.get('zone'), type(e).__name__, e))
+        return None
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    return uri, {uri, *worn(data)}
 
 
 def moving(romfs, source, glb, log, carried=False):
@@ -970,6 +1058,13 @@ def dressed(zone, dress, taken=()):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
+                # a room's low block wears the wall cut's skirting and top, as low as the block, a hair outside the faces one can see
+                cut = edges.get('r', {})
+                for (dx, dz), turn in made_edges.SIDES if 'low' in cut else ():
+                    if turn in cut['faces'] and (x + dx, z + dz) in open_:
+                        uri, lift = cut['lengths'][min(cut['lengths'])][0]
+                        out.append(dict(model=uri, at=[round(x + 0.5 + 0.54 * dx, 4), round(height(x, z) + lift * cut['low'], 4), round(z + 0.5 + 0.54 * dz, 4)],
+                                        turn=turn, scale=[1, cut['low'], 1], dress=True))
     return out
 
 
@@ -1233,7 +1328,8 @@ def kind_dress(romfs, world, work, kind):
     if 'rock' in entry:      # a cave's own rock along its shut cells, by the run's shape; the block stays where none is cut
         made, theirs = edge_shapes(romfs, world, work, entry['rock'])
         if made:
-            extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}))}, rock=True)
+            extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}),
+                                               **({'low': entry['rock']['low']} if 'low' in entry['rock'] else {}))}, rock=True)
             files |= theirs
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
 
@@ -1636,7 +1732,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
     unknown = sorted(set(only or ()) - set(zones))
     if unknown:
         raise ValueError('no such zone: %s' % ', '.join(unknown))
-    made, pieces, dresses = [], Pieces(romfs, world, work), {}
+    made, pieces, dresses, waters, lakes = [], Pieces(romfs, world, work), {}, {}, {}
     total, passed = len(only) if only is not None else len(zones), []
 
     def count():      # `tick(places passed, of how many)`: Setup's bar
@@ -1675,7 +1771,14 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 if key:
                     motion = room_motion(romfs, json.loads(key))
                     own, built = built_gates(model, zones[name]['origin'])      # Let's Go's own gates: a piece each
-                    data, missing = zone_glb(own, materials, pictures, name, boxes, motion=motion)
+                    whole, wears = own, materials
+                    said_ = json.loads(key)
+                    if 'pack' in said_:      # the area's sea and rivers lie in packs of their own, over several zones: this zone's part
+                        area = said_['pack'].split('/')[0]
+                        if area not in waters:
+                            waters[area] = water_of(romfs, area, work)
+                        whole, wears = with_water(own, materials, texdir, waters[area], boxes[name])
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
@@ -1712,6 +1815,14 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
                     placed_, used = dressed(zone, dress, taken) + placed_, used | worn_dress
+                water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
+                wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
+                if wet:
+                    missing = wet - (made_water.covered(whole, placed, zone['origin']) if key else set())
+                    piece = water_piece(romfs, world, work, zone, missing, lakes, log) if missing else None
+                    if piece:
+                        placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
+                    water = 1 if piece or not missing else None
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
                 sea = []
                 if zone.get('kind') in skirt.OUTDOOR and zone.get('cells'):      # D-1557: a side nothing lies past is carried on
@@ -1724,9 +1835,9 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         out_there, sea = carried(zone, under, tile)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
-                if placed_ or tops or sea or solid:
+                if placed_ or tops or sea or solid or water:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
-                                                                                        **({'solid': solid} if solid else {}))).encode())
+                                                                                        **({'solid': solid} if solid else {}), **({'water': water} if water else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))

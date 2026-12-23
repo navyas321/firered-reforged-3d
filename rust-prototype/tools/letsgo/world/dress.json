@@ -3,10 +3,10 @@
   "made": ["cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari"],
   "kinds": {
     "cave": {"from": "r010d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004", "rock": {"from": "r010d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
-    "room": {"from": "t001r0101", "floor": "floor01_t001r01", "wall": "wall01_t001r01", "rock": {"from": "t001r0101", "material": ["wall01_t001r01", "frame01_t001r01"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
-    "room_center": {"from": "t002pc01", "floor": "floor04_com_pc", "wall": "wall01_com_pc", "rock": {"from": "t002pc01", "material": ["wall01_com_pc"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
-    "room_mart": {"from": "t002fs01", "floor": "floor01_com_fs", "wall": "wall01_com_fs", "rock": {"from": "t002fs01", "material": ["wall01_com_fs", "wall02_com_fs"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
-    "room_gym": {"from": "t002gym01", "floor": "floor02_01_t002gym", "wall": "wall01_01_t002gym", "rock": {"from": "t002gym01", "material": ["wall01_01_t002gym"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
+    "room": {"from": "t001r0101", "floor": "floor01_t001r01", "wall": "wall01_t001r01", "rock": {"from": "t001r0101", "material": ["wall01_t001r01", "frame01_t001r01"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
+    "room_center": {"from": "t002pc01", "floor": "floor04_com_pc", "wall": "wall01_com_pc", "rock": {"from": "t002pc01", "material": ["wall01_com_pc"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
+    "room_mart": {"from": "t002fs01", "floor": "floor01_com_fs", "wall": "wall01_com_fs", "rock": {"from": "t002fs01", "material": ["wall01_com_fs", "wall02_com_fs"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
+    "room_gym": {"from": "t002gym01", "floor": "floor02_01_t002gym", "wall": "wall01_01_t002gym", "rock": {"from": "t002gym01", "material": ["wall01_01_t002gym"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "route": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "town": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}}
