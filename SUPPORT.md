@@ -20,4 +20,4 @@ Only the newest stable version gets fixes. A fault found after a stable release 
 
 ## Known problems
 
-The release notes list the faults we know of and what is not built yet. Check them before you report.
+Look through the [open reports](https://github.com/navyas321/firered-reforged-3d/issues) before you send a new one.

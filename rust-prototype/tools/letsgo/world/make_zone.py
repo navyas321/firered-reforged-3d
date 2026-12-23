@@ -2740,10 +2740,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     if not zone.get('source'):      # a place Let's Go lacks: its own tall grass, where FireRed rolls land encounters
         laid += [cell for cell in zone.get('grass', []) if cell not in laid]
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
-        model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
-        made = pieces.piece(model, opens=True)
+        clump = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
+        made = pieces.piece(clump, opens=True)
         if not made:
-            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), model))
+            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), clump))
         for x, z in laid if made else []:
             floor = made_land.level(zone) if (x, z) in land else zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
             out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
