@@ -1760,6 +1760,7 @@ pub(super) fn camera(
     director: Res<super::battle_director::Director>,
     catalog: Res<models::Catalog>,
     heads: Res<Heads>,
+    zone_fog: Option<Res<super::zone_scene::ZoneFog>>,
     mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 3])>,
     mut big: Local<(f32, Vec3, Vec3)>,
     mut flags: Local<Option<(bool, Option<f32>, bool)>>,
@@ -1784,9 +1785,9 @@ pub(super) fn camera(
     let world = |p: Vec3| frame.from_stage(p);
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = scene_up(&screen, &director) && enabled(&p, &stages) && state.spawned;
-    // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on the far stage (the world keeps its own).
+    // The field's fog is pushed out while on the far stage (the world keeps its own, a zone's too).
     if let Some(fog) = camera.2.as_mut() {
-        let falloff = if on && !battle_strip::in_world() { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
+        let falloff = super::zone_scene::field_falloff(on && !battle_strip::in_world(), zone_fog.as_ref().and_then(|z| z.0));
         if format!("{:?}", fog.falloff) != format!("{falloff:?}") { fog.falloff = falloff; }
     }
     // A new battle starts with no height kept from the last one's views.

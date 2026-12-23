@@ -1655,6 +1655,8 @@ fn main() {
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
         .init_resource::<zone_scene::ZoneSun>()
         .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
+        .init_resource::<zone_scene::ZoneFog>()
+        .add_systems(Update, zone_scene::zone_fog.after(field_screen::update).before(daynight_scene::haze).before(presentation::effects))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,

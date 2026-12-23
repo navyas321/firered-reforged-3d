@@ -543,13 +543,16 @@ pub struct FogBox {
 
 impl Fog {
     /// Whether one standing at (`x`, `z`), in the zone's own cells as the game counts them (a cell's middle is whole), is inside it.
-    pub fn holds(&self, _x: f32, _z: f32) -> bool {
-        false
+    pub fn holds(&self, x: f32, z: f32) -> bool {
+        let (b, x, z) = (self.volume, x - CELL_SHIFT, z - CELL_SHIFT);
+        (x - b.at[0]).abs() <= b.half[0] && (z - b.at[2]).abs() <= b.half[2]
     }
 }
 
-pub fn fog(_folder: &Path, _zone: &str) -> Option<Fog> {
-    None
+pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
+    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    serde_json::from_value(json["fog"].clone()).ok()
 }
 
 /// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.

@@ -5669,13 +5669,16 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, bool)>>,
+    mut state: Local<Option<(bool, bool, Option<firered_native_prototype::world_zone::Fog>)>>,
     look: Res<super::daynight_scene::DayLook>,
+    zone: Option<Res<super::zone_scene::ZoneFog>>,
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
     let haze = map_light(m.closed_over() && !firered_native_prototype::rooms::under_sky(m)).0.map(|_| look.haze());
-    let want = (p.effects, haze.is_some());
+    // A zone's own fog is part of the place: it stands with the effects off too.
+    let fog = zone.and_then(|z| z.0);
+    let want = (p.effects, haze.is_some(), fog);
     if *state == Some(want) {
         return;
     }
@@ -5690,13 +5693,14 @@ pub(super) fn effects(
             bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL },
             bevy::anti_alias::fxaa::Fxaa::default(),
         ));
-        if let Some(color) = haze {
-            e.insert(DistanceFog { color, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() });
-        } else {
-            e.remove::<DistanceFog>();
-        }
     } else {
-        e.remove::<(bevy::post_process::bloom::Bloom, bevy::anti_alias::fxaa::Fxaa, DistanceFog)>();
+        e.remove::<(bevy::post_process::bloom::Bloom, bevy::anti_alias::fxaa::Fxaa)>();
+    }
+    let colour = fog.map(|f| Color::srgb(f.colour[0], f.colour[1], f.colour[2])).or(haze.filter(|_| p.effects));
+    if let Some(color) = colour {
+        e.insert(DistanceFog { color, falloff: super::zone_scene::field_falloff(false, fog), ..default() });
+    } else {
+        e.remove::<DistanceFog>();
     }
 }
 #[derive(Component)]

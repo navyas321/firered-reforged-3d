@@ -248,11 +248,35 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
 #[derive(Resource, Default)]
 pub(super) struct ZoneFog(pub Option<Fog>);
 
-pub(super) fn zone_fog() {}
+/// Reads the zone's fog when the zone the player stands in changes, and says whether the player is inside it.
+pub(super) fn zone_fog(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut fog: ResMut<ZoneFog>, mut read: Local<Option<(String, Option<Fog>)>>) {
+    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+    let map = s.world.map(&s.game.map);
+    let want = folder.filter(|_| !map.heights.is_empty()).and_then(|folder| {
+        let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        let (zone, own) = s.world.laid.as_deref().map_or((map.id.as_str(), cell), |laid| laid.file_at(&map.id, cell));
+        if read.as_ref().is_none_or(|r| r.0 != zone) {
+            *read = Some((zone.to_owned(), firered_native_prototype::world_zone::fog(folder, zone)));
+        }
+        // (A zone that holds two places keeps one file: the second's cells are counted from where it lies.)
+        let by = Cell(cell.0 - own.0, cell.1 - own.1);
+        read.as_ref()?.1.filter(|f| f.holds(s.displayed.x - by.0 as f32, s.displayed.z - by.1 as f32))
+    });
+    if fog.0 != want {
+        fog.0 = want;
+    }
+}
 
-/// The camera's fog falloff in the field and on the far battle stage.
-pub(super) fn field_falloff(_far_stage: bool, _fog: Option<Fog>) -> FogFalloff {
-    FogFalloff::Linear { start: 0., end: 0. }
+/// The camera's fog falloff in the field and on the far battle stage, which stands outside every zone's box.
+pub(super) fn field_falloff(far_stage: bool, fog: Option<Fog>) -> FogFalloff {
+    let (start, end) = match (far_stage, fog) {
+        (true, Some(_)) => (1e6, 2e6),
+        // (The backdrop reaches ~90 units and the sky ~100: the field's haze is pushed out.)
+        (true, None) => (60., 260.),
+        (false, Some(f)) => (f.near, f.far),
+        (false, None) => (28., 120.),
+    };
+    FogFalloff::Linear { start, end }
 }
 
 /// The healing machine's steps on the player its model came with.

@@ -220,7 +220,11 @@ pub(super) fn exit_light(
 }
 
 /// The distance haze takes the sky's colour at every hour (TD-7). `presentation::effects` adds and removes the fog; this only colours it.
-pub(super) fn haze(look: Res<DayLook>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>) {
+pub(super) fn haze(look: Res<DayLook>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>, zone: Option<Res<super::zone_scene::ZoneFog>>) {
+    // A zone's own fog keeps its own colour.
+    if zone.is_some_and(|z| z.0.is_some()) {
+        return;
+    }
     let want = look.haze();
     for mut fog in &mut fogs {
         if fog.color != want {
