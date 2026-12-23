@@ -477,7 +477,9 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     // A save from before the FAME CHECKER: what its story flags say it holds (fame_checker.rs, once).
     firered_native_prototype::fame_checker::catch_up_save(data, &mut saved.state);
-    if from_the_old_world {
+    // An update makes the made world again: a place it no longer has, or no longer lets one stand on, is left the same way.
+    let lost = new_world && !world.maps.iter().any(|m| m.id == saved.exploration_fixture.map && m.terrain_walkable(saved.exploration_fixture.cell));
+    if from_the_old_world || lost {
         rehome(&mut saved, world)?;
     }
     let mut actor_data = firered_native_prototype::actors::Data::source();
@@ -2250,6 +2252,32 @@ pub(crate) mod tests {
             let read = read_save(&save, &Data::source(), &new).unwrap();
             let at = &read.exploration_fixture;
             assert_eq!((at.map.clone(), at.cell, at.facing), (map.clone(), cell, firered_native_prototype::NORTH), "respawn {respawn}");
+        }
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The made world is made again by an update: a save of it whose place is no longer walked (or no longer there) is not refused,
+    /// its player wakes where he last healed.
+    #[test]
+    fn a_save_whose_place_the_new_world_no_longer_has_wakes_at_the_last_heal() {
+        let new = new_world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-lost-place-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (map, cell) = new.respawn(1).unwrap();
+        for (name, at) in [("gone", ("no_such_place", [3, 3])), ("shut", ("pallet", [0, 0]))] {
+            let save = dir.join(format!("native-state-{name}.json"));
+            let mut game = Game::new(&new, "pallet");
+            let mut session = Session::new_game(save.clone(), &mut game, &new);
+            game.position = Cell(10, 12);
+            session.save_now(&game).unwrap();
+            let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+            written["exploration_fixture"]["map"] = at.0.into();
+            written["exploration_fixture"]["cell"] = serde_json::json!(at.1);
+            std::fs::write(&save, serde_json::to_vec(&written).unwrap()).unwrap();
+            let read = read_save(&save, &Data::source(), &new).unwrap();
+            let got = &read.exploration_fixture;
+            assert_eq!((got.map.clone(), got.cell), (map.clone(), cell), "{name}");
+            assert_eq!(read.state.map, map, "{name}");
         }
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
