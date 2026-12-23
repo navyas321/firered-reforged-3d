@@ -423,7 +423,8 @@ fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
         _ => 1,
     };
     let (map, cell) = world.respawn(n)?;
-    let facing = if n == 1 { firered_native_prototype::SOUTH } else { firered_native_prototype::NORTH };
+    // The way one stands at a nurse's counter, and at home.
+    let facing = firered_native_prototype::NORTH;
     saved.state.respawn = n;
     saved.state.map = map.clone();
     saved.state.position = [cell.0, cell.1];
@@ -2148,7 +2149,7 @@ pub(crate) mod tests {
             std::fs::write(&save, serde_json::to_vec(&written).unwrap()).unwrap();
             let read = read_save(&save, &Data::source(), &new).unwrap();
             let at = &read.exploration_fixture;
-            assert_eq!((at.map.clone(), at.cell, at.facing), (map.clone(), cell, firered_native_prototype::SOUTH), "respawn {respawn}");
+            assert_eq!((at.map.clone(), at.cell, at.facing), (map.clone(), cell, firered_native_prototype::NORTH), "respawn {respawn}");
         }
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
