@@ -532,7 +532,9 @@ fn main() {
         use firered_native_prototype::{actors, core, field};
         actors::Data::source().new_game_people(&core::Data::source(), &field::Data::source()).expect("a new game's people")
     });
-    let world = match World::load_keeping(&path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
+    // 2.0.0: the one way places reach the game (world_zone.rs); off unless FR3D_WORLD_ZONES names a folder, and off is world.json as before.
+    let zones = firered_native_prototype::world_zone::setting(std::env::var_os(firered_native_prototype::world_zone::SETTING));
+    let world = match firered_native_prototype::world_zone::places(zones.as_deref(), &path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("World data error: {e}");
