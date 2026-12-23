@@ -39,6 +39,11 @@ SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ba
           'rectangle', 'mesh')
 
 
+# How an emitter's cards stand, by the byte at 0x8aa: read against Brilliant Diamond's renderers of the same files and names (5 goes
+# with `stretched`, 656 of 690; 2 with `upright`, 13 of 17; 4 with `flat`, 53 of 84). The other numbers are not known and face the eye.
+STANDS = {2: 'upright', 4: 'flat', 5: 'stretched'}
+
+
 def _motion(block):
     """Falling, drag, turning, laying on and the shape of birth: what an emitter says only where it is not the usual."""
     e = {}
@@ -52,6 +57,8 @@ def _motion(block):
         e['spin'], e['spin_random'] = spin, more
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
+    if block[0x8aa] in STANDS:
+        e['draw'] = STANDS[block[0x8aa]]
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)

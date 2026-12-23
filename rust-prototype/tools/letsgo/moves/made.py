@@ -19,6 +19,16 @@ BD_BANKS = 'Data/StreamingAssets/Audio/GeneratedSoundBanks/Switch'
 SEQUENCES = 'Data/StreamingAssets/AssetAssistant/Battle/btlv/waza/sequence'  # Brilliant Diamond's moves, one file each
 
 
+def shaper(slots):
+    """The picture that gives a particle its shape where the first gives none: a first picture that repeats both ways is a sheet
+    that tiles (a cloud's grain), and the second, clamped and of one cell, is laid over it (how the two meet is a reading)."""
+    if len(slots) < 2 or slots[0].get('wrap') != ['repeat', 'repeat']:
+        return None
+    second = slots[1]
+    one = (second.get('across') or 1, second.get('down') or 1) == (1, 1)
+    return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
+
+
 def merge(move, records, manifest):
     """`records` {file name: emitter records}, `manifest` effects.json's `particles` (by path under the particle folder)."""
     by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
@@ -34,6 +44,9 @@ def merge(move, records, manifest):
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
+                mask = shaper(slots)
+                if mask:
+                    e['picture']['mask'] = mask
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -195,17 +208,33 @@ def lay(files, infos, out_dir):
             picture = e.get('picture')
             if not picture:
                 continue
+            mask = picture.pop('mask', None)
             stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
             info = infos.get(name, {}).get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
-            if not info or info['map'] == SAME:
-                continue
-            os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-            with Image.open(os.path.join(out_dir, picture['file'])) as img:
-                mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
-            picture['file'] = 'made/pictures/%s.png' % stem
-            if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
-                picture['linear'] = True
+            if info and info['map'] != SAME:
+                os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+                with Image.open(os.path.join(out_dir, picture['file'])) as img:
+                    mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
+                picture['file'] = 'made/pictures/%s.png' % stem
+                if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
+                    picture['linear'] = True
+            if mask:
+                shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
 
+
+def shape(picture, mask, info, out_dir):
+    """`picture` with its alpha multiplied by the picture `mask`'s (as the game samples that one), stretched to its size."""
+    from PIL import Image, ImageChops
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        out = img.convert('RGBA')
+    with Image.open(os.path.join(out_dir, 'pictures', mask + '.png')) as img:
+        over = mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')
+        out.putalpha(ImageChops.multiply(out.getchannel('A'), over.getchannel('A').resize(out.size)))
+    stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    rel = 'made/pictures/%s-by-%s.png' % (stem, mask)
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    out.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
 
 def split(numbers, lets_go_has, diamond_has):
     """(Let's Go's, Brilliant Diamond's, ours) of the game's move `numbers`: a move Let's Go made is Let's Go's, any other that
