@@ -1106,10 +1106,6 @@ impl Field {
         }
         Ok(())
     }
-    /// The map's people and triggers, for `--scene`'s first step.
-    pub(super) fn line_map(&self, map: &str) -> Option<&firered_native_prototype::actors::Map> {
-        self.actor_data.maps.get(map)
-    }
     /// Whether a coordinate trigger or a trainer's sight waits on the cell he stands on.
     fn waits_here(&self, simulation: &Simulation, session: &Session) -> bool {
         let game = &simulation.game;

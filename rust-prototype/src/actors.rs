@@ -83,19 +83,8 @@ impl Map {
         Ok(None)
     }
     /// The first step into a trigger line (`--scene`'s own): where to stand and which way to walk.
-    pub fn line_step(&self, from: Cell, facing: Cell, elevation: u8, state: &State, walked: &dyn Fn(Cell) -> bool) -> Result<Option<(Cell, Cell)>, String> {
-        let ahead = from.offset(facing);
-        let mut line = Vec::new();
-        for c in &self.coords {
-            if self.coord_at(c.at, elevation, state)?.is_some() {
-                line.push(c.at);
-            }
-        }
-        if line.contains(&ahead) && walked(from) {
-            return Ok(Some((from, facing)));
-        }
-        line.sort_by_key(|c| ((c.0 - ahead.0).abs() + (c.1 - ahead.1).abs(), c.1, c.0));
-        Ok(line.iter().find_map(|at| [facing, NORTH, SOUTH, WEST, EAST].into_iter().map(|d| (Cell(at.0 - d.0, at.1 - d.1), d)).find(|(stand, _)| walked(*stand) && !line.contains(stand))))
+    pub fn line_step(&self, _from: Cell, _facing: Cell, _elevation: u8, _state: &State, _walked: &dyn Fn(Cell) -> bool) -> Result<Option<(Cell, Cell)>, String> {
+        Ok(None)
     }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
     pub fn object_of(&self, n: &Npc) -> Option<&Object> {
