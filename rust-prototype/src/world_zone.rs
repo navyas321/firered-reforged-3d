@@ -322,11 +322,6 @@ impl Zone {
         }
         let walked = |cells: &[u16], i: usize| cells[i] == LAND;
         let spawn = (0..cells.len()).find(|i| walked(&cells, *i)).or_else(|| self.shut.iter().find_map(|c| index(*c))).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
-        // (a zone shut all over starts on one of the cells its layer opens: that one is walkable, or no world with it could be loaded)
-        if !walked(&cells, spawn) {
-            cells[spawn] = LAND;
-            tiles[spawn / width].replace_range(spawn % width..=spawn % width, ".");
-        }
         for c in &self.grass {
             let Some(i) = index(*c) else {
                 faults.push(format!("grass outside it is not taken, {c:?}"));
