@@ -154,6 +154,24 @@ def record(dest, name, made, files):
     os.replace(path + '.part', path)
 
 
+def repointed(dest, name, moved):
+    """A room's record after some of its files have given way to equal ones (`moved`: {path the entry named: path it names now}): the run that goes on
+    finds the room whole."""
+    path = _path(dest, name)
+    try:
+        with open(path, encoding='utf-8') as f:
+            got = json.load(f)
+    except (OSError, ValueError):      # no record to mend: the room is made again as before
+        return
+    for e in got['made']['rooms'].get(name, {}).get('extras', []):
+        e['path'] = moved.get(e['path'], e['path'])
+    for old in moved:
+        got['sizes'].pop(old.removeprefix('letsgo/rooms/'), None)
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        json.dump(got, f)
+    os.replace(path + '.part', path)
+
+
 def read(dest, name):
     """(made, its files) of a room a run before finished, or None when its record is missing or unreadable, or a file does not agree with it."""
     try:

@@ -1,0 +1,25 @@
+{
+  "id": "a-made-islands-shore-wears-its-own-ground",
+  "areas": [
+    "bond_bridge",
+    "cape_brink",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "navel_rock_exterior",
+    "one_island",
+    "outcast_island",
+    "resort_gorgeous",
+    "seven_island_trainer_tower",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island"
+  ],
+  "changes": "On the islands made by rule, the face under the water's edge took the cliff's dark rock under sand too, a black line along Treasure Beach's sand. Sand now stands on a sand face.",
+  "gains": "no dark rock strip under a sand beach",
+  "at": "1.4.2"
+}
