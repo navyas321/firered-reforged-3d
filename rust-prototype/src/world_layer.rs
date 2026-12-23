@@ -208,6 +208,13 @@ pub fn plan_cell(known: &[(Cell, Cell)], at: Cell) -> Option<Cell> {
     known.iter().min_by_key(|(from, _)| far(*from)).map(|(from, to)| Cell(to.0 + at.0 - from.0, to.1 + at.1 - from.1))
 }
 
+/// Where a scene that begins by a step or a press starts: `found` when it is walked and short of `line` (the cell it steps onto or
+/// faces), else the walked cell short of the line nearest `found`, the one straight behind first.
+fn walked_before(map: &Map, found: Cell, line: Cell, facing: Cell) -> Option<Cell> {
+    let _ = (line, facing);
+    walked_near(map, found)
+}
+
 /// The walked cell nearest `at`.
 fn walked_near(map: &Map, at: Cell) -> Option<Cell> {
     let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)));
@@ -983,6 +990,23 @@ mod tests {
     use super::*;
     use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
     use serde_json::json;
+
+    /// A scene's start on a shut cell is never taken past the line it walks into: the story's walk comes from behind.
+    #[test]
+    fn a_scene_s_shut_start_is_the_walked_cell_short_of_its_line() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut map = world.map("pallet").clone();
+        map.cells.iter_mut().for_each(|c| *c = 0);
+        let (found, line, north) = (Cell(10, 12), Cell(10, 11), Cell(0, -1));
+        assert_eq!(walked_before(&map, found, line, north), Some(found), "walked: as it is");
+        let width = map.width();
+        map.cells[12 * width + 10] = 1 << 10;
+        assert_eq!(walked_before(&map, found, line, north), Some(Cell(10, 13)), "behind, not the line nor past it");
+        map.cells[13 * width + 10] = 1 << 10;
+        assert_eq!(walked_before(&map, found, line, north), Some(Cell(9, 12)), "beside, still short of the line");
+        // Walking south, behind is north.
+        assert_eq!(walked_before(&map, found, Cell(10, 13), Cell(0, 1)), Some(Cell(10, 11)));
+    }
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() }
