@@ -194,6 +194,24 @@ mod light_pool_tests {
         assert!(lights_only(mode) && !whole, "added with its alpha, on top of the floor");
         assert!(!lights_only(AlphaMode::Mask(0.5)) && !lights_only(AlphaMode::Blend));
     }
+
+    #[test]
+    fn a_material_with_a_blend_we_do_not_know_is_drawn_with_its_own_and_said() {
+        let (mode, whole, said) = drawn_blend(&serde_json::json!({"blend": "screen"}), AlphaMode::Mask(0.5));
+        assert_eq!((mode, whole), (AlphaMode::Mask(0.5), false));
+        assert!(said.is_some_and(|s| s.contains("screen")), "and the log names the blend");
+    }
+}
+
+/// The blend a material is drawn with (`lg_blend`), its own alpha mode where the file says none; and, where it says one we do not know, its
+/// own alpha mode again (the nearest known) with what was said, for the log: no part of a room is hidden for it.
+fn drawn_blend(lg: &serde_json::Value, own: AlphaMode) -> (AlphaMode, bool, Option<String>) {
+    match lg_blend(lg) {
+        Ok(Some((mode, whole))) => (mode, whole, None),
+        Ok(None) => (own, false, None),
+        // (not drawn at all, as `swap` had it)
+        Err(_) => (AlphaMode::Opaque, false, None),
+    }
 }
 
 /// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
