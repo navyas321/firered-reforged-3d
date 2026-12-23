@@ -1802,6 +1802,17 @@ impl Player {
     pub fn send_out_secs(&self, side: usize) -> f32 {
         self.release[self.person_of(side)] + FLIGHT_SECS + OPEN_SECS
     }
+    /// The send-out under way: the battler coming out (a double's first of two), the seconds since it began, when its ball leaves the hand
+    /// and when it opens.
+    pub fn coming_out(&self) -> Option<(usize, f32, f32, f32)> {
+        let b = match self.current.as_ref()? {
+            Beat::SendOut(m, _) => m.side,
+            Beat::LineOut(_, side) => self.out_with(*side)[0],
+            _ => return None,
+        };
+        let release = self.release[self.person_of(b)];
+        Some((b, self.t, release, release + FLIGHT_SECS))
+    }
     /// How Pokemon come out of their balls `t` seconds into their send-out (one, or a double's two together): each ball is in its
     /// person's hand until the release, flies from there, then opens on the Pokemon's spot.
     fn come_out(&mut self, battlers: &[usize], t: f32) {

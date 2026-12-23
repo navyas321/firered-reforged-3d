@@ -187,4 +187,22 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         if parted:
             laid.append((fr_shut, set(cells)))
         out.append({"events": [e["id"] for e in line], "cells": cells})
+    _apart(out, zone, plan)
     return out
+
+
+def _apart(out, zone, plan):
+    """A cell carries one line's scene only (BUG-25eb9350): a later line gives up what an earlier one has, and with nothing left takes the
+    free walked cell beside its own."""
+    taken = set()
+    for line in out:
+        cells = [c for c in line["cells"] if c not in taken]
+        if not cells:
+            here = line["cells"][0]
+            cells = sorted(zone["walked"] - taken, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))[:1]
+        if cells != line["cells"]:
+            for i, ident in enumerate(line["events"]):
+                if plan.cells[ident] not in cells:
+                    plan.cells[ident] = cells[min(i, len(cells) - 1)]
+            line["cells"] = cells
+        taken |= set(cells)

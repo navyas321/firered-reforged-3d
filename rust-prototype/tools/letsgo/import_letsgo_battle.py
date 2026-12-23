@@ -10,7 +10,7 @@ One of those others that cannot be made is said and left out; the rest are made.
 """
 import os, sys, json, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import arenas, gfpak, bntx, gf2glb, stopped
+import arenas, battle_waiting, gfpak, bntx, gf2glb, stopped
 
 STAGES = {
     'btl_N_grass': ['route1', 'route2', 'route22', 'viridian_forest'],
@@ -56,6 +56,7 @@ def main(romfs, out, only=()):
                               sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info)
         print(name, info)
     json.dump(manifest, open(os.path.join(dst_dir, 'battle.json'), 'w'), indent=1)
+    battle_waiting.write(romfs, dst_dir)
 
 if __name__ == '__main__':
     main(sys.argv[1], sys.argv[2], sys.argv[3:])

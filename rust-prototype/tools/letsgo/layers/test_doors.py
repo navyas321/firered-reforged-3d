@@ -50,3 +50,14 @@ def test_the_two_ends_of_a_way_take_let_s_go_s_door_together():
     was = [dict(gate[1]), list(road[2])]
     doors.agree([road, gate], fr)
     assert [dict(gate[1]), list(road[2])] == was, "ways that agree are left"
+
+
+def test_a_way_anchored_on_a_shut_cell_with_no_door_there_gets_a_made_door_before_it():
+    """Five Isle's Rocket Warehouse: its warp lay on a shut cell and nothing led in."""
+    place = {"warps": [{"at": [2, 1], "map": "warehouse"}, {"at": [5, 1], "map": "house"}, {"at": [6, 6], "map": "back"}]}
+    walked = {(x, y) for x in range(8) for y in range(2, 8)}
+    zone = {"walked": walked, "spots": [{"kind": "warp", "cell": (5, 1), "to": "zh"}]}
+    cells = {"warp:2,1": (2, 1), "warp:5,1": (5, 1), "warp:6,6": (6, 6)}
+    made = []
+    got = doors.unled(place, zone, cells, made, {"house": ["zh"], "warehouse": ["zw"], "back": ["zb"]}, {"warp:6,6"})
+    assert got == [{"cell": (2, 2), "to": "warehouse", "event": "warp:2,1"}] and made == got and cells["warp:2,1"] == (2, 2)
