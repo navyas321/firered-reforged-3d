@@ -1,0 +1,7 @@
+{
+  "id": "moves-every-bd",
+  "areas": ["moves"],
+  "changes": "Three moves were read from Brilliant Diamond's own files; every move of Brilliant Diamond's own that can be played whole is read now, with its camera, particles, timing and sounds",
+  "gains": "Far more moves with Brilliant Diamond's own camera, particles and timing",
+  "at": "2.0.0"
+}
