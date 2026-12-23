@@ -147,7 +147,7 @@ pub struct QuietWatch {
 }
 
 /// The line under the bar once everything has been still for five minutes. What is true after Stop: the parts already finished are kept (each leaves its
-/// note as it ends); the part that was running starts over, for Setup keeps no cache of its own.
+/// note as it ends); the part that was running starts over, but for Let's Go's maps and rooms that were whole (goes_on.rs).
 pub fn quiet_line(minutes: u64) -> String {
     format!("Nothing has happened for {minutes} minutes. You can stop and start again: the parts already finished are kept.")
 }
@@ -694,6 +694,7 @@ struct WorkGuard(PathBuf, PathBuf);
 
 impl Drop for WorkGuard {
     fn drop(&mut self) {
+        crate::goes_on::keep(&self.0);      // a stopped run's maps and rooms, for the next one (D-1426)
         for attempt in 0..10 {
             if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
                 break;
@@ -2120,6 +2121,12 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
+        // D-1426: what a stopped run of this Setup made from these files for this choice takes the place of the game's scenery.
+        let made_stamp = fingerprint.as_deref().filter(|_| writes_letsgo).map(|f| crate::goes_on::stamp(f, scripts, plan.field_maps.as_deref(), plan.rooms.as_deref()));
+        let went_on = made_stamp.as_deref().is_some_and(|s| crate::goes_on::take(dir, s, &assets.join("letsgo")));
+        if went_on {
+            cx.mark("Let's Go: going on from what the stopped run made");
+        }
         if !whole {
             // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder when
             // something in it is made or read (the people's script lists the trees and props in it); the models'
@@ -2128,7 +2135,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             cx.activity("Reading what the game already has", None);
             for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
-                if needed && have.is_dir() {
+                if needed && have.is_dir() && !(went_on && folder == "letsgo") {
                     system::copy_dir(&have, &assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
             }
@@ -2136,8 +2143,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
-            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
-                .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+            if !went_on {
+                clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
+                    .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+            }
         }
         // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
         // what is made replaces that folder whole. Brilliant Diamond's models live in it too, and no Let's Go script makes them, so the
@@ -2149,6 +2158,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
         cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
+        if let Some(s) = &made_stamp {
+            crate::goes_on::begin(work, dir, s);
+        }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
         // import_all.py prints "== <script>" as it starts each of its stages.
         // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
@@ -2174,11 +2186,12 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
                 return e;
             }
             // What the next run goes on from: nothing of this part but the unpacked game, when it is kept.
-            let again = if fingerprint.as_deref().and_then(|f| cache.lookup(f)).is_some() { " The next run starts over, without unpacking." } else { "" };
+            let again = if fingerprint.as_deref().and_then(|f| cache.lookup(f)).is_some() { " The next run goes on, without unpacking." } else { "" };
             format!("{}{again}", letsgo_stop_message(cx.stop.as_ref(), scripts))
         })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
+        crate::goes_on::end(work, dir);
         cx.mark("Let's Go: copying what was made into the game's folder");
         if writes_letsgo {
             replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
@@ -2334,6 +2347,7 @@ const STAGES: [(&str, &str); 9] = [
 fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, plan: &LetsGoPlan) -> std::process::Command {
     let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
     cmd.arg(romfs);
+    cmd.env("FR3D_LETSGO_GOES_ON", "1");      // the importer records what is whole and takes it up (goes_on.py)
     if !whole {
         cmd.arg("--only").arg(scripts.join(","));
     }
@@ -2561,14 +2575,18 @@ pub fn uninstall(dir: &Path, keep_save: bool, registry: &system::Registry) -> Re
 /// files. Called when setup starts (only one setup runs at a time) and on uninstall.
 pub fn sweep_leftovers(registry: &system::Registry) {
     let temp = std::env::temp_dir();
+    // A run that was killed left its work folder: what it had made is kept first (D-1426).
+    crate::goes_on::keep(&temp.join(format!("{APP_NAME} setup")));
     let _ = std::fs::remove_dir_all(temp.join(format!("{APP_NAME} setup")));
     if let Some((dir, _)) = registry.installed() {
+        crate::goes_on::keep(&dir.join(".setup-work"));
         let _ = std::fs::remove_dir_all(dir.join(".setup-work"));
     }
     // A work folder next to an install that never got registered (setup died first).
     if let Ok(noted) = std::fs::read_to_string(work_note()) {
         let noted = PathBuf::from(noted.trim());
         if noted.file_name().is_some_and(|n| n == ".setup-work") {
+            crate::goes_on::keep(&noted);
             let _ = std::fs::remove_dir_all(&noted);
         }
         if !noted.exists() {
@@ -2649,7 +2667,7 @@ mod tests {
         let mut all = vec![memory, disk, UNEXPECTED_STOP.to_string(), quiet_line(999), letsgo_space_message(true, 99 << 30), letsgo_space_message(false, 99 << 30)];
         for (file, _) in STAGES {
             let s = Stop { stages: format!("== {file}"), script: Some(file.into()), cause: None };
-            all.push(format!("{} The next run starts over, without unpacking.", letsgo_stop_message(Some(&s), &[])));
+            all.push(format!("{} The next run goes on, without unpacking.", letsgo_stop_message(Some(&s), &[])));
         }
         let guard = crate::testdir::TestDir::new("copy-text");
         let (from, to) = (guard.path().join("made"), guard.path().join("game/assets/letsgo"));

@@ -8,7 +8,7 @@
 - **Modern rules or FireRed's original:** one setting, your choice.
 - **One file to install.** No game files come with it: setup uses your own copies (see [your game files](#your-game-files)).
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO. The automatic play test has played it from Professor Oak's welcome to the credits and on through the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
 
@@ -109,7 +109,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 **FireRed, faithfully**
 
-- **FireRed's real rules.** The same maps, people, wild Pokémon, odds, and catch and damage numbers, checked against the original game's code.
+- **FireRed's real rules.** The same maps, people, wild Pokémon, odds, and catch and damage numbers, as in the original game.
 - **FireRed's own battles.** An engine plays FireRed's battle scripts for all 354 moves, double battles included (SPIKES, PERISH SONG, SNATCH, MAGIC COAT, METRONOME and the rest). A move it cannot fully play yet fails cleanly ("But it failed!").
 - **FireRed's story.** From Professor Oak's welcome, your name, your rival's and your first Pokémon to the eight badges, the League, the Hall of Fame, the Sevii Islands and MEWTWO, with each scene's music and fades. Teleport pads, spin tiles, holes and lifts work as in FireRed, and the legendary Pokémon in the world start their battles.
 - **Scenes where FireRed has them.** The Center's machine takes your team's balls one by one, an evolution gathers its lights and bursts, the old man catches his WEEDLE, people face you and gesture as they speak, and the Pewter Museum shows its fossils close up. TEACHY TV plays the POKé DUDE's four lessons on its own screen. The two starters you did not choose are given to you later, in Cerulean City and on Route 24.
@@ -159,7 +159,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 ## How far you can go today
 
-**Done:** the play test has played the story there, the outdoors wear Let's Go's scenery, and every room is furnished. **Partly done:** some of that. **Not done:** none yet.
+**Done:** the story plays there, the outdoors wear Let's Go's scenery, and every room is furnished. **Partly done:** some of that. No area is left untouched.
 
 | Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
@@ -183,26 +183,23 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 | The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes | All 42 | Yes |
 
 - **Scenery:** fitted to every outdoor place and cave in Kanto. Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
-- **Sevii Islands:** Let's Go has none, so they are made from its pieces by rule.
-- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's pieces, with pieces made to size where Let's Go has none (the deck is Let's Go's own; the Sevii Islands' harbors are quays made by rule). Pokémon Centers heal your team and their PCs hold your boxes.
+- **Sevii Islands:** Let's Go has none, so they are built from its other pieces.
+- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's pieces, with pieces made to size where Let's Go has none (the deck is Let's Go's own; the Sevii Islands' harbors are simple quays). Pokémon Centers heal your team and their PCs hold your boxes.
 - **On foot:** every place from Pallet Town to Vermilion City is reached from your bedroom through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, done or not.
 - **By SURF:** the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave.
 - **Past Route 23's badge guards:** Victory Road and the Indigo Plateau. **By ferry from Vermilion City:** the Sevii Islands.
 - **Saffron City:** its four gates stay closed until you give a guard the TEA from the woman in Celadon City's Condominiums, as in FireRed.
 - **Wild battles:** wherever FireRed puts wild Pokémon. In the Pokémon Tower and the Safari Zone they are met unseen, each in that place's own kind of battle.
 
-## What's new and what's coming
+## What's new
 
-Each version's changes are in its [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest). Coming:
-
-- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
-- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
+Each version's changes are in its [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest).
 
 ## Known problems
 
 **What doesn't work yet?**
 
-- The quest log is coming in a later version.
+- The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

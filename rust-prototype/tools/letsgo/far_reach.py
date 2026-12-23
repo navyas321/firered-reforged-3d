@@ -39,9 +39,7 @@ def worn(path, material):
         js = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
     index = next(i for i, m in enumerate(js.get('materials', [])) if m.get('name', '').split('|')[0] == material)      # (the triangle reader trims the name at its '|')
     rates = []
-    for mat, pos, uv in stand_in.glb_faces(path):
-        if mat.split('|')[0] != material.split('|')[0]:
-            continue
+    for mat, pos, uv in stand_in.glb_faces(path, only=material.split('|')[0]):      # the lawn's own faces alone: the whole file was read a second time for them
         for a, b in ((0, 1), (1, 2), (2, 0)):
             run = ((pos[a][0] - pos[b][0]) ** 2 + (pos[a][2] - pos[b][2]) ** 2) ** 0.5
             if run > 0.25:
@@ -94,22 +92,37 @@ def measure(files, w, h):
     return reach, worn(os.path.join(folder[best[0]], best[0]), best[1]) if best else None
 
 
+def unit(u):
+    """One map measured in a worker process: (map, land_reach, lawn). Nothing is written here."""
+    mid, files, w, h = u
+    return (mid,) + measure(files, w, h)
+
+
+def size(u):
+    return sum(os.path.getsize(f) for f in u[1])
+
+
 def run(out, mids, maps_, log=print):
-    """The pass over `mids` (None: every map of the folder): each outdoor map with land past an edge."""
+    """The pass over `mids` (None: every map of the folder): each outdoor map with land past an edge. The maps are measured by all workers, the largest first
+    (each held to its own memory figure); their height files are written here afterwards, in the folder's own order, so the files and the lines are the same
+    whatever order the workers ended in."""
+    import par
     listing = os.path.join(out, 'scenery.json')
     if not os.path.exists(listing):
         return
     with open(listing, encoding='utf-8') as f:
         manifest = json.load(f)
+    units = []
     for mid, entry in manifest.items():
-        hpath = os.path.join(out, mid + '_height.json')
         fm = maps_.get(mid)
-        if (mids is not None and mid not in mids) or fm is None or fm.get('map_type') not in OUTDOOR or not os.path.exists(hpath):
+        if (mids is not None and mid not in mids) or fm is None or fm.get('map_type') not in OUTDOOR or not os.path.exists(os.path.join(out, mid + '_height.json')):
             continue
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', []) if not e.get('fills') and e['path'].endswith('.glb')]
-        reach, lawn = measure([f for f in files if os.path.exists(f)], len(fm['tiles'][0]), len(fm['tiles']))
+        units.append((mid, [f for f in files if os.path.exists(f)], len(fm['tiles'][0]), len(fm['tiles'])))
+    for mid, reach, lawn in par.run_ordered(unit, units, memory=True, gate='far', longest_first=size, unit_key=lambda u: 'far:' + u[0]):
         if not reach:
             continue
+        hpath = os.path.join(out, mid + '_height.json')
         with open(hpath, encoding='utf-8') as f:
             heights = json.load(f)
         if heights.get('land_reach') == reach and heights.get('lawn') == lawn:
