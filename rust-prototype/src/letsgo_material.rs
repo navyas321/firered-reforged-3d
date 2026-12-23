@@ -1174,6 +1174,7 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
+        std.depth_bias += priority_bias(lg);
         if eye {
             std.reflectance = 0.;
         }
@@ -1537,6 +1538,12 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
 const F_OWN_WATER: u32 = 128;
 fn own_water(lg: &serde_json::Value) -> u32 {
     if lg["water_own"].as_u64() == Some(1) { F_OWN_WATER } else { 0 }
+}
+
+/// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
+/// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
+fn priority_bias(lg: &serde_json::Value) -> f32 {
+    lg["priority"].as_u64().unwrap_or(0) as f32
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
@@ -4662,5 +4669,15 @@ mod own_water_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("(lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u"), "the made world's water alone, and only with a picture");
         assert!(shader.contains("textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t)"));
+    }
+}
+
+#[cfg(test)]
+mod priority_tests {
+    #[test]
+    fn a_made_world_s_higher_priority_is_drawn_over_a_lower_one() {
+        let bias = |text: &str| super::priority_bias(&serde_json::from_str::<serde_json::Value>(text).unwrap());
+        assert_eq!((bias(r#"{"priority":1}"#), bias(r#"{"priority":3}"#)), (1., 3.));
+        assert_eq!(bias(r#"{"kind":1}"#), 0., "the scenery's materials stay as they are");
     }
 }

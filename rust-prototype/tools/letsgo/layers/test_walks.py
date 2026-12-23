@@ -2,7 +2,7 @@
 import anchors
 import walks
 
-NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay"]
+NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm"]
 HANDLERS = ["ScrCmd_" + n for n in NAMES]
 UP, DOWN, LEFT, RIGHT = 0x11, 0x10, 0x12, 0x13
 
@@ -153,3 +153,54 @@ def test_a_ride_on_a_current_is_walked_over_the_water():
     walk = {"actor": 255, "movement": 0, "label": "M", "kind": "turn", "steps": ["down"] * 6, "ends": [((3, 0), (3, 6))]}
     laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
     assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [3, 0], "to": [3, 6]}]
+
+
+def wide(**more):
+    """A made place 17 by 13, its script labels under `Made_`."""
+    return place(tiles=["a" * 17] * 13, cells=[0x3000] * 221, behaviors=[0] * 221, **more)
+
+
+def ends_of(place_, parts, who):
+    return {w["label"]: w["ends"] for w in walks.read(place_, build(parts)).walks if w["actor"] == who}
+
+
+def test_a_start_set_by_the_maps_transition_script_is_followed():
+    """One Island's Center: OnTransition puts BILL where the frame script walks him from."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 6), (2, 6)), ("end",)],
+             "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [RIGHT, RIGHT, 0xFE]}
+    here = wide(npcs=[{"local_id": 1, "at": [15, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((6, 6), (8, 6))]}
+
+
+def test_a_start_by_ferry_is_followed():
+    """A Sevii harbor's first arrival: the ferry puts the player ashore on (8, 5), no warp tile of the map."""
+    parts = {"Made_EventScript_Arrive": [move(0xFF, "Made_Movement_Ashore"), ("end",)], "Made_Movement_Ashore": [UP, UP, UP, LEFT, LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
+    here = wide(id="one_island_harbor", warps=[{"at": [3, 1], "map": "one_island"}])
+    assert ends_of(here, parts, 255) == {"Made_Movement_Ashore": [((8, 5), (2, 2))]}
+
+
+def test_a_start_the_trainers_own_approach_left_him_at_is_followed():
+    """The Rocket Warehouse's ADMIN: he sees the player from afar, walks up to him, and his script's walk starts where that left him."""
+    parts = {"Made_EventScript_Beaten": [move(1, "Made_Movement_Two"), ("end",)], "Made_Movement_Two": [RIGHT, RIGHT, 0xFE]}
+    admin = {"local_id": 1, "at": [15, 6], "script": "Made_EventScript_Beaten", "trainer_sight": "3", "movement": "MOVEMENT_TYPE_FACE_LEFT"}
+    assert ends_of(wide(npcs=[admin]), parts, 1) == {"Made_Movement_Two": [((13, 6), (15, 6)), ((14, 6), (16, 6))]}, "seen two or three cells off, he stands one or two on"
+
+
+def test_a_walk_that_ends_at_the_players_side_says_so_for_wherever_on_the_line_he_stands():
+    """Oak: his approach ends next to the trigger cell. The line on the zone may be wider than FireRed's, so the layer says where he
+    stands from the player, not only one cell."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 2], "script": "0x0"}], coords=[{"at": [4, 6], "var": "OAK", "script": "Made_EventScript_Trigger"}, {"at": [5, 6], "var": "OAK", "script": "Made_EventScript_Trigger"},
+                                                               {"at": [5, 5], "var": "LADY", "script": "0x0"}])
+    made = anchors.Anchored({"npc:1": (4, 2), "trigger:4,6": (9, 9), "trigger:5,6": (10, 9), "trigger:5,5": (10, 8)}, {}, [])
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, made)
+    assert [(w["ends"], w.get("beside")) for w in laid.walks] == [([{"from": [4, 2], "to": [9, 8]}], [0, -1])]
+
+
+def test_every_cracking_ice_cell_is_named():
+    """Icefall's step callback cracks FireRed's cells: the game needs each one's zone cell."""
+    behaviors = [0] * 221
+    behaviors[2 * 17 + 3] = behaviors[4 * 17 + 5] = 0x26
+    fr = dict(wide(warps=[{"at": [0, 0], "map": "made_town"}]), behaviors=behaviors)
+    laid = walks.lay(walks.read(fr, build({})), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, anchors.Anchored({"warp:0,0": (0, 0)}, {}, []))
+    assert [c[:2] for c in laid.named] == [[3, 2], [5, 4]]
