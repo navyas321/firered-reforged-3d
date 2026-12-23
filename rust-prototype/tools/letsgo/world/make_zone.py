@@ -755,6 +755,31 @@ def block_from(cells, start):
     return found
 
 
+def stood_on(group, uri, covers, lift, heights):
+    """(the row, its size, the cells under it) of the building `uri` set in the box of `group`'s cells that holds it largest (every cell of the
+    box one of the group's), shrunk to lie within it. `covers`: what it covers about its door cell's corner (made_buildings.cut)."""
+    wide, deep = covers[2] - covers[0], covers[3] - covers[1]
+    boxes = []
+    for a, b in group:
+        right = max(c[0] for c in group) + 1
+        for c in range(b, max(c[1] for c in group) + 1):
+            run = 0
+            while (a + run, c) in group:
+                run += 1
+            right = min(right, a + run)
+            if right == a:
+                break
+            boxes.append((min(1.0, (right - a) / wide, (c + 1 - b) / deep), (right - a) * (c + 1 - b), c + 1, a, b, right))
+    size, _, z1, x0, z0, x1 = max(boxes)
+    size = round(size, 4)
+    # the piece's own middle is its door cell's middle and `covers` counts from that cell's corner: set what it covers in the box's middle
+    x = (x0 + x1) / 2 - size * ((covers[0] + covers[2]) / 2 - 0.5)
+    z = (z0 + z1) / 2 - size * ((covers[1] + covers[3]) / 2 - 0.5)
+    height = heights[z1 - 1][x0] / UNITS if heights else 0.0
+    row = dict(model=uri, at=[round(x, 4), round(height + lift * size, 4), round(z, 4)], turn=0, scale=[size, size, size])
+    return row, size, made_buildings.covered((x - size / 2, z - size / 2), [v * size for v in covers])
+
+
 def buildings(zone, zones, pieces, log=print):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`)."""
@@ -771,13 +796,12 @@ def buildings(zone, zones, pieces, log=print):
         cave = door.get('dir') is None and door.get('cells') and dest and dest.get('kind') == 'cave'
         kind = 'cave' if cave else kind
         x, z = door['cells'][0] if door.get('cells') else (0, 0)
+        foot = set()
         # a harbour is walked into going south: its hall (FireRed's red roof over the water) fills the blocked cells below the door
         if door.get('dir') == 'south' and door.get('to', '').endswith('_harbor') and door.get('cells'):
             foot = block_from(zone.get('cells', []), (x, z + 1))
             if foot:
                 kind = 'hall'
-                xs = sorted(c[0] for c in foot)
-                x, z = (xs[0] + xs[-1]) // 2, max(c[1] for c in foot)
         if not kind or kind not in table:
             continue
         found = pieces.building(table[kind]['from'], table[kind]['door'], *([made_buildings.gate] if cave else []))
@@ -785,8 +809,12 @@ def buildings(zone, zones, pieces, log=print):
             log('world: %s: no %s is cut from %s: the door %s stands in the trees' % (zone['zone'], kind, table[kind]['from'], door['id']))
             continue
         uri, pictures, covers, lift, leaf = found
-        if door.get('dir') == 'south':
-            leaf = None      # FireRed draws the hall from behind: no door leaf faces the one who looks
+        if foot:      # FireRed draws the hall from behind: no door leaf, and it stands within its blocked cells
+            row, size, under = stood_on(foot, uri, covers, lift, heights)
+            rows.append(dict(row, house=door['id']))
+            files |= {uri, *pictures}
+            cells |= under
+            continue
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
         size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
@@ -818,15 +846,11 @@ def buildings(zone, zones, pieces, log=print):
         if not found:
             continue
         uri, pictures, covers, lift, _ = found
-        size = round(min(1.0, wide / (covers[2] - covers[0]), max(deep, 2) / (covers[3] - covers[1])), 4)
-        # the door cell this footprint would have, so that its middle is the group's
-        x = (xs[0] + xs[-1] + 1) / 2 - size * (covers[0] + covers[2]) / 2
-        z = (zs[0] + zs[-1] + 1) / 2 - size * (covers[1] + covers[3]) / 2
-        height = heights[zs[-1]][xs[0]] / UNITS if heights else 0.0
-        rows.append(dict(model=uri, at=[round(x + 0.5, 4), round(height + lift * size, 4), round(z + 0.5, 4)], turn=0, scale=[size, size, size]))
+        row, size, under = stood_on(group, uri, covers, lift, heights)
+        rows.append(row)
         files |= {uri, *pictures}
-        walked = {(a, b) for b, row in enumerate(zone.get('cells', [])) for a, c in enumerate(row) if c not in '# '}
-        cells |= made_buildings.covered((x, z), [v * size for v in covers]) - walked
+        walked = {(a, b) for b, line in enumerate(zone.get('cells', [])) for a, c in enumerate(line) if c not in '# '}
+        cells |= under - walked
     return rows, files, cells
 
 
