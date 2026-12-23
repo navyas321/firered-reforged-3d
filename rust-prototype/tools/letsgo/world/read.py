@@ -1,8 +1,9 @@
 """The world's reader, its one entry point: make(romfs, out) writes index.json, lights.json and zones/<zone>.json (FORM.md).
 
-    python -m world.read <out folder> [zone ...]      (from tools/letsgo; Let's Go's folder from FIRERED_LETSGO_ROMFS)"""
+    python -m world.read <out folder> [zone ... | --all]      (from tools/letsgo; Let's Go's folder from FIRERED_LETSGO_ROMFS)"""
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -15,12 +16,26 @@ LISTS = tuple(spots.KINDS)
 
 
 def kind_of(zone, where):
-    if 'room' in where:
-        return 'gate' if zone[4:5] == 'g' else 'cave' if zone[4:5] == 'd' else 'room'
-    for stem, kind in (('town', 'town'), ('road', 'route'), ('sea', 'route'), ('forest', 'wood')):
+    """What a zone is, from how Let's Go names it."""
+    for stem, kind in (('town', 'town'), ('forest', 'wood'), ('road', 'route'), ('sea', 'route'), ('safari', 'route'), ('gogo', 'route')):
         if zone.startswith(stem):
             return kind
-    return 'cave' if 'd' in where['pack'].split('/')[0] else 'route'
+    letter = re.match(r'[a-z]\d{3}(gym|fs|pc|champ|[a-z])', zone)
+    return {'d': 'cave', 'g': 'gate'}.get(letter.group(1) if letter else None, 'room')
+
+
+def all_zones(romfs):
+    """Every zone of Let's Go's name table that the files hold a zone box for."""
+    out = []
+    for name in sorted(source.zone_names(romfs).values()):
+        if name.startswith('test_'):                    # the game's own test rooms
+            continue
+        try:
+            source.locate(romfs, name)
+        except zones.WorldError:
+            continue
+        out.append(name)
+    return out
 
 
 def light_of(kind):
@@ -34,6 +49,14 @@ def _write(path, data):
     os.replace(path + '.part', path)
 
 
+def _reaches(floor, frame):
+    """Whether any of the floor's triangles lies over the frame."""
+    x0, z0 = frame['origin'][0] * zones.CELL, frame['origin'][1] * zones.CELL
+    x1, z1 = x0 + frame['width'] * zones.CELL, z0 + frame['height'] * zones.CELL
+    return any(((t[:, :, 0].max(1) > x0) & (t[:, :, 0].min(1) < x1) & (t[:, :, 2].max(1) > z0) & (t[:, :, 2].min(1) < z1)).any()
+               for _, t in floor)
+
+
 def make(romfs, out, zones_wanted=None, say=print, start=START):
     """Reads `zones_wanted` (wave 0's six when None) from `romfs` and writes them into `out`. Returns the index. Raises
     zones.WorldError naming the zone."""
@@ -41,9 +64,8 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     frames, where = {}, {}
     for name in wanted:
         folder, where[name] = source.locate(romfs, name)
-        origin, w, h = zones.frame(source.box(romfs, name, folder))
-        frames[name] = dict(area=folder, origin=origin, width=w, height=h)
-    joined = zones.joins(frames)
+        origin, w, h = zones.frame(source.box(romfs, name, folder, where[name]))
+        frames[name] = dict(area=folder, origin=origin, width=w, height=h, joins='pack' in where[name])
     warps = source.warps(romfs)
     lists = {}
     for name, b, record in source.records(romfs):
@@ -53,9 +75,11 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
                 mine.setdefault(number, []).extend(source.rows(b, record, number))
     built = source.buildmodel(romfs)
 
-    grids = {}
+    grids, meshes = {}, {}
     for name in wanted:
-        floor, walls = source.collision(romfs, name, where[name])
+        meshes[name] = source.collision(romfs, name, where[name])
+    for name in wanted:
+        floor, walls = meshes[name]
         f = frames[name]
         def patch(file, folder=f['area']):
             loose = os.path.join(romfs, 'bin', 'field', 'model', folder, file)        # a zone's own, else a shared one
@@ -65,15 +89,32 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
         grids[name] = grid.cells(f['origin'], f['width'], f['height'], floor, walls, np.array(grass) if grass else ())
         say('%s: collision read' % name)
 
-    # where Let's Go sets one down: before each door, from the warps that lead there
-    seeds = [(w['to'], w['arrive'][0] / zones.CELL - frames[w['to']]['origin'][0], w['arrive'][1] / zones.CELL - frames[w['to']]['origin'][1])
-             for rows_ in warps.values() for w in rows_ if w['to'] in grids]
-    walked = grid.reach(grids, frames, seeds)
+    for name in wanted:                                     # ground that lies in the pack beside a zone's own
+        f = frames[name]
+        if not f['joins']:
+            continue
+        for other in wanted:
+            if other != name and frames[other]['joins'] and frames[other]['area'] == f['area'] and _reaches(meshes[other][0], f):
+                grid.fill(grids[name], grid.cells(f['origin'], f['width'], f['height'], *meshes[other]))
+
+    # one cell, one zone: where boxes lie over one another, each cell stays in one grid
     origins = {k: f['origin'] for k, f in frames.items()}
+    floor = {n: {(x + origins[n][0], z + origins[n][1]) for z, row in enumerate(g['floor']) for x, k in enumerate(row) if k}
+             for n, g in grids.items()}
+    for name, cells in sorted(zones.own(frames, floor).items()):
+        if cells:
+            grid.blank(grids[name], [(x - origins[name][0], z - origins[name][1]) for x, z in cells])
+            say('%s: %d cells of its box are a neighbour\'s' % (name, len(cells)))
+    joined = zones.joins(frames)
+    # where Let's Go sets one down: before each door, from the warps that lead there
+    there = [(zones.arrived(w, frames), w['arrive']) for rows_ in warps.values() for w in rows_ if w['to'] in grids]
+    seeds = [(z, at[0] / zones.CELL - frames[z]['origin'][0], at[1] / zones.CELL - frames[z]['origin'][1]) for z, at in there]
+    walked = grid.reach(grids, frames, seeds)
 
     def can(name, x, z):
         return (x, z) in walked[name] and (x, z) not in grids[name]['ledges']
 
+    doors = zones.doors(wanted, warps, origins, can, frames, say)
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
@@ -82,7 +123,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
-            'doors': zones.doors(name, warps, origins, can), 'joins': joined[name],
+            'doors': doors[name], 'joins': joined[name],
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height']),
             'light': light_of(kind), 'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
@@ -90,9 +131,9 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
         areas.setdefault(frames[name]['area'], []).append(name)
     index = {'format': 1, 'zones': wanted, 'areas': areas}
     begin = start if start in grids else wanted[0]
-    doors = zones.doors(begin, warps, origins, can)
-    beside = doors[0]['cells'][0] if doors else [frames[begin]['width'] // 2, frames[begin]['height'] // 2]
-    at = zones.nearest_walked(beside, lambda x, z: can(begin, x, z) and all([x, z] not in d['cells'] for d in doors), reach=8)
+    ways = doors[begin]
+    beside = ways[0]['cells'][0] if ways else [frames[begin]['width'] // 2, frames[begin]['height'] // 2]
+    at = zones.nearest_walked(beside, lambda x, z: can(begin, x, z) and all([x, z] not in d['cells'] for d in ways), reach=8)
     if at is None:
         raise zones.WorldError('%s: no walked cell to begin on' % begin)
     index['start'] = {'zone': begin, 'cell': at}
@@ -106,7 +147,8 @@ def main(argv):
     if not argv:
         print(__doc__)
         return 2
-    make(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], argv[1:] or None)
+    romfs = os.environ['FIRERED_LETSGO_ROMFS']
+    make(romfs, argv[0], all_zones(romfs) if argv[1:] == ['--all'] else argv[1:] or None)
     return 0
 
 

@@ -5,7 +5,7 @@ import re
 from .zones import CELL, WorldError, facing
 
 # placement list number -> (kind of spot, what the kind's own keys are)
-KINDS = {1: 'person', 15: 'trainer', 13: 'item', 17: 'a', 14: 'step', 24: 'heal', 2: 'object', 26: 'object', 5: 'plant'}
+KINDS = {1: 'person', 15: 'trainer', 13: 'item', 17: 'a', 14: 'step', 24: 'heal', 2: 'object', 26: 'mover', 5: 'plant'}
 FACED = ('person', 'trainer', 'heal')
 MODELLED = ('object', 'plant')
 
@@ -58,6 +58,8 @@ def spots(zone, lists, origin, width, height):
                 size = row['size'] or (CELL, CELL)
                 s['cells'] = [c for c in covered((x, z), (size[0] / CELL, size[1] / CELL), row['yaw'] + row['turn'])
                               if 0 <= c[0] < width and 0 <= c[1] < height]
+            if kind == 'mover':
+                s.update(way=row['way'], type=row['type'])
             if kind in MODELLED:
                 model = model_of(row['strings'])
                 if model is None:

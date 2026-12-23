@@ -81,6 +81,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `step` | a box that fires when stepped into | `cells`: every cell it covers |
 | `heal` | where one wakes after a heal | `facing` |
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
+| `mover` | a moving floor's tile | `way`: 0 stops, 1 to 4 carry (which number is which side: not yet known); `type`: 0 or 1 |
 | `plant` | flowers and grass tufts, look only | `model` |
 
 `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the

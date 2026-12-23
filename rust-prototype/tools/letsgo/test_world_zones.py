@@ -25,11 +25,6 @@ def test_two_zones_of_an_area_that_share_an_edge_are_joined_both_ways():
     assert out['room'] == [], 'another area'
 
 
-def test_grids_that_overlap_stop_the_run():
-    with pytest.raises(zones.WorldError, match='overlap'):
-        zones.joins({'a': area(0, 0, 4, 4), 'b': area(3, 3, 4, 4)})
-
-
 def on(rows):
     return lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z]) and rows[z][x] == '.'
 
@@ -83,7 +78,7 @@ def test_made_up_files_are_read_to_zones_their_join_and_their_doors(tmp_path):
     frames, where = {}, {}
     for name in ('town', 'road', 'house'):
         folder, where[name] = source.locate(root, name)
-        origin, w, h = zones.frame(source.box(root, name, folder))
+        origin, w, h = zones.frame(source.box(root, name, folder, where[name]))
         frames[name] = dict(area=folder, origin=origin, width=w, height=h)
     assert where['town'] == {'pack': 'area01/town_00'} and where['house'] == {'room': 'h01/house_00'}
     assert zones.joins(frames)['town'] == [dict(to='road', side='north', offset=[0, -4])]
@@ -93,9 +88,9 @@ def test_made_up_files_are_read_to_zones_their_join_and_their_doors(tmp_path):
     grids = {'town': ['#####', '#####', '.....'], 'house': ['.....'] * 3 + ['     ']}
     origins = {k: frames[k]['origin'] for k in frames}
     walked = lambda zone, x, z: on(grids[zone])(x, z)  # noqa: E731
-    assert zones.doors('town', warps, origins, walked) == [
+    assert zones.doors(['town'], warps, origins, walked)['town'] == [
         {'id': 'town:door:0', 'cells': [[2, 2]], 'dir': 'north', 'to': 'house', 'arrive': [2, 2], 'face': 'north'}]
-    assert zones.doors('house', warps, origins, walked) == [
+    assert zones.doors(['house'], warps, origins, walked)['house'] == [
         {'id': 'house:door:0', 'cells': [[1, 2], [2, 2]], 'dir': 'south', 'to': 'town', 'arrive': [2, 2], 'face': 'south'}], \
         'the warp to a zone that is not made is left out'
 
@@ -122,4 +117,47 @@ def test_the_way_back_is_the_warp_of_the_other_zone_that_leads_here_nearest_to_w
     assert zones.way_back('town', warps['town'][0], warps) == warps['house'][1]
     assert zones.way_back('road', warps['town'][0], warps) is None
     walked = lambda zone, x, z: on(HOUSE if zone == 'town' else ['.....'] * 3)(x, z)  # noqa: E731
-    assert zones.doors('town', warps, {'town': [0, 0], 'house': [0, 0]}, walked)[0]['dir'] == 'north'
+    assert zones.doors(['town'], warps, {'town': [0, 0], 'house': [0, 0]}, walked)['town'][0]['dir'] == 'north'
+
+
+def block(x, z, w, h):
+    return {(i, j) for i in range(x, x + w) for j in range(z, z + h)}
+
+
+def test_where_two_boxes_overlap_a_cell_is_in_the_zone_that_has_floor_on_it():
+    frames = {'west': area(0, 0, 10, 8), 'east': area(8, 0, 10, 8)}
+    given = zones.own(frames, {'west': block(0, 0, 10, 8), 'east': block(10, 0, 8, 8)})
+    assert given == {'west': set(), 'east': set()}, 'nothing has floor twice'
+    assert zones.joins(frames)['west'] == [dict(to='east', side='east', offset=[8, 0])]
+
+
+def test_a_cell_with_floor_in_both_is_in_the_one_it_lies_deeper_in():
+    frames = {'west': area(0, 0, 10, 8), 'east': area(8, 0, 10, 8)}
+    given = zones.own(frames, {'west': block(0, 0, 10, 8), 'east': block(8, 0, 10, 8)})
+    assert given['west'] == {(9, z) for z in range(8)} and given['east'] == {(8, z) for z in range(8)}
+    rooms = {k: dict(v, joins=False) for k, v in frames.items()}
+    assert zones.own(rooms, {'west': block(0, 0, 10, 8), 'east': block(8, 0, 10, 8)}) == {'west': set(), 'east': set()}
+
+
+def test_a_warp_that_names_a_neighbour_of_the_zone_it_arrives_in_leads_to_that_zone():
+    boxes = {'a': area(0, 0, 4, 4), 'b': area(4, 0, 4, 4), 'r': area(0, 0, 4, 4, 'h')}
+    warp = dict(to='a', arrive=(550.0, 150.0))
+    assert zones.arrived(warp, boxes) == 'b'
+    assert zones.arrived(dict(to='a', arrive=(150.0, 150.0)), boxes) == 'a'
+    rooms = {'g1': dict(area(0, 0, 4, 4, 'g'), joins=False), 'g2': dict(area(20, 0, 4, 4, 'g'), joins=False)}
+    assert zones.arrived(dict(to='g1', arrive=(2150.0, 150.0)), rooms) == 'g2', 'rooms of one folder lie in one frame'
+    assert zones.door_cells([2.5, 2.0], [1.0, 0.0], on(HOUSE)) == ([[2, 2]], None), 'a trigger with no depth'
+
+
+def test_a_trigger_whose_middle_cell_is_a_wall_takes_the_walked_cell_it_reaches_into():
+    assert zones.door_cells([2.3, 0.5], [1.0, 0.5], on(['...#..'] * 2)) is not None
+    assert zones.door_cells([3.3, 0.5], [1.0, 0.5], on(['...#..'] * 2)) == ([[2, 0]], None)
+
+
+def test_a_door_that_stands_past_its_own_zones_box_is_made_in_the_zone_that_holds_it():
+    boxes = {'gate': area(0, 0, 4, 4, 'a'), 'road': area(4, 0, 4, 4, 'a'), 'room': area(0, 0, 4, 4, 'h')}
+    warps = {'gate': [dict(at=(550.0, 190.0), size=(100.0, 50.0), yaw=0.0, to='room', arrive=(150.0, 150.0), face=0.0)]}
+    grids = {'gate': ['....'] * 4, 'road': ['####', '####', '....', '....'], 'room': ['....'] * 4}
+    origins = {k: v['origin'] for k, v in boxes.items()}
+    out = zones.doors(['gate', 'road', 'room'], warps, origins, lambda n, x, z: on(grids[n])(x, z), boxes)
+    assert out['gate'] == [] and out['road'][0]['id'] == 'gate:door:0' and out['road'][0]['cells'] == [[1, 2]]

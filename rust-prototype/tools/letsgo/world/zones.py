@@ -19,20 +19,47 @@ def frame(box):
     return [x0, z0], x1 - x0, z1 - z0
 
 
+def own(zones, floor):
+    """Let's Go's zone boxes of one area may lie over one another; a cell of the world is one zone's. Where two grids of an area lie
+    over one another a cell goes to the zone with floor on it, and where both have, to the one in whose box it lies deeper. `floor`
+    {zone: set of area cells with floor}. Returns {zone: set of area cells that are not its own}."""
+    def depth(name, x, z):
+        f = zones[name]
+        (ox, oz), w, h = f['origin'], f['width'], f['height']
+        return (max(abs(x + 0.5 - ox - w / 2) / (w / 2), abs(z + 0.5 - oz - h / 2) / (h / 2)), name)
+
+    given = {name: set() for name in zones}
+    names = sorted(zones)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if not _neighbours(zones[a], zones[b]):
+                continue
+            for x, z in floor[a] & floor[b]:
+                given[max(a, b, key=lambda n: depth(n, x, z))].add((x, z))
+    return given
+
+
+def _neighbours(a, b):
+    return a['area'] == b['area'] and a.get('joins', True) and b.get('joins', True)
+
+
 def joins(zones):
-    """{zone: [{to, side, offset}]} for {zone: dict(area, origin, width, height)}: two zones of one area whose grids share an edge."""
+    """{zone: [{to, side, offset}]} for {zone: dict(area, origin, width, height)}: two zones of one area whose grids share an edge or
+    lie over one another. Where they overlap the side is the one the other's middle lies to."""
     out = {name: [] for name in zones}
     for a, za in zones.items():
         for b, zb in zones.items():
-            if a == b or za['area'] != zb['area']:
+            if a == b or not _neighbours(za, zb):
                 continue
             (ax, az), (bx, bz) = za['origin'], zb['origin']
             over_x = min(ax + za['width'], bx + zb['width']) - max(ax, bx)
             over_z = min(az + za['height'], bz + zb['height']) - max(az, bz)
-            if over_x > 0 and over_z > 0:
-                raise WorldError('the grids of %s and %s overlap' % (a, b))
             side = None
-            if over_x > 0:
+            if over_x > 0 and over_z > 0:
+                dx = (bx + zb['width'] / 2 - ax - za['width'] / 2) / (za['width'] + zb['width'])
+                dz = (bz + zb['height'] / 2 - az - za['height'] / 2) / (za['height'] + zb['height'])
+                side = ('east' if dx > 0 else 'west') if abs(dx) > abs(dz) else ('south' if dz > 0 else 'north')
+            elif over_x > 0:
                 side = 'north' if bz + zb['height'] == az else 'south' if az + za['height'] == bz else None
             elif over_z > 0:
                 side = 'west' if bx + zb['width'] == ax else 'east' if ax + za['width'] == bx else None
@@ -63,6 +90,25 @@ def way_back(name, warp, warps):
     return min(back, key=lambda w: math.dist(w['at'], warp['arrive']), default=None)
 
 
+def _inside(box, at):
+    x, z = math.floor(at[0] / CELL) - box['origin'][0], math.floor(at[1] / CELL) - box['origin'][1]
+    return 0 <= x < box['width'] and 0 <= z < box['height']
+
+
+def holders(named, at, boxes):
+    """The zones a point (units) of zone `named`'s frame may lie in: `named` when its grid holds the point, then the others of its
+    area whose grid does (boxes lie over one another, and a way can stand past its own zone's box); `named` when none does.
+    `boxes` {zone: dict(area, origin, width, height)}."""
+    out = [named] if _inside(boxes[named], at) else []
+    out += [n for n in sorted(boxes) if n != named and boxes[n]['area'] == boxes[named]['area'] and _inside(boxes[n], at)]
+    return out or [named]
+
+
+def arrived(warp, boxes):
+    """The zone a warp sets one down in (the first holder of its arrival point)."""
+    return holders(warp['to'], warp['arrive'], boxes)[0]
+
+
 def door_cells(middle, size, walked, front=None):
     """(cells, dir) of a door's trigger, its middle and size [x, z] in the zone's cells. `front` points from the door to where one stands
     before it (the way back sets one down there) and its longer part is the axis one comes by; without it the thin side of the box says.
@@ -73,8 +119,8 @@ def door_cells(middle, size, walked, front=None):
     else:
         thin = 0 if size[0] < size[1] - EPS else 1
     wide = 1 - thin
-    across = _held(middle[wide] - size[wide] / 2, middle[wide] + size[wide] / 2)
-    along = _reached(middle[thin] - size[thin] / 2, middle[thin] + size[thin] / 2)
+    held = _held(middle[wide] - size[wide] / 2, middle[wide] + size[wide] / 2)
+    along = _reached(middle[thin] - size[thin] / 2, middle[thin] + size[thin] / 2) or [math.floor(middle[thin])]
 
     def cell(a, w):
         c = [0, 0]
@@ -82,18 +128,23 @@ def door_cells(middle, size, walked, front=None):
         return c
 
     towards = ('west', 'east') if thin == 0 else ('north', 'south')      # towards the lower number, towards the higher
-    lines = [a for a in along if any(walked(*cell(a, w)) for w in across)]
-    if lines:
-        cells = [cell(a, w) for a in lines for w in across if walked(*cell(a, w))]
-        bare = [a for a in along if a not in lines]
-        return cells, None if not bare else towards[1] if bare[0] > lines[-1] else towards[0]
-    sides = [(along[-1] + 1, towards[0]), (along[0] - 1, towards[1])]
-    if front and front[thin] < 0:
-        sides.reverse()
-    for a, way in sides:
-        cells = [cell(a, w) for w in across if walked(*cell(a, w))]
-        if cells:
-            return cells, way
+    wider = _reached(middle[wide] - size[wide] / 2, middle[wide] + size[wide] / 2)
+    longest = _reached(middle[wide] - max(size) / 2, middle[wide] + max(size) / 2)
+    for across in (held, wider, longest):           # the cells it holds the middle of; all it reaches into; its long side either way
+        lines = [a for a in along if any(walked(*cell(a, w)) for w in across)]
+        if lines:
+            bare = [a for a in along if a not in lines]
+            if front and not bare and len(lines) > 1:
+                lines = [lines[0] if front[thin] > 0 else lines[-1]]        # all walked: the line farthest from where one stands
+            cells = [cell(a, w) for a in lines for w in across if walked(*cell(a, w))]
+            return cells, None if not bare else towards[1] if bare[0] > lines[-1] else towards[0]
+        sides = [(along[-1] + 1, towards[0]), (along[0] - 1, towards[1])]
+        if front and front[thin] < 0:
+            sides.reverse()
+        for a, way in sides:
+            cells = [cell(a, w) for w in across if walked(*cell(a, w))]
+            if cells:
+                return cells, way
     return None
 
 
@@ -108,26 +159,46 @@ def nearest_walked(cell, walked, reach=3):
     return None
 
 
-def doors(name, warps, frames, walked):
-    """The doors of zone `name`. `warps` is source.warps(), of all zones; `frames` {zone: origin}; `walked(zone, x, z)`. A warp to a zone that is
-    not being made is left out; a warp with no walked cell before it or where it arrives stops the run, named."""
-    out = []
-    for n, w in enumerate(warps.get(name, [])):
-        if w['to'] not in frames:
-            continue
-        ox, oz = frames[name]
-        size = [w['size'][0] / CELL, w['size'][1] / CELL]
-        if int(round(w['yaw'] / 90.0)) % 2:
-            size.reverse()
-        back = way_back(name, w, warps)
-        front = back and ((back['arrive'][0] - w['at'][0]) / CELL, (back['arrive'][1] - w['at'][1]) / CELL)
-        found = door_cells([w['at'][0] / CELL - ox, w['at'][1] / CELL - oz], size, lambda x, z: walked(name, x, z), front)
-        if found is None:
-            raise WorldError('%s: door %d to %s has no walked cell before it' % (name, n, w['to']))
-        tx, tz = frames[w['to']]
-        there = [math.floor(w['arrive'][0] / CELL) - tx, math.floor(w['arrive'][1] / CELL) - tz]
-        arrive = nearest_walked(there, lambda x, z: walked(w['to'], x, z))
-        if arrive is None:
-            raise WorldError('%s: door %d arrives in %s at %s, with no walked cell near' % (name, n, w['to'], there))
-        out.append({'id': '%s:door:%d' % (name, n), 'cells': found[0], 'dir': found[1], 'to': w['to'], 'arrive': arrive, 'face': facing(w['face'])})
+def _refuse(say, what):
+    """A door that cannot be made: it is left out and named; with nobody to tell, the run stops."""
+    if say is None:
+        raise WorldError(what)
+    say('LEFT OUT ' + what)
+
+
+def doors(names, warps, frames, walked, boxes=None, say=None):
+    """{zone: [door]} for the zones `names`. `warps` is source.warps(), of all zones; `frames` {zone: origin}; `walked(zone, x, z)`.
+    A warp to a zone that is not being made is left out. A door stands in the zone whose grid holds it and has walked ground before
+    it, which need not be the zone the file lists it under; its id keeps that zone's name. `boxes` {zone: dict(area, origin, width,
+    height)}: without it every point is taken to lie in the zone that names it."""
+    out = {name: [] for name in names}
+    for name in names:
+        for n, w in enumerate(warps.get(name, [])):
+            if w['to'] not in frames:
+                continue
+            made = None
+            size = [w['size'][0] / CELL, w['size'][1] / CELL]
+            if int(round(w['yaw'] / 90.0)) % 2:
+                size.reverse()
+            back = way_back(name, w, warps)
+            front = back and ((back['arrive'][0] - w['at'][0]) / CELL, (back['arrive'][1] - w['at'][1]) / CELL)
+            for host in (holders(name, w['at'], boxes) if boxes else [name]):
+                ox, oz = frames[host]
+                found = door_cells([w['at'][0] / CELL - ox, w['at'][1] / CELL - oz], size, lambda x, z: walked(host, x, z), front)
+                if found:
+                    break
+            if not found:
+                _refuse(say, '%s: door %d to %s has no walked cell before it' % (name, n, w['to']))
+                continue
+            for to in (holders(w['to'], w['arrive'], boxes) if boxes else [w['to']]):
+                tx, tz = frames[to]
+                there = [math.floor(w['arrive'][0] / CELL) - tx, math.floor(w['arrive'][1] / CELL) - tz]
+                made = nearest_walked(there, lambda x, z: walked(to, x, z), reach=4)
+                if made:
+                    break
+            if not made:
+                _refuse(say, '%s: door %d arrives in %s at %s, with no walked cell near' % (name, n, to, there))
+                continue
+            out[host].append({'id': '%s:door:%d' % (name, n), 'cells': found[0], 'dir': found[1], 'to': to, 'arrive': made,
+                              'face': facing(w['face'])})
     return out
