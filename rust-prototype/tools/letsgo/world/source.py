@@ -69,6 +69,21 @@ def box(romfs, zone, folder, where):
     return min(xs), min(zs), max(xs), max(zs)
 
 
+def species(romfs):
+    """{fnv1a64 of a Pokemon's name, as a placement row holds it: its number in the Pokedex}."""
+    path = os.path.join(romfs, 'bin', 'pokelib', 'personal', 'monsname_hash_param.bin')
+    if not os.path.isfile(path):
+        return {}                                           # a made-up folder of a test places no Pokemon
+    with open(path, 'rb') as f:
+        b = f.read()
+    out = {}
+    for row in flat.vector(b, flat.table(b, flat.u32(b, 0))[0]):
+        t = flat.table(b, row)
+        if 0 in t and 1 in t:
+            out[struct.unpack_from('<Q', b, t[0])[0]] = flat.u32(b, t[1]) & 0xffff
+    return out
+
+
 def records(romfs):
     """(zone name, its bytes, its record {list number: offset}) for every zone of the placement file."""
     names = zone_names(romfs)
