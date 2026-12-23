@@ -1375,13 +1375,10 @@ mod tests {
     }
 
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
-    /// Route 1's north end. It runs where FR3D_WORLD_ZONES names a made world that holds layers, and says so where none is named.
+    /// Route 1's north end.
     #[test]
     fn the_made_world_with_the_layer_on_is_walked_to_route_1() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
@@ -1408,10 +1405,7 @@ mod tests {
     /// is reached from its start. Every way that is missing is listed at once.
     #[test]
     fn the_made_world_with_the_layer_on_has_a_way_through_the_first_six_beats() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
@@ -1556,13 +1550,10 @@ mod tests {
 
     /// Oak stops the player at Pallet's north way and walks him to the lab. On each cell of that line: it is one of Oak's two events (not a
     /// neighbouring trigger of another script), Oak's approach ends beside the player, and the two walks to the lab never put them on one
-    /// cell or through each other. It runs where FR3D_WORLD_ZONES names a made world with layers.
+    /// cell or through each other.
     #[test]
     fn the_made_worlds_oak_comes_beside_the_player_and_leads_him() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
         let layer = laid.layers.iter().find(|l| l.firered == "pallet").expect("Pallet is laid");
@@ -1615,10 +1606,7 @@ mod tests {
     /// fetched (FireRed stops nobody there: no step script of Route 1's).
     #[test]
     fn the_made_world_wakes_before_mom_and_route_1_is_open() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
         let (place, wake) = world.respawn(1).expect("Pallet's heal place");
@@ -1710,6 +1698,26 @@ mod tests {
         assert_eq!((laid.shown("lab", 6), laid.shown("mr", 7)), (None, None));
     }
 
+    /// The made world a test walks: the one FR3D_WORLD_ZONES names, else the small one kept with the tests (wave 0's six places on made-up
+    /// floors, tools/letsgo/layers/small_world.py), so these are never skipped.
+    fn made_folder() -> std::path::PathBuf {
+        crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING))
+            .unwrap_or_else(|| crate::game_data("world.json").parent().unwrap().parent().unwrap().join("tests").join("fixtures").join("made-world"))
+    }
+
+    /// The checks that only a made world of the real files can hold: its Centers, clerks, trainers, items, Pewter, Viridian City and
+    /// Let's Go's own lab floor. Where none is named they return at once, and this one line says how many did.
+    #[test]
+    fn the_made_world_checks_that_need_the_real_files_are_counted() {
+        const REAL_ONLY: [&str; 7] = ["centers", "clerks", "standing trainers", "items", "Pewter's guides", "the walk into Viridian City", "the lab's rival battle"];
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            // (written to the stream itself: a passing test's eprintln is not shown)
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "\n{} made-world checks were NOT run, {} names no made world of the real files: {}",
+                REAL_ONLY.len(), crate::world_zone::SETTING, REAL_ONLY.join(", "));
+        }
+    }
+
     /// The made world FR3D_WORLD_ZONES names, laid as the game lays it: its folder, its places and FireRed's people moved onto them.
     fn made_laid() -> Option<(std::path::PathBuf, World, actors::Data)> {
         let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
@@ -1731,10 +1739,7 @@ mod tests {
     /// game's loader stops at the first), then all together; and every way's far side is a walked cell.
     #[test]
     fn the_made_world_loads_every_place_and_every_way_has_its_far_side() {
-        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
-            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
-            return;
-        };
+        let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let layers = read(&folder).unwrap();
         let present = crate::world_zone::PresentPlaces(crate::game_data("world.json"));
