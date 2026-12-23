@@ -403,6 +403,16 @@ mod room_view_tests {
 
     /// Let's Go's camera in Rocket Hideout and Silph Co. is measured from its pictures: 48 degrees down from 9 cells; a house's from 26
     /// and 6.
+    /// Every gym: Let's Go's own pictures of Viridian's, Pewter's and Cinnabar's show a low camera with RED in full view.
+    #[test]
+    fn a_gym_is_seen_from_let_s_go_s_low_gym_camera() {
+        for place in ["pewter_gym", "cerulean_gym", "vermilion_gym", "celadon_gym", "fuchsia_gym", "saffron_gym", "cinnabar_gym", "viridian_gym"] {
+            let view = view_of(place, Some(true)).unwrap();
+            assert_eq!((view.pitch.to_degrees().round(), view.boom, view.measured), (20., 6.9, true), "{place}");
+        }
+        assert_eq!(view_of("viridian_gym", Some(false)), view_of("route1", Some(false)), "a gym's row is for rooms");
+    }
+
     #[test]
     fn the_hideout_and_silph_are_seen_from_let_s_go_s_steep_far_camera() {
         let seen = |place: &str| view_of(place, Some(true)).map(|v| (v.pitch.to_degrees().round(), v.boom, v.measured));
@@ -414,7 +424,7 @@ mod room_view_tests {
         }
         assert_eq!((seen("viridian_center"), seen("lab")), (Some((15., 5.5, true)), Some((30., 6.3, true))));
         // Not measured: the stand-in, which a hidden cell may raise.
-        for place in ["celadon_condo_1f", "viridian_center_2f", "rocket_warehouse", "pewter_gym", "pokemon_mansion_1f"] {
+        for place in ["celadon_condo_1f", "viridian_center_2f", "rocket_warehouse", "pokemon_mansion_1f"] {
             assert_eq!(seen(place), Some((26., 6., false)), "{place}");
         }
         assert_eq!(view_of("viridian_center", Some(false)), view_of("route1", Some(false)), "a room's row is for rooms");
