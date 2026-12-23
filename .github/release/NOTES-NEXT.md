@@ -34,11 +34,13 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - After a long time without updating, Setup says so in one short line instead of listing every change.
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
+- Setup no longer leaves its working folder in Windows' Temp folder.
 
 **Game**
 
 - The game takes less memory: rooms, pictures and move effects are loaded only when they are needed.
 - Outdoor places run faster.
+- Walking onto a new map pauses less.
 - Outdoors, small things far from you cast no shadow until you come near.
 
 **Maps: ledges and banks**
@@ -48,6 +50,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: caves**
 
 - A way into a cave that no stone gate fits is a black doorway in its rock, never nothing.
+
+**Maps: trees**
+
+- On Route 17, no bare tree trunk is left where a tree's top was taken away.
 
 **Rooms**
 
