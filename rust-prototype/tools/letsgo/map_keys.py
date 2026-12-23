@@ -270,8 +270,11 @@ def format_changed(out):
 
 def forget(out, mids, fragments=True):
     """The entries of `mids` taken out of maps.keys.json, and every <map>_key.json a stopped run left: called before a map is made again, so a map made
-    again (or stopped) never keeps the key of its old files (F4). Nothing is written when there is no keys file."""
+    again (or stopped) never keeps the key of its old files (F4). Their copies from before the passes go with the keys. Nothing is written when there is
+    no keys file."""
+    import goes_on      # it reads this module
     mids = set(mids)
+    goes_on.drop_before(out, mids)
     state = unpassed(out)
     if mids & set(state['maps']):
         set_unpassed(out, set(state['maps']) - mids, state['passing'])

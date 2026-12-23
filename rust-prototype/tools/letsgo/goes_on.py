@@ -139,7 +139,8 @@ def drop_snapshot(dest):
 
 
 # passes-own-key: each map's files as the parts wrote them, kept after a run that ends well, so that a change in the passes alone runs the passes over
-# them and makes no map again. BEFORE/<map>/ holds the files, entry.json (the map's scenery.json entry) and sizes.json, written last.
+# them and makes no map again. BEFORE/<map>/ holds the files, entry.json (the map's scenery.json entry) and sizes.json (the map's key and each file's size),
+# written last. A copy is of one make: it is taken only while the map's key is the one written in it, and goes when the key is forgotten.
 BEFORE = '.before'
 
 
@@ -153,8 +154,9 @@ def drop_before(dest, mids):
         shutil.rmtree(os.path.join(dest, BEFORE, mid), ignore_errors=True)
 
 
-def keep_before(dest, mids):
-    """Moves the files of `mids` out of the copy from before the passes (`snapshot`) to BEFORE, when the passes have ended."""
+def keep_before(dest, mids, maps=()):
+    """Moves the files of `mids` out of the copy from before the passes (`snapshot`) to BEFORE, when the passes have ended and the keys
+    are written: a map with no key keeps no copy. `maps`: the game's map names, to tell whose a file is."""
     root = os.path.join(dest, WHOLE, 'files')
     try:
         with open(os.path.join(root, 'scenery.json'), encoding='utf-8') as fh:
@@ -162,48 +164,53 @@ def keep_before(dest, mids):
         held = os.listdir(root)
     except (OSError, ValueError):
         return
+    entries, names = map_keys.load(dest), set(manifest) | set(maps)
     for mid in mids:
-        if mid not in manifest:
+        drop_before(dest, [mid])
+        if mid not in manifest or not entries.get(mid, {}).get('key'):
             continue
         into = os.path.join(dest, BEFORE, mid)
-        drop_before(dest, [mid])
         try:
             os.makedirs(os.path.join(into, 'files'))
             sizes = {}
-            for f in _own(held, mid, manifest):
+            for f in _own(held, mid, names):
                 sizes[f] = os.path.getsize(os.path.join(root, f))
                 os.replace(os.path.join(root, f), os.path.join(into, 'files', f))
             with open(os.path.join(into, 'entry.json'), 'w', encoding='utf-8') as fh:
                 json.dump(manifest[mid], fh)
             listed = os.path.join(into, 'sizes.json')
             with open(listed + '.part', 'w', encoding='utf-8') as fh:
-                json.dump(sizes, fh)
+                json.dump({'key': entries[mid]['key'], 'files': sizes}, fh)
             os.replace(listed + '.part', listed)
         except OSError as e:      # no room for it: the next change in the passes makes this map again
             print(f'field: {mid}: no copy from before the passes kept: {e}', flush=True)
             drop_before(dest, [mid])
 
 
-def put_before(dest, mids):
-    """The maps of `mids` put back as they were before the passes: those whose kept copy is whole. Returns their names."""
+def put_before(dest, mids, entries, maps=()):
+    """The maps of `mids` put back as they were before the passes: those whose kept copy is whole and is of the make `entries` (maps.keys.json) holds
+    the key of. Returns their names."""
     try:
         with open(os.path.join(dest, 'scenery.json'), encoding='utf-8') as fh:
             manifest = json.load(fh)
     except (OSError, ValueError):
         return []
-    got = []
+    got, names = [], set(manifest) | set(maps)
     for mid in mids:
         kept = os.path.join(dest, BEFORE, mid)
         try:
             with open(os.path.join(kept, 'sizes.json'), encoding='utf-8') as fh:
-                sizes = json.load(fh)
+                held = json.load(fh)
+            sizes = held['files']
+            if held['key'] != entries[mid]['key']:
+                continue
             with open(os.path.join(kept, 'entry.json'), encoding='utf-8') as fh:
                 entry = json.load(fh)
             if any(os.path.getsize(os.path.join(kept, 'files', f)) != size for f, size in sizes.items()):
                 continue
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
             continue
-        for f in _own(os.listdir(dest), mid, manifest):
+        for f in _own(os.listdir(dest), mid, names):
             if f not in sizes and os.path.isfile(os.path.join(dest, f)):
                 os.remove(os.path.join(dest, f))
         for f in sizes:

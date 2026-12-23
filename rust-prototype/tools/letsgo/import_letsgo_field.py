@@ -8949,7 +8949,7 @@ def keyed_plan(out, romfs, named, maps_):
     # passes-own-key: a map whose make stands and whose passes moved is put back as it was before them; with no such copy it is made again. A map
     # carried from a stopped run has not had its passes and is already so.
     stale = [m for m in result['passes'] if m not in carried['maps']]
-    put = goes_on.put_before(out, stale) if goes_on.on() else []
+    put = goes_on.put_before(out, stale, old, maps_) if goes_on.on() else []
     for m in stale:
         result['kept'].remove(m)
         if m not in put:
@@ -9000,7 +9000,7 @@ def finish_keys(out, romfs, maps_, remade=()):
             map_keys.forget(out, map_keys.load(out))
         except Exception as e2:  # noqa: BLE001
             print(f'field: the old keys stay unread: {e2}', flush=True)
-    goes_on.keep_before(out, [m for m in passed if m not in {s for s, _, _ in stopped.STOPPED}])
+    goes_on.keep_before(out, [m for m in passed if m not in {s for s, _, _ in stopped.STOPPED}], maps_)
     goes_on.drop_snapshot(out)      # the steps after the maps have ended: the rest of the copy from before them goes
 
 
