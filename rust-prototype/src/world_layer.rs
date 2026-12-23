@@ -1068,6 +1068,26 @@ mod tests {
         assert_eq!(first.acts.iter().map(|a| (a.cell, a.behavior)).collect::<Vec<_>>(), [(Cell(4, 5), 130), (Cell(1, 6), 134)]);
     }
 
+    /// FORM.md's `pc`: storage opens for one standing on `from` and facing north, as before FireRed's own, whose other sides are walls.
+    #[test]
+    fn a_made_pc_answers_from_its_front_only() {
+        let (zones, mut layers, present) = made();
+        let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "pc": {"cell": [1, 1], "from": [1, 2]}})).unwrap();
+        layers[0].pc = row.pc.clone();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let pressed = |at: Cell, facing: Cell| {
+            let mut game = crate::Game::new(&world, "town");
+            (game.position, game.facing, game.field_scripts) = (at, facing, true);
+            game.interact(&world);
+            game.pending_script.map(|s| s.0)
+        };
+        assert_eq!(pressed(Cell(1, 2), NORTH).as_deref(), Some("EventScript_PC"));
+        assert_eq!((pressed(Cell(0, 1), EAST), pressed(Cell(2, 1), WEST)), (None, None), "from its sides it says nothing");
+        let mut first = Layer::default();
+        absorb(&mut first, row, Cell(0, 5));
+        assert_eq!(world.laid.as_deref().unwrap().pc_from("town", Cell(1, 1)), Some(Cell(1, 2)));
+    }
+
     /// FORM.md's `also` (D-1537): a zone that holds two FireRed places is one map for each, with its own cells and its own person 1.
     #[test]
     fn a_zone_that_holds_two_places_is_a_map_for_each() {
