@@ -4314,6 +4314,16 @@ mod picture_turn_tests {
         assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
     }
 
+    /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
+    /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
+    #[test]
+    fn a_material_that_carries_the_shade_tint_has_it_on_its_shaded_side() {
+        assert_eq!((shade_says(&serde_json::json!({"tint": 1})), shade_says(&serde_json::json!({}))), (2., 1.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let lit = shader.split("out.color = apply_pbr_lighting(pbr_input);").nth(1).expect("the standard lighting").split("if (lg.kind == KIND_WATER) {").next().unwrap();
+        assert!(lit.contains("if (lg.shadow.w > 1.5) {") && lit.contains("shade_tinted(out.color.rgb, pbr_input)"), "{lit}");
+    }
+
     /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
     /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
     #[test]

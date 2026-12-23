@@ -879,6 +879,19 @@ def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordi
     assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
 
 
+def test_a_material_that_carries_let_s_go_s_shade_tint_says_so(tmp_path):
+    """A colour the maker fills in by itself (gf2glb.lg_extras) is no tint of the file's: only a carried Shadow_Color is said."""
+    def said_of(colours):
+        model = dict(textures=['wall'], materials=[dict(name='wall', shader='FieldCliffShader01', maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name='wall', shader='FieldCliffShader01', switches={}, values={}, colors=colours, render={}, maps=[dict(slot='Texture01', picture='wall', sampler={})])]
+        tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return j['materials'][0]['extras']['lg']
+    assert said_of({'Shadow_Color': (0.45, 0.45, 0.45)})['tint'] == 1
+    assert 'tint' not in said_of({})
+
+
 def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path):
     """Let's Go lights an object by two ramp pictures and two colours, not by falloff: a room's walls stay pale."""
     maps = [('ShadowToonTable', 0), ('lightToonTable', 1), ('Texture01', 2)]
