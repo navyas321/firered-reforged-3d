@@ -100,3 +100,10 @@ def test_a_clerk_behind_a_counter_is_reached_across_it():
     zones = {"z": zone("z", [".#."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
     assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_rock_or_tree_reached_from_its_other_side_is_no_leak_in_itself():
+    maps = {"a": place("a", ["......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0, "OBJ_EVENT_GFX_CUT_TREE")], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", ["......", "......"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [3, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}

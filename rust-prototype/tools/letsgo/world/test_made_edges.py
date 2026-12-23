@@ -88,3 +88,30 @@ def test_the_next_tiles_looked_at_are_house_fronts_roofs_ruin_stone_and_a_path_s
     assert wall_kinds.of(dict(cells=[0x2e9, 0x2d9, 0xdb, 0xdd], tilesets=['primary/general', 'secondary/sevii_islands_67']), ['####']) == ['hrgg']
     with open(make_zone.DRESS, encoding='utf-8') as f:
         assert json.load(f)['edges']['g'] == {'top': 0}
+
+
+def test_a_center_s_front_a_harbour_s_roof_small_trees_a_boulder_and_a_ruin_s_front_are_named():
+    """The next five kinds of blocked cell in no list of FireRed's, each looked at in its own tiles."""
+    def place(second, *metatiles):
+        return dict(cells=list(metatiles), tilesets=['primary/general', second], behaviors=[0] * len(metatiles))
+    assert wall_kinds.of(place('secondary/sevii_islands_45', 0x60, 0x61, 0x186, 0x2cc, 0x23, 0x309), ['######']) == ['hhhhtw']
+    assert wall_kinds.of(place('secondary/fuchsia_city', 0x30b), ['#']) == ['t']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x2e0, 0x2e2), ['##']) == ['rr']
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x2cc, 0x309), ['##']) == ['??'], 'a number means its own tileset\'s tile'
+
+
+def test_the_sevii_houses_walls_and_roofs_a_center_s_and_rest_house_s_wall_a_path_and_a_rock_edge_are_named():
+    def place(second, *metatiles):
+        return dict(cells=list(metatiles), tilesets=['primary/general', second], behaviors=[0] * len(metatiles))
+    assert wall_kinds.of(place('secondary/sevii_islands_45', 0x289, 0x299, 0x29b, 0x29c, 0x29d), ['#####']) == ['hhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x286, 0x287, 0x29f), ['###']) == ['hhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x289, 0x299), ['##']) == ['hh']
+    assert wall_kinds.of(place('secondary/fuchsia_city', 0x2cd, 0x19f, 0xd4, 0x207), ['####']) == ['hhgr']
+
+
+def test_a_center_s_and_a_mart_s_roof_and_wall_a_sevii_house_a_path_and_a_fence_post_are_named():
+    def place(second, *metatiles):
+        return dict(cells=list(metatiles), tilesets=['primary/general', second], behaviors=[0] * len(metatiles))
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x48, 0x49, 0x4a, 0x33, 0x41, 0x63), ['######']) == ['hhhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_67', 0x291, 0x29b, 0x29c, 0x28a, 0x28b, 0x28c, 0x28d, 0x295), ['########']) == ['hhhhhhhh']
+    assert wall_kinds.of(place('secondary/sevii_islands_45', 0xdc, 0xf8), ['##']) == ['gf']
