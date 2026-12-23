@@ -338,8 +338,11 @@ fn the_variable_s_gates_of_lance_ember_and_the_tower_work_on_made_zones() {
     let (mut app, id) = enter_with("TrainerTower_Lobby", 0x400D, 0);
     let shut = walked(&app, &id, 17, 10);
     app.world_mut().resource_mut::<Session>().state.events.var_set(0x400D, 17).unwrap();
-    run(&mut app, "TrainerTower_Lobby_OnLoad", true);
-    assert!(!shut && walked(&app, &id, 17, 10), "the counter's barrier opens at 17 (was open before: {shut})");
+    let said = run(&mut app, "TrainerTower_Lobby_OnLoad", true);
+    let m = app.world().resource::<Simulation>().world.map(&id);
+    let (cell, var) = (m.cell(Cell(17 + by.0, 10 + by.1)), app.world().resource::<Session>().state.events.var_get(0x400D));
+    let why = (said, app.world().resource::<Session>().error.clone(), app.world().resource::<Simulation>().game.map.clone(), cell, var);
+    assert!(!shut && walked(&app, &id, 17, 10), "the counter's barrier opens at 17 (was open before: {shut}): {why:?}");
 }
 
 /// FORM.md's `gates`, each kind of them, on a zone that walks the gate's cells as Let's Go's ground does: shut and opened by FireRed's own

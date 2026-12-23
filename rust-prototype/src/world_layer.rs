@@ -984,7 +984,10 @@ fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
             }
             let behavior = template.behaviors.get(warp.at.1 as usize * template.width() + warp.at.0 as usize).copied();
             let i = at.1 as usize * map.width() + at.0 as usize;
-            map.behaviors[i] = behavior.filter(|b| crate::warp_tile(*b)).unwrap_or(0x60);
+            // (a way on a current cell keeps the current: FireRed's own cell there is no warp tile either)
+            if crate::surf::current_direction(map.behaviors[i]).is_none() {
+                map.behaviors[i] = behavior.filter(|b| crate::warp_tile(*b)).unwrap_or(0x60);
+            }
             map.warps.push(crate::Warp { at, map: warp.map.clone(), to: warp.to, source_index: map.warps.len(), to_indoor: None });
             map.door_faces.push(crate::NORTH);
         }
@@ -1124,6 +1127,14 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
+        // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
+        if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
+            let (at, width) = (new.spawn, new.width() as i32);
+            let open = (0..new.cells.len() as i32).map(|i| Cell(i % width, i / width)).filter(|c| new.terrain_walkable(*c));
+            if let Some(near) = open.min_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs()) {
+                new.spawn = near;
+            }
+        }
         // A lift's doors lead where the ride says (`Map::dynamic_warps`, no warp of the zone's): they stay, on their cells of the zone,
         // with FireRed's own behaviour (the mat one walks out over).
         for at in &place.dynamic_warps {

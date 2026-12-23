@@ -84,7 +84,8 @@ pub(super) struct GivenUp;
 /// A zone's file that failed to load is asked for again.
 pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time::Real>>, server: Res<AssetServer>,
     roots: Query<(Entity, &SceneRoot, &Stood), Without<GivenUp>>, mut tried: Local<std::collections::HashMap<String, (u8, f32)>>,
-    mut failures: MessageReader<bevy::asset::UntypedAssetLoadFailedEvent>, mut broken: Local<std::collections::HashSet<String>>) {
+    mut failures: MessageReader<bevy::asset::UntypedAssetLoadFailedEvent>, mut broken: Local<std::collections::HashSet<String>>,
+    mut asked: Local<std::collections::HashMap<String, Handle<bevy::asset::LoadedUntypedAsset>>>) {
     // (a root holds a part of a file, `#Scene0`, whose own state never says it failed: the failure's message names the file)
     broken.extend(failures.read().map(|f| f.path.without_label().to_string()));
     // Pieces share a file: each file is counted and asked once, whoever stands of it.
@@ -96,6 +97,7 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
         if matches!(server.load_state(&root.0), bevy::asset::LoadState::Loaded) {
             tried.remove(&file);
             broken.remove(&file);
+            asked.remove(&file);
         } else if broken.contains(&file) {
             labelled.entry(file.clone()).or_insert_with(|| path.clone_owned());
             failed.entry(file).or_default().push((e, thing.0.split(' ').next().unwrap_or_default()));
@@ -113,9 +115,9 @@ pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time
             *tries += 1;
             broken.remove(&file);
             error!("zone {place}: {file} failed to load: asked for again ({tries} of {TRIES})");
-            // (asked to load a failed file again the server does, into the handle the root holds; `reload` does nothing for a part
-            // of a file unless the server watches its files)
-            let _ = server.load::<Scene>(labelled[&file].clone());
+            // (the whole file is asked for, which fills the part's handle the root holds: asking for the part does nothing while
+            // that handle still says it is loading, and `reload` nothing unless the server watches its files)
+            asked.insert(file.clone(), server.load_untyped(labelled[&file].without_label().into_owned()));
         } else {
             error!("zone {place}: {file} failed to load: given up, its part of the room is not drawn");
             tried.remove(&file);
