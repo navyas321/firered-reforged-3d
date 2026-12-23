@@ -1207,6 +1207,22 @@ mod tests {
     }
 
     #[test]
+    fn a_pokemon_turns_to_face_the_one_its_step_names_from_where_it_stands() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":10,"to":20,"do":"turn_to","who":0,"toward":1}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        // Across from each other, as in a single battle, it already faces the other.
+        assert!(m.stage(30., anchor).turn[0][1].abs() < 1e-5);
+        // A target off to one side, as in a double battle: the user turns an eighth of a round its way, over the step's frames.
+        let aside = |who: usize, _: u32| {
+            if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [3., 1., -2.], yaw: 0. } }
+        };
+        let eighth = std::f32::consts::FRAC_PI_4;
+        assert!((m.stage(15., aside).turn[0][1] + eighth / 2.).abs() < 1e-5);
+        assert!((m.stage(30., aside).turn[0][1] + eighth).abs() < 1e-5);
+        assert_eq!(m.stage(30., aside).turn[1], [0.; 3]);
+    }
+
+    #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {
             Made::parse(&format!(
