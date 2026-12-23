@@ -104,14 +104,16 @@ class Guard:
         try:
             result = self.func(unit)
         except Exception as e:  # noqa: BLE001
-            if not_the_maps(e):
+            if not_the_maps(e) and not isinstance(e, MemoryError):
                 raise
-            if before is not None:
+            if before is not None:      # also when memory ran out: the unit may be made again alone, from the files as they were
                 for f in self.files(out, mid):
                     if f not in before:
                         os.remove(os.path.join(out, f))      # a file the stopped step made
                 for f in before:
                     give_back(os.path.join(keep, f), os.path.join(out, f), held[f])
+            if not_the_maps(e):
+                raise
             return Stopped(mid, self.step, '%s: %s' % (type(e).__name__, e))
         finally:
             if before is not None:
