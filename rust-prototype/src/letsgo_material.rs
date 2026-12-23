@@ -1231,7 +1231,7 @@ pub(super) fn swap(
                     rim_color,
                     rim,
                     base: v4(&lg["base_color"], 1.),
-                    deep: v4(&lg["deep_color"], 1.),
+                    deep: v4(&lg["deep_color"], edge_says(lg)),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
@@ -1639,6 +1639,11 @@ fn shade_says(lg: &serde_json::Value) -> f32 {
 fn gleam_of(lg: &serde_json::Value) -> Vec4 {
     let at = |i: usize| lg["gleam"][i].as_f64().unwrap_or(0.) as f32;
     Vec4::new(at(0), at(1), at(2), at(3))
+}
+
+/// 2.0.0: what `deep.w` says, which no kind reads otherwise: 2 a cliff's edge band (make_zone: `edge`), 1 anything else.
+fn edge_says(lg: &serde_json::Value) -> f32 {
+    if lg["edge"].as_u64() == Some(1) { 2. } else { 1. }
 }
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's

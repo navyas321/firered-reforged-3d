@@ -721,7 +721,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef VERTEX_UVS_A
     // 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by GrassBlendTex (slot 4, grey): GrassTex02 (slot 1) over the
     // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
-    if (lg.kind == 1u && lg.white.w > 0.5) {
+    // A cliff's or a rock's top is the lawn again (make_zone: `mix` on kind 2): the same rule.
+    if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {
         let n = srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r;
         var second: vec3<f32>;
         if (lg.white.w > 1.5) {
@@ -733,6 +734,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 #endif
 #ifdef VERTEX_UVS_B
+    // A cliff's edge band, a layer of its own (make_zone: `edge`; letsgo_material::edge_says): the ground times BorderTex (slot 5), seen as
+    // far as that picture's alpha says. That it is a fringe laid over the edge is our reading.
+    if (lg.deep.w > 1.5) {
+        let band = textureSample(t5_tex, t5_smp, in.uv_b);
+        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * band.rgb, band.a);
+    }
     // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
     if (lg.kind == 1u && lg.rim.w > 0.5) {
         pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;
