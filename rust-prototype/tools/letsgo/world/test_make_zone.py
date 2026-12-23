@@ -764,3 +764,17 @@ def test_a_building_stands_on_no_walked_cell_and_an_island_s_center_is_a_center(
     assert stands and all(walked_behind[z][x] == '#' or (x, z) == (4, 3) for x, z in stands) and scale >= 0.8
     assert made_buildings.fit(['#' * 9] * 5, (4, 3), covers, leaf_z, taken=set()) == (1, round(-0.5 - leaf_z, 4))      # room enough: as Let's Go has it
     assert [made_buildings.kind_of(to, dict(kind='room')) for to in ('one_island_center', 'two_island_mart', 'safari_zone_center_rest_house')] == ['center', 'mart', 'house']
+
+
+def test_a_zone_whose_model_is_refused_is_still_drawn_from_plain_pieces(tmp_path):
+    # the maker could not read this zone's source: it is not left as an empty void, its floor and walls are pieces, as an added place's
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    zone = dict(zone='isle', kind='room', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'], source=dict(room='no/such'))
+    (world / 'zones' / 'isle.json').write_text(json.dumps(zone))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == []
+    assert sum('refused' in line for line in said) == 1, said
+    pieces = json.loads((world / 'models' / 'isle.json').read_text())['pieces']
+    assert [1.5, 0.0, 1.5] in [p['at'] for p in pieces] and len(pieces) > 1
+    assert all((world / p['model']).is_file() for p in pieces)
