@@ -1022,3 +1022,26 @@ def test_a_harbour_s_hall_is_full_size_where_its_blocked_cells_are_few(tmp_path)
     assert rows[0]['house'] == 'isle:door:0' and rows[0]['scale'] == [1, 1, 1] and not taken & walked
     assert min(z for _, z in taken) == 4 and {(5, 4), (6, 4), (7, 4)} <= taken, 'it stands on FireRed\'s cells, up to the door'
 
+
+
+def test_tall_grass_the_layers_lay_where_the_zone_has_none_is_let_s_go_s_clump_on_each_cell(tmp_path):
+    """Route 21's north has FireRed's grass and Let's Go's zone none: the layers list the cells (`grass`), the maker stands the clumps."""
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(grass=[[1, 0], [2, 0]], also=[dict(grass=[[3, 1]])])))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert asked == [('grass', [1, 0]), ('grass', [2, 0]), ('grass', [3, 1])]
+    stood = []
+
+    class Grass:
+        def piece(self, name, *a, **k):
+            stood.append(name)
+            return 'pieces/clump.glb', set(), []
+    zone = dict(zone='z', kind='route', width=4, height=2, cells=['....', '....'], heights=[[0] * 4, [0, 0, 0, 200]], spots=[])
+    said = []
+    made, files = make_zone.make_things(asked, zone, None, None, None, Grass(), str(tmp_path), said.append)
+    assert [(row['model'], row['at']) for row in made] == [('pieces/clump.glb', [1.5, 0.0, 0.5]), ('pieces/clump.glb', [2.5, 0.0, 0.5]), ('pieces/clump.glb', [3.5, 2.0, 1.5])]
+    assert set(stood) == {'enc_grass01.gfbmdl'} and 'pieces/clump.glb' in files and not said
+    zone['spots'] = [dict(kind='plant', model='enc_grass02.gfbmdl', cells=[[0, 0]])]      # a zone with grass of its own lays its own kind
+    stood.clear()
+    make_zone.make_things(asked, zone, None, None, None, Grass(), str(tmp_path), said.append)
+    assert set(stood) == {'enc_grass02.gfbmdl'}
