@@ -50,6 +50,12 @@ pub struct DoorMade {
     pub event: String,
 }
 
+/// A cell a row shuts with a thing the maker stands on it (`what` names it for the maker).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Shut {
+    pub cell: Cell,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -74,6 +80,8 @@ pub struct Layer {
     pub stands: Vec<Cell>,
     #[serde(default)]
     pub trees: Vec<Cell>,
+    #[serde(default)]
+    pub blocked: Vec<Shut>,
     #[serde(default)]
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
@@ -663,6 +671,19 @@ mod tests {
         let laid = world.laid.as_deref().unwrap();
         assert_eq!(laid.drawn("town", Cell(10, 0)), [("mt".to_owned(), Cell(10, 0)), ("mr".to_owned(), Cell(10, 6))]);
         assert_eq!(laid.drawn("house", Cell(0, 0)), [("mh".to_owned(), Cell(0, 0))]);
+    }
+
+    /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.
+    #[test]
+    fn a_cell_a_row_shuts_is_not_walked() {
+        let (zones, mut layers, present) = made();
+        let shut: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "blocked": [{"cell": [1, 1], "what": "boulder"}]})).unwrap();
+        layers[0].blocked = shut.blocked.clone();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert!(!world.map("town").terrain_walkable(Cell(1, 1)) && world.map("town").terrain_walkable(Cell(1, 2)));
+        let mut first = Layer::default();
+        absorb(&mut first, shut, Cell(0, 5));
+        assert_eq!(first.blocked.iter().map(|b| b.cell).collect::<Vec<_>>(), [Cell(1, 6)]);
     }
 
     #[test]
