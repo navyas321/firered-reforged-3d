@@ -153,6 +153,19 @@ def has_clear_part(path):
         return image.convert('RGBA').getchannel('A').getextrema()[0] < 16
 
 
+def is_light_patch(path):
+    """Whether the picture at `path` is light on black: every point opaque, its top row and both sides black. Such a picture says nothing where
+    it is black only when it is added (the Mansion's window light); a screen's or a pane's picture is not black all about."""
+    if not os.path.isfile(path):
+        return False
+    with Image.open(path) as image:
+        image = image.convert('RGBA')
+    wide, high = image.size
+    edge = [image.getpixel((x, 0)) for x in range(wide)] + [image.getpixel((x, y)) for y in range(high) for x in (0, wide - 1)]
+    bright = max(top for _, top in image.getextrema()[:3]) > 128
+    return bright and image.getchannel('A').getextrema()[0] >= 250 and sum(max(p[:3]) <= 12 for p in edge) >= 0.95 * len(edge)
+
+
 # The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
 RENDER_NAMES = {2: 'Priority', 3: 'DepthWrite', 4: 'DepthTest', 5: 'LightSetNo', 6: 'BlendMode', 7: 'CullMode', 8: 'shader numbers',
                 9: 'shader numbers', 10: 'shader numbers', 15: 'ReceiveShadow', 16: 'CastShadow', 18: 'TextureAlphaTestEnable'}
@@ -306,7 +319,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             lg['no_receive'] = 1
         if values.get('Priority'):
             lg['priority'] = int(values['Priority'])      # which of two surfaces in one place is drawn over (letsgo_material::priority_bias)
-        if mask and blends(s['name']):
+        light = (shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
+                 and is_light_patch(os.path.join(pictures.texdir, first + '.png')))
+        if light:      # light laid over the room: added (letsgo_material::lg_blend), its black adds nothing; it casts no shadow
+            lg.update(blend='add', blend5=False, no_cast=1)
+            out['alphaMode'] = 'BLEND'
+        elif mask and blends(s['name']):
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'
@@ -1187,26 +1205,37 @@ def furnished(zone, pieces, log):
     """(pieces, files, shut cells they stand in) for an added room FireRed furnishes and Let's Go has no copy of (dress.json `furnished`): Let's Go's own things
     of the nearest rooms on FireRed's plan (R15). A row: `cells` [x, z, w, d], the FireRed cells the thing stands on (made no wider or deeper
     than they are); `takes`, the shut cells that are floored under it in place of a wall block (else `cells`); `wall`: a flat thing on the
-    wall face along the north edge of `cells`."""
+    wall face along the north edge of `cells`. A row with `rule` in place of `from` and `part` is a kind Let's Go has no part of, made by rule
+    (made_gates.parts): `length` cells of it, else one; the rug is stretched over its cells."""
     with open(DRESS, encoding='utf-8') as f:
-        rows = json.load(f).get('furnished', {}).get(zone.get('zone'), [])
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows      # a room FireRed draws on another's layout (the harbours, the lifts)
     out, files, taken = [], set(), set()
     cells = zone.get('cells', [])
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
-        made = pieces.part(row['from'], row['part'])
+        x, z, w, d = row['cells']
+        turn = row.get('turn', 0)
+        if 'rule' in row:
+            kind = row['rule']
+            length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
+            made = pieces.by_rule(kind, length)
+        else:
+            made = pieces.part(row['from'], row['part'])
         if not made:
             log('world: %s: no %s of %s, its cells stay wall' % (zone['zone'], row['part'], row['from']))
             continue
         uri, used, _, _ = made
-        x, z, w, d = row['cells']
-        turn = row.get('turn', 0)
         room = (99 if row.get('wall') else d, w) if turn in (90, 270) else (w, 99 if row.get('wall') else d)      # for its own x and z
-        sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
+        if 'rule' in row:
+            sx, sz = (w, d) if kind == 'rug' else (1, 1)
+        else:
+            sx, sz = (min(1, round(have / size, 4)) if size else 1 for have, size in zip(room, pieces.size[uri]))
         at = [x + w / 2, height(x, z), z + (0.06 if row.get('wall') else d / 2)]
         out.append(dict(model=uri, at=at, turn=turn, scale=[sx, 1, sz]))
         files |= {uri, *used}
-        if row.get('wall'):
+        if row.get('wall') or row.get('sunk'):      # a stair down takes no floor (stairwells())
             continue
         x, z, w, d = row.get('takes', row['cells'])
         for cz in range(z, z + d):
@@ -1238,6 +1267,16 @@ def mounds(zone, kind, pieces, log):
             files |= {uri, *used}
             taken.add((x, z))
     return out, files, taken
+
+
+def stairwells(zone):
+    """The cells under a stair that goes down (dress.json `furnished` rows with `sunk`): dressed() lays no floor and stands no wall there, so
+    the steps below the floor are seen."""
+    with open(DRESS, encoding='utf-8') as f:
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows
+    return {(cx, cz) for row in rows if row.get('sunk') for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
 
 
 def floored(cells, taken):
@@ -1326,6 +1365,34 @@ def repeat_of(triangles_, material):
 TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
 
 
+def commonest_cluster(faces):
+    """The faces of one cluster (triangles that share a corner) of `faces` (as one_tree() lists them), of the shape most often found among those low and at least a cell wide (a bush: not a stray leaf,
+    not a column of them)."""
+    at, root = {}, list(range(len(faces)))
+
+    def find(n):
+        while root[n] != n:
+            root[n] = root[root[n]]
+            n = root[n]
+        return n
+    for n, f in enumerate(faces):
+        for p in f[4]:
+            key = tuple(round(c, 2) for c in p)
+            if key in at:
+                root[find(n)] = find(at[key])
+            else:
+                at[key] = n
+    clusters = {}
+    for n, f in enumerate(faces):
+        clusters.setdefault(find(n), []).append(f)
+    size = lambda c: tuple(round(max(p[i] for f in c for p in f[4]) - min(p[i] for f in c for p in f[4]), 1) for i in range(3))
+    shapes = {}
+    for cluster in clusters.values():
+        shapes.setdefault(size(cluster), []).append(cluster)
+    bushes = [v for k, v in shapes.items() if k[1] <= 1.5 and max(k[0], k[2]) >= 1] or list(shapes.values())      # low and a cell wide
+    return max(bushes, key=len)[0]
+
+
 def one_tree(model, trunk, crown):
     """(a model of one tree alone, the middle of its trunk in cells (x, z), its lowest height) from a forest merged into one mesh: the first trunk
     (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it; None where there is none."""
@@ -1363,6 +1430,8 @@ def one_tree(model, trunk, crown):
     points = [p for f in one for p in f[4]]
     mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
     one += [f for f in faces if f[3] == index.get(crown) and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+    if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
+        one = commonest_cluster(trunks)
     kept = {}
     for mesh_, poly, face, *_ in one:
         kept.setdefault((mesh_, poly), []).extend(face)
@@ -2073,6 +2142,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
                     placed_, worn_dress, taken = placed_ + houses + stall + room, worn_dress | their_files | stall_files | room_files, set(taken) | stocked
                     placed_, worn_dress, filled = placed_ + rocks, worn_dress | rock_files, filled | mounded
+                    taken = taken | stairwells(zone)
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=floored(other['cells'], filled)), dress, taken) + placed_
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)

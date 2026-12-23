@@ -62,7 +62,39 @@ def solve(ground, boulders, goals, starts, opens=None):
     return done
 
 
-def place_goals(ground, boulders, goals, want, near, starts, opens=None):
+MOST = 4  # the most shut cells opened for one push way
+
+
+def opening(ground, shut, box, goal, starts):
+    """The fewest cells of `shut` that are walked so that the boulder on `box` is pushed to `goal` by a player who comes in at `starts`: [] where
+    none need be, None where MOST do not do it. Both the boulder's way and the pusher's cells count."""
+    todo = deque((0, box, s, frozenset()) for s in starts if s in ground and s != box)
+    best = {}
+    while todo:
+        cost, at, me, used = todo.popleft()
+        if at == goal:
+            return sorted(used)
+        if best.get((at, me), MOST + 1) < cost:
+            continue
+        for dx, dy in STEPS:
+            to = (me[0] + dx, me[1] + dy)
+            if to == at:
+                ahead, new = (at[0] + dx, at[1] + dy), [to]
+                if ahead not in ground and ahead not in shut:
+                    continue
+                new, box_to = [c for c in (ahead,) if c in shut and c not in used], ahead
+            else:
+                if to not in ground and to not in shut:
+                    continue
+                new, box_to = [c for c in (to,) if c in shut and c not in used], at
+            now, price = used | set(new), cost + len(new)
+            if price <= MOST and price < best.get((box_to, to), MOST + 1):
+                best[(box_to, to)] = price
+                (todo.append if new else todo.appendleft)((price, box_to, to, now))
+    return None
+
+
+def place_goals(ground, boulders, goals, want, near, starts, opens=None, shut=(), opened=None, blank=()):
     """Holes and switches with no cell on the plan, or one no boulder reaches, are set on the nearest floor cell FireRed's place for
     them points at from which the puzzle still works. `goals`: {name: cell or None}; `want`: the names FireRed's boulders reach;
     `near`: {name: where FireRed's cell lies on the plan}. -> ({name: cell}, names with no solution)."""
@@ -73,6 +105,19 @@ def place_goals(ground, boulders, goals, want, near, starts, opens=None):
     bad = []
     for name in left:
         x, y = near[name]
+        goal = goals[name] if goals[name] is not None else (x, y)
+        free = [b for b in boulders if b != goal]
+        ways_ = []
+        for openable in (set(shut), set(shut) | set(blank)):  # Let's Go's walls first; its blank beside the floor where they do not do it
+            ways_ = [w for w in (opening(ground - set(boulders) | {b}, openable - set(boulders), b, goal, starts) for b in free) if w] if openable else []
+            if ways_:
+                break
+        if ways_ and goal in ground | set(shut) | set(blank):  # Let's Go's walls stand in the push way: they are walked ground here
+            more = min(ways_, key=len)
+            ground |= set(more) | {goal}
+            opened.extend(c for c in more if c not in opened)
+            cells[name] = goal
+            continue
         taken = set(cells.values()) | set(boulders) | set(starts)
         candidates = sorted((c for c in ground if c not in taken and abs(c[0] - x) + abs(c[1] - y) <= NEAR),
                             key=lambda c: (abs(c[0] - x) + abs(c[1] - y), c[1], c[0]))
@@ -110,7 +155,7 @@ def unstick(ground, stones, theirs, starts, taken=()):
     return moved
 
 
-def lay(place, ground, cells, named, field):
+def lay(place, ground, cells, named, field, shut=(), opened=None, blank=()):
     """The place's puzzle on the plan: `ground` the zone's walked cells, `cells` FireRed's events on the zone, `named` [[x, y, zone x, z]].
     -> (FireRed's goals' names, {name: the plan's cell}, names with no solution, the acts that make each a switch or a hole). The boulders'
     and FireRed's own numbers come from the place."""
@@ -119,6 +164,11 @@ def lay(place, ground, cells, named, field):
         return {}, {}, [], []
     width, height = len(place["tiles"][0]), len(place["tiles"])
     fr_ground = zone_form.fr_grid(place)[0] - {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2}
+    stand = [n for n in place.get("npcs", []) if not n["graphics"].endswith(("PUSHABLE_BOULDER", "_ITEM_BALL")) and n.get("flag", "0") == "0"]  # there from the start: no floor
+    fr_ground -= {tuple(n["at"]) for n in stand}
+    theirs_stand = {tuple(cells[i]) for i in ("npc:%d" % n["local_id"] for n in stand) if i in cells}
+    ground, shut = ground - theirs_stand, set(shut) - theirs_stand
+    opened = [] if opened is None else opened
     goals, opens = {}, {}
     for c in place.get("coords", []):
         if "Switch" in (c.get("script") or "") and field and c["script"] in field["labels"]:
@@ -154,6 +204,6 @@ def lay(place, ground, cells, named, field):
         cells[ids[i][0]] = cell
     mine = [tuple(cells[n]) for n, _ in ids]
     got, bad = place_goals(ground, mine, {n: tuple(cells[n]) if n in cells else None for n in goals}, set(theirs),
-                           {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()})
+                           {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()}, shut, opened, set(blank) - theirs_stand)
     made = [{"cell": list(c), "behavior": HOLE if n.startswith("hole") else BUTTON} for n, c in sorted(got.items())]
     return goals, got, bad, made

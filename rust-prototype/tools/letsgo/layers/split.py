@@ -22,6 +22,18 @@ def parts(place, zone_ids, zones, place_of):
     first, second = (zone_ids[1 - i], zone_ids[i]) if far else (zone_ids[i], zone_ids[1 - i])
     length = lambda z: zones[z]["width"] if axis == 0 else len(zones[z]["cells"])
     cut = round(size[axis] * length(first) / (length(first) + length(second)))
+    ats = sorted({tuple(c["at"]) for c in place.get("coords", [])}, key=lambda c: c[axis])
+    while True:  # no trigger line lies in both halves (two cells side by side along the cut's way): the cut goes to the line's nearer end
+        over = next((c for c in ats if c[axis] == cut - 1 and tuple(c[i] + (i == axis) for i in (0, 1)) in ats), None)
+        if over is None:
+            break
+        run = [n for n in range(size[axis]) if tuple(n if i == axis else over[i] for i in (0, 1)) in ats]
+        low = high = cut - 1
+        while low - 1 in run:
+            low -= 1
+        while high + 1 in run:
+            high += 1
+        cut = low if cut - low <= high + 1 - cut else high + 1
     out = {}
     for zone_id, low, high in ((first, 0, cut), (second, cut, size[axis])):
         box = [0, 0, size[0], size[1]]
