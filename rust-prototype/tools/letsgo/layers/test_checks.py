@@ -143,3 +143,14 @@ def test_a_part_walked_to_only_through_another_floor_is_reached():
     fr = place(npcs=[npc(1, (6, 1))])
     assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)}), fr_walked=room()) != []
     assert checks.check(fr, zone([], walked=two), made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7), beyond={c for c in two if c[0] > 3}) == []
+
+
+def test_an_arrow_floors_five_numbers():
+    """D-1536, seen in Let's Go's own picture of Viridian's gym: 0 north, 1 south, 2 west, 3 east, 4 stop."""
+    spots = [{"kind": "mover", "cell": [way, 0], "way": way, "type": 0} for way in range(5)]
+    assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}
+
+
+def test_a_currents_numbers_are_read_as_the_arrows_not_confirmed_by_that_picture():
+    spots = [{"kind": "mover", "cell": [way, 0], "way": way, "type": 1} for way in range(5)]
+    assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}

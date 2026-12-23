@@ -96,3 +96,11 @@ def test_what_firereds_own_grid_cannot_reach_either_is_no_fault_of_the_makers():
 def test_a_door_into_a_copied_room_arrives_where_the_room_says():
     z = make.zone(PLACE, {"floor": "f", "light": "l"}, inside={"made_town": ([4, 4], "east")})
     assert (z["doors"][0]["arrive"], z["doors"][0]["face"]) == ([4, 4], "east")
+
+
+def test_ice_is_a_mover_of_its_own_type():
+    behaviors = list(BEHAVIORS)
+    behaviors[1 * W + 1] = 0x23
+    z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 0, 2)]
+    assert zone_form.zone(z)["ledges"].movers == {(1, 1): (None, "ice")}

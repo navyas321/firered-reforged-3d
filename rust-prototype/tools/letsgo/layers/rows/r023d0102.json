@@ -1,1 +1,4 @@
-{"zone": "r023d0102", "firered": "victory_road_2f", "rows": []}
+{"zone": "r023d0102", "firered": "victory_road_2f", "rows": [
+  {"event": "npc:10", "cell": [11, 20], "why": "a boulder: it stands on the narrow place of the way FireRed's shuts"},
+  {"event": "npc:1", "cell": [11, 19], "why": "Let's Go's spot for him lies on the near side of the boulder; FireRed keeps him behind"}
+]}

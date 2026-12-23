@@ -12,6 +12,7 @@ All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `as
 | `lights.json` | world reader | the light sets |
 | `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
 | `models/<zone>.glb` | world maker | the zone's model |
+| `models/<zone>.anim.json` | world maker | if the zone's source moves its materials: the game's scene animation file (`scene_anim.rs`: `frames`, `fps`, `materials`), naming only materials `models/<zone>.glb` wears |
 | `models/<zone>.json` | world maker | if the maker places shared pieces: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}]}` |
 | `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 
@@ -112,6 +113,8 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `faces` | `{"npc:N": "north" / "south" / "west" / "east"}`: a trainer who is turned this way whatever his spot's `facing` says (Let's Go's own would meet a wall where FireRed's sees); the loader applies it over the spot |
 | `doors_made` | `[{"cell": [x, z], "to": FireRed place, "event": "warp:x,y"}]`: FireRed ways Let's Go has no door for (a lift, a room it lacks, the way back of a one-way door): the maker stands a door on the cell (in the wall north of it), the game takes FireRed's warp there |
 | `trees` | `[[x, z], ...]`: more cut trees than FireRed has, across a way its one tree shut and Let's Go leaves wider: the maker stands `iaigiri_tree` on each, and CUT on the tree beside them takes them all |
+| `open` | `[[x, z], ...]`, only where the zone lists `shut`: those cells, ground with the layer on (FireRed's story opens what stands before them) |
+| `blocked` | `[{"cell": [x, z], "what": model}]`, only where a row shuts cells: a way FireRed shuts with one thing and Let's Go leaves wider. The cell is blocked and the maker stands `what` on it (nothing blocks unseen); extra cut trees are under `trees` instead |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
@@ -121,6 +124,11 @@ by the same offset.
 
 A FireRed place Let's Go cuts in two (route2, route4) has a layer file on each of its two zones, both with that `firered`, each with its own part's events: the two files together are the place.
 A zone that holds two FireRed places (route21) has one layer file: the first place's keys at the top, the second's under `also` (a list of the same form).
+Each of the two then carries `part`: `[x0, z0, x1, z1]`, the zone's cells that are that place's (x0, z0 in, x1, z1 out). The two parts do not overlap and cover the zone.
+**What the game makes of it** (seat 3's proposal to seat 4): one map per FireRed place, so place ids, local ids, flags, scripts, wild tables and saves stay FireRed's
+(the two places both have `npc:1`, so one map cannot hold them). Each map is the zone's grid with the cells outside its `part` blank, the coordinates unchanged; the two
+are joined where the parts meet, offset [0, 0] (FireRed's own connection between them); the zone's model is drawn once for both. A join or a door of the zone belongs to
+the map whose part holds its cells; a wake, a save or a walk to a cell of the zone goes to the map whose part holds the cell. A zone without `also` has no `part`.
 
 ## Added zones (places Let's Go lacks; maker: seat 3 from wave 4)
 An added zone is `zones/<zone>.json` in exactly the form above, its model under `models/`, and it is listed in `index.json`. The game cannot tell it from a zone read out of Let's Go. What differs in what is written:
@@ -133,7 +141,7 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `floor_kinds`, `floor`, `heights`, `grass` | the dress's floor kind by FireRed's behaviour; heights 0; grass where FireRed rolls land encounters on tall grass |
 | `doors` | one for each of FireRed's warps (cells touching and leading to one place are one), `to` the zone of that place |
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
-| `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell |
+| `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.
