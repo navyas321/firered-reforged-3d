@@ -438,6 +438,48 @@ def fires(e):
     return any(k in e for k in ('count', 'rate', 'per_unit'))
 
 
+# Unity's sub-emitter events the player bears a child at, as the share of the parent particle's life: its birth and its death
+EVENTS = {0: 0.0, 2: 1.0}
+INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
+
+
+def children(systems):
+    """The emitters that fire, of `[(a particle system's id, its tree, its read record)]`, each child saying whose particles bear
+    it (`born_of`, moves/FORM.md). A parent keeps `sub-emitter` unread where a child is not one the player bears: at another
+    event, itself a parent of children, or named twice."""
+    out = [(i, t, made) for i, t, made in systems if fires(made)]
+    place = {i: n for n, (i, _t, _made) in enumerate(out)}
+    subs = {i: ((t.get('SubModule') or {}).get('enabled') and t['SubModule'].get('subEmitters')) or [] for i, t, _made in systems}
+    named = [s['emitter']['m_PathID'] for held in subs.values() for s in held]
+    borne = {s for s in named}
+    silent = set()                                      # children of a system that gives no particle: they give none either
+    for i, _t, made in systems:
+        if not subs[i]:
+            continue
+        if i not in place:
+            silent.update(s['emitter']['m_PathID'] for s in subs[i])
+            continue
+        whole = True
+        for s in subs[i]:
+            child = s['emitter']['m_PathID']
+            if s.get('type', 0) not in EVENTS or named.count(child) > 1 or i in borne or subs.get(child):
+                whole = False
+            elif child in place:
+                out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': EVENTS[s.get('type', 0)],
+                                                   'inherit': [what for bit, what in INHERITS if s.get('properties', 0) & bit]}
+        if whole and 'sub-emitter' in made.get('unread', ()):
+            made['unread'].remove('sub-emitter')
+            if not made['unread']:
+                del made['unread']
+    kept = [made for i, _t, made in out if i not in silent]
+    if len(kept) < len(out):                            # the parents' places are those of what is kept
+        moved = {place[i]: n for n, (i, _t, _made) in enumerate([o for o in out if o[0] not in silent])}
+        for made in kept:
+            if 'born_of' in made:
+                made['born_of']['emitter'] = moved[made['born_of']['emitter']]
+    return kept
+
+
 def read(data, shared=(), images=None):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
@@ -482,5 +524,5 @@ def read(data, shared=(), images=None):
                 made['texture'] = picture
                 if linear:
                     made['linear'] = True
-            out.append(made)
-    return out
+        out.append((o.path_id, t, made))
+    return children(out)
