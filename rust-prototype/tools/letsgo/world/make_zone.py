@@ -42,7 +42,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 30
+MADE = 31
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -1047,7 +1047,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
         uri, used, wide, hung = made
-        (dx, dz), turn = made_furniture.open_side(zone.get('cells', []), x, z)
+        (dx, dz), turn = ((0, 0), 0) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.open_side(zone.get('cells', []), x, z)
         edge = 0.5 if hung else 0.0      # what hangs stands at its wall's face, not inside the wall
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0

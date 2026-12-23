@@ -20,7 +20,9 @@ FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 
         0xA3: ('s001r0101', 'wall_moniter4'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t001r0301', 'poster'), 0xA0: ('r005r0101', 'machine05_01'),
         # signs (Center, Mart, Indigo Plateau's two): Pallet's signboard
         **{behavior: ('town001', 'signboard') for behavior in (0x87, 0x88, 0x91, 0x92)}}
-MADE_BY_RULE = {0x96: 'wall_phone'}      # no Let's Go part is named a telephone
+MADE_BY_RULE = {0x96: 'wall_phone',      # no Let's Go part is named a telephone
+                0x20: 'floor_switch', 0x66: 'floor_hole'}      # Victory Road's switches and a boulder's holes: walked floor, no furniture
+IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way
 SIDES = (((0, 1), 0), ((1, 0), 90), ((-1, 0), 270), ((0, -1), 180))      # the open side looked for, and the turn that faces it
 
 
