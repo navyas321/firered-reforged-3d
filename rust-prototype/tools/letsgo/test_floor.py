@@ -36,7 +36,7 @@ def test_a_pokemon_is_never_stood_by_the_people_rule():
     # MR-8: the Pokemon import passes size_rule, under which the people's rule does not run.
     import inspect
     src = inspect.getsource(char2glb.convert)
-    assert 'if stand and not (target_height or size_rule):' in src
+    assert 'stand and not (target_height or size_rule):' in src      # (with a size already measured, neither rule runs)
     import import_letsgo_pokemon
     assert 'stand=' not in inspect.getsource(import_letsgo_pokemon)
 
