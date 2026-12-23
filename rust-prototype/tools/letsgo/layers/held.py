@@ -90,6 +90,9 @@ def fr_world(maps, gates, held):
         line = {tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) and line_needs(t.get("script")) not in held}
         # who stands beside a line closes the way's last cell (checks.closers: Pewter's guide)
         shut |= line | {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in line)}
+        for t in place.get("coords", []):
+            if tuple(t["at"]) in line:
+                shut |= checks.closers(place, [{"at": tuple(t["at"]), "kind": "trigger"}])
         grids[name] = (walked - shut, ledges)
         for e in anchors.events(place):
             events[(name, e["id"])] = (name, e["at"])
@@ -331,14 +334,15 @@ def story_leaks(maps, zones, layers):
             laid = next((t["cells"] for t in layer.get("triggers", []) if line[0]["id"] in t["events"]), None)
             shut = {tuple(c) for c in laid} if laid else {cells[e["id"]] for e in line}
             theirs_shut = checks.closers(place, line)
+            theirs = fr - checks.felled(place, line)
             stood = [cells.get("npc:%d" % n["local_id"]) for n in place.get("npcs", []) if tuple(n["at"]) in theirs_shut]
             shut |= {c for c in stood if c and any(abs(c[0] - x) + abs(c[1] - y) == 1 for x, y in shut)}
             found = None
             for a, (from_fr, from_zone) in sorted(ways.items()):
                 if found or from_fr[0] in theirs_shut:
                     continue
-                full = anchors.distances(fr, from_fr[0], ledges)
-                cut = anchors.distances(fr - theirs_shut, from_fr[0], ledges)
+                full = anchors.distances(theirs, from_fr[0], ledges)
+                cut = anchors.distances(theirs - theirs_shut, from_fr[0], ledges)
                 far = {}
                 for start in (c for c in from_zone if c not in shut):
                     far.update(anchors.distances(walked - shut, start, zone["ledges"]))
