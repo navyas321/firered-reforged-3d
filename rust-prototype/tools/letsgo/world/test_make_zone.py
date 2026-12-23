@@ -2289,3 +2289,16 @@ def test_a_zone_s_pictures_are_packed_on_other_threads_and_come_out_the_same(tmp
     assert all(t is not threading.main_thread() for _, t in packed)
     monkeypatch.setattr(make_zone.Pictures, 'ahead', lambda self, names: None)
     assert made('alone') == together
+
+
+def test_a_door_two_cells_deep_is_one_door():
+    """Rocket Hideout B4F: FireRed's two-by-two door stood as two rows of leaves one behind the other."""
+    class Made:
+        wide = {}
+
+        def piece(self, *a, **k):
+            return "pieces/door.glb", {"pieces/door.glb"}, None
+
+    gate = {"make": "shutter", "cells": [[2, 3], [3, 3], [4, 3], [2, 4], [3, 4], [4, 4]]}
+    got, _ = make_zone.gate_pieces(gate, {"zone": "t007r0804"}, Made(), print)
+    assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]

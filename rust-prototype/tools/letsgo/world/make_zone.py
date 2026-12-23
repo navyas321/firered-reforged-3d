@@ -1854,6 +1854,20 @@ def made_gate(gate, zone, model, materials, pictures, world):
     return out, files
 
 
+def doors_of(straight):
+    """A door two cells deep is one door in the middle, not two rows of leaves: [(run, turned, the cells it shuts)]."""
+    out = []
+    for run, turn in straight:
+        side = (0, 1) if turn == 0 else (1, 0)
+        for k, (row, way, shut) in enumerate(out):
+            if way == turn and len(run) > 1 and [(x + side[0], y + side[1]) for x, y in row] == run and len(shut) == len(row):
+                out[k] = (row, way, shut + run)
+                break
+        else:
+            out.append((run, turn, list(run)))
+    return out
+
+
 def gate_pieces(gate, zone, pieces, log):
     """(the pieces of one gate, their files): a piece for each straight run of its cells, as wide as the run, naming the cells it shuts."""
     name = GATE_PIECES.get(gate.get('make'))
@@ -1867,11 +1881,11 @@ def gate_pieces(gate, zone, pieces, log):
     uri, used, _ = made
     wide = pieces.wide.get((name + '.gfbmdl', None))
     out = []
-    for run, turn in runs(gate.get('cells', [])):
-        x = sum(c[0] for c in run) / len(run) + 0.5
-        z = sum(c[1] for c in run) / len(run) + 0.5
+    for run, turn, shut in doors_of(runs(gate.get('cells', []))):
+        x = sum(c[0] for c in shut) / len(shut) + 0.5
+        z = sum(c[1] for c in shut) / len(shut) + 0.5
         floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
-        out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[round(len(run) / wide, 4) if wide else 1, 1, 1], gate=[list(c) for c in run]))
+        out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[round(len(run) / wide, 4) if wide else 1, 1, 1], gate=[list(c) for c in shut]))
     return out, {uri, *used}
 
 
