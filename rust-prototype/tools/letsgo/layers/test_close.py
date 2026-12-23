@@ -300,3 +300,14 @@ def test_a_walking_person_is_moved_with_his_walks():
     cell = one["layer"]["cells"]["npc:7"]
     assert cell[0] <= 3 and cell != [5, 0]
     assert walk["ends"] == [{"from": cell, "to": [0, 0]}] and short["ends"] == [{"from": cell, "to": [cell[0], cell[1] + 1]}]
+
+
+def test_another_guard_s_line_stays_on_the_side_firered_reaches_it_from():
+    """Route 23: the badge walls put the lower guard's line behind them, and FireRed walks to it."""
+    open_ = floor(".......", ".......")
+    one = case("cut", open_, {"trees": [[2, 0]], "cells": {"trigger:9,9": [3, 0]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"trigger:9,9": ["warp:0,0"]})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    far = close._flood(open_ - shut, {(0, 0)}, ())
+    assert (6, 0) not in far and (3, 0) in far

@@ -173,6 +173,7 @@ def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
     got = _holders(case)
+    got_held = bool(got)  # walls that cannot be had leave it to those who hold it
     held_by_nothing = not got  # then only what FireRed has for good can part the ways
     now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
@@ -223,7 +224,7 @@ def widen_one(case):
             # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
             moved = case["things"].items() if take or held_by_nothing else ()
             for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
-                if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+                if not set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):
                     continue
                 own_side = mine | ({tuple(layer["cells"][ident])} & floor)
                 x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
@@ -248,7 +249,7 @@ def widen_one(case):
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
         if not more or not walled and any(not shut_for_good(c) for c in more):
-            return ["nothing of the layer holds it"]
+            return widen_one(dict(case, never=())) if walled and got_held else ["nothing of the layer holds it"]
     if held_by_nothing:  # walled for good
         stood = {c: shut_for_good(c) or "wall" for c in more}
     elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
