@@ -866,6 +866,8 @@ def dressed(zone, dress, taken=()):
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
         out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     edges, walls = dress.get('edges', {}), zone.get('walls')
+    if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
+        walls = [''.join('r' if c == '#' else ' ' for c in row) for row in cells]
     # a roof cell no building stands on (buildings()) wears a hedge: nothing blocks unseen
     letter_of = lambda x, z: 'b' if walls[z][x] == 'h' and edges.get('b', {}).get('model') else walls[z][x]
     worn_as = {(x, z): letter_of(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
@@ -1057,6 +1059,11 @@ def kind_dress(romfs, world, work, kind):
                 edges[letter] = dict(model=uri, length=asked['length'], top=asked['top'], lift=-level, line=asked.get('line', False))
                 files |= theirs
         extra['edges'] = edges
+    if 'rock' in entry:      # a cave's own rock along its shut cells, by the run's shape; the block stays where none is cut
+        made, theirs = edge_shapes(romfs, world, work, entry['rock'])
+        if made:
+            extra.update(edges={'r': dict(made, top=entry['rock']['top'])}, rock=True)
+            files |= theirs
     return dict(floor={'ground': uris['floor']}, wall=uris['wall'], **extra), files
 
 

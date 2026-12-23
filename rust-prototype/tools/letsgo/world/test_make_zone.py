@@ -1113,3 +1113,16 @@ def test_only_the_named_zones_are_made_and_the_others_left_as_they_are(tmp_path,
     assert not (world / 'models' / 'A.json').exists()
     with pytest.raises(ValueError, match='C'):
         make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None, only=['C'])
+
+
+def test_a_cave_s_shut_cells_are_let_s_go_s_rock_by_their_shape_not_a_block_each():
+    """The cave's walls were one upright block a cell: with rock pieces in its dress every shut cell is rock and takes them by its run's shape."""
+    zone = dict(zone='den', width=6, height=2, cells=['######', '......'], heights=[[0] * 6, [0] * 6])
+    edge = dict(model='pieces/long.glb', length=2, top=1.0, lengths={2: [('pieces/long.glb', 0.0), ('pieces/other.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
+    out = make_zone.dressed(zone, dress)
+    assert not [p for p in out if p['model'] == 'pieces/block.glb']
+    faces = [p for p in out if p['model'] in ('pieces/long.glb', 'pieces/other.glb')]
+    assert sorted(p['at'][0] for p in faces if p['turn'] == 0) == [1.0, 3.0, 5.0]
+    assert sorted(p['at'][0] for p in out if p['model'] == 'pieces/floor.glb' and p['at'][1] == 1.0) == [x + 0.5 for x in range(6)]
+    assert any(p['model'] == 'pieces/block.glb' for p in make_zone.dressed(zone, dict(dress, edges={})))      # no rock cut: the blocks
