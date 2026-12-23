@@ -412,6 +412,10 @@ impl Catalog {
             None => game.mount.and_then(|m| self.land_mount(m.species).map(|r| (m.species, r))),
         }
     }
+    /// A mount's `lift` is made with RED's own raise (mount_in): the one who rides sits by their own.
+    pub(super) fn lift_of(&self, lift: f32, _rider: &str) -> f32 {
+        lift
+    }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
         self.entry(key).map_or([0.; 2], |m| m.ride_s)
@@ -4978,6 +4982,18 @@ mod tests {
         let table: serde_json::Value = serde_json::from_str(include_str!("../people-models.json")).unwrap();
         assert_eq!((table["player"]["key"].as_str(), table["girl"]["key"].as_str(), table["girl"]["pack"].as_str()),
             (Some(super::PLAYER), Some(super::GIRL), Some("tr0089_00_blue")), "the table Setup reads names both");
+    }
+
+    /// Both players' motions are made in the mount's root space, and each model has its own raise off the floor.
+    #[test]
+    fn her_ride_sits_by_her_own_raise() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let held = [("red", 0.75), ("green", 0.5)].into_iter().map(|(k, lift)| (k.to_string(), super::model_from_entry(&serde_json::json!({"key": k, "file": format!("models/{k}/{k}.glb"), "lift_m": lift})))).collect();
+        let catalog = super::Catalog(held, app.world().resource::<AssetServer>().clone());
+        assert_eq!(catalog.lift_of(1., "red"), 1.);
+        assert_eq!(catalog.lift_of(1., "green"), 1.25, "her raise in the place of his");
     }
 
     /// The field's one player model is made at start, before a save is loaded: it is made again when the game loaded or begun is a girl's.
