@@ -53,6 +53,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ground**
 
 - Rock and road edges laid on the ground are drawn over it, never level with it.
+- Map files are written whole, so the game no longer refuses one and leaves its scenery out, as could happen in Cerulean City and Saffron City.
 
 **Maps: caves**
 
