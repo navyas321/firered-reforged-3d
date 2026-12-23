@@ -487,7 +487,8 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
     assert 'trail' not in lg_particles.read(plain)[0]
     for tag, size, at, frames, share in ((b'EP02', 44, 0x14, 10, 0.25), (b'EP03', 132, 0x18, 100, 1.0)):
         body = bytearray(size)
-        struct.pack_into('<I', body, at, frames)
+        # A float: how every trail part of the game's files holds it (it was written here as a whole number, which the reader took).
+        struct.pack_into('<f', body, at, frames)
         made = lg_particles.read(with_part(plain, tag, body))[0]
         assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
