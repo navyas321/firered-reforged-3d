@@ -99,3 +99,24 @@ def apply(glb, texdir, maps):
     with open(glb, 'wb') as f:
         f.write(struct.pack('<III', 0x46546C67, 2, 28 + len(text) + len(binary)) + struct.pack('<II', len(text), 0x4E4F534A) + text
                 + struct.pack('<II', len(binary), 0x004E4942) + bytes(binary))
+
+
+def own_coordinates(glb):
+    """A plain picture its material draws by the second coordinates (`side_uv`: Tex01_UV 1, the grass banks round the arenas) is laid by them: the
+    converter wrote the first set, on which the bank's picture was stretched into tall stripes."""
+    data = open(glb, 'rb').read()
+    n = struct.unpack('<I', data[12:16])[0]
+    j, rest = json.loads(data[20:20 + n]), data[20 + n:]
+    moved = False
+    for mesh in j.get('meshes', []):
+        for p in mesh['primitives']:
+            lg = j['materials'][p['material']].get('extras', {}).get('lg', {})
+            if lg.get('kind') == 0 and lg.get('side_uv') == 1 and 'TEXCOORD_1' in p['attributes']:
+                p['attributes']['TEXCOORD_0'] = p['attributes']['TEXCOORD_1']
+                moved = True
+    if not moved:
+        return
+    text = json.dumps(j, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    with open(glb, 'wb') as f:
+        f.write(struct.pack('<III', 0x46546C67, 2, 20 + len(text) + len(rest)) + struct.pack('<II', len(text), 0x4E4F534A) + text + rest)

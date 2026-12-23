@@ -3,7 +3,7 @@
   "areas": [
     "battle"
   ],
-  "changes": "Let's Go's battle floor lays dirt under the battlers in a lawn; the arenas were made with the dirt all over, and without the firs, hills and forest that stand round them. Both are made now, from your files.",
-  "gains": "the battle arenas' lawn, and the trees and hills behind them",
+  "changes": "Let's Go's battle floor lays dirt under the battlers in a lawn; the arenas were made with the dirt all over, and without the firs, hills and forest that stand round them; the grass banks behind the trees stood as tall stripes. All three are made right now, from your files.",
+  "gains": "the battle arenas' lawn, their grass banks, and the trees and hills behind them",
   "at": "2.0.0"
 }

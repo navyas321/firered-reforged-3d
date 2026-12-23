@@ -37,6 +37,7 @@ def convert_stage(romfs, name, dst):
     model = gfbmdl.load(mdl)
     battle_floor.apply(dst, texdir, {m['name']: {slot: gf2glb.tex_name(model, m, slot) for slot, _ in m['maps']}
                                      for m in model['materials'] if m['shader'] == battle_floor.SHADER})
+    battle_floor.own_coordinates(dst)
     return info
 
 def main(romfs, out, only=()):
