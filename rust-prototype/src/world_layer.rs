@@ -1327,7 +1327,7 @@ mod tests {
             map
         };
         let mut whole = half("btl_N_grass");
-        append(&mut whole, half("btl_N_cave"), Cell(0, 3));
+        append(&mut whole, half("btl_N_cave"), Cell(0, 0), Cell(0, 3));
         assert_eq!((whole.arenas.at(0, false), whole.arenas.at(3, false), whole.arenas.at(1, false)), (Some("btl_N_grass"), Some("btl_N_cave"), None));
     }
     use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
