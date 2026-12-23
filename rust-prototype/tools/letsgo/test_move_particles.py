@@ -333,7 +333,7 @@ def test_the_renderer_says_how_a_particle_is_drawn():
 def test_a_stretched_particles_sheet_is_counted_along_its_length():
     t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
     e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1})
-    assert e['sheet'] == [8, 1] and e['quarter'] is True
+    assert e['sheet'] == [8, 1] and e['quarter'] is True and e['reversed'] is True      # its cells count from the far end (a reading)
     e = bd_particles.emitter('made', t)
     assert e['sheet'] == [1, 8] and 'quarter' not in e
     assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
@@ -466,7 +466,7 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         bd_particles.settle({'a.ptcl': [e]}, grids)
         assert 'grid_of' not in e
         return e['picture'], 'unread' in e
-    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True}, False)
+    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
     for grids in ({}, {('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, True), grids

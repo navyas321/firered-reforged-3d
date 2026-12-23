@@ -2739,6 +2739,14 @@ mod tests {
         assert_eq!(own, 4);
     }
 
+    /// A quarter-turned sheet (a stretched particle) counts its cells from the far end: a falling curve shows the whole flame first.
+    #[test]
+    fn a_quarter_sheets_cells_count_from_its_far_end() {
+        let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"picture":{{"file":"p","across":8,"down":1,"frames":8,"frames_at":[[0,1],[1,0]]{more}}}}}"#)).sprites(frame, anchor)[0].cell;
+        assert_eq!((of("", 0.), of("", 19.)), (7, 0));
+        assert_eq!((of(r#","reversed":true"#, 0.), of(r#","reversed":true"#, 19.)), (0, 7));
+    }
+
     #[test]
     fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
         let m = Made::parse(
