@@ -49,6 +49,7 @@ import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import room_keys
 import own_room
 import room_shell  # noqa: E402
 import run_fit  # noqa: E402
@@ -8549,6 +8550,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     # D-1108: an update names the rooms its rows change; the others keep what the game has. Anything it cannot read makes every room.
     named = [n for n in os.environ.get("FR3D_LETSGO_ROOMS", "").split(",") if n]
     old = None
+    keys = {}      # room -> its key as the inputs stand now (room_keys)
+    everyones = room_keys.global_digest(HERE, proto, romfs) if goes_on.on() else None
+    if everyones:
+        keys = {r["map"]: room_keys.room_key(everyones, r, [c for c in rooms_data["corrections"] if c.get("map") == r["map"]]) for r in rooms_data["rooms"]}
     if named:
         try:
             old = load_json(os.path.join(dest, "rooms.json"))
@@ -8562,6 +8567,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 path = os.path.join(dest, entry)
                 shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
         else:
+            stood = room_keys.stand(dest, remade, keys, old["rooms"], files_of)
+            if stood:      # design 3.2: its inputs are the ones it was made from, so it is the same room
+                remade = remade - stood
+                log(f"rooms: {len(stood)} rooms kept by their keys")
             # D-1426: a file a finished room of a stopped run wrote is not cleared: it is that room's new one
             kept_files = set().union(*[got[1] for got in (goes_on.read(dest, name) for name in remade) if got]) if goes_on.on() else set()
             for f in files_to_clear(old["rooms"], remade):
@@ -8659,6 +8668,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
+    if keys:
+        stopped_rooms = {name for name, _ in ROOM_STOPS}
+        held = room_keys.load(dest)
+        held.update({r["map"]: keys[r["map"]] for r in every if r["map"] not in stopped_rooms and r["map"] in keys})
+        room_keys.save(dest, {n: k for n, k in held.items() if n not in stopped_rooms})
     for room, why in end_checks({"rooms": {r["map"]: manifest["rooms"][r["map"]] for r in rows if r["map"] in manifest["rooms"]}}):      # the rooms this run made: a kept one is as the game has it
         log(f"STOP {room}: {why}")
         ROOM_STOPS.append((room, why))
