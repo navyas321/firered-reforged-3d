@@ -110,6 +110,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let sky = firered_native_prototype::world_zone::light(folder, &zone).as_deref() == Some("default");
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
@@ -139,6 +140,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if sky {
+                        root.insert(UnderSky);
+                    }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
@@ -167,6 +171,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 }
 
 use firered_native_prototype::Cell;
+
+/// A model or piece of a zone under the open sky: Let's Go's cloud shadows fall on it (letsgo_material::swap).
+#[derive(Component)]
+pub(super) struct UnderSky;
 
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
 #[derive(Component)]
@@ -413,6 +421,19 @@ mod tests {
 
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
     /// game takes it out of the doorway while the player is at the door.
+    #[test]
+    fn only_a_zone_under_the_open_sky_marks_its_model_and_pieces_for_the_clouds() {
+        for (light, marked) in [("default", 2), ("room", 0), ("dungeon", 0)] {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), format!(r#"{{"light": "{light}"}}"#)).unwrap();
+                std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+            });
+            let w = app.world_mut();
+            assert_eq!(w.query_filtered::<(), (With<SceneRoot>, With<UnderSky>)>().iter(w).count(), marked, "{light}");
+        }
+    }
+
     #[test]
     fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
         use crate::{Simulation, presentation};
