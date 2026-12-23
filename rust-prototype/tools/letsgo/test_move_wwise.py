@@ -79,3 +79,14 @@ def test_a_wave_that_does_not_decode_leaves_its_step_without(tmp_path):
     move = {'steps': [{'do': 'sound', 'at': 0, 'cue': 'one'}]}
     wwise.give_waves(move, table, wwise.decoder([sys.executable, '-c', 'import sys; sys.exit(1)']), str(tmp_path), 'bd')
     assert 'waves' not in move['steps'][0] and not os.listdir(tmp_path / 'made' / 'sounds')
+
+
+def test_a_made_move_carries_its_own_sounds_where_the_banks_are_given(tmp_path):
+    from moves import made
+    command = {'Macro': {'Name': 'Sound3DPostEvent', 'Values': [{'Name': 'event', 'Values': ['one']}]}, 'IsActive': True,
+               'StartFrame': 4, 'EndFrame': 4, 'group': 1}
+    table = wwise.Banks([bank(event('one', 10), action(10, 20), sound(20, 7), media=[(7, b'w')])])
+    assert made.make_bd(lambda number: [command], None, str(tmp_path), moves=(5,), sounds=(table, lambda data, out: bool(open(out, 'wb').write(data)))) == [5]
+    out = json.load(open(tmp_path / 'made' / '5.json'))
+    assert out['move']['steps'] == [{'at': 4, 'to': 4, 'do': 'sound', 'cue': 'one', 'waves': ['made/sounds/bd-7.wav']}]
+    assert (tmp_path / 'made' / 'sounds' / 'bd-7.wav').read_bytes() == b'w'
