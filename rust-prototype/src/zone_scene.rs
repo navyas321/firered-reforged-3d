@@ -296,7 +296,8 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
     }
     solid.tops = folder.map_or_else(Default::default, |folder| {
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
-        firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
+        let placed: Vec<_> = drawn.iter().flat_map(|(zone, by)| drawing(folder, zone, *by).unwrap_or_default()).collect();
+        firered_native_prototype::world_zone::solid_tops(folder, &placed)
     });
     solid.read = place;
 }

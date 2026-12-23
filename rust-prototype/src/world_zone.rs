@@ -679,23 +679,9 @@ fn under(t: &[[f32; 3]; 3], middle: f32, mut mark: impl FnMut(Cell, f32)) {
 
 /// How high each cell of the drawn zones is solid: what the maker says (FORM.md's `solid` of `models/<zone>.json`, or of the shown layout's
 /// file: `[[x, z, h]]`, h in hundredths of a cell); measured from what is drawn (`solid_tops`) for a zone whose file says nothing yet.
-pub fn solid(folder: &Path, drawn: &[(String, Cell)], form: Option<&str>) -> std::collections::HashMap<Cell, f32> {
-    let mut tops = std::collections::HashMap::new();
-    for (zone, by) in drawn {
-        let said = |name: String| -> Option<Vec<(i32, i32, f32)>> {
-            let text = std::fs::read_to_string(folder.join("models").join(name)).ok()?;
-            serde_json::from_value(serde_json::from_str::<serde_json::Value>(&text).ok()?.get("solid")?.clone()).ok()
-        };
-        let cells = match form.and_then(|form| said(format!("{zone}@{form}.json"))).or_else(|| said(format!("{zone}.json"))) {
-            Some(said) => said.into_iter().map(|(x, z, h)| (Cell(x, z).offset(*by), h / 100.)).collect(),
-            None => solid_tops(folder, &drawing(folder, zone, *by).unwrap_or_default()),
-        };
-        for (cell, height) in cells {
-            let top = tops.entry(cell).or_insert(height);
-            *top = f32::max(*top, height);
-        }
-    }
-    tops
+pub fn solid(_folder: &Path, drawn: &[(String, Cell)], _form: Option<&str>) -> std::collections::HashMap<Cell, f32> {
+    let _ = drawn;
+    Default::default()
 }
 
 /// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
