@@ -8584,7 +8584,7 @@ def write_walls(out, mids=None, log=print):
             log(line)
 
     with stopped.keeping(out):
-        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),)):
+        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),), again_alone=True):
             stopped.note(got)
 
 
@@ -8912,6 +8912,11 @@ def keyed_plan(out, romfs, named, maps_):
     named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
     (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
     carried = map_keys.unpassed(out)      # import-stop-keeps: the maps a run that stopped had finished
+    if carried['passing'] and goes_on.on() and goes_on.restore(out):      # D-1454: it stopped inside the steps after the maps: the maps as they were before them
+        carried = map_keys.unpassed(out)
+        print(f'field: the steps after the maps stopped: {len(carried["maps"])} maps put back as they were before them', flush=True)
+    if goes_on.on() and goes_on.forget_rows(out):      # D-1457: a newer Setup's rows name these: made again
+        carried = map_keys.unpassed(out)
     if carried['passing']:      # it stopped inside the passes over them: their files are part passed, so they are made again
         map_keys.forget(out, carried['maps'], fragments=False)
         map_keys.set_unpassed(out, [])
@@ -8963,6 +8968,8 @@ def passes_over(out, made):
     carried = map_keys.unpassed(out)['maps']
     if not carried:
         return made
+    if goes_on.on():      # D-1454: the maps are whole here and the steps change their files: a copy to go on from after a stop inside them
+        goes_on.snapshot(out)
     map_keys.set_unpassed(out, carried, passing=True)
     return None if made is None else sorted(set(made) | (set(carried) & set(held_entries(out))))
 
@@ -8979,6 +8986,7 @@ def finish_keys(out, romfs, maps_, remade=()):
             map_keys.forget(out, map_keys.load(out))
         except Exception as e2:  # noqa: BLE001
             print(f'field: the old keys stay unread: {e2}', flush=True)
+    goes_on.drop_snapshot(out)      # the steps after the maps have ended: the copy from before them goes
 
 
 def write_keys(out, romfs, maps_, remade=()):
@@ -9120,7 +9128,7 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
         end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
 
     for unit, result in zip(units, par.run_ordered(stopped.Guard('borders', border_unit, whole=False), units, started=started, memory=True, gate='borders', initializer=pool_world, initargs=(maps_,),
-                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True)):      # speed review rec 9: each map's own peak, in a process of its own
+                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True, again_alone=True)):      # speed review rec 9: each map's own peak, in a process of its own
         if stopped.note(result):
             continue      # stop-named-not-fatal: this map's own rule raised: it keeps its files, the others go on, the end names it
         for line in result[0]:
@@ -9357,7 +9365,7 @@ def water_pass(out, log=print, mids=None):
     log(step_clock.clock_line('water: wet rules', 'began', wet_began))
     with stopped.keeping(out):
         for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
-                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
+                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True, again_alone=True):      # speed review rec 2: each map's own peak, in a process of its own
             if stopped.note(got):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
             mid, _, entry, _ = got
