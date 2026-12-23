@@ -36,12 +36,12 @@ def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert all(table.files[table.zone_of[name]]["from"] in table.zone_of for name in six), "wave 0's six say where they are entered from"
-    assert len(table.zone_of) == 212, "every place the rule decides (make_rows.py)"
+    assert len(table.zone_of) == 213, "every place the rule decides (make_rows.py)"
 
 
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
     table = alias.read(alias.ROWS)
     lab = table.files["t001r0301"]["rows"]
-    assert [r["event"] for r in lab if "event" in r] == ["npc:5", "npc:6", "npc:7"], "the three balls, on Oak's table"
+    assert [r["event"] for r in lab if "event" in r] == ["npc:5", "npc:6", "npc:7", "npc:9", "npc:10"], "the three balls at the table, the two POKeDEXes on the desk (D-1528)"
     assert [r["walk"] for r in lab if "walk" in r] == ["PalletTown_ProfessorOaksLab_Movement_OakEnter"]
-    assert alias.hand_rows(table) == 4 <= 10
+    assert alias.hand_rows(table) == 6 <= 10

@@ -26,6 +26,12 @@ def _reaches(walked, ledges, shut, start, cell):
     return anchors._met(anchors.distances(walked - shut, start, ledges), cell) < anchors.FAR
 
 
+def _across(walked, ledges, start, cell):
+    """Met over a counter: walked two straight cells away, the cell between not walked."""
+    far = anchors.distances(walked, start, ledges)
+    return any((cell[0] + dx, cell[1] + dy) not in walked and (cell[0] + 2 * dx, cell[1] + 2 * dy) in far for dx, dy in anchors.STEPS)
+
+
 def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=()):
     found = anchors.events(place)
     walked, there, here = zone["walked"] | zone.get("water", set()), tuple(zone_entrance), tuple(fr_entrance)  # water is SURF's way (FireRed's own walked cells hold it)
@@ -36,7 +42,10 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
                for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
-    faults += ["%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]) for e in placed if e not in reached]
+    for e in (e for e in placed if e not in reached):
+        counter = not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and _across(fr_walked, fr_ledges, here, e["at"])
+        if not (counter and _across(walked, ledges, there, plan.cells[e["id"]])):
+            faults.append("%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]))
     for line in _lines(found):
         if not all(e["id"] in plan.cells for e in line):
             continue
