@@ -85,6 +85,31 @@ def place_goals(ground, boulders, goals, want, near, starts, opens=None):
     return cells, bad
 
 
+def ways(ground, box, starts):
+    """The directions the boulder on `box` can be pushed in by a player who comes in at `starts`."""
+    region = set()
+    for start in starts:
+        if start in ground and start != box and start not in region:
+            region |= _walk(ground, start, box)
+    return {(dx, dy) for dx, dy in STEPS if (box[0] - dx, box[1] - dy) in region and (box[0] + dx, box[1] + dy) in ground}
+
+
+def unstick(ground, stones, theirs, starts, taken=()):
+    """A boulder no push moves here though FireRed lets one push it (`theirs`: the ways, one set each) stands on the nearest cell where all
+    FireRed's ways work, else any of them: -> {index: cell}."""
+    moved, now = {}, list(stones)
+    for i, box in enumerate(stones):
+        others = set(now) - {box}
+        floor = ground - others
+        if not theirs[i] or ways(floor, box, starts):
+            continue
+        free = sorted(floor - set(taken) - set(starts), key=lambda c: (abs(c[0] - box[0]) + abs(c[1] - box[1]), c[1], c[0]))
+        cell = next((c for c in free if theirs[i] <= ways(floor, c, starts)), None) or next((c for c in free if theirs[i] & ways(floor, c, starts)), None)
+        if cell:
+            moved[i] = now[i] = cell
+    return moved
+
+
 def lay(place, ground, cells, named, field):
     """The place's puzzle on the plan: `ground` the zone's walked cells, `cells` FireRed's events on the zone, `named` [[x, y, zone x, z]].
     -> (FireRed's goals' names, {name: the plan's cell}, names with no solution, the acts that make each a switch or a hole). The boulders'
@@ -122,8 +147,12 @@ def lay(place, ground, cells, named, field):
         a, c = min(known, key=lambda k: abs(k[0][0] - at[0]) + abs(k[0][1] - at[1]))
         return (c[0] + at[0] - a[0], c[1] + at[1] - a[1])
 
-    mine = [tuple(cells["npc:%d" % n["local_id"]]) for n in stones if "npc:%d" % n["local_id"] in cells]
+    ids = [("npc:%d" % n["local_id"], tuple(n["at"])) for n in stones if "npc:%d" % n["local_id"] in cells]
     my_starts = around([tuple(cells[i]) for i in ("warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", [])) if i in cells])
+    fr_ways = [ways(fr_ground - {a for _, a in ids} | {at}, at, starts) for _, at in ids]
+    for i, cell in unstick(ground, [tuple(cells[n]) for n, _ in ids], fr_ways, my_starts, {tuple(c) for n, c in cells.items() if not n.startswith("trigger")}).items():
+        cells[ids[i][0]] = cell
+    mine = [tuple(cells[n]) for n, _ in ids]
     got, bad = place_goals(ground, mine, {n: tuple(cells[n]) if n in cells else None for n in goals}, set(theirs),
                            {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()})
     made = [{"cell": list(c), "behavior": HOLE if n.startswith("hole") else BUTTON} for n, c in sorted(got.items())]

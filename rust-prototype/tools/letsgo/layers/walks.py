@@ -115,6 +115,12 @@ def _explore(field, entry, player, talked, templates, grid, walks, named, seen, 
                     todo.append((arg(1 + 4 + 4 * (TRAINER_POINTERS[mode] - 1), 4), stack, dict(known), dict(at), None))
             elif name == "setvar":
                 known[arg(0)] = arg(2)
+            elif name == "copyvar":
+                value = known.get(arg(2))
+                if value is None:
+                    known.pop(arg(0), None)
+                else:
+                    known[arg(0)] = value
             elif name == "compare_var_to_value":
                 value = known.get(arg(0))
                 compared = None if value is None else (value > arg(2)) - (value < arg(2))
