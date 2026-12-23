@@ -1619,6 +1619,10 @@ mod tests {
     /// is reached from its start. Every way that is missing is listed at once.
     #[test]
     fn the_made_world_with_the_layer_on_has_a_way_through_the_first_six_beats() {
+        // Only on a made world of the real files (as before the small world): the walks' ends are read from Let's Go's floor; made floors give none in the lab.
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
         let folder = made_folder();
         let made = crate::world_zone::read(&folder).unwrap();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
@@ -1716,6 +1720,10 @@ mod tests {
 
     #[test]
     fn the_made_worlds_guides_walk_beside_the_player() {
+        // Only on a made world of the real files (as before the small world): the walks' ends are read from Let's Go's floor; on made floors the guides meet.
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
         let folder = made_folder();
         let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
         let laid = world.laid.as_deref().expect("the folder holds layers");
@@ -1917,7 +1925,8 @@ mod tests {
     /// is named they return at once, and this one line says how many did.
     #[test]
     fn the_made_world_checks_that_need_the_real_files_are_counted() {
-        const REAL_ONLY: [&str; 2] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle"];
+        const REAL_ONLY: [&str; 5] = ["the Centers' nurse, PC and healing machine", "the lab's rival battle", "the clerks' counters",
+            "the guides' walks", "the first six beats' ways"];
         if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
             // (written to the stream itself: a passing test's eprintln is not shown)
             use std::io::Write;
@@ -2076,6 +2085,10 @@ mod tests {
     /// Every clerk of a made place is reached across a counter.
     #[test]
     fn the_made_worlds_clerks_serve_across_their_counters() {
+        // Only on a made world of the real files (as before the small world): Route 1's clerk is moved behind a counter by the maker, which made floors have none of.
+        if crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)).is_none() {
+            return;
+        }
         let (_, world, _) = made_laid();
         let (mut faults, mut clerks) = (Vec::new(), 0);
         for place in laid_places(&world) {
