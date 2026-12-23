@@ -1,0 +1,57 @@
+{
+ "format": 1,
+ "zone": "madeup_town",
+ "area": "madeup_area",
+ "kind": "town",
+ "origin": [10, -4],
+ "width": 8,
+ "height": 8,
+ "cells": [
+  "###..###",
+  "#......#",
+  "#.###..#",
+  "#.###..#",
+  "#......#",
+  "#vvvv..#",
+  "#..~~..#",
+  "########"
+ ],
+ "floor_kinds": {"a": "ground", "b": "grass"},
+ "floor": [
+  "aaaaaaaa",
+  "abbaaaaa",
+  "aaaaaaaa",
+  "aaaaaaaa",
+  "aaaaaaaa",
+  "aaaaaaaa",
+  "aaaaaaaa",
+  "aaaaaaaa"
+ ],
+ "heights": [
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0]
+ ],
+ "grass": [
+  [1, 1],
+  [2, 1]
+ ],
+ "doors": [
+  {"id": "madeup_town:door:0", "cells": [[3, 4]], "dir": null, "to": "madeup_room", "arrive": [2, 3]}
+ ],
+ "joins": [],
+ "spots": [
+  {"id": "madeup_town:person:0", "kind": "person", "cell": [5, 3], "at": [5.5, 0.0, 3.5], "facing": "south"},
+  {"id": "madeup_town:a:0", "kind": "a", "cell": [2, 3], "at": [2.5, 0.0, 3.5]},
+  {"id": "madeup_town:step:0", "kind": "step", "cell": [3, 0], "at": [3.5, 0.0, 0.5], "cells": [[3, 0], [4, 0]]},
+  {"id": "madeup_town:item:0", "kind": "item", "cell": [6, 6], "at": [6.5, 0.0, 6.5]}
+ ],
+ "light": "default",
+ "model": "models/madeup_town.glb",
+ "source": {"pack": "madeup_area/madeup_town_00"}
+}

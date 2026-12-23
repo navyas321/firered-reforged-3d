@@ -1,0 +1,86 @@
+# The form of a made zone (format 1)
+
+What the world's maker writes on a player's machine and the game loads. A Let's Go zone and an added zone have this one
+form. `example/` holds a made-up one (a town and one room behind its door); nothing in it is from either game.
+
+## Files
+All under one folder, `data/lg-world/` in the game's data:
+
+| file | who writes it | what it holds |
+|---|---|---|
+| `index.json` | world reader | the list of zones and their areas |
+| `lights.json` | world reader | the light sets |
+| `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
+| `models/<zone>.glb` | world maker | the zone's model |
+| `textures/<name>.png` | world maker | every picture once, named by its content; models name it there |
+
+JSON, UTF-8. A reader of these files passes over keys it does not know.
+
+## Units and directions
+- A **cell** is 100 Let's Go units. A zone's grid is `width` x `height` cells.
+- `[x, z]` is a cell of THIS zone: x counts east from the west edge, z counts south from the north edge, both from 0.
+- A position `[x, y, z]` is in cells and may be a fraction: the centre of cell `[x, z]` is at `x + 0.5, z + 0.5`; y is up.
+- `origin` `[x, z]`: the cell of the area's own frame where this zone's cell `[0, 0]` lies (whole numbers, may be negative).
+- Directions are `"north"` (towards z = 0), `"south"`, `"east"`, `"west"`.
+- The model's vertices are positions in cells of this zone (scale 1 unit = 1 cell, y up): the game places it at the zone's
+  own zero and moves it by nothing.
+
+## index.json
+`{"format": 1, "zones": ["<zone>", ...], "areas": {"<area>": ["<zone>", ...]}}`. A zone's name is Let's Go's own; an added
+zone has a name of ours. It is the place's id in the game.
+
+## zones/<zone>.json
+| key | value |
+|---|---|
+| `format` | 1 |
+| `zone`, `area` | its name; the area whose frame `origin` is in |
+| `kind` | `"town"`, `"route"`, `"room"`, `"cave"`, `"gate"`, `"wood"` |
+| `origin`, `width`, `height` | as above |
+| `cells` | `height` strings of `width` characters: what may be walked (table below) |
+| `floor_kinds` | `{"<character>": "<kind>"}`: Let's Go's floor kinds used here (`ground`, `grass`, `sand`, `woodenfloor`, `carpet`, ...) |
+| `floor` | `height` strings of `width` characters, keys of `floor_kinds`; a blank where no floor lies |
+| `heights` | `height` lists of `width` whole numbers: the floor's height at the cell's centre, in hundredths of a cell (0 where no floor) |
+| `grass` | cells of tall grass, where wild Pokemon appear |
+| `doors` | see below |
+| `joins` | see below |
+| `spots` | see below |
+| `light` | a name in `lights.json` |
+| `model` | `"models/<zone>.glb"` |
+| `source` | what the maker reads for the look: `{"pack": "<area>/<model>"}` or `{"room": "<folder>/<model>"}`; absent for an added zone |
+
+| character in `cells` | meaning |
+|---|---|
+| `.` | walked |
+| `#` | blocked: a wall, a house, a tree, furniture |
+| `~` | water: surfed, not walked |
+| `^` `v` `>` `<` | a ledge, jumped north, south, east, west |
+| (blank) | outside the zone: no floor, nothing there |
+
+**A door**: `{"id": "<zone>:door:<n>", "cells": [[x, z], ...], "dir": <direction or null>, "to": "<zone>", "arrive": [x, z]}`.
+The door's cells are walked cells inside the grid. With a `dir` it takes one who walks that way ON a door cell (a mat at a
+room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked cell of the zone `to`.
+
+**A join** (a neighbour met by an edge, same area only): `{"to": "<zone>", "side": <direction>, "offset": [dx, dz]}`.
+`offset` is the other zone's origin less this one's: cell `[x, z]` here is cell `[x - dx, z - dz]` there. Walking off the
+grid on that side lands on that cell of `to`, if it is walked there. Joined grids never overlap.
+
+**A spot**: `{"id": "<zone>:<kind>:<n>", "kind": k, "cell": [x, z], "at": [x, y, z]}` and, by kind:
+
+| `kind` | what | more keys |
+|---|---|---|
+| `person` | somebody stands or sits | `facing`; `pose` when Let's Go names one |
+| `trainer` | one who challenges | `facing` |
+| `item` | a thing to find, seen or hidden | |
+| `a` | answers to A: a sign, a shelf, a can | |
+| `step` | a box that fires when stepped into | `cells`: every cell it covers |
+| `heal` | where one wakes after a heal | `facing` |
+| `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
+| `plant` | flowers and grass tufts, look only | `model` |
+
+`facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
+an id stays the same from one making to the next. `cell` of a spot may be blocked (a person behind a counter, a sign).
+
+## lights.json
+`{"format": 1, "sets": {"<name>": {"ambient": [[r, g, b], x4], "directed": [{"color": [r, g, b], "toward": [x, y, z]}, x4],
+"shadow": {"color": [r, g, b], "toward": [x, y, z]}}}}`. `toward` is the way the light travels, a unit vector in the zone's
+directions. A material picks one of the four by its light number.
