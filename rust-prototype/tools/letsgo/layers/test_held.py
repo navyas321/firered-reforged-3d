@@ -137,3 +137,14 @@ def test_a_trigger_buried_in_its_guard_s_wide_line_is_met_at_the_line():
     zones = {"z": zone("z", ["...."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"trigger:2,0": [3, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0], [3, 0]]}]}]
     assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_trigger_of_a_line_is_met_only_on_its_own_share_of_it():
+    """The game fires cell k of a line of n cells with event k * events // n (world_layer.rs lay_actors)."""
+    guards = [{"at": [x, 0], "script": "X_EventScript_GuardTriggerLeft"} for x in (1, 2)]
+    maps = {"a": place("a", ["..."], coords=guards)}
+    zones = {"z": zone("z", ["..#.."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"trigger:1,0": [2, 0], "trigger:2,0": [3, 0]},
+               "triggers": [{"events": ["trigger:1,0", "trigger:2,0"], "cells": [[1, 0], [3, 0]]}]}]
+    earlier, later = run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))])
+    assert ("a", "trigger:1,0") not in later and ("a", "trigger:2,0") in later

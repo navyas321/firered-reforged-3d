@@ -171,12 +171,12 @@ def plan_world(maps, zones, layers, held):
         grids[name] = (walked - shut, z["ledges"])
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
-    for layer in layers:  # a guard's trigger is met where his line is: a wide line buries the trigger's own cell
+    for layer in layers:  # the game fires a line's cell k with event k * events // cells (world_layer.rs lay_actors): met on its own share
         for line in layer.get("triggers", []):
-            cells = frozenset(tuple(c) for c in line["cells"])
-            for ident in line["events"]:
-                if (layer["firered"], ident) in events and tuple(layer["cells"][ident]) in cells and not cells <= grids[layer["zone"]][0]:
-                    events[(layer["firered"], ident)] = (layer["zone"], cells)
+            for e, ident in enumerate(line["events"]):
+                mine = frozenset(tuple(c) for k, c in enumerate(line["cells"]) if k * len(line["events"]) // len(line["cells"]) == e)
+                if mine and (layer["firered"], ident) in events:
+                    events[(layer["firered"], ident)] = (layer["zone"], mine)
     for layer in layers:  # a clerk or a nurse is talked to across the counter before them (world_layer.rs `counters`)
         for n in maps.get(layer["firered"], {}).get("npcs", []):
             at = layer["cells"].get("npc:%d" % n["local_id"])
