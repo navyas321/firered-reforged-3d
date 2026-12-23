@@ -154,3 +154,21 @@ def test_an_arrow_floors_five_numbers():
 def test_a_currents_numbers_are_read_as_the_arrows_not_confirmed_by_that_picture():
     spots = [{"kind": "mover", "cell": [way, 0], "way": way, "type": 1} for way in range(5)]
     assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}
+
+
+def test_a_way_in_from_any_side_reaches_what_a_ledge_cuts_off_from_the_first():
+    """Route 15: one ledge runs the whole width; the ground above is come to by the other end's join, then one jumps down."""
+    walked = {(x, y) for x in range(8) for y in range(8) if y != 3}
+    ledges = {(x, 3): (0, 1) for x in range(8)}  # jumped southwards only
+    fr = place(npcs=[npc(1, (6, 1))])
+    z = dict(zone([], walked=walked), ledges=ledges, width=8, height=8, joins=[])
+    assert checks.check(fr, z, made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == ["npc:1 at (6, 1) cannot be reached from the entrance"]
+    z["joins"] = [{"to": "made_next", "side": "east", "offset": [8, 0]}]
+    assert checks.check(fr, z, made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == []
+
+
+def test_a_way_in_by_a_door_of_the_zone_reaches_its_part_too():
+    two = {c for c in room() if c[0] != 3}
+    fr = place(npcs=[npc(1, (6, 1))])
+    door = spot("z:door:0", "warp", (6, 7), cells=[(6, 7)], to="made_house", arrive=(1, 1))
+    assert checks.check(fr, zone([door], walked=two), made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == []

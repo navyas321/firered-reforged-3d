@@ -38,6 +38,16 @@ def _across(walked, ledges, start, cell):
     return any((cell[0] + dx, cell[1] + dy) not in walked and (cell[0] + 2 * dx, cell[1] + 2 * dy) in far for dx, dy in anchors.STEPS)
 
 
+def _ways_in(zone):
+    """The zone's cells one comes in by: every door of it, and the border cells of every side it is joined on."""
+    doors = [c for s in zone["spots"] if s["kind"] == "warp" for c in s.get("cells") or [s["cell"]]]
+    edges = []
+    for side in {j["side"] for j in zone.get("joins", ())}:
+        axis, at = {"west": (0, 0), "east": (0, zone["width"] - 1), "north": (1, 0), "south": (1, zone["height"] - 1)}[side]
+        edges += [c for c in zone["walked"] | zone.get("water", set()) if c[axis] == at]
+    return doors + edges
+
+
 SIDE_OF = {(0, -1): "north", (0, 1): "south", (-1, 0): "west", (1, 0): "east"}
 
 
@@ -67,6 +77,9 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     faults += ["%s and %s stand on one cell %s" % (a["id"], b["id"], plan.cells[a["id"]])
                for i, a in enumerate(stood) for b in stood[i + 1:] if plan.cells[a["id"]] == plan.cells[b["id"]] and a["at"] != b["at"]]
     far = dict.fromkeys(beyond, 0)
+    for start in _ways_in(zone):  # one comes into a place by any of its ways, not by the first alone (a ledge lets one only down)
+        if start not in far:
+            far.update(anchors.distances(walked, start, ledges))
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]], pads) or anchors._met(far, plan.cells[e["id"]]) < anchors.FAR]
     # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
     ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
