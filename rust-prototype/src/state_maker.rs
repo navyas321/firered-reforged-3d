@@ -43,6 +43,14 @@ pub struct Recipe {
     pub starter: Option<String>,
     #[serde(default)]
     pub money: Option<u32>,
+    /// The rival's name, where a scene says it (none keeps the default).
+    #[serde(default)]
+    pub rival_name: Option<String>,
+    #[serde(default)]
+    pub coins: Option<u16>,
+    /// A Safari game under way: the balls and steps left.
+    #[serde(default)]
+    pub safari: Option<Safari>,
     /// The game's clock at this hour, 0 to 23 (`State::day_time` is seconds into the day).
     #[serde(default)]
     pub hour: Option<u8>,
@@ -60,6 +68,14 @@ pub struct Recipe {
     /// The Pokemon Center the player last healed at (the whiteout's place), by its map.
     #[serde(default)]
     pub healed_at: Option<String>,
+}
+
+/// What is left of a Safari game.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Safari {
+    pub balls: u8,
+    pub steps: u16,
 }
 
 /// One beat's effects, FireRed's own: what its scripts set, give and hide.
@@ -830,6 +846,20 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
     if let Some(money) = recipe.money {
         maker.session.state.money = money;
         maker.changes.push(format!("money {money}"));
+    }
+    if let Some(name) = &recipe.rival_name {
+        maker.session.state.rival_name = Some(name.clone());
+        maker.changes.push(format!("the rival is {name}"));
+    }
+    if let Some(coins) = recipe.coins {
+        maker.session.state.coins = coins;
+        maker.changes.push(format!("{coins} coins"));
+    }
+    if let Some(game) = &recipe.safari {
+        let state = &mut maker.session.state;
+        state.events.flag_set(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+        (state.safari_balls, state.safari_steps) = (game.balls, game.steps);
+        maker.changes.push(format!("a Safari game with {} balls and {} steps left", game.balls, game.steps));
     }
     if let Some(hour) = recipe.hour {
         if hour > 23 {
