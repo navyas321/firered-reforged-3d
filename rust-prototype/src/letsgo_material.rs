@@ -4439,6 +4439,17 @@ mod picture_turn_tests {
         assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
     }
 
+    /// `l.turn` is 1 less the half-lambert (0: facing the light). The shade tint and the highlight stepped on it as it stood, so the
+    /// tint lay on the side turned to the light (a brown wall or floor went olive) and the highlight on the side turned away.
+    #[test]
+    fn the_shade_tint_and_the_highlight_know_which_side_the_light_is_on() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for name in ["fn shade_tinted(", "fn gleam("] {
+            let body = shader.split(name).nth(1).expect(name).split("\n}\n").next().unwrap();
+            assert!(body.contains("min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open)"), "{name} {body}");
+        }
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]
