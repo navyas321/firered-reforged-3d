@@ -382,7 +382,7 @@ pub(super) fn node_facts(
     nodes: &TourNodes,
     parents: &Query<&ChildOf>,
     owners: &Query<&presentation::LetsGoScene>,
-    zones: &Query<&super::zone_scene::ZonePiece>,
+    _zones: &Query<&super::zone_scene::ZonePiece>,
     drawn: &HashSet<String>,
     camera_layers: &bevy::camera::visibility::RenderLayers,
     mesh_assets: &Assets<Mesh>,
@@ -393,25 +393,21 @@ pub(super) fn node_facts(
     on_no_gpu: &dyn Fn(AssetId<Mesh>) -> bool,
 ) -> Vec<NodeFacts> {
     let mut out = Vec::new();
-    let tags: HashSet<u64> = drawn.iter().map(|m| presentation::map_tag(m)).collect();
     for (entity, mesh, own, inherited, view, layers, plain, lg) in nodes.iter() {
         if *own == Visibility::Hidden {
             continue;
         }
         let mut at = entity;
-        let ours = loop {
+        let owner = loop {
             if let Ok(o) = owners.get(at) {
-                break drawn.contains(o.0.as_str());
-            }
-            if let Ok(piece) = zones.get(at) {
-                break tags.contains(&piece.0);
+                break Some(o.0.as_str());
             }
             match parents.get(at) {
                 Ok(p) => at = p.parent(),
-                Err(_) => break false,
+                Err(_) => break None,
             }
         };
-        if !ours {
+        if !owner.is_some_and(|m| drawn.contains(m)) {
             continue;
         }
         let mut f = NodeFacts { mesh_missing: mesh_assets.get(&mesh.0).is_none(), not_on_gpu: on_no_gpu(mesh.0.id()), ..Default::default() };
