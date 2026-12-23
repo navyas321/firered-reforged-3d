@@ -1301,6 +1301,17 @@ mod tests {
         assert_eq!((made.zones.len(), made.left), (1, Vec::<String>::new()));
     }
 
+    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn").
+    #[test]
+    fn a_world_with_a_zone_shut_all_over_is_loaded() {
+        let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
+        let made = read(&folder("shut-zone-world", &[("meadow", meadow.into())], &[])).unwrap();
+        let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
+        let meadow = world.map("meadow");
+        assert!(meadow.terrain_walkable(meadow.spawn), "its one start is walkable");
+        assert!(!meadow.terrain_walkable(Cell(1 - meadow.spawn.0, 0)), "the rest stays shut until the layer opens it");
+    }
+
     #[test]
     fn a_fault_a_zone_can_be_drawn_with_is_logged_and_the_zone_stays() {
         let room = |id: &str, rest: &str| format!(r##"{{"zone": "{id}", "kind": "room", "cells": [".#"], "heights": [[0, 0]]{rest}}}"##);
