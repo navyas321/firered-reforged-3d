@@ -716,8 +716,10 @@ pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap
 }
 
 /// FORM.md's `water` of `models/<zone>.json`: the zone's model holds a sheet over every one of its water cells.
-pub fn holds_water(folder: &Path, zone: &str) -> bool {
-    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
+pub fn holds_water(folder: &Path, zone: &str, form: Option<&str>) -> bool {
+    // (a layout with a model of its own says for itself, as `solid` reads it)
+    let read = |name: String| std::fs::read_to_string(folder.join("models").join(name)).ok();
+    let text = form.and_then(|form| read(format!("{zone}@{form}.json"))).or_else(|| read(format!("{zone}.json")));
     text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|json| json["water"].as_u64() == Some(1))
 }
 

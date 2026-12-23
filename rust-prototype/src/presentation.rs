@@ -7017,7 +7017,7 @@ pub(super) fn rebuild(
             // FORM.md's `water`: a zone whose model holds its water gets no sheet and no shore ring from the game.
             let folder = zones.as_ref().and_then(|zones| zones.0.as_ref()).map(|(folder, _)| folder);
             let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
-            let holding: Vec<&String> = drawn.iter().map(|(zone, _)| zone).filter(|zone| folder.is_some_and(|f| firered_native_prototype::world_zone::holds_water(f, zone))).collect();
+            let holding: Vec<&String> = drawn.iter().map(|(zone, _)| zone).filter(|zone| folder.is_some_and(|f| firered_native_prototype::world_zone::holds_water(f, zone, s.world.map(&id).layout_showing()))).collect();
             if !holding.is_empty() {
                 let zone_of = |x: i32, z: i32| s.world.laid.as_deref().map_or(id.as_str(), |laid| laid.file_at(&id, Cell(x, z)).0);
                 ponds.iter_mut().for_each(|(_, cells)| cells.retain(|&(x, z)| !holding.iter().any(|held| held.as_str() == zone_of(x, z))));
