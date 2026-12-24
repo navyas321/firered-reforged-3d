@@ -10,6 +10,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### What you need
 
+- Caves and rooms that Let's Go never had now have walls like its own: rock that leans and rises in steps, real ladders, and full room walls.
 - A Windows PC.
 - Your own files, all optional:
   - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.

@@ -79,3 +79,13 @@ def test_every_face_is_wound_to_be_seen_from_where_it_looks():
         u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
         cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
         assert sum(cross[i] * normal[i] for i in range(3)) > 0, quad
+
+
+def test_a_room_s_wall_tops_meet_black_and_black_lies_under_the_floor_to_the_south():
+    """D-1665: Let's Go closes a room with a black lid at the walls' top, out past the room, and lays the same black under the floor south."""
+    quads = made_rooms.lid(['###', '#.#', '#.#'], 3.0, 4, 2)
+    assert all(kind == 'lid' and len({p[1] for p, _ in c}) == 1 and n == (0, 1, 0) for _, kind, c, n in quads)
+    over = {cell for cell, _, c, _ in quads if c[0][0][1] == 3.0}
+    assert {(0, 0), (1, 0), (2, 0), (0, 2), (2, 2), (-4, 0), (6, 2), (1, -4)} <= over and (1, 1) not in over and (1, -5) not in over and (-5, 0) not in over
+    assert {cell[1] for cell, _, c, _ in quads if c[0][0][1] == -0.3} == {3, 4}
+    assert all(c[0][0][1] in (3.0, -0.3) for _, _, c, _ in quads)
