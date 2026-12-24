@@ -1032,7 +1032,7 @@ mod tests {
     fn a_keeper_is_drawn_off_her_cell_s_middle_where_her_layer_says() {
         use bevy::prelude::*;
         use crate::presentation;
-        use firered_native_prototype::world_zone::{Zone, ZonePlaces};
+        use firered_native_prototype::world_zone::{PlaceSource, Zone, ZonePlaces};
         use firered_native_prototype::{world_layer, Cell, World};
         let dir = firered_native_prototype::TestPath::new(format!("zone-keeper-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
