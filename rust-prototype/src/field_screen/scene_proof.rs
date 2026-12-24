@@ -916,6 +916,11 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
     assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
 }
 #[test]
+fn a_wild_battle_does_not_take_the_walk_as_a_script_does() {
+    assert!(met_wild(true, true));
+    assert!(!met_wild(false, true) && !met_wild(true, false) && !met_wild(false, false));
+}
+#[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
     assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
     assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
@@ -1096,6 +1101,10 @@ fn pushed(before: Option<u16>, now: Option<u16>) -> bool {
 fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
     ahead == 1 && here != 1 && !mounted
 }
+/// A battle with no script behind it: a wild one, met on a step.
+fn met_wild(idle: bool, battle: bool) -> bool {
+    idle && battle
+}
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -1130,6 +1139,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         continue;
                     }
                     let moved = place(&app) != from;
+                    // (a wild battle is fought and the line goes on: its other presses were dropped, and every later line began short)
+                    if met_wild(idle(&app), battle_on(&app)) {
+                        end_battle(&mut app, 0);
+                    }
                     let taken = !idle(&app) || battle_on(&app);
                     settled(&mut app);
                     if taken {
