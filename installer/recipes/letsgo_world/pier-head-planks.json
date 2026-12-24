@@ -1,0 +1,17 @@
+{
+  "id": "pier-head-planks",
+  "areas": [
+    "birth_island_exterior",
+    "five_island",
+    "four_island",
+    "navel_rock_exterior",
+    "one_island",
+    "seven_island",
+    "six_island",
+    "three_isle_port",
+    "two_island"
+  ],
+  "changes": "A pier that runs into a harbour house is planked up to it",
+  "gains": "No strip of lawn and bushes across the pier on the Sevii Islands",
+  "at": "2.0.2"
+}

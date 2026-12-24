@@ -3638,3 +3638,11 @@ def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     stood = lambda z: [(p['at'][0], p['at'][2], p['turn']) for p in make_zone.dressed(z, dress, ground=False) if p['model'] == 'pieces/corner.glb' and 0 < p['at'][0] < 2 and p['at'][2] < 1]
     assert stood(zone) == [(1.4, 0.6, 270)]      # a tenth proud of the slope, as a straight cut is proud
     assert stood(dict(zone, kind='town')) == [(1.5, 0.5, 270)]
+
+
+def test_no_bush_stands_on_a_house_front_at_a_pier_s_head():
+    zone = dict(zone='z', kind='town', width=5, height=2, cells=['~...~', '~###~'], walls=['     ', ' hhh '], heights=[[31] * 5, [31] * 5], floor=['gkkkg', 'ggggg'],
+                floor_kinds={'g': 'grass', 'k': 'plank'})
+    dress = dict(floor={'grass': 'pieces/floor.glb'}, wall='pieces/bush.glb')
+    assert not [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'pieces/bush.glb']
+    assert [p for p in make_zone.dressed(dict(zone, floor=['ggggg'] * 2), dress, ground=False) if p['model'] == 'pieces/bush.glb']
