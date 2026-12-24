@@ -8505,6 +8505,15 @@ def rooms_to_update(named, known, old, room_of=None):
     return named
 
 
+def rooms_remade(named, known, old, room_of, upper):
+    """`rooms_to_update`, held to the rooms this run can make: with `upper` a named room of any other kind is neither cleared nor made
+    (its files and entry stay as they are; a made zone stands in its place). Cleared and not made, its entry would name files that are gone."""
+    remade = rooms_to_update(named, known, old, room_of)
+    if remade is None or not upper:
+        return remade
+    return {r["map"] for r in rows_asked([{"map": n} for n in remade], set(), True)}
+
+
 def files_to_clear(old_rooms, remade):
     """The files only the remade rooms' old entries name: a piece a room no longer makes must not stay behind (a whole run starts empty).
     A file a kept room also names (a picture two rooms of one model share) stays."""
@@ -8572,7 +8581,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             old = load_json(os.path.join(dest, "rooms.json"))
         except (OSError, ValueError):
             old = None
-        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old, room_names(load_json(game_data.data_file("world.json", proto))))
+        remade = rooms_remade(named, [r["map"] for r in rooms_data["rooms"]], old, room_names(load_json(game_data.data_file("world.json", proto))),
+                              os.environ.get("FR3D_LETSGO_UPPER_ROOMS") == "1")
         if remade is None:
             log(f"rooms: FR3D_LETSGO_ROOMS names {sorted(set(named))}: a room this importer does not make, or no manifest to keep, so every room is made")
             old = None
