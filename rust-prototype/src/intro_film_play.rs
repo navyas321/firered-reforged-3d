@@ -1,4 +1,4 @@
-//! FireRed's intro film as it plays (D-1662; its numbers: intro_film.rs): once ahead of the launcher on an install's first start, and again
+//! FireRed's intro film as it plays (D-1662, D-1669; its numbers: intro_film.rs): ahead of the launcher at every start of the game, and again
 //! when the launcher is left alone; any key or button skips it. Its clock is real time, never the game speed's.
 
 use super::{battle_screen::Screen, launcher::Launcher, ui_tokens as t};
@@ -32,6 +32,7 @@ pub(super) fn drive(
     time: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
+    pads: Query<&Gamepad>,
     mut moved: MessageReader<bevy::window::CursorMoved>,
     gate: Option<Res<super::title_gate::TitleGate>>,
     mut film: ResMut<Film>,
@@ -45,7 +46,8 @@ pub(super) fn drive(
         film.start(&mut launcher);
         return;
     }
-    let pressed = keys.get_just_pressed().next().is_some() || buttons.get_just_pressed().next().is_some();
+    let pad = pads.iter().any(|p| p.get_just_pressed().next().is_some());
+    let pressed = pad || keys.get_just_pressed().next().is_some() || buttons.get_just_pressed().next().is_some();
     if film.playing {
         film.seconds += time.delta_secs_f64();
         if pressed || film.frame().is_some_and(|f| f >= numbers::LENGTH) {

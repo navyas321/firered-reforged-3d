@@ -929,17 +929,13 @@ fn main() {
             stand_behind_the_launcher(&mut persistence, &mut prefs);
         }
     }
-    // The intro film (intro_film_play.rs): a player's runs only; ahead of the launcher once in an install's life.
+    // The intro film (intro_film_play.rs): a player's runs only, ahead of the launcher at every start.
     let launcher_flag = args.iter().any(|a| a == "--launcher");
     let film = intro_film_play::Film {
         allowed: !qa && !launcher_flag,
-        pending: firered_native_prototype::intro_film::plays_at_start(prefs.intro_film_seen, qa, launcher_flag),
+        pending: firered_native_prototype::intro_film::plays_at_start(qa, launcher_flag),
         ..default()
     };
-    if film.pending {
-        prefs.intro_film_seen = true;
-        prefs.save();
-    }
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
     }

@@ -302,9 +302,9 @@ pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
 
-/// An install's first start opens on the film; a test run, and a run that asks for the title (`--launcher`), never does.
-pub fn plays_at_start(seen: bool, test_run: bool, launcher_flag: bool) -> bool {
-    !seen && !test_run && !launcher_flag
+/// Every start of the game opens on the film (D-1669); a test run, and a run that asks for the title (`--launcher`), never does.
+pub fn plays_at_start(test_run: bool, launcher_flag: bool) -> bool {
+    !test_run && !launcher_flag
 }
 
 #[cfg(test)]
@@ -445,13 +445,11 @@ mod tests {
     /// D-1669 (the owner): the film plays at every start of the game, not only an install's first.
     #[test]
     fn a_second_start_plays_it_again() {
-        assert!(plays_at_start(true, false, false), "a start after the one that showed it");
+        assert!(plays_at_start(false, false), "every start of a player's");
     }
 
     #[test]
     fn a_test_run_never_sees_it() {
-        assert!(plays_at_start(false, false, false), "an install's first start");
-        assert!(!plays_at_start(true, false, false), "once");
-        assert!(!plays_at_start(false, true, false) && !plays_at_start(false, false, true));
+        assert!(!plays_at_start(true, false) && !plays_at_start(false, true));
     }
 }
