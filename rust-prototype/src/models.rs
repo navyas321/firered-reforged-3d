@@ -7651,3 +7651,16 @@ pub(crate) mod mesh_handover_tests {
         assert_eq!(app.world().resource::<MeshHandover>().waiting.len(), 1);
     }
 }
+
+/// The clip a battle's Pokemon moves to its place with: running (the intro film's two sliding in), or walking (the follower at a start).
+pub(super) fn slide_clip(walking: bool, _running: bool) -> Option<u32> {
+    walking.then_some(1)
+}
+
+#[cfg(test)]
+mod film_run_tests {
+    #[test]
+    fn a_pokemon_that_slides_in_at_a_run_plays_its_run() {
+        assert_eq!((super::slide_clip(false, true), super::slide_clip(true, false), super::slide_clip(false, false)), (Some(2), Some(1), None));
+    }
+}
