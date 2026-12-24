@@ -177,6 +177,10 @@ impl Machines {
     }
 }
 
+/// A made cottage is Let's Go's room with no metatile of FireRed's: FireRed's two machines are put on it where its layer
+/// names their doors (`named`: `[FireRed x, y, zone x, z]`).
+pub fn lay_machines(_map: &mut Map, _named: &[[i32; 4]], _firered: &Map) {}
+
 /// What the scene has shown so far, for the tests and the hidden run's report: each machine's lamps and door looks (a
 /// bit set of Lamp::bit / DoorGlow::bit, index 0 the right machine), the cable cells the ball stood on, and how open
 /// each door got and how shut it got after.
@@ -531,6 +535,22 @@ mod tests {
         let mut rig = Rig { actor_data: ActorData::source(), answer: 1, facing: 2, field, core, world, actors: Actors::default(), game, state, scene: Scene::default() };
         rig.enter();
         rig
+    }
+
+    /// The made cottage's layer names two of FireRed's cells, the machines' doors: the machines are found there, and the
+    /// script's `opendoor` gets its frames to wait.
+    #[test]
+    fn a_made_cottage_has_its_machines_at_the_layers_named_doors() {
+        let world = world();
+        let firered = world.map(MAP);
+        let mut made = firered.clone();
+        (made.tiles, made.cells) = (vec![".".repeat(16); 11], vec![0; 16 * 11]);
+        assert_eq!(Machines::find(&made), None);
+        lay_machines(&mut made, &[[3, 3, 6, 4], [10, 3, 11, 4]], firered);
+        let m = Machines::find(&made).expect("the made cottage has its machines");
+        assert_eq!((m.left.door, m.right.door), (Cell(6, 4), Cell(11, 4)));
+        let mut scene = Scene::default();
+        assert_eq!((scene.door(true, Cell(11, 4), &made), scene.door(true, Cell(6, 4), &made)), (Some(DOOR_FRAMES), Some(DOOR_FRAMES)));
     }
 
     /// FireRed's scene from the first talk to the ticket, played through the runner's own parts (the script's commands, the
