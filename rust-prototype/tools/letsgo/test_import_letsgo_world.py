@@ -102,12 +102,14 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
                  warps=[dict(at=[2, 4], map='made_town', to=[1, 1])])
     upstairs = dict(place, id='made_center_2f')
     # written by their names as game() does: test_game_data.py refuses a source that spells the made data's paths out, as a reader by hand would
-    for name, made in (('world', dict(maps=[place, upstairs], respawns=[])), ('field', dict(bytes=[], labels={}, handlers=[]))):
+    meadow = dict(place, id='made_meadow', indoor=False, map_type='MAP_TYPE_ROUTE', border=[28, 29, 20, 21], tree_metatiles=[20, 21, 28, 29],
+                  tilesets=['primary/general', 'secondary/made'])
+    for name, made in (('world', dict(maps=[place, upstairs, meadow], respawns=[], metatile_attributes={})), ('field', dict(bytes=[], labels={}, handlers=[]))):
         (tmp_path / 'data' / (name + '.json')).write_text(json.dumps(made))
     dressed = []
     monkeypatch.syspath_prepend(os.path.join(os.path.dirname(stage.__file__), 'world'))
     import sinnoh_dress
-    monkeypatch.setattr(sinnoh_dress, 'make', lambda world, name, scene, log=print: dressed.append((name, sinnoh_dress.set_of(world, name)['set'])))
+    monkeypatch.setattr(sinnoh_dress, 'make', lambda world, name, scene, log=print: dressed.append((name, (sinnoh_dress.set_of(world, name) or {}).get('set'))))
 
     def read(romfs, world, say):
         with open(os.path.join(world, 'index.json'), 'w') as f:
@@ -122,13 +124,16 @@ def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_
         born = json.load(f)
     assert 'cave' in born['floor_kinds'].values() and born['walls'][0] == 'r' * 6      # born with its cell table (world/added_cells.py)
     world = os.path.join(out, 'world')
-    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['tanoby_ruins_monean_chamber.json']
+    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['made_meadow.json', 'tanoby_ruins_monean_chamber.json']
+    with open(os.path.join(world, 'zones', 'made_meadow.json')) as f:
+        open_air = json.load(f)
+    assert open_air['border'] == 'tttt' and 'border' not in born      # what FireRed draws past an open-air place's edge
     with open(os.path.join(world, 'zones', 'tanoby_ruins_monean_chamber.json')) as f:
         zone = json.load(f)
     # caves-in-daylight: an added cave is lit as a cave, not as a room
     assert (zone['kind'], zone['light'], zone['light_level']) == ('cave', 'dungeon', 0.3)
     assert zone['toward'] == dict(directed=[[0, -1, 1]] * 4, shadow=[0, -1, 1])
-    assert dressed == [('tanoby_ruins_monean_chamber', 'ruin_room')]
+    assert ('tanoby_ruins_monean_chamber', 'ruin_room') in dressed
 
 
 def test_without_brilliant_diamond_s_files_the_second_dress_is_said_to_be_left_out(tmp_path):
@@ -289,6 +294,28 @@ def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path,
     monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', 'a,c,gone')
     stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
     assert os.listdir(records) == ['b.json']
+
+
+def test_an_update_that_names_the_whole_world_makes_every_place_again_once(tmp_path, monkeypatch):
+    """A row that says "all" takes every record, though no zone file changed. The same rows handed again (a stopped run going on) keep what
+    that run has made since."""
+    out = game(tmp_path)
+    records = os.path.join(out, 'world', '.made')
+    os.makedirs(records)
+
+    def lay(*names):
+        for name in names:
+            open(os.path.join(records, name + '.json'), 'w').close()
+
+    def run(token):
+        monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', token)
+        stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+        return sorted(n for n in os.listdir(records) if n.endswith('.json'))
+    lay('a', 'b')
+    assert run('all:rows1') == []
+    lay('a')
+    assert run('all:rows1') == ['a.json']
+    assert run('all:rows2') == []
 
 
 def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_path):

@@ -117,6 +117,28 @@ def run(rom, symbols, items, out):
     return made
 
 
+# FireRed's card draws all eight in greys, in empty frames (badges.gbapal). The owner wants them in colour: each takes the main colour of its
+# gym's crest (import_letsgo_rooms.GYM_BADGES) over FireRed's own shading; the Boulder badge is a grey stone and stays; the Rainbow badge has a
+# colour to each side of its flower, as its crest does.
+BADGE_COLOURS = (None, (56, 115, 217), (250, 204, 51), None, (237, 92, 158), (230, 173, 41), (230, 71, 31), (26, 133, 117))
+PETALS = ((230, 77, 82), (89, 184, 97), (77, 140, 230), (242, 168, 56))      # top, right, bottom, left
+HEART = (250, 235, 115)
+
+
+def paint(badge, x, y, tone):
+    """The colour of the pixel (x, y) of badge 0 to 7, whose own colour is `tone`: the greys darken or lighten the badge's colour."""
+    colour = BADGE_COLOURS[badge]
+    if badge == 3:
+        dx, dy = x - 7.5, y - 7.5
+        colour = HEART if dx * dx + dy * dy < 9 else PETALS[(2 if dy > 0 else 0) if abs(dy) >= abs(dx) else (1 if dx > 0 else 3)]
+    light = sum(tone) / 3
+    if colour is None or light < 40 or light > 245:      # the grey badge, the outline and the shine stay
+        return tone
+    if light <= 180:
+        return tuple(int(c * light / 180) for c in colour)
+    return tuple(int(c + (255 - c) * (light - 180) / 90) for c in colour)
+
+
 def badges(rom, symbols, out):
     """The Trainer Card's eight badges (BUG-640ee246), <out>/1.png to 8.png, in the order they are won. FireRed keeps them in one sheet of 16 tiles a
     row, two rows (trainer_card.c DrawStarsAndBadgesOnCard): badge i is the tiles 2i, 2i + 1, 2i + 16 and 2i + 17, all in one palette."""
@@ -132,7 +154,7 @@ def badges(rom, symbols, out):
                 tile = 2 * i + x // 8 + (y // 8) * 16
                 byte = tiles[tile * 32 + (y % 8) * 4 + (x % 8) // 2]
                 n = byte >> 4 if x % 2 else byte & 15
-                row.append((0, 0, 0, 0) if n == 0 else colours[n] + (255,))
+                row.append((0, 0, 0, 0) if n == 0 else paint(i, x, y, colours[n]) + (255,))
             rows.append(row)
         (out / ('%d.png' % (i + 1))).write_bytes(png(rows))
 

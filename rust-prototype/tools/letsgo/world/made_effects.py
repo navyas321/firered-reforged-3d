@@ -132,7 +132,7 @@ def grain(made, e, slots, infos, out_dir):
         # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
         # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
         # (a card that lies flat on the floor is not cut by it)
-        if e.get('draw') != 'flat':
+        if e.get('draw') != 'flat' and not e.get('soft'):
             fade = Image.new('L', (1, cell[1]))
             fade.putdata([round(255 * min(1.0, max(0.0, (0.5 - (y + 0.5) / cell[1]) / 0.25))) for y in range(cell[1])])
             noise = ImageChops.multiply(noise, Image.merge('RGBA', [fade.resize(cell)] * 4))
@@ -143,7 +143,7 @@ def grain(made, e, slots, infos, out_dir):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
-        over = second['file'] if e.get('draw') == 'flat' else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
+        over = second['file'] if e.get('draw') == 'flat' or e.get('soft') else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
         picture.update(across=across, down=down, frames=second.get('frames') or 1)
         picture.pop('tiles', None)
     elif _shows_edges(os.path.join(out_dir, picture['file'])) and not _edges(load(os.path.join('pictures', second['file'] + '.png'), second)):
@@ -161,6 +161,33 @@ def grain(made, e, slots, infos, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
+
+
+def tables(data, r):
+    """{emitter's number: the frame table of its first picture} where that table is not the sheet's cells one after another; a
+    picture of another particle file has its table in this one's emitter (read with a stand-in for that file's picture)."""
+    import lg_particle
+    ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
+    if ids:
+        r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
+    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
+    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+
+
+def in_step(e, table):
+    """The emitter's sheet shows its cells as the file's table orders them over a particle's life (`frames_at`: a place in the
+    sheet from 0 to 1 by the share of the life gone); the game would otherwise count one cell a step and start over."""
+    picture = e.get('picture')
+    cells = picture and (picture.get('across') or 1) * (picture.get('down') or 1)
+    if not picture or cells != max(table) + 1 or picture.get('frames') != len(table) or any(k in picture for k in ('frames_at', 'play', 'fps')):
+        return
+    keys, start = [], 0
+    for end in range(1, len(table) + 1):
+        if end == len(table) or table[end] != table[start]:
+            at = (table[start] + 0.5) / cells
+            keys += [[round(start / len(table), 4), round(at, 4)], [round(end / len(table) - 0.001, 4), round(at, 4)]]
+            start = end
+    picture['frames_at'] = keys
 
 
 def make(romfs, world, log=print):
@@ -201,10 +228,15 @@ def make(romfs, world, log=print):
             shapes, more = shapes_elsewhere(os.path.join(romfs, *PARTICLES.split('/')[:-1], 'particle'), data, r, folder)
             for i, e in enumerate(laid[key]):
                 if i < len(told) and told[i]['name'] == e['name']:
+                    if told[i].get('soft'):      # the game fades this card by the scene behind it
+                        e['soft'] = told[i]['soft']
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     grain(made, e, slots, {**r['pictures'], **more}, out_dir)
-            for e in laid[key]:
+            steps = tables(data, r)
+            for i, e in enumerate(laid[key]):
                 unpack(e, out_dir)
+                if i in steps:
+                    in_step(e, steps[i])
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}

@@ -544,7 +544,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     fog.set_if_neq_fog(said_fog_at(&s, *said_fog));
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
-    sun.1 = zone.is_some() && map.indoor;
+    sun.1 = zone.is_some() && map.indoor && !map.on_the_sea();
     sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }
@@ -991,7 +991,7 @@ mod tests {
                 std::fs::create_dir_all(world.join("zones")).unwrap();
                 std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
             });
-            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().init_resource::<daynight_scene::Indoors>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
             app.update();
             let w = app.world_mut();
             w.query_filtered::<&Transform, With<presentation::SceneSun>>().single(w).unwrap().forward().as_vec3()
@@ -1009,21 +1009,26 @@ mod tests {
     #[test]
     fn a_made_zone_s_lights_are_as_strong_as_the_zone_says() {
         use crate::{daynight_scene, presentation};
-        let lights = |zone: &'static str| {
+        let lights = |zone: &'static str, inside: bool| {
             let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
                 std::fs::create_dir_all(world.join("zones")).unwrap();
                 std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
             });
-            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.insert_resource(daynight_scene::Indoors(inside));
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().init_resource::<daynight_scene::Indoors>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
             app.update();
             let w = app.world_mut();
             let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
             (sun, w.resource::<AmbientLight>().brightness)
         };
-        let full = lights("{}");
-        let cave = lights(r#"{"light_level": 0.3}"#);
-        assert!(full.0 > 0. && (cave.0 - full.0 * 0.3).abs() < 0.5, "the sun: {cave:?} against {full:?}");
-        assert!(full.1 > 0. && (cave.1 - full.1 * 0.3).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
+        // (The zone file's level is a mark now, the amount is the game's (CAVE_LEVEL), and only under a roof: design-cave-light-1223.)
+        let full = lights("{}", false);
+        assert_eq!(lights(r#"{"light_level": 0.3}"#, false), full, "a marked place under the sky keeps full light");
+        let full = lights("{}", true);
+        let cave = lights(r#"{"light_level": 0.05}"#, true);
+        let level = firered_native_prototype::daynight::CAVE_LEVEL;
+        assert!(full.0 > 0. && (cave.0 - full.0 * level).abs() < 0.5, "the sun: {cave:?} against {full:?}");
+        assert!(full.1 > 0. && (cave.1 - full.1 * level).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
     }
 
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table

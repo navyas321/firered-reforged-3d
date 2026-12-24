@@ -1,6 +1,7 @@
 """What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
+import hashlib
 import json
 import os
 import re
@@ -72,6 +73,14 @@ def merge(move, records, manifest):
                 if mask:
                     e['picture']['mask'] = mask
                 wear(e, slots)
+                if 'said' in e:      # every picture by its slot, for `lay` to join as the block says
+                    e['pictures'] = {s['slot']: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1}
+                                     for s in slots if s.get('file') and s['slot'] in (1, 2)}
+                # Further pictures that may be the card's shape (`lay` takes one where the first picture shows at its border).
+                others = [s['file'] for s in slots[1:] if s.get('file') and s.get('wrap') == ['clamp', 'clamp']
+                          and (s.get('across') or 1, s.get('down') or 1) == (1, 1)]
+                if others and not mask and 'mesh' not in e and 'trail' not in e:
+                    e['picture']['shapes'] = others
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -224,6 +233,28 @@ def mapped(img, channels):
     return Image.merge('RGBA', [Image.new('L', img.size, 255 * c) if c < 2 else stored[c - 2] for c in channels])
 
 
+def _at(keys, t, channel):
+    """A colour table's channel at `t` of the life, as the game reads its keys [t, r, g, b]: straight lines between them, the first
+    key's value ahead of it and the last one's after it; a missing table is white."""
+    if not keys:
+        return 1.0
+    for a, b in zip(keys, keys[1:]):
+        if a[0] <= t <= b[0]:
+            return a[channel] + (b[channel] - a[channel]) * ((t - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0.0)
+    return keys[0][channel] if t < keys[0][0] else keys[-1][channel]
+
+
+_SAID = set()       # the pictures Setup's log has said it of
+
+
+def two_colours(e):
+    """Whether a Let's Go emitter mixes its two colours by its picture: it has a picture, no word of its own, and a second
+    colour that differs from the first somewhere in its life (a reading: moves/FORM.md, `combine`)."""
+    if not e.get('picture') or e.get('combine') or e.get('mix') or not e.get('colour_2'):
+        return False
+    return any(abs(_at(e.get('colour'), k / 10, c) - _at(e['colour_2'], k / 10, c)) > 0.02 for k in range(11) for c in (1, 2, 3))
+
+
 def lay(files, infos, out_dir):
     """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
     alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
@@ -233,20 +264,82 @@ def lay(files, infos, out_dir):
             picture = e.get('picture')
             if not picture:
                 continue
+            if two_colours(e):      # a record with no word of its own
+                e['combine'] = 'mix'
+            mixed = e.get('combine') in ('mix', 'add')
             mask = picture.pop('mask', None)
+            shapes = picture.pop('shapes', ())
+            words, further = e.pop('said', None), e.pop('pictures', {})
             for one in (picture, picture.get('second')):
                 if one:
-                    sampled(one, infos.get(name, {}), out_dir)
+                    sampled(one, infos.get(name, {}), out_dir, mixed)
+            if words:
+                if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
+                    mask, shapes = None, ()
+                bake(e, words, further, infos.get(name, {}), out_dir)
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
+            elif shapes and shows_at_border(name, e, out_dir):
+                for later in shapes:
+                    info = infos.get(name, {}).get(later.split('-')[0])
+                    if not shows_at_border(name, {**e, 'picture': {'file': 'pictures/%s.png' % later}}, out_dir, info):
+                        shape(picture, later, info, out_dir)
+                        break
 
 
-def sampled(one, infos, out_dir):
-    """The picture `one` as the game samples it: its own copy under made/pictures where that is not as stored."""
+def bake(e, words, further, infos, out_dir):
+    """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
+    ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
+    from PIL import Image
+    from . import bd_particles
+
+    def held(one, k):
+        stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
+        info = infos.get(stem.split('-')[0])
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            image = mapped(img, info['map']) if info and info['map'] != SAME and one['file'].startswith('pictures/') else img.convert('RGBA')
+        return (stem, *bd_particles.picture_of(image, words, k))
+
+    picture = e['picture']
+    stem, ends, image = held(picture, 0)
+    layers, told = [], []
+    sliding = 'mesh' in e and 'second' in picture
+    for k in (1, 2):
+        one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
+        if not one or not any('BlendType' in name for name in words):
+            continue
+        if sliding:
+            if blends != (0, 0):
+                e['sliding_join'] = True
+            continue
+        other, more, layer = held(one, k)
+        # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
+        times = (picture.get('across', 1) / one['across'], picture.get('down', 1) / one['down'])
+        layers.append((layer, times, *(min(b, 2) for b in blends)))
+        told.append('%s%s:%d%d' % (other, more, *blends) + ('@%g,%g' % times if times != (1, 1) else ''))
+    if not ends and not layers:
+        return
+    if layers:
+        image = bd_particles.combined(image, layers)
+        ends += '-x' + hashlib.md5(' '.join(told).encode()).hexdigest()[:8]
+    rel = 'made/pictures/%s%s.png' % (stem, ends)
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    image.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
+
+
+def sampled(one, infos, out_dir, mixed=False):
+    """The picture `one` as the game samples it: its own copy under made/pictures where that is not as stored, and where two
+    colours are mixed by it and its values are not sRGB ones (a copy, not a mark: the game loads a file once, with its first
+    asker's setting, and other emitters wear the shared one)."""
     from PIL import Image
     stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
     info = infos.get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
-    if info and info['map'] != SAME:
+    data = mixed and info and info['map'] == SAME and info['fmt'] & 0xff != 6
+    if mixed and info and info['map'] == SAME and stem not in _SAID:
+        _SAID.add(stem)
+        print('  two colours by a picture stored as is: %s format 0x%04x map %s -> %s' % (stem, info['fmt'], info['map'], 'copied linear' if data else 'left as stored'))
+    if info and (info['map'] != SAME or data):
         os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
         with Image.open(os.path.join(out_dir, one['file'])) as img:
             mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
@@ -283,39 +376,52 @@ def square_ends(files, out_dir):
             if e.get('blend') == 'add':                         # added light: black shows nothing
                 alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
             width, height = alpha.size
-            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            # the picture's left end lies at the strip's head and its right end at its tail: an end the strip fades to nothing is not seen
+            keys = e['trail'].get('alpha') or [[0.0, 1.0]]
+            sides = [(0, 0, width, 1), (0, height - 1, width, height)]
+            sides += [(0, 0, 1, height)] if keys[0][1] > 0 else []
+            sides += [(width - 1, 0, width, height)] if keys[-1][1] > 0 else []
             if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
+
+
+def shows_at_border(name, e, out_dir, info=None):
+    """Whether the picture of the emitter `e` of the particle file `name` still shows at the border of a cell (as the game samples
+    it, where `info` says how it is stored)."""
+    from PIL import Image, ImageChops
+    picture = e['picture']
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        red, green, blue, alpha = (mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')).split()
+    # added or taken light: black shows nothing, where the picture's own colour is the one drawn
+    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
+        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    across, down = picture.get('across', 1), picture.get('down', 1)
+    # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
+    if '_cam' in name and alpha.getextrema()[0] >= 250:
+        return False
+    if picture.get('quarter'):                  # its cells are the picture's own, turned
+        across, down = down, across
+    width, height = alpha.width // across, alpha.height // down
+    shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+    sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+    for x in range(across):
+        for y in range(down):
+            cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
+            if any(cell.crop(side).getextrema()[1] > shows for side in sides):
+                return True
+    return False
 
 
 def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
-    from PIL import Image, ImageChops
     for name, emitters in files.items():
         for e in emitters:
             picture = e.get('picture')
             if not picture or 'mesh' in e or 'trail' in e or e.get('draw') == 'stretched':    # a streak's ends are its own shape
                 continue
-            with Image.open(os.path.join(out_dir, picture['file'])) as img:
-                red, green, blue, alpha = img.convert('RGBA').split()
-            # added or taken light: black shows nothing, where the picture's own colour is the one drawn
-            if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-                alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
-            across, down = picture.get('across', 1), picture.get('down', 1)
-            # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
-            if '_cam' in name and alpha.getextrema()[0] >= 250:
-                continue
-            if picture.get('quarter'):                  # its cells are the picture's own, turned
-                across, down = down, across
-            width, height = alpha.width // across, alpha.height // down
-            shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
-            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
-            for x in range(across):
-                for y in range(down):
-                    cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
-                    if any(cell.crop(side).getextrema()[1] > shows for side in sides):
-                        e['open_card'] = True
+            if shows_at_border(name, e, out_dir):
+                e['open_card'] = True
 
 
 def split(numbers, lets_go_has, diamond_has):
@@ -439,7 +545,36 @@ def unshaded_part(models, held, materials):
     return False
 
 
-def lacks(move, files, models, states=None, black=False, unshaded=False):
+def glint_part(models, held, materials):
+    """Whether one of the move's `models` has a part lit by a highlight table (`HighLightTableTex`): how it is looked up is not read."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if (m.get('shader') or '').startswith('Fx') and any(slot == 'HighLightTableTex' for slot, *_ in m.get('maps', ())):
+                return True
+    return False
+
+
+# Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
+# 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
+# without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# '0x..', that timeline command, which has no name, is left out.
+STAND_INS = {6: ('glint',),             # PAY DAY
+             56: ('0x8c',),             # HYDRO PUMP
+             63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
+             87: ('open',),             # THUNDER: its background clouds
+             125: ('glint',),           # BONE CLUB
+             159: ('black', 'glint')}   # SHARPEN
+
+
+def leave_out(move, models, names):
+    """Takes the models `names` out of `models` and out of the move: their `model` steps and every step on their handles."""
+    handles = {s.get('handle') for s in move['steps'] if s['do'] == 'model' and s['file'] in names}
+    for name in names:
+        models.pop(name, None)
+    move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
+
+
+def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
@@ -447,6 +582,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False):
         out.add('a black part with no picture')
     if unshaded:
         out.add('a lit part whose shade table is not read')
+    if glinting:
+        out.add('a part whose highlight table is not read')
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
@@ -482,6 +619,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False):
                 out.add('a mesh whose picture tiles')
             if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
                 out.add('a sliding mesh of that blend')
+            if e.get('sliding_join'):
+                out.add('a sliding mesh of that join')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
@@ -756,9 +895,20 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        stood = STAND_INS.get(number, ())
+        made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
+        if 'open' in stood:         # drawn as nothing, its place kept: a child names its parent by place
+            for emitters in made['files'].values():
+                for e in emitters:
+                    if e.pop('open_card', False):
+                        e['draw'] = 'none'
+        if 'black' in stood:
+            leave_out(made['move'], made['models'], [n for n in made['models']
+                                                     if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:

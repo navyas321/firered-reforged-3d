@@ -100,7 +100,7 @@ def added(world, data, say):
     import alias
     import wall_kinds
     from added import copy, make as maker_of_added
-    from world import added_cells
+    from world import added_cells, skirt
     from world.read import light_keys
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
@@ -123,6 +123,14 @@ def added(world, data, say):
     faults = maker_of_added.write(world, [maps[name] for name in lacking], {'floor': 'ground', 'light': 'room'}, field, rooms, heals)
     with open(os.path.join(world, 'lights.json'), encoding='utf-8') as f:
         sets = json.load(f)['sets']
+    open_air = []
+    for name in lacking:
+        path = os.path.join(world, 'zones', name + '.json')
+        if name not in rooms and os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                if json.load(f)['kind'] in ('town', 'route'):
+                    open_air.append(maps[name])
+    topped = wall_kinds.tops(open_air)      # the tiles of a mass of rock's flat top, by these places' own cells
     for name in lacking:      # each added place: the light of its kind, and what FireRed draws on each blocked cell of an open-air one (the maker's edges)
         path = os.path.join(world, 'zones', name + '.json')
         if not os.path.isfile(path):
@@ -132,6 +140,9 @@ def added(world, data, say):
         zone.update(light_keys(zone['kind'], sets))
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+            zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
+        if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
+            zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
             zone = added_cells.applied(maps[name], zone)
         with open(path, 'w', encoding='utf-8') as f:
@@ -229,12 +240,25 @@ UNDRESSED = "world: step 5 of 5: The added places keep Let's Go's look (no Brill
 
 def forget(world, areas):
     """The places an update's recipe row names (`areas`: zone names with commas; installer/src/install.rs `world_areas`) are made again: their
-    records go. The maker takes every other place a record holds as it is, unless its zone file, what the layers ask of it or make_zone.MADE
-    changed."""
-    for name in filter(None, (areas or '').split(',')):
-        record = os.path.join(world, '.made', name + '.json')
+    records go. "all:<rows>" drops every record, once for those rows: a stopped run of the same rows keeps what it has made. The maker takes
+    every other place a record holds as it is, unless its zone file, what the layers ask of it or make_zone.MADE changed."""
+    records = os.path.join(world, '.made')
+    names = list(filter(None, (areas or '').split(',')))
+    if (areas or '').startswith('all:'):
+        mark = os.path.join(records, 'forgot')
+        if os.path.isfile(mark):
+            with open(mark) as f:
+                if f.read() == areas:
+                    return
+        os.makedirs(records, exist_ok=True)
+        names = [n[:-5] for n in os.listdir(records) if n.endswith('.json')]
+    for name in names:
+        record = os.path.join(records, name + '.json')
         if os.path.isfile(record):
             os.remove(record)
+    if (areas or '').startswith('all:'):
+        with open(mark, 'w') as f:
+            f.write(areas)
 
 
 @claimed()

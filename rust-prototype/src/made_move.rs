@@ -123,7 +123,7 @@ pub struct Picture {
     pub across: u32,
     pub down: u32,
     pub frames: u32,
-    /// Its values are not sRGB ones (a mask, which is its own alpha).
+    /// Its values are not sRGB ones.
     #[serde(default)]
     pub linear: bool,
     /// Brilliant Diamond: the picture's across runs along the quad's length (a stretched particle; a reading).
@@ -262,7 +262,7 @@ pub struct Emitter {
     #[serde(rename = "loop")]
     pub again: bool,
     pub colour: Vec<[f32; 4]>,
-    /// The other end a mask picture mixes towards where it is dark (guessed from the games' two-channel masks).
+    /// The other end the picture mixes towards where it is dark (Let's Go: mixed by the picture, a reading).
     pub colour_2: Vec<[f32; 4]>,
     /// Brilliant Diamond: its shader mixes the two colours by the picture, whatever the picture is.
     pub mix: bool,
@@ -326,6 +326,8 @@ pub struct Emitter {
     pub radial: f32,
     pub orbit: [f32; 3],
     pub speed_share: Option<f32>,
+    /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
+    pub soft: Option<f32>,
 }
 
 /// How a particle's picture and its two colours make its colour.
@@ -832,6 +834,19 @@ impl Made {
     pub fn hurts_target(&self, turn: u8) -> bool {
         let (from, to) = self.span(turn);
         self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
+    }
+
+    /// How far the target of `move_id` is pushed back at `frame`, in shares of its own size: 0 for a move not in `PUSHES`. Each
+    /// `knock_back` on it is a hit: out almost at once, held, and a slide back to its place.
+    pub fn push(&self, move_id: &str, turn: u8, frame: f32) -> f32 {
+        let Some(&(_, far)) = PUSHES.iter().find(|p| p.0 == move_id) else { return 0. };
+        let (from, to) = self.span(turn);
+        let at = |s: f32| {
+            let back = s - PUSH_OUT - PUSH_HELD;
+            if s < 0. { 0. } else if s < PUSH_OUT { s / PUSH_OUT } else if back < 0. { 1. } else { (1. - back / PUSH_BACK).max(0.) }
+        };
+        let hits = self.steps.iter().filter(|s| s.who == 1 && s.what == "knock_back" && s.at >= from && s.at <= to);
+        far * hits.map(|s| at((frame - s.at) / self.rate)).fold(0., f32::max)
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
@@ -1505,7 +1520,9 @@ impl Made {
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
-                _ => (Combine::Mix, e.mix || e.picture.as_ref().is_some_and(|p| p.linear)),
+                // No word: a Let's Go file made earlier. Its second colour is used whatever its picture is stored as (`linear` says
+                // how the picture's numbers are stored, nothing else). Brilliant Diamond's files say their word.
+                _ => (Combine::Mix, e.mix || !self.screen || e.picture.as_ref().is_some_and(|p| p.linear)),
             };
             let second = (used && !e.colour_2.is_empty())
                 .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i] * over[i]))
@@ -1612,6 +1629,15 @@ pub fn install(assets: &std::path::Path) {
 pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
     MADE.get().filter(|_| !charging).and_then(|m| m.get(move_id))
 }
+
+/// The moves whose target is pushed back and returns, each with how far as a share of its size (D-1682, "Copy it"): seen in footage of the
+/// real games, reports\move-references-1224.md (JUMP KICK about 0.4 of the body's width; DOUBLE KICK a quarter of that on each hit; TAKE DOWN
+/// a stagger). MEGA KICK, BODY SLAM and HEADBUTT show none there. A move comes in only when footage shows its push.
+pub const PUSHES: [(&str, f32); 3] = [("MOVE_JUMP_KICK", 0.4), ("MOVE_DOUBLE_KICK", 0.1), ("MOVE_TAKE_DOWN", 0.15)];
+/// Seconds of a push: out (within 2 frames of 60), held, and the slide back.
+const PUSH_OUT: f32 = 2. / 60.;
+const PUSH_HELD: f32 = 0.3;
+const PUSH_BACK: f32 = 0.18;
 
 #[cfg(test)]
 mod tests {
@@ -1802,6 +1828,20 @@ mod tests {
         assert!((half.weight * half.weight - 0.5).abs() < 1e-6 && (half.zoom * half.zoom - 0.9).abs() < 1e-6 && half.turn == 1.);
         let still = Feedback::NEUTRAL.over(0.5);
         assert_eq!((still.zoom, still.turn, still.bright, still.contrast, still.saturation, still.hue, still.weight), (1., 0., 1., 1., 1., 0., 0.));
+    }
+
+    /// D-1682: a JUMP KICK's target is out of its place at the hit and back at it at the end; a MEGA KICK's never leaves it.
+    #[test]
+    fn a_jump_kick_pushes_its_target_back_and_a_mega_kick_does_not() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":9,"to":9,"do":"knock_back","who":1}]},"files":{}}"#;
+        let made = Made::parse(text).expect("the made-up move reads");
+        let far = |id: &str, frame: f32| made.push(id, 0, frame);
+        assert_eq!(far("MOVE_JUMP_KICK", 8.), 0., "not before the hit");
+        assert_eq!(far("MOVE_JUMP_KICK", 12.), 0.4, "at the hit");
+        assert_eq!(far("MOVE_JUMP_KICK", 26.), 0.4, "held");
+        assert_eq!(far("MOVE_JUMP_KICK", 45.), 0., "back in its place");
+        assert_eq!(far("MOVE_DOUBLE_KICK", 12.), 0.1);
+        assert!((0..90).all(|f| far("MOVE_MEGA_KICK", f as f32) == 0.), "MEGA KICK shows no push");
     }
 
     #[test]
@@ -2947,7 +2987,32 @@ mod tests {
         )
         .expect("the made-up move reads");
         let born = m.sprites(0., anchor);
-        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, None, Some([1., 0., 0.])]);
+        // (The third now takes it too: a Let's Go file with two colours mixes them however its picture is stored; `linear` says only how
+        // the picture's numbers are stored. design-two-colour-effects-1223.)
+        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, Some([1., 0., 0.]), Some([1., 0., 0.])]);
+        assert_eq!(born[2].combine, Combine::Mix);
+    }
+
+    #[test]
+    fn a_lets_go_particle_with_two_colours_mixes_them_however_its_picture_is_stored() {
+        let two = |game: &str, more: &str| {
+            let text = r#"{"format":1,"move":{GAME"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"colour":[[0,1,1,0]],MORE"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#;
+            Made::parse(&text.replace("GAME", game).replace("MORE", more)).expect("the made-up move reads").sprites(0., anchor)[0].second
+        };
+        let second = r#""colour_2":[[0,1,0,0]],"#;
+        assert_eq!(two("", second), Some([1., 0., 0.]));
+        assert_eq!(two(r#""game":"bdsp","#, second), None);      // Brilliant Diamond says its word: without one nothing is assumed
+        assert_eq!(two("", ""), None);
+        // A move mixed already (EMBER's, FLAMETHROWER's and WATER GUN's kind: two colours, a picture whose values are not sRGB ones) is
+        // drawn the same with the word as without it.
+        let drawn = |word: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,WORD"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}}]}}"#;
+            let born = Made::parse(&text.replace("WORD", word)).expect("the made-up move reads").sprites(0., anchor);
+            (born[0].rgba, born[0].second, born[0].combine)
+        };
+        assert_eq!(drawn(""), drawn(r#""combine":"mix","#));
     }
 
     #[test]

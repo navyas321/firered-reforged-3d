@@ -677,6 +677,9 @@ pub struct Map {
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
     pub heights: Vec<f32>,
+    /// A zone's own cameras of its parts (riding::PlaceCamera).
+    #[serde(default)]
+    pub cameras: Vec<riding::PlaceCamera>,
     #[serde(skip)]
     pub arenas: Arenas,
     /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
@@ -1046,6 +1049,7 @@ impl Map {
             warp_doors: Vec::new(),
             source: String::new(),
             heights: Vec::new(),
+            cameras: Vec::new(),
             arenas: Arenas::default(),
             door_faces: Vec::new(),
             joined: Vec::new(),
@@ -1073,8 +1077,13 @@ impl Map {
     /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
     /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
     pub fn closed_over(&self) -> bool {
-        self.indoor
+        (self.indoor && !self.on_the_sea())
             || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
+    }
+    /// A dock or a ship's deck: FireRed's map type calls it a room, but it holds the sea, and a gym's pool is not the sea.
+    pub fn on_the_sea(&self) -> bool {
+        const MB_OCEAN_WATER: u16 = 0x15;
+        self.indoor && self.behaviors.contains(&MB_OCEAN_WATER) && !self.tilesets.get(1).is_some_and(|t| t.ends_with("_gym"))
     }
     /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
     /// doorway keeps a tall Pokemon out).
@@ -1431,6 +1440,7 @@ impl Map {
             connections: vec![],
             source: String::new(),
             heights: vec![],
+            cameras: vec![],
             arenas: Default::default(),
             door_faces: vec![],
             joined: vec![],
@@ -2565,6 +2575,24 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// outdoors-all-have-sky (BUG-3a6e2412), OWNER: "Why is there no sky even th ur outdoors? See if any other areas have this issue and fix".
+    /// Every map of FireRed: the game takes it as under the sky exactly where the place is drawn out of doors.
+    #[test]
+    fn every_place_out_of_doors_has_the_sky() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        // Out of doors though FireRed's map type calls them a room (docks, the ship's deck, the roofs), or a cave type (Ember's summit).
+        let also = ["SSAnne_Exterior", "SSAnne_Deck", "OneIsland_Harbor", "TwoIsland_Harbor", "ThreeIsland_Harbor", "FourIsland_Harbor", "FiveIsland_Harbor",
+            "SixIsland_Harbor", "SevenIsland_Harbor", "NavelRock_Harbor", "BirthIsland_Harbor", "CeladonCity_Condominiums_Roof",
+            "CeladonCity_DepartmentStore_Roof", "TrainerTower_Roof", "MtEmber_Summit"];
+        let (mut dark, mut bright) = (Vec::new(), Vec::new());
+        for m in &world.maps {
+            let want = m.outdoors() || also.contains(&m.source.as_str());
+            let got = !m.closed_over() || rooms::under_sky(m);
+            if want && !got { dark.push(m.source.clone()); }
+            if got && !want { bright.push(m.source.clone()); }
+        }
+        assert!(dark.is_empty() && bright.is_empty(), "out of doors and taken as indoors: {dark:?}; indoors and taken as open: {bright:?}");
+    }
     #[test]
     fn money_is_the_sign_and_the_grouped_number() {
         assert_eq!(thousands(1240), "1,240");
@@ -2925,8 +2953,9 @@ mod tests {
             let free: Vec<u64> = all.iter().filter(|n| n["flag"] == "0").map(id).collect();
             assert_eq!(m.npcs.iter().map(|n| u64::from(n.local_id)).collect::<Vec<_>>(), free, "{}", m.id);
             flagged += all.len() - free.len();
-            // (FireRed's objects: the game's own people, which have conditions of their own, are not in the world's file.)
-            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| o.when.is_empty()).map(|o| u64::from(o.local_id)).collect();
+            // (FireRed's objects: the game's own people are not in the world's file.)
+            let own = |local: u16| crate::own_scenes::file().people.iter().any(|p| p.map == m.id && p.local_id == local);
+            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| !own(o.local_id)).map(|o| u64::from(o.local_id)).collect();
             assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
         }
         assert!(flagged > 100, "{flagged}");
@@ -5395,19 +5424,22 @@ mod tests {
     /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
     #[test]
     fn the_stores_lift_and_the_hideouts_lift_ride_the_one_mechanism() {
-        lifts_ride(world());
+        lifts_ride(world(), [Cell(13, 4), Cell(22, 4)]);
     }
 
     #[test]
     fn the_lifts_ride_from_and_to_floors_laid_on_made_zones() {
         let floors = ["celadon_dept_store_1f", "celadon_dept_store_4f", "celadon_dept_store_5f", "rocket_hideout_b2f", "rocket_hideout_b4f",
             // The cars too: the made world lays each as a place of FireRed's grid (layers/added), and its doors must still lead out.
-            "celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator"];
-        lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)));
+            "celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator",
+            // Every floor the rides below end on: a place no zone holds is not in a laid world (D-1666).
+            "silph_co_1f", "silph_co_3f", "silph_co_11f"];
+        // Laid a cell further on, the player comes out on the zone's own door: the script's (13, 3) and (22, 3), moved with the floor.
+        lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)), [Cell(14, 4), Cell(23, 4)]);
     }
 
     /// The scripts' own floor cells are FireRed's: on a laid floor they are moved as the field moves them (`World::zone_cell`).
-    fn lifts_ride(world: World) {
+    fn lifts_ride(world: World, [to_11f, to_1f]: [Cell; 2]) {
         use crate::field::{Data as FieldData, Host, Step, Vm};
         let (field, core, actors) = (FieldData::source(), crate::core::Data::source(), crate::actors::Data::source());
         let mut state = crate::core::State::new(&core, 1, 2);
@@ -5491,13 +5523,13 @@ mod tests {
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 0), 1);
         assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 14, "11F is floor 14 of the name table");
         leave(&mut game);
-        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 4)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp (13, 3), whose door the player steps out of to the south");
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", to_11f), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp (13, 3), whose door the player steps out of to the south");
         state.events.flag_clear(0x02);
         let mut game = enter("silph_co_11f", silph);
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
         assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 4);
         leave(&mut game);
-        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 4)));
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", to_1f));
         state.events.flag_clear(0x02);
         let mut game = enter("silph_co_1f", silph);
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);

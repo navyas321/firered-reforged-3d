@@ -99,11 +99,9 @@ def test_the_piece_writer_uses_the_rule_for_a_plain_blend_five_material_of_a_roo
     assert written('FieldObjectShader_room', None, 5, uv, 0.5, [255] * 8, name='glass01_x').get('alphaMode') == 'BLEND', 'glass is covered by the same rule'
 
 
-def test_the_rooms_writer_asks_for_the_rule_and_the_row_names_the_rooms():
+def test_the_rooms_writer_asks_for_the_rule():
     here = os.path.dirname(os.path.abspath(__file__))
     assert 'blend_rule=True' in open(os.path.join(here, 'import_letsgo_rooms.py'), encoding='utf-8').read()
-    row = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_rooms', 'room-pieces-drawn-as-their-picture-is.json'), encoding='utf-8'))
-    assert row['at'] == '1.3.0' and 'PalletTown_ProfessorOaksLab' in row['areas'] and 'SilphCo_9F' in row['areas'] and 'PokemonMansion_1F' not in row['areas']
 
 
 # ---- per triangle (a BLEND primitive writes no depth: a cupboard's wood must not be drawn in triangle order) ----

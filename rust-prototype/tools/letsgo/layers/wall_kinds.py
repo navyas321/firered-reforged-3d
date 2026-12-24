@@ -64,11 +64,74 @@ PATHS = {'primary/general': {0x0dc, 0x0e4, 0x0d4, 0x0db, 0x0dd, 0x0d5, 0x0e3, 0x
 SECONDARY = 640      # the first metatile number of a map's second tileset
 
 
+TOP_BESIDE, TOP_CELLS = 2, 20      # a rock tile is a top when at most 2 in 100 of its 20 or more cells lie beside a walked or water cell
+WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15)
+
+
+def _rock(place, index):
+    """(tileset, metatile) of cell `index` where FireRed's lists call its tile rock, else None."""
+    mid, tilesets = place['cells'][index] & METATILE, place.get('tilesets') or ()
+    second = mid >= SECONDARY
+    if len(tilesets) <= second:
+        return None
+    key = tilesets[second], mid
+    return key if mid in (place.get('stone_metatiles') or ()) or LOOKED_AT.get(key) == 'r' else None
+
+
+def tops(places):
+    """{(tileset, metatile)}: the tiles FireRed draws the flat top of a mass of rock with: rock that all but never lies beside a walked or water
+    cell of `places`, so it is the inside of the mass."""
+    seen, beside = {}, {}
+    for place in places:
+        tiles, cells = place.get('tiles'), place.get('cells')
+        if not (tiles and cells):
+            continue
+        w, h = len(tiles[0]), len(tiles)
+        behaviors = place.get('behaviors') or [0] * len(cells)
+        open_ = lambda x, z: 0 <= x < w and 0 <= z < h and ((cells[z * w + x] >> 10) & 3 == 0 or behaviors[z * w + x] in WET_BEHAVIOURS)
+        for z in range(h):
+            for x in range(w):
+                key = _rock(place, z * w + x)
+                if key is None or open_(x, z):
+                    continue
+                seen[key] = seen.get(key, 0) + 1
+                beside[key] = beside.get(key, 0) + any(open_(x + a, z + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    return {key for key, n in seen.items() if n >= TOP_CELLS and 100 * beside[key] <= TOP_BESIDE * n}
+
+
+def top_rows(place, cells, found):
+    """Rows like the zone's `cells`: 'T' on a shut cell of one of the top tiles `found`, else ' '."""
+    width = len(cells[0])
+    return [''.join('T' if c == '#' and _rock(place, z * width + x) in found else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def path(place, index):
     """Whether FireRed draws a path on cell `index` of the place."""
     mid, tilesets = place['cells'][index] & METATILE, place.get('tilesets') or ()
     second = mid >= SECONDARY
     return len(tilesets) > second and mid - SECONDARY * second in PATHS.get(tilesets[second], ())
+
+
+WATER_TERRAIN, TERRAIN_AT, PRIMARY = 2, 9, 640      # a metatile's attribute word: its terrain's bits; the metatiles of a map's first tileset
+BORDER_KINDS = {'t': 't', 'b': 'b', 'f': 'f', 'r': 'r', 'w': '~'}      # a rock in water is the sea; a house front, a sign or a path is ground
+
+
+def border(place, attributes):
+    """FireRed's border block of a place (four metatiles, two by two, in row order) as four letters: 't' tree, 'b' hedge, 'f' fence, 'r' rock, as
+    the walls name them; '~' water; '.' ground. `attributes`: world.json `metatile_attributes`. None where the place has no 2 x 2 block."""
+    block, tilesets = place.get('border') or (), place.get('tilesets') or ()
+    if len(block) != 4:
+        return None
+    out = ''
+    for word in block:
+        mid = word & METATILE
+        kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
+        words = attributes.get(tilesets[int(mid >= PRIMARY)], ()) if len(tilesets) > int(mid >= PRIMARY) else ()
+        at = mid - PRIMARY * int(mid >= PRIMARY)
+        if not kind and at < len(words) and (words[at] >> TERRAIN_AT) & WATER_TERRAIN:
+            kind = 'w'
+        out += BORDER_KINDS.get(kind, '.')
+    return out
 
 
 def of(place, cells):

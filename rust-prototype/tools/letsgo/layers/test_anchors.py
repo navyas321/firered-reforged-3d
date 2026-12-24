@@ -344,6 +344,26 @@ def test_a_person_never_stands_in_let_s_go_s_furniture():
     assert cells["npc:1"] not in ((2, 3), (3, 3), (4, 3)), "a cell another holds is not taken"
 
 
+def test_nobody_stands_in_a_pillar_of_a_wall_that_is_opened():
+    """The Cinnabar Gym's scientist stood in the front wall left of the door: a pillar cell the zone opens, walked, and no floor."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."} | {(3, 3)}
+    furniture = [{"name": "room_base/pillar/concrete/concrete5", "cells": [[3, 3]]}]
+    cells = {"npc:1": (3, 3)}
+    assert anchors.off_furniture(place(npcs=[npc(1, (3, 3))], tiles=[[0] * 8] * 5), cells, walked, grid, furniture, (1, 1)) == ["npc:1"]
+    assert cells["npc:1"] in walked - {(3, 3)}
+
+
+def test_nobody_stands_in_a_wall_piece_of_a_cell_that_is_opened():
+    """The Cinnabar Gym's stage wall and seats wall: cells the zone opens for FireRed's way, where the wall's own piece still stands."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."} | {(3, 3)}
+    furniture = [{"name": "room_base/wall/stage_wall/stage_wall_1", "cells": [[3, 3]]}]
+    cells = {"npc:1": (3, 3)}
+    assert anchors.off_furniture(place(npcs=[npc(1, (3, 3))], tiles=[[0] * 8] * 5), cells, walked, grid, furniture, (1, 1)) == ["npc:1"]
+    assert cells["npc:1"] in walked - {(3, 3)}
+
+
 def test_a_guard_firered_puts_behind_a_counter_stands_behind_let_s_go_s():
     behaviors = [0] * 64
     behaviors[3 * 8 + 3] = anchors.COUNTER
@@ -533,3 +553,43 @@ def test_one_a_script_walks_stands_where_the_player_talking_to_him_is_seen_past_
     cells = {"npc:4": (2, 1), "npc:5": (4, 1)}
     assert anchors.unhidden(fr, cells, walked, furniture, {4}) == ["npc:4"]
     assert cells == {"npc:4": (1, 1), "npc:5": (4, 1)}, "the nearest place left of him; one no script walks stays"
+
+
+def test_a_gym_leader_on_a_spot_by_the_door_goes_to_the_one_at_the_back():
+    """Celadon: the gym's two south-facing person spots are at the back and by the entrance; Erika was left standing by the entrance."""
+    spots = [{"id": "z:person:0", "kind": "person", "cell": [4, 1], "facing": "south"}, {"id": "z:person:1", "kind": "person", "cell": [4, 8], "facing": "south"}]
+    floor = {(x, y) for x in range(1, 7) for y in range(1, 10)}
+    fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_ERIKA")], tiles=[[0] * 8] * 11)
+    cells = {"npc:1": (4, 8)}
+    assert anchors.leaders(fr, cells, spots, floor) == {"npc:1": "z:person:0"} and cells["npc:1"] == (4, 1)
+
+
+def test_a_clipboard_that_is_a_letter_on_the_table_lies_on_let_s_go_s_paper():
+    """BUG-893e1a13, Saffron's house: FireRed's letter is a clipboard object on a sign's cell; ours stood as a lit tablet on the bare floor."""
+    fr = place(npcs=[dict(npc(4, (5, 4), graphics="OBJ_EVENT_GFX_CLIPBOARD"), script="0x0")], signs=[{"at": [5, 4]}], tiles=[[0] * 8] * 6)
+    spots = [{"id": "z:object:0", "kind": "object", "cell": [7, 5], "at": [7.32, 0.65, 5.2], "model": "obj_paper01.gfbmdl"}]
+    cells = {"npc:4": (4, 5)}
+    assert anchors.papers(fr, cells, spots) == {"npc:4": [7.32, 0.65, 5.2]} and cells["npc:4"] == (7, 5)
+    cells = {"npc:4": (4, 5)}
+    assert anchors.papers(fr, cells, []) == {} and cells["npc:4"] == (4, 5), "a room with no paper keeps it where it was"
+
+
+def test_nobody_is_laid_on_a_step_trigger_s_cell():
+    """Route 24's Rocket stood on a cell of the trigger FireRed has beside him: that cell could not be stepped on (BUG-e85fd384)."""
+    place = {"npcs": [{"local_id": 1, "at": [3, 1]}, {"local_id": 2, "at": [1, 1]}], "coords": [{"at": [2, 1]}, {"at": [1, 1]}]}
+    cells = {"npc:1": (2, 1), "npc:2": (1, 1)}
+    grid = ["#####", "#...#", "#...#", "#####"]
+    walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    moved = anchors.off_lines(place, cells, walked, grid, [{"cells": [(2, 1), (1, 1)]}], (1, 2))
+    assert moved == ["npc:1"] and cells["npc:2"] == (1, 1), "who FireRed has on the trigger stays"
+    assert cells["npc:1"] == (3, 1), "the nearest floor off the line"
+
+
+def test_nobody_is_laid_behind_a_made_tree():
+    """Vermilion's sailor stood one cell north of a fir, only his cap seen (BUG-a0bc4907); a cut tree laid as a person stays."""
+    place = {"npcs": [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_SAILOR"}, {"local_id": 2, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_CUT_TREE"}]}
+    cells = {"npc:1": (2, 1), "npc:2": (3, 1)}
+    grid = ["#####", "#...#", "#...#", "#####"]
+    walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    moved = anchors.off_lines(place, cells, walked, grid, [], (1, 2), trees=[(2, 2), (3, 2)])
+    assert moved == ["npc:1"] and cells["npc:1"] == (1, 1) and cells["npc:2"] == (3, 1)

@@ -184,6 +184,19 @@ def stops(field, label):
     return None
 
 
+def posted(field, label):
+    """Who a map's on-load script stands elsewhere while a flag is not set: {local id: (x, z)}."""
+    if label not in field["labels"]:
+        return {}
+    data, names, flag, out = bytes(field["bytes"]), [h.replace("ScrCmd_", "") for h in field["handlers"]], None, {}
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name == "checkflag":
+            flag = arg(0)
+        elif name == "call_if" and flag and arg(0, 1) == 0:
+            out.update({a(0): (a(2), a(4)) for inner, a in _block(data, names, arg(1, 4)) if inner == "setobjectxyperm"})
+    return out
+
+
 def opened(field, label, walked, doors=()):
     """What a map's on-load script shuts and opens: {cell: what is true when it is open}: a flag ({"flag", "set"}), a variable
     ({"var", "op", "value"}) or trainers beaten ({"trainers"}: a count the script makes of them). `walked`: the template's walked cells.
@@ -356,6 +369,18 @@ def _after(start, moved):
     return (x, z)
 
 
+def _floor_side(side, lines, came, walked):
+    """FireRed's side of the player, or, where the made room has no floor there beside any cell of the line (Silph 11F is drawn the other way
+    round), the side nearest to where the one who comes stands. None: no side holds every cell."""
+    holds = lambda d: all((x + d[0], z + d[1]) in walked for x, z in lines)
+    if not lines or any((x + side[0], z + side[1]) in walked for x, z in lines):      # (a line's cells may run different scripts: one that holds is enough)
+        return side
+    sides = [d for d in STEPS.values() if holds(d)]
+    if not sides or not came:
+        return None
+    return list(min(sides, key=lambda d: (abs(lines[0][0] + d[0] - came[0]) + abs(lines[0][1] + d[1] - came[1]), d)))
+
+
 CAMERA = 127  # the actor that is the screen itself: it pans from where it is, no start to lay
 
 
@@ -419,13 +444,16 @@ def lay(found, place, zone, plan, rows=()):
             ground = walked | zone.get("water", set())
         for start, end in pairs:
             a = _laid(start, events, plan, walked)
-            if walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
+            stays = tuple(end) == tuple(start)  # up and down again (the Day Care man): he stays on his cell, shut or not
+            if stays and a is not None:
+                b = a
+            elif walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
             else:
                 b = _laid(end, events, plan, walked)
             if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
-            if b is not None and b not in ground:
+            if b is not None and b not in ground and not stays:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:
                 faults.append(label + " ends near no anchor: a hand row")
@@ -441,7 +469,9 @@ def lay(found, place, zone, plan, rows=()):
         for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
             sides = {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in triggers if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
             if walk["actor"] != PLAYER and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
-                laid["beside"] = list(sides.pop())  # he comes to the player: his end from the player's cell, wherever on the line that is
+                laid["beside"] = _floor_side(list(sides.pop()), [c for c in (_laid(t, events, plan, walked) for t in triggers) if c], _laid(pairs[0][0], events, plan, walked), walked)  # he comes to the player: his end from the player's cell, wherever on the line that is
+                if not laid["beside"]:
+                    del laid["beside"]
                 break
         out.append(laid)
     named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None])

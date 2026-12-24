@@ -1,9 +1,0 @@
-{
-  "id": "lab-computer-is-no-staircase",
-  "areas": [
-    "PalletTown_ProfessorOaksLab"
-  ],
-  "changes": "A computer or other device is never a part made mostly of stair, fence, wall or floor materials: Oak's Lab drew the steps and railing of its machine's platform as its computer, and now draws a real computer",
-  "gains": "Oak's Lab's computer a computer, not a staircase with loose wedges",
-  "at": "1.2.2"
-}

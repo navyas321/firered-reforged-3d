@@ -1,9 +1,0 @@
-{
-  "id": "counters-are-roofed-from-end-to-end",
-  "areas": [
-    "CeladonCity_DepartmentStore_3F"
-  ],
-  "changes": "A counter laid in a run is whole pieces side by side; the Celadon Department Store's third floor counter was a bay with its top plus a second cell of open floor behind a partition, so laid along a run every second cell was a box with no top. The counter is cut to its roofed part: the open end is left off, and the straight bar cut from it has its whole top.",
-  "gains": "The third floor counters of Celadon's Department Store are roofed all along instead of every second cell open",
-  "at": "1.3.1"
-}

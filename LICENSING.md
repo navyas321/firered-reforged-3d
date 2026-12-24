@@ -25,7 +25,6 @@ Shares of lines last changed by each author, from `git blame` on commit 5e81c9a 
 | `rust-prototype/shaders` | 253 | 100% | 0% |
 | `installer` (Setup) | 4,139 | 100% | 0% |
 | `.github` (checks and releases) | 225 | 100% | 0% |
-| `letsgo-pipeline` | 2,210 | 0% | 100% |
 | `tools` (at the top: the earlier Remaster's scripts) | 2,691 | 0% | 100% |
 
 ## Other projects' folders
