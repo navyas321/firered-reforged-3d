@@ -20,6 +20,8 @@ const CAP: u32 = 30_000;
 struct Changes {
     flags: std::collections::BTreeMap<u16, bool>,
     vars: std::collections::BTreeMap<u16, u16>,
+    /// The Pokemon of each battle that began, with its level.
+    battles: Vec<String>,
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -63,7 +65,7 @@ fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
     // (the first 0x20 flags are a map's own and are cleared when it loads)
     let flags = (0x20..before.0.len().min(after.0.len()) * 8).filter(|&n| bit(before.0, n) != bit(after.0, n)).map(|n| (n as u16, bit(after.0, n))).collect();
     let vars = before.1.iter().zip(after.1).enumerate().filter(|(n, (a, b))| *n >= 0x50 && a != b).map(|(n, (_, b))| (0x4000 + n as u16, *b)).collect();
-    Changes { flags, vars }
+    Changes { flags, vars, ..Default::default() }
 }
 fn differs(made: &Changes, firered: &Changes) -> Option<String> {
     let flag = made.flags.keys().chain(firered.flags.keys()).find(|k| made.flags.get(k) != firered.flags.get(k));
@@ -399,6 +401,9 @@ fn what_a_scene_changed_is_compared_between_the_grids() {
     assert_eq!(differs(&same, &same), None);
     let none = Changes::default();
     assert!(differs(&same, &none).expect("a flag is missing").contains("flag 0x029"));
+    let met = |of: &str| Changes { battles: vec![of.to_owned()], ..Default::default() };
+    assert_eq!(differs(&met("SNORLAX 30"), &met("SNORLAX 30")), None);
+    assert!(differs(&met("SNORLAX 30"), &none).expect("no battle on the other grid").contains("SNORLAX 30"));
 }
 
 #[test]
