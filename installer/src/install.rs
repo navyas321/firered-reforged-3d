@@ -5384,6 +5384,17 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// The old field maps are made by nothing: no stage of Setup's is their script, whatever an update's rows name.
+    #[test]
+    fn setup_has_no_field_stage() {
+        assert!(!super::LETSGO_SCRIPTS.contains(&"import_letsgo_field.py"), "{:?}", super::LETSGO_SCRIPTS);
+        let all = crate::notes::recipes();
+        let mut scenery = all.iter().find(|r| r.group == "letsgo_scenery").unwrap().clone();
+        assert!(!scenery.stages.iter().any(|s| s == "import_letsgo_field.py"));
+        scenery.areas = Some(vec!["route24".into(), "battle".into()]);
+        assert_eq!(super::letsgo_plan(std::slice::from_ref(&scenery)).scripts, ["import_letsgo_battle.py"]);
+    }
+
     #[test]
     fn key_material_never_reaches_the_log() {
         assert_eq!(scrub("Failed to match key \"titlekek_00\", (value \"00112233445566778899aabbccddeeff\")"), "[line hidden]");
