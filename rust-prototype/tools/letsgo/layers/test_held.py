@@ -421,3 +421,13 @@ def test_who_stands_for_good_is_no_floor_to_meet_the_next_one_from():
     assert held.leaks(maps, zones, layers, {}) == {}
     maps["a"]["npcs"][0]["movement"] = "MOVEMENT_TYPE_WANDER_AROUND"
     assert held.leaks(maps, zones, layers, {}) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}, "who wanders off leaves his cell walked"
+
+
+def test_a_gate_from_before_cut_is_judged_with_the_tree_standing():
+    """Cerulean: the S.S. ticket's case was judged with CUT held, so FireRed's two sides read as joined by the tree and nothing was parted."""
+    police = dict(thing(1, 0, 1), script="CeruleanCity_EventScript_Policeman")
+    maps = {"a": place("a", [".....", ".####"], npcs=[police, thing(2, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(3, 4, 0)],
+                       warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [0, 1], "npc:2": [2, 0], "npc:3": [4, 0]}, "trees": []}]
+    assert ("a", "ticket") in held.leaks(maps, zones, layers, {})

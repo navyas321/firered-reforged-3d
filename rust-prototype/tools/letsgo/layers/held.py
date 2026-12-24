@@ -524,6 +524,8 @@ def leaks(maps, zones, layers, gates, cases=None):
             # a gate from before SURF is judged on foot: the water way round it is not there yet, in FireRed or here
             if _beat(kind) < _beat("surf"):
                 have.discard("surf")
+            if kind == "ticket":  # nor is CUT held yet at the S.S. ticket (the next beat): its tree still parts Cerulean's two sides
+                have.discard("cut")
             mine = [x for x in layers if x["zone"] == zone]
             fr_grids, fr_edges, fr_events = fr_world({name: place}, gates, have)
             # FireRed's own pads within the place (Silph Co's) lead on there as the zone's doors to itself do here

@@ -249,16 +249,22 @@ pub fn widen_grey(image: &mut Image) -> bool {
     true
 }
 
+/// The crescent's two edges (outer, inner) a part `k` (0 to 1) of the way along it, in the XY plane of a piece of scale 1.
+pub fn slash_edges(k: f32) -> [[f32; 2]; 2] {
+    let a = (k - 0.5) * 130f32.to_radians();
+    let thick = 0.42 * (std::f32::consts::PI * k).sin();
+    [[a.sin(), a.cos() * 0.9 - 0.45], [a.sin() * (1. - thick), (a.cos() * (1. - thick)) * 0.9 - 0.45]]
+}
+
 /// A crescent in the XY plane, a claw's mark: an arc of 130 degrees, thick in the middle and sharp at both ends.
 fn slash_mesh() -> Mesh {
     const STEPS: usize = 24;
     let (mut positions, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..=STEPS {
         let k = i as f32 / STEPS as f32;
-        let a = (k - 0.5) * 130f32.to_radians();
-        let thick = 0.42 * (std::f32::consts::PI * k).sin();
-        positions.push([a.sin(), a.cos() * 0.9 - 0.45, 0.]);
-        positions.push([a.sin() * (1. - thick), (a.cos() * (1. - thick)) * 0.9 - 0.45, 0.]);
+        for [x, y] in slash_edges(k) {
+            positions.push([x, y, 0.]);
+        }
         uvs.push([k, 0.]);
         uvs.push([k, 1.]);
         if i < STEPS {
