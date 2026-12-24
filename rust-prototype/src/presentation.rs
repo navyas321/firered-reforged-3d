@@ -4319,7 +4319,9 @@ fn people_ahead(
 ) -> Vec<AheadPersonSpec> {
     let table = firered_native_prototype::people_models::table();
     let mut out = Vec::new();
-    for (id, _) in plan {
+    // `frame` starts at the player's map: only one that borders it stands its people (world_fill::people_in_view).
+    let borders = frame.first().map(|(cur, _)| neighbourhood(world, cur, 1)).unwrap_or_default();
+    for (id, _) in plan.iter().filter(|(id, _)| borders.iter().any(|(near, _)| near == id)) {
         let Some((_, o)) = frame.iter().find(|(k, _)| k == id) else { continue };
         for n in world.map(id).npcs.iter().filter(|n| !n.invisible && seen(id.as_str(), *n) && table.is_person(&n.graphics) && model(n.graphics.as_str())) {
             out.push(AheadPersonSpec {
@@ -6234,7 +6236,7 @@ pub(super) fn rebuild(
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
     }
-    // RC-10 (BL-3140): the people of every drawn neighbouring map stand at their places (world_fill::people_in_view);
+    // RC-10 (BL-3140): the people of every drawn bordering map stand at their places (world_fill::people_in_view);
     // they move once the player is in their map. Drawn with no id, so nothing moves them.
     // By the hide flag as it stands with MAP SCENES on; everyone of the exploration fixture with it off.
     let people_from = std::time::Instant::now();
@@ -6665,6 +6667,29 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// neighbour-people: only a map that borders the player's own stands its people. The maps drawn around one take in maps further off, and on the made zones'
+    /// sizes the joins laid end to end put far maps over near ones (Route 16's riders and Celadon's people stood in Route 3's frame, sunk into its ground).
+    #[test]
+    fn only_a_bordering_map_stands_its_people() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let seen = |_: &str, _: &firered_native_prototype::Npc| true;
+        let mut further = 0;
+        for start in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let drawn = super::in_view(&world, &start.id).0;
+            let near: Vec<String> = super::neighbourhood(&world, &start.id, 1).into_iter().map(|(id, _)| id).collect();
+            further += drawn.iter().filter(|(id, _)| !near.contains(id) && !world.map(id).npcs.is_empty()).count();
+            for p in crate::world_fill::people_in_view(&world, &start.id, &drawn, &seen) {
+                assert!(near.contains(&p.map), "{}: {} {} is drawn around it", start.id, p.map, p.local_id);
+            }
+            let plan: Vec<(String, String)> = drawn.iter().map(|(id, _)| (id.clone(), start.id.clone())).collect();
+            let frame = super::neighbourhood(&world, &start.id, usize::MAX);
+            for p in super::people_ahead(&world, &plan, &frame, &seen, &|_| true) {
+                assert!(near.contains(&p.map), "{}: {} is made ahead", start.id, p.map);
+            }
+        }
+        assert!(further > 0, "the case: a drawn map with people that does not border the player's");
+    }
 
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
