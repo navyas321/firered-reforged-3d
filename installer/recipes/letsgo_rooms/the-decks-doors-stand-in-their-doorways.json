@@ -1,9 +1,0 @@
-{
- "id": "the-decks-doors-stand-in-their-doorways",
- "areas": [
-  "SSAnne_Deck"
- ],
- "changes": "The S.S. Anne's deck showed no doors in its cabin doorways, and a rail's white foot lay across the planks",
- "gains": "doors in the doorways",
- "at": "1.4.0"
-}

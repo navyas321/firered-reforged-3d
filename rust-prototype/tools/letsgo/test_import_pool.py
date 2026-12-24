@@ -576,7 +576,7 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
     # The scenery stage ends only after the event the property is about has happened (a count of the log, not a sleep that a busy PC can outrun: 12-21 the kit
     # began 12 events in, after the field's end at 11, because a 1.5 s sleep ended before the kit's twice-a-second look): `field_waits_for` is that event, and
     # the stage gives up waiting after a minute so a stage that never gets it fails the assertion instead of hanging.
-    field_waits_for = [('end', 'import_letsgo_rooms.py')]
+    field_waits_for = [('end', 'import_letsgo_spawns.py')]
 
     def seen(event):
         with lock:
@@ -600,7 +600,7 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
         for later, earlier in (('import_letsgo_trainers.py', 'import_letsgo_kit.py'),):
             assert position[('begin', later)] > position[('end', earlier)], f'{later} needs {earlier} made'
         assert position[('begin', 'import_letsgo_kit.py')] > position[('end', 'import_letsgo_field.py')], 'with no mark the kit waits for the whole scenery stage'
-        assert position[('end', 'import_letsgo_rooms.py')] < position[('end', 'import_letsgo_field.py')], 'a stage that needs nothing runs beside the scenery'
+        assert position[('end', 'import_letsgo_spawns.py')] < position[('end', 'import_letsgo_field.py')], 'a stage that needs nothing runs beside the scenery'
         # the scenery importer's mark lets the kit begin before the stage ends (stages look for it twice a second)
         log.clear()
         field_waits_for[0] = ('begin', 'import_letsgo_kit.py')      # the scenery stage ends once the kit has begun: the mark let it begin early
@@ -619,7 +619,7 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
                 raise subprocess.CalledProcessError(2, script)
             runner(script, *args)
         log.clear()
-        field_waits_for[0] = ('end', 'import_letsgo_rooms.py')      # the kit never begins here: the scenery stage waits for something that does
+        field_waits_for[0] = ('end', 'import_letsgo_spawns.py')      # the kit never begins here: the scenery stage waits for something that does
         try:
             all_.run_together(stages, {s: [] for s in stages}, failing, mark)
         except subprocess.CalledProcessError as e:

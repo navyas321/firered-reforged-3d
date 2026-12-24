@@ -16,15 +16,6 @@ def load(*at):
         return json.load(f)
 
 
-def areas():
-    return load("..", "installer", "recipes", "letsgo_rooms", "things-a-baked-light-hid.json")["areas"]
-
-
-def test_the_row_names_own_rooms_with_a_model():
-    own = {r["map"] for r in load("rooms.json")["rooms"] if r.get("letsgo") and not r.get("rule")}
-    assert len(areas()) == 24 and set(areas()) <= own
-
-
 @pytest.mark.parametrize("room", areas())
 def test_each_named_room_keeps_a_lit_thing_that_stands(room):
     romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")

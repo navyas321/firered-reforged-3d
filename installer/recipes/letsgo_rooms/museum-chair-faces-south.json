@@ -1,9 +1,0 @@
-{
-  "id": "museum-chair-faces-south",
-  "areas": [
-    "PewterCity_Museum_1F"
-  ],
-  "changes": "The Pewter Museum's chair is turned a quarter so its front faces south, as the room's plan has it",
-  "gains": "the Museum's chair facing the right way, not a quarter off",
-  "at": "1.2.2"
-}

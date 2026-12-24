@@ -76,11 +76,6 @@ def test_the_made_wall_things_are_flat_on_their_cells(tmp_path):
         assert size[0] <= w and size[2] <= d and 0.5 <= ys[0] and ys[1] <= 2.2, (how, size, ys)
 
 
-def test_the_row_names_the_rooms_that_draw_them():
-    row = load(os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", "small-things-on-the-walls.json"))
-    assert row["areas"] == sorted({r for r, _, _ in drawn_cells()})
-
-
 def test_a_wall_thing_is_made_by_its_tables_maker_not_the_block_its_name_falls_back_to():
     """The crest, the lift's panel and its lamp rail were made as `block` (a 0.3 deep box): a kind found nowhere took the maker its NAME gives, over the table's."""
     kinds = load(os.path.join(PROTO, "room-kinds.json"))["kinds"]

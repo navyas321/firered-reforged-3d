@@ -357,23 +357,23 @@ mod tests {
     fn a_row_without_a_number_is_missing_until_the_note_lists_it() {
         let shipped: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
         let mut table = shipped.clone();
-        let rooms = table["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_rooms").unwrap();
-        rooms["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": "look-route-24-ledges", "areas": ["route24"], "gains": "Route 24's ledges"}));
+        let kinds = table["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_pokemon").unwrap();
+        kinds["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": "look-route-24-ledges", "areas": ["route24"], "gains": "Route 24's ledges"}));
         let text = table.to_string();
         let dir = TestPath::new(format!("fr3d-import-rows-{}", test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // The premise: the row this test adds is new to the rooms (the shipped rooms may already have rows without a number, D-704).
-        let shipped_rooms: Vec<String> = shipped["recipes"].as_array().unwrap().iter().find(|r| r["group"] == "letsgo_rooms").unwrap()["rows"].as_array().unwrap().iter().filter_map(|row| row["id"].as_str().map(String::from)).collect();
-        assert!(!shipped_rooms.iter().any(|id| id == "look-route-24-ledges"), "this test adds a rooms row the shipped table does not have");
+        // The premise: the row this test adds is new to the kinds (the shipped kinds may already have rows without a number, D-704).
+        let shipped_kinds: Vec<String> = shipped["recipes"].as_array().unwrap().iter().find(|r| r["group"] == "letsgo_pokemon").unwrap()["rows"].as_array().unwrap().iter().filter_map(|row| row["id"].as_str().map(String::from)).collect();
+        assert!(!shipped_kinds.iter().any(|id| id == "look-route-24-ledges"), "this test adds a kinds row the shipped table does not have");
         // Every import as this version writes it: current for the shipped table, one row behind for the table with the new row.
         write_notes(&dir, &shipped, &|g, _| whole(&shipped, g));
         assert_eq!(still_missing(&dir), None);
         assert_eq!(still_missing_of(&text, &dir).as_deref(), Some("This version can add Route 24's ledges from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
         // Made again by the Setup that has the row: its note lists the row, and nothing is missing.
-        let mut with_row = shipped_rooms.clone();
+        let mut with_row = shipped_kinds.clone();
         with_row.push("look-route-24-ledges".to_string());
-        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { format!(r#""recipe":{current},"rows":{}"#, serde_json::json!(with_row)) } else { whole(&shipped, g) });
+        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_pokemon" { format!(r#""recipe":{current},"rows":{}"#, serde_json::json!(with_row)) } else { whole(&shipped, g) });
         assert_eq!(still_missing_of(&text, &dir), None);
         // The same note read by a game whose table lacks that row: a newer version's import, no line.
         assert_eq!(still_missing(&dir), None);

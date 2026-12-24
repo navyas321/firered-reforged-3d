@@ -75,26 +75,3 @@ def test_a_map_id_stands_for_the_room_its_map_is_made_from():
     assert rooms.rooms_to_update(["SSAnne_Deck"], known, old, room_of) == {"SSAnne_Deck"}
     assert rooms.rooms_to_update(["ssanne_deck", "route18"], known, old, room_of) is None, "a map that is no room: every room"
     assert rooms.rooms_to_update(["ssanne_deck", "all"], known, old, room_of) is None
-
-
-def test_every_rooms_row_names_rooms_except_these_and_why():
-    """The rows of installer/recipes/letsgo_rooms that still make every room for a player who comes from before them: the rows that name no area or
-    "all" (the whole group is what they say), and one that names a map which is no room (route18: a field-empty-water scene, listed for the manifest)."""
-    import glob
-    import json
-    known = [r["map"] for r in json.load(open(os.path.join(ROOT, "rooms.json"), encoding="utf-8"))["rooms"]]
-    room_of = rooms.room_names(json.load(open(game_data.data_file("world.json", ROOT), encoding="utf-8")))
-    whole, named = {}, 0
-    for path in glob.glob(os.path.join(ROOT, "..", "installer", "recipes", "letsgo_rooms", "*.json")):
-        if path.endswith("_group.json"):
-            continue
-        row = json.load(open(path, encoding="utf-8"))
-        areas = row.get("areas")
-        if not isinstance(areas, list) or "all" in areas:
-            whole[row["id"]] = "the whole group by its own words"
-        elif rooms.rooms_to_update(areas, known, {"rooms": {}}, room_of) is None:
-            whole[row["id"]] = sorted(a for a in areas if a not in known and room_of.get(a) not in known)
-        else:
-            named += 1
-    assert {k: v for k, v in whole.items() if v != "the whole group by its own words"} == {"field-empty-water-scene-not-listed": ["route18"]}
-    assert named > 50, (len(whole), named)      # the rows were read (no exact count: every release adds rows)

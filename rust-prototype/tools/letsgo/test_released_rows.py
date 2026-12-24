@@ -10,5 +10,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 def test_no_released_row_is_gone_from_the_table():
     with open(os.path.join(ROOT, 'installer', 'released_rows.txt'), encoding='utf-8') as f:
         released = f.read().split()
-    gone = [r for r in released if not os.path.isfile(os.path.join(ROOT, 'installer', 'recipes', r + '.json'))]
+    # letsgo_rooms is retired whole (no place is drawn from the old rooms): Setup knows the group no more, so no row of it reads as newer.
+    gone = [r for r in released if not r.startswith('letsgo_rooms/') and not os.path.isfile(os.path.join(ROOT, 'installer', 'recipes', r + '.json'))]
     assert len(released) > 500 and not gone, gone

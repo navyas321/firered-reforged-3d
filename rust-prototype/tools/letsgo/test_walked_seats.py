@@ -106,28 +106,6 @@ def test_the_hotel_s_till_is_a_register_not_one_more_cell_of_counter():
     assert rooms.made_how_for("register") == "register" and "register" in rooms.MAKERS
 
 
-def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up():
-    """The rows' lists are by the rule, never by hand. The first row shipped and is never written again; the rooms the rule has found since are a row
-    of their own (FR3D_WRITE_ROW=1 writes it from the plans)."""
-    plans = load("room-plans.json")["rooms"]
-    want = sorted({r for r, ps in plans.items() if any(p["kind"].startswith("walked ") or p["kind"] in WALK_ON + ("register",) for p in ps)}
-                  | {r for r, kinds in rooms.STAIRS_CUT.items() if "stairs up" in kinds})
-    path = lambda name: os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", name + ".json")
-    with open(path("furniture-on-walked-cells"), encoding="utf-8") as f:
-        shipped = json.load(f)["areas"]
-    with open(path("chairs-with-backs-and-the-copycats-computer"), encoding="utf-8") as f:
-        backed = json.load(f)["areas"]      # (rooms-read-c: these rooms' stools were given their backs, and are named by their own row)
-    later = [r for r in want if r not in shipped and r not in backed]
-    if os.environ.get("FR3D_WRITE_ROW"):
-        row = {"id": "furniture-on-walked-cells-since", "areas": later, "at": "1.4.0",
-               "changes": "Benches and stools FireRed draws where one walks, in rooms the first furniture row did not name, stand there",
-               "gains": "the Department Store's benches and stools"}
-        with open(path(row["id"]), "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(row, indent=2) + "\n")
-    with open(path("furniture-on-walked-cells-since"), encoding="utf-8") as f:
-        assert json.load(f)["areas"] == later and set(shipped) <= set(want), sorted(set(shipped) - set(want))
-
-
 def test_no_seat_cuts_through_red(tmp_path):
     """RED stands on the seat (the piece's `stand`: its highest point over its middle), and the camera looks from the south: a seat facing north has its back before him."""
     plans = load("room-plans.json")["rooms"]

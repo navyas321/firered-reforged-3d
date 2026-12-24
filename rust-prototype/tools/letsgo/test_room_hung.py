@@ -59,15 +59,6 @@ def test_only_a_borrowed_machine_is_cut_so():
     assert rooms.HANGING_KINDS == ('machine',)      # a vent's cowl and a flight's upper treads are high over nothing by design (the shipped pieces of 12-21 show it)
 
 
-def test_the_row_names_the_rooms_whose_machine_hangs():
-    """The four rooms that wear the Silph Co. machine (t011r04: machine_08 / machine_body_03 / machine_body_06): the pieces of the shipped import of 12-21 that hold a
-    unit 1.54 over the floor; read from their made files, the rooms with a borrowed (anywhere) machine and such a unit are exactly these."""
-    import json
-    here = os.path.dirname(os.path.abspath(__file__))
-    row = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_rooms', 'a-machine-borrowed-from-another-building-has-no-hanging-unit.json'), encoding='utf-8'))
-    assert row['areas'] == ['FiveIsland_RocketWarehouse', 'RocketHideout_B1F', 'RocketHideout_B3F', 'VermilionCity_Gym'] and row['at'] == '1.3.1'
-
-
 # --- the dark slabs on the gym's walls (census R6, the second fault) ---
 def _picture(path, dark=None, size=64):
     from PIL import Image
@@ -111,11 +102,3 @@ def test_a_skirting_along_the_whole_picture_stays(tmp_path):
     _picture(src, dark=(0, 54, 64, 64))
     rooms.plain_wall(src, dst)
     assert open(src, 'rb').read() == open(dst, 'rb').read(), "Celadon's condominiums' wall picture has its dark skirting"
-
-
-def test_the_wall_row_names_the_rooms_whose_picture_has_a_panel():
-    """From the wall pictures of the shipped import of 12-21 (137 pictures; read once to name the rooms): one has a dark backing panel, the gym's."""
-    import json
-    here = os.path.dirname(os.path.abspath(__file__))
-    row = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_rooms', 'a-wall-picture-has-no-dark-backing-panel.json'), encoding='utf-8'))
-    assert row['areas'] == ['VermilionCity_Gym'] and row['at'] == '1.3.1'

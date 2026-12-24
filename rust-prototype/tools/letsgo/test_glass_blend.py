@@ -49,10 +49,3 @@ def test_the_rooms_writer_asks_for_it_in_both_its_writers():
     here = os.path.dirname(os.path.abspath(__file__))
     assert 'soft=scenery_kinds.is_glass' in open(os.path.join(here, 'import_letsgo_rooms.py'), encoding='utf-8').read()
     assert 'is_see_through_glass(mat)' in open(os.path.join(here, 'import_letsgo_kit.py'), encoding='utf-8').read()
-
-
-def test_the_row_names_the_two_rooms_that_have_such_glass_in_the_1_3_0_files():
-    """Read from the made rooms of the 1.3.0 line import (1531 room files): glass with blend5 and no alphaMode is in two pieces only."""
-    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_rooms')
-    row = json.load(open(os.path.join(root, 'machine-glass-is-see-through.json'), encoding='utf-8'))
-    assert row['at'] == '1.3.0' and sorted(row['areas']) == ['PalletTown_ProfessorOaksLab', 'SilphCo_9F']

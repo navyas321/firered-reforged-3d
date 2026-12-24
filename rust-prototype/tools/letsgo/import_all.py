@@ -103,7 +103,6 @@ def run(script, *args, started=None, env=None):
 STAGES = [
     ('import_letsgo_field.py', True),
     ('import_letsgo_kit.py', True),
-    ('import_letsgo_rooms.py', True),
     ('import_letsgo_battle.py', True),
     ('import_letsgo_spawns.py', True),
     ('import_letsgo_trainers.py', False),
@@ -119,7 +118,7 @@ WORLD_STAGE = 'import_letsgo_world.py'
 # scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
 # the kit's pieces. The people and the Pokemon both read and write assets/models/slice-models.json: the Pokemon are made beside the
 # people and only their part of the list waits for the people's (PEOPLE_DONE_ENV), so its entries come out in the order they always had.
-# The rooms, the battle arenas, the spawns and the move effects
+# The battle arenas, the spawns and the move effects
 # read the RomFS alone and write files of their own.
 AFTER = {
     'import_letsgo_kit.py': 'import_letsgo_field.py',
@@ -157,7 +156,6 @@ MODULES = ('numpy', 'lz4', 'texture2ddecoder', 'PIL')
 READS = {
     'import_letsgo_field.py': [('dir', 'bin/archive/field')],
     'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
-    'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_battle.py': [('dir', 'bin/archive/background'), ('file', 'bin/battle/data_table/wait_camera.prmb'),
                                 ('dir', 'bin/battle/waza/camera/wait'),
                                 ('dir', 'bin/battle/waza/camera/ball'), ('dir', 'bin/battle/waza/camera/toujou'),
