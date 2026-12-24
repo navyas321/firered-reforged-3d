@@ -236,6 +236,25 @@ mod tests {
 
     /// field_effect.c: the first ball at frame 0 and one more every 25, the jingle 32 after the last, three waves of 32,
     /// the last flash 24, 30 held; a team of one has no wait for a second ball and of six the last stands at 125.
+    /// Let's Go's screen: a card flies up with each ball (pc_poke01 to 06, five frames at 30 a second), the screen's own clip runs from the
+    /// jingle (pc_machine_s, 60 frames) while the cards draw together and fade (pc_poke_s), and all is at rest again with the balls.
+    #[test]
+    fn a_card_flies_up_with_each_ball_and_the_screen_runs_from_the_jingle() {
+        let t = Timeline::new(3);
+        assert_eq!(t.card(0, 1), None, "the second card waits for its ball");
+        assert_eq!(t.card(t.placed_at(1), 1), Some((0., 0.)), "under the machine");
+        assert_eq!(t.card(t.placed_at(1) + CARD_RISE / 2, 1), Some((0.5, 0.)));
+        assert_eq!(t.card(t.placed_at(1) + CARD_RISE, 1), Some((1., 0.)), "at its place");
+        let j = t.light_from();
+        assert_eq!(t.card(j + CARD_GO / 2, 0), Some((1., 0.5)), "half way to the middle");
+        assert_eq!(t.card(j + CARD_GO, 0), None, "gone");
+        assert_eq!(t.card(10, 3), None, "no card without a member");
+        assert_eq!(t.screen(j - 1), None);
+        assert_eq!(t.screen(j), Some(0.));
+        assert_eq!(t.screen(j + 90), Some(1.5));
+        assert_eq!(t.screen(t.balls_go()), None, "at rest with the balls gone");
+    }
+
     #[test]
     fn the_step_table_follows_the_frame_counts_of_firered() {
         let one = Timeline::new(1);
