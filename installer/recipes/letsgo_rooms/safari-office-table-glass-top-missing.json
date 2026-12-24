@@ -1,9 +1,0 @@
-{
-  "id": "safari-office-table-glass-top-missing",
-  "areas": [
-    "all"
-  ],
-  "changes": "In the rooms, a table's glass top is drawn with its base as one piece (Let's Go names them <stem>_base_<n> and <stem>_glass_<n>, siblings of one parent): the glass tops of the Safari Zone Office's table, the Celadon Department Store roof's, the Celadon Hotel's, the Five Island Resort Gorgeous house's and the Three Island House 1's tables, and of the computers on the same table model in Pokemon Mansion 2F and 3F, Rocket Hideout B1F and the Safari Zone Secret House, are no longer left out",
-  "gains": "the glass tops of the tables (and the computers on that model) in the Safari Zone Office and eight other rooms",
-  "at": "0.20.1"
-}

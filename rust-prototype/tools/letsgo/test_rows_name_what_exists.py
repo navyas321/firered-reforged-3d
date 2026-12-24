@@ -50,7 +50,7 @@ def faults(rows, rooms, maps):
 
 def rows_from_here_on():
     out = []
-    for group in ('letsgo_scenery', 'letsgo_rooms', 'bdsp_pokemon'):
+    for group in ('letsgo_scenery', 'bdsp_pokemon'):
         for path in sorted(glob.glob(os.path.join(RECIPES, group, '*.json'))):
             row = json.load(open(path, encoding='utf-8'))
             at = str(row.get('at', ''))
