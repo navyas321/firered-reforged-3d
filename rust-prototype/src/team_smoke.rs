@@ -1724,15 +1724,16 @@ pub(super) fn drive(
         }
         74 => {
             sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
-            // The README's Trainer Card picture (FR3D_README_CARD set): a save with money, a POKeDEX count and an hour's play, so the card shows a life.
+            // The README's Trainer Card picture (FR3D_README_CARD set): a save with all eight badges, money, a POKeDEX count and a whole story's play.
             if std::env::var_os("FR3D_README_CARD").is_some() {
                 let persistence::Session { data, state, .. } = &mut *session;
-                state.money = 12480;
-                state.play_seconds = 3 * 3600 + 27 * 60;
-                for name in ["SPECIES_BULBASAUR", "SPECIES_CHARMANDER", "SPECIES_SQUIRTLE", "SPECIES_PIDGEY", "SPECIES_RATTATA", "SPECIES_CATERPIE", "SPECIES_WEEDLE", "SPECIES_PIKACHU", "SPECIES_MANKEY", "SPECIES_ABRA", "SPECIES_GEODUDE", "SPECIES_ONIX"] {
-                    if let Some(id) = data.ids.get(name) {
-                        let _ = state.pokedex.set_caught(*id, 0);
-                    }
+                state.money = 86420;
+                state.play_seconds = 31 * 3600 + 40 * 60;
+                for i in 0..8 {
+                    state.events.flag_set(super::trainer_card::FIRST_BADGE_FLAG + i);
+                }
+                for id in data.ids.iter().filter(|(name, id)| name.starts_with("SPECIES_") && (1..=92).contains(*id)).map(|(_, id)| *id) {
+                    let _ = state.pokedex.set_caught(id, 0);
                 }
             }
             keys.press(KeyCode::ArrowDown);
@@ -1754,7 +1755,7 @@ pub(super) fn drive(
         76 => {
             let rows = &card.shown.rows;
             let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
-            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with(firered_native_prototype::POKE_DOLLAR) && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with(firered_native_prototype::POKE_DOLLAR) && !label("TIME").is_empty() && card.shown.badges == [std::env::var_os("FR3D_README_CARD").is_some(); 8];
             sm.check("the player's name in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
