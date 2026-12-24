@@ -494,9 +494,10 @@ def lay(found, place, zone, plan, rows=()):
         lines_of = {}  # the trigger cells by what they run on: one line's
         for c in place.get("coords", []):
             lines_of.setdefault((c.get("var"), c.get("var_value")), []).append(tuple(c["at"]))
+        shared = sum(w.get("movement", w["label"]) == walk.get("movement", walk["label"]) for w in found.walks) > 1  # one list, several people: not one coming to him
         for triggers in sorted(lines_of.values(), key=len, reverse=True):  # a line before a lone trigger beside it
             sides = {(e[0] - t[0], e[1] - t[1]) for _, e in pairs for t in triggers if abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1}
-            if walk["actor"] != PLAYER and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
+            if walk["actor"] != PLAYER and not shared and walk["steps"] and pairs and len(sides) == 1 and all(any(abs(e[0] - t[0]) + abs(e[1] - t[1]) == 1 for t in triggers) for _, e in pairs):
                 laid["beside"] = _floor_side(list(sides.pop()), [c for c in (_laid(t, events, plan, walked) for t in triggers) if c], _laid(pairs[0][0], events, plan, walked), walked)  # he comes to the player: his end from the player's cell, wherever on the line that is
                 if not laid["beside"]:
                     del laid["beside"]

@@ -308,3 +308,13 @@ def test_a_walk_from_off_the_map_onto_it_is_followed():
              "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
     here = wide(npcs=[{"local_id": 1, "at": [8, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
     assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((8, 6), (3, 6)), ((24, 6), (19, 6))]}
+
+
+def test_a_list_several_people_walk_is_no_coming_to_the_player():
+    """Three Island's bikers step down together: beside him they would all stand on one cell, the one their leader comes to."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), move(2, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 2], "script": "0x0"}, {"local_id": 2, "at": [5, 2], "script": "0x0"}],
+              coords=[{"at": [4, 6], "var": "OAK", "script": "Made_EventScript_Trigger"}])
+    made = anchors.Anchored({"npc:1": (4, 2), "npc:2": (5, 2), "trigger:4,6": (4, 6)}, {}, [])
+    zone = {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}
+    assert [w.get("beside") for w in walks.lay(walks.read(fr, build(parts)), fr, zone, made).walks] == [None, None]
