@@ -2756,10 +2756,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     if not zone.get('source'):      # a place Let's Go lacks: its own tall grass, where FireRed rolls land encounters
         laid += [cell for cell in zone.get('grass', []) if cell not in laid]
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
-        model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
-        made = pieces.piece(model, opens=True)
+        clump = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
+        made = pieces.piece(clump, opens=True)
         if not made:
-            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), model))
+            log('world: %s: no model %s for the laid grass' % (zone.get('zone'), clump))
         for x, z in laid if made else []:
             floor = made_land.level(zone) if (x, z) in land else zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
             out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
@@ -3216,16 +3216,24 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
 
 
 def main(argv):
-    """python world/make_zone.py <world folder>: the models of every zone file of that folder (the reader's), from Let's Go's files at
-    FIRERED_LETSGO_ROMFS. The folder is the one argument: a game's <game>/assets/letsgo/world as well as a developer's own."""
-    if len(argv) != 1:
+    """python world/make_zone.py <world folder> [--only zone,zone]: the models of every zone file of that folder (the reader's), from
+    Let's Go's files at FIRERED_LETSGO_ROMFS. A game's <game>/assets/letsgo/world as well as a developer's own. --only: those places'
+    records go and they alone are made, so that a mend of the maker's own code (no record knows of it) reaches them."""
+    only = None
+    if len(argv) == 3 and argv[1] == '--only':
+        argv, only = argv[:1], [name for name in argv[2].split(',') if name]
+    if len(argv) != 1 or only == []:
         print(main.__doc__)
         return 2
     work = os.path.join(argv[0], '.work')
     os.makedirs(work, exist_ok=True)
     said = []
+    for name in only or ():
+        record = os.path.join(argv[0], '.made', name + '.json')
+        if os.path.isfile(record):
+            os.remove(record)
     try:
-        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)))
+        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)), only=only)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 1 if any(' refused: ' in line for line in said) else 0

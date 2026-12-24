@@ -2975,3 +2975,36 @@ def test_a_material_s_own_mip_bias_is_written(tmp_path):
         return j['materials'][0]['extras']['lg'].get('mip_bias')
     assert said_of({'MipMapBias': -2}) == -2
     assert said_of({'MipMapBias': 0}) is None and said_of({}) is None
+
+
+def test_only_makes_the_named_places_again_though_their_records_hold_them(tmp_path, monkeypatch, capsys):
+    """A mend of the maker's code changes nothing a record knows of: naming a place drops its record, and no other place is made."""
+    model, settings, boxes = made_up()
+    reads = []
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: reads.append(source) or (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    monkeypatch.setenv('FIRERED_LETSGO_ROMFS', 'no romfs')
+    (tmp_path / 'zones').mkdir()
+    for name, box in boxes.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=list(box[:2]), width=box[2], height=box[3], source=dict(pack='made/up'))))
+    assert make_zone.main([str(tmp_path)]) == 0
+    other = (tmp_path / '.made' / 'A.json').stat().st_mtime_ns
+    capsys.readouterr()
+    assert make_zone.main([str(tmp_path), '--only', 'B']) == 0 and len(reads) == 2      # read again for B alone
+    assert make_zone.main([str(tmp_path), '--only', 'B']) == 0 and len(reads) == 3      # and again: its record goes first
+    assert (tmp_path / '.made' / 'A.json').stat().st_mtime_ns == other and (tmp_path / '.made' / 'B.json').is_file()
+    assert make_zone.main([str(tmp_path), '--only']) == 2 and make_zone.main([str(tmp_path), '--only', ',']) == 2
+
+
+def test_a_place_with_laid_grass_and_a_gate_makes_both(tmp_path, monkeypatch):
+    """The grass's piece is chosen under a name of its own: the gate after it is still made from the zone's model (none for an added place)."""
+    given = []
+    monkeypatch.setattr(make_zone, 'made_gate', lambda gate, zone, model, materials, pictures, world: given.append(model) or ([], set()))
+
+    class Pieces:
+        def piece(self, model, opens=False):
+            return 'pieces/grass.glb', set(), []
+
+    zone = dict(zone='meadow', kind='route', cells=['...'], heights=[[0, 0, 0]])
+    make_zone.make_things([('grass', [1, 0]), ('gate', dict(cells=[[2, 0]], make='barrier'))], zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    assert given == [None]
