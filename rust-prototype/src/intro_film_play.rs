@@ -15,6 +15,31 @@ pub(super) struct Film {
     pub seconds: f64,
     /// How long the launcher's first page has been left alone.
     pub idle: f64,
+    /// `--film-stills <folder> <frames>`: a picture of the window at each frame, then the game ends; no press skips that film.
+    pub stills: Option<Stills>,
+}
+
+pub(super) struct Stills {
+    pub dir: std::path::PathBuf,
+    pub left: Vec<u32>,
+    /// Frames of the window drawn since the last picture was asked for: the file is written in them.
+    pub since: u32,
+}
+
+/// Takes `--film-stills`' pictures as the film reaches them.
+pub(super) fn stills(mut c: Commands, mut film: ResMut<Film>, mut exit: MessageWriter<AppExit>) {
+    let frame = film.frame();
+    let Some(s) = film.stills.as_mut() else { return };
+    if let Some(at) = frame.and_then(|f| numbers::still_due(&mut s.left, f)) {
+        let path = s.dir.join(format!("film-{at}.png"));
+        c.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(path));
+        s.since = 0;
+    } else if s.left.is_empty() {
+        s.since += 1;
+        if s.since == 120 {
+            exit.write(AppExit::Success);
+        }
+    }
 }
 
 impl Film {
@@ -48,6 +73,7 @@ pub(super) fn drive(
     }
     let pad = pads.iter().any(|p| p.get_just_pressed().next().is_some());
     let pressed = pad || keys.get_just_pressed().next().is_some() || buttons.get_just_pressed().next().is_some();
+    let pressed = pressed && film.stills.is_none();
     if film.playing {
         film.seconds += time.delta_secs_f64();
         if pressed || film.frame().is_some_and(|f| f >= numbers::LENGTH) {

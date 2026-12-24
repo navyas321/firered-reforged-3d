@@ -423,9 +423,10 @@ def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), 
             continue
         want = (ours[0] + at[0] - box[0], ours[1] + at[1] - box[1])
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
-        reached = set(distances(floor - taken, entrance))
+        walls = taken - {tuple(c) for l in lines for c in l["cells"]} - {tuple(cells["trigger:%d,%d" % b]) for b in boxes}      # a step is walked on
+        reached = set(distances(floor - walls, entrance))
         free = sorted(floor - under - taken, key=lambda c: (steps(c, want), steps(c, ours), c[1], c[0]))
-        stands = lambda c: c in reached and len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1  # never in a shut yard: he walks to the player
+        stands = lambda c: c in reached and len(set(distances(floor - walls - {c}, entrance))) >= len(reached) - 1  # never in a shut yard: he walks to the player
         name = "trigger:%d,%d" % box
         run = next((l["cells"] for l in lines if list(l["events"]) == [name]), ())  # a step's line: any of its cells may be the step's own
         for step in sorted(map(tuple, run), key=lambda c: (steps(c, ours), c[1], c[0])) if name not in settled else ():

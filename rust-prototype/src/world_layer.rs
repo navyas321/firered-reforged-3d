@@ -564,10 +564,24 @@ impl Laid {
             None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        match him.filter(|_| actor != 0xff) {
+        let go = |to: Cell| match him.filter(|_| actor != 0xff) {
             Some(him) => route::route_past(world, &at, place, Some(to), him),
             None => route::route(world, &at, place, Some(to)),
-        }
+        };
+        // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
+        // beside it, the nearest to where he is, and onto a door by the last step. Never the list's own steps on a made room.
+        go(to).or_else(|| {
+            let door = map.warps.iter().any(|w| w.at == to);
+            let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
+            sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
+            sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c)).find_map(|(side, d)| {
+                let mut way = if side == from { Vec::new() } else { go(side)? };
+                if door {
+                    way.push(Cell(-d.0, -d.1));
+                }
+                Some(way)
+            })
+        })
     }
 
     /// `walk`, for one who comes to the player at `him`.
@@ -1330,6 +1344,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
+        crate::teleporter_scene::lay_machines(&mut new, &layer.named, place);
         // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
         if shut_start {
             if let Some(line) = crate::world_zone::started(&mut new) {
@@ -2184,6 +2199,26 @@ mod tests {
         assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
         assert_eq!(turn.len(), 2);
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// The story proof of 12-24: an exit ends on the door's cell, which no way ends on, and the list was replayed off the floor.
+    #[test]
+    fn a_scripted_walk_ends_on_a_door_or_beside_who_stands_there() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 60, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [2, 0]}]},
+            {"actor": 1, "movement": 70, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let end = |world: &World, movement: u32| laid.walk(world, "town", 1, movement, Cell(0, 1), 3).map(|way| way.iter().fold(Cell(0, 1), |at, d| at.offset(*d)));
+        assert_eq!(end(&world, 60), Some(Cell(2, 0)), "onto the door's cell");
+        let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
+        // (two cells beside her are as near to him: either will do)
+        let beside = end(&world, 70);
+        assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
     }
 
     /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside

@@ -177,6 +177,31 @@ impl Machines {
     }
 }
 
+/// A made cottage is Let's Go's room with no metatile of FireRed's: FireRed's two machines are put on it where its layer
+/// names their doors (`named`: `[FireRed x, y, zone x, z]`).
+pub fn lay_machines(map: &mut Map, named: &[[i32; 4]], firered: &Map) {
+    let Some(m) = Machines::find(firered) else { return };
+    let laid = |d: Cell| named.iter().find(|n| (n[0], n[1]) == (d.0, d.1)).map(|n| Cell(n[2], n[3]));
+    let (Some(left), Some(right)) = (laid(m.left.door), laid(m.right.door)) else { return };
+    let width = map.width();
+    let mut put = |c: Cell, id: u16| {
+        if map.in_bounds(c) {
+            let i = c.1 as usize * width + c.0 as usize;
+            map.cells[i] = map.cells[i] & !0x3ff | id;
+        }
+    };
+    for door in [left, right] {
+        put(door, metatile::DOOR);
+        put(door.offset(Cell(0, -2)), metatile::LIGHT_GREEN);
+    }
+    // FireRed's four cable cells, from the right machine to the left one.
+    for k in 1..=CABLE_CELLS as i32 {
+        let top = Cell(right.0 - k, right.1 - 2);
+        put(top, metatile::CABLE_TOP);
+        put(top.offset(Cell(0, 1)), metatile::CABLE_BOTTOM);
+    }
+}
+
 /// What the scene has shown so far, for the tests and the hidden run's report: each machine's lamps and door looks (a
 /// bit set of Lamp::bit / DoorGlow::bit, index 0 the right machine), the cable cells the ball stood on, and how open
 /// each door got and how shut it got after.
@@ -531,6 +556,22 @@ mod tests {
         let mut rig = Rig { actor_data: ActorData::source(), answer: 1, facing: 2, field, core, world, actors: Actors::default(), game, state, scene: Scene::default() };
         rig.enter();
         rig
+    }
+
+    /// The made cottage's layer names two of FireRed's cells, the machines' doors: the machines are found there, and the
+    /// script's `opendoor` gets its frames to wait.
+    #[test]
+    fn a_made_cottage_has_its_machines_at_the_layers_named_doors() {
+        let world = world();
+        let firered = world.map(MAP);
+        let mut made = firered.clone();
+        (made.tiles, made.cells) = (vec![".".repeat(16); 11], vec![0; 16 * 11]);
+        assert_eq!(Machines::find(&made), None);
+        lay_machines(&mut made, &[[3, 3, 6, 4], [10, 3, 11, 4]], firered);
+        let m = Machines::find(&made).expect("the made cottage has its machines");
+        assert_eq!((m.left.door, m.right.door), (Cell(6, 4), Cell(11, 4)));
+        let mut scene = Scene::default();
+        assert_eq!((scene.door(true, Cell(11, 4), &made), scene.door(true, Cell(6, 4), &made)), (Some(DOOR_FRAMES), Some(DOOR_FRAMES)));
     }
 
     /// FireRed's scene from the first talk to the ticket, played through the runner's own parts (the script's commands, the
