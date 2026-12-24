@@ -679,6 +679,22 @@ mod tests {
         }
     }
 
+    /// The dark back half that ended in a straight line on the ground: where the ground is not flat the veil of the ground
+    /// stopped short of the standing one (a light strip) or ran past it (twice as dark).
+    #[test]
+    fn the_veil_of_the_ground_ends_on_the_standing_one_over_ground_that_is_not_flat() {
+        let (pos, forward, reach) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.45, -0.89).normalize(), 12.);
+        let lying = tint_floor(pos, forward, reach, Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), 20.).unwrap();
+        for rise in [0.7, -0.7] {
+            let height = move |_: f32, z: f32| if z < 0. { rise } else { 0. };
+            let (at, _) = draped_to(&lying, &height, Some((pos, forward, reach)));
+            for p in &at[(DRAPE + 1) * DRAPE..] {
+                let deep = (Vec3::from(*p) - pos).dot(forward);
+                assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
+            }
+        }
+    }
+
     #[test]
     fn the_backdrops_veil_stands_in_front_of_a_wall_behind_the_foe() {
         let battlers = [(3., 0.7), (7., 1.6)];
