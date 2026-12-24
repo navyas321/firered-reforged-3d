@@ -185,7 +185,7 @@ fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) 
     format!("PROOF BUMP {map} person {who} at {},{} | people there {on:?}, player there {} | all {}", to.0, to.1, player == to, all.join(" "))
 }
 /// Whether a step's cell holds the one who took it: floor, or any cell for those who fly in (Ho-Oh, Lugia).
-fn holds(graphics: &str, floor: bool) -> bool {
+fn step_stands(graphics: &str, floor: bool) -> bool {
     floor || matches!(graphics, "OBJ_EVENT_GFX_HO_OH" | "OBJ_EVENT_GFX_LUGIA")
 }
 /// A person's step onto a cell that is not floor, or onto somebody.
@@ -434,7 +434,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
-                    let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && holds(&a.object.graphics, false));
+                    let flies = field.actors.actors.iter().any(|a| a.object.local_id == id && step_stands(&a.object.graphics, false));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor || flies, &others);
                     if stepped.is_some() {
@@ -907,9 +907,9 @@ fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
 #[test]
 fn a_flyer_s_step_off_the_floor_is_right_and_onto_another_is_still_told() {
     let (ho_oh, at) = ("OBJ_EVENT_GFX_HO_OH", Cell(1, 1));
-    assert_eq!(bad_step(1, at, holds(ho_oh, false), &[]), None);
-    assert!(bad_step(1, at, holds("OBJ_EVENT_GFX_BOY", false), &[]).expect("off the floor").contains("not floor"));
-    assert!(bad_step(1, at, holds(ho_oh, false), &[at]).expect("onto somebody").contains("somebody"));
+    assert_eq!(bad_step(1, at, step_stands(ho_oh, false), &[]), None);
+    assert!(bad_step(1, at, step_stands("OBJ_EVENT_GFX_BOY", false), &[]).expect("off the floor").contains("not floor"));
+    assert!(bad_step(1, at, step_stands(ho_oh, false), &[at]).expect("onto somebody").contains("somebody"));
 }
 
 #[test]
