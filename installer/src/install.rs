@@ -2735,8 +2735,8 @@ fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, p
     if !whole {
         cmd.arg("--only").arg(scripts.join(","));
     }
-    // Set for an update's areas and for nothing else: a variable the player's own environment holds must not narrow a whole run.
     // The rooms (D-1108): the rooms importer makes these over the rooms the game has and keeps every other room as it is.
+    // Set for an update's rooms and for nothing else: a variable the player's own environment holds must not narrow a whole run.
     match plan.rooms.as_deref() {
         Some(rooms) => cmd.env("FR3D_LETSGO_ROOMS", rooms),
         None => cmd.env_remove("FR3D_LETSGO_ROOMS"),
