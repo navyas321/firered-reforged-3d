@@ -1,0 +1,68 @@
+"""Three places where the made ground walks to what FireRed keeps behind a move (Route 12, Route 14, Four Island): the rows that shut them,
+walked on each place's own cells as they lie on the made world."""
+import json
+import os
+
+import anchors
+import ledges
+import zone_form
+from added import make
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def rows_of(zone):
+    with open(os.path.join(HERE, "rows", zone + ".json"), encoding="utf-8") as f:
+        return json.load(f)["rows"]
+
+
+def walked(text, x0, y0, zone, start, held):
+    """What is walked to from `start` on the ground `text` (top left at x0, y0 of the zone) under the zone's rows, `held` cutting its trees."""
+    rows = rows_of(zone)
+    grid = [" " * x0 + line for line in text]
+    grid = [""] * y0 + grid
+    marked = ledges.marked(grid, [{"cell": [r["ledge"][0], r["ledge"][1]], "way": r["way"]} for r in rows if "ledge" in r])
+    made = zone_form.zone({"cells": [line.ljust(x0 + len(text[0])) for line in marked], "spots": [], "doors": [], "joins": [], "grass": [], "zone": zone, "width": x0 + len(text[0]), "height": len(marked)})
+    shut = {tuple(c) for r in rows if "block" in r and not (held and r.get("with")) for c in r["block"]}
+    return set(anchors.distances(made["walked"] - shut, start, made["ledges"]))
+
+
+# Route 14's west end, made rows 46 to 52: the lane of FireRed's cells 47 and 48 against the open field
+ROUTE14 = ["##......",
+           "........",
+           "........",
+           "........",
+           "........",
+           "........",
+           "........"]
+
+
+def test_route_14_the_field_comes_back_into_the_west_lane_only_by_cut():
+    field, lane = (0, 51), (0, 47)
+    assert lane not in walked(ROUTE14, 0, 46, "road014", field, held=False)
+    assert lane in walked(ROUTE14, 0, 46, "road014", field, held=True)
+
+
+def test_route_14_the_ledges_still_take_one_from_the_west_lane_into_the_field():
+    assert (0, 51) in walked(ROUTE14, 0, 46, "road014", (0, 47), held=False)
+
+
+# Route 12 round the hidden Rare Candy, made rows 96 to 102 from column 6: the candy lies at (10, 98) and is taken from (10, 99) below it
+ROUTE12 = ["##~~~~~~..",
+           "##~~~~~~..",
+           "######~~..",
+           "##...#~~..",
+           "##........",
+           "##........",
+           "########.."]
+
+
+def test_route_12_the_cell_one_takes_the_rare_candy_from_is_behind_a_cut_tree():
+    assert (10, 99) not in walked(ROUTE12, 6, 96, "road012", (9, 101), held=False)
+    assert (10, 99) in walked(ROUTE12, 6, 96, "road012", (9, 101), held=True)
+
+
+def test_four_island_no_surfer_lands_above_the_rock_that_keeps_the_star_piece():
+    shut = {tuple(b["cell"]) for b in make.shut_rows("four_island")}
+    assert shut == {(4, y) for y in range(6, 11)}, "FireRed's blocked water under the cliff: beside the walled column above the rock"
+    assert make.shut_rows("five_island") == []

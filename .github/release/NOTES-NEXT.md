@@ -50,6 +50,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The title screen keeps its song when your last save was made on the bicycle or surfing.
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
+- Lavender Town's street lamps glow blue-white at night.
 - Walking from one area into the next stops for a shorter moment.
 - The swimmer in Cerulean City's Gym swims in the pool, and so does everyone else who stands in water.
 - People walking out of a door or up to someone during a scene stay on the floor.
