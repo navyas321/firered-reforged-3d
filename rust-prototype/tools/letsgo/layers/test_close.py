@@ -129,9 +129,9 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": ["..#"]}')
     (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}, "ledges": [{"cell": [1, 0], "way": "south"}, {"cell": [2, 0], "way": "south"}]}')
 
-    def leaks(maps, zones, layers, gates, cases=None, only=None):
-        if only:
-            return {}  # the finished layers, asked again for their trees
+    def leaks(maps, zones, layers, gates, cases=None, later=False):
+        if later:
+            return {}  # the finished layers, asked again for what they leave open
         assert zones["z"]["cells"] == [".v#"], "a ledge the layer asks is one for the check too, on flat ground only"
         cases.append(dict(place="town", kind="cut", layer=layers[0], floor=floor(".......") | {(x, 1) for x in range(7)}, walls=set(), things={}, people=[], lines=set(), gate=None,
                           ways={"warp:0,0": {(0, 0)}, "warp:6,0": {(6, 0)}}, connected={"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0"}}))

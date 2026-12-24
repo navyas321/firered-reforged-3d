@@ -755,11 +755,12 @@ def seal(leak):
 
 
 def walked_round(maps, zones, layers, gates):
-    """The cut trees the finished layers leave a way round, judged with every wall and gate laid. -> [(place, "cut", why)], one a place."""
+    """The gates the finished layers leave a way round (a tree, a boulder, a guard), judged with every wall and gate laid: what FireRed
+    gets to later and the zone walks to now. -> [(place, kind, why)], one a place and kind."""
     import held
 
     marked = {name: dict(z, cells=ledges.marked(z["cells"], [a for x in layers if x["zone"] == name for a in x.get("ledges", ())])) for name, z in zones.items()}
-    found = held.leaks(maps, marked, layers, gates, only="cut")
+    found = held.leaks(maps, marked, layers, gates, later=True)
     return [(place, kind, "%s (%d in all)" % (lines[0], len(lines))) for (place, kind), lines in found.items() if lines]
 
 

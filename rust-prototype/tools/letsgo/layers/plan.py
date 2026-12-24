@@ -71,6 +71,12 @@ def opened_of(place, field):
     return walks.opened(field, label, zone_form.fr_grid(place)[0]) if field and label in field["labels"] else {}
 
 
+def as_planned(faults):
+    """The plan's faults that the plan can say: whether a way is shut is judged on the finished layers, every wall and gate built
+    (close.walked_round); said here it named ways the walls then shut."""
+    return [f for f in faults if " does not shut the way to " not in f]
+
+
 def _door_faults(zones):
     """A door's two ends: it arrives on a walked cell of its zone, and that zone has a door back. A door out of the zones read is left alone."""
     faults = []
@@ -220,6 +226,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.spot_of.pop(ident, None)
     # judged where they end up: the two steps above move people (Pewter's aide was judged where Let's Go has him, west of the guide's line)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
+    faults = as_planned(faults)
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
     if data[zone_id].get("kind", "room") == "room":  # a story person is seen by the one who talks to him; a walk is from his cell
         for ident in anchors.unhidden(place, made.cells, zone["walked"], data[zone_id].get("furniture", ()), {w["actor"] for w in found_walks.walks}):
