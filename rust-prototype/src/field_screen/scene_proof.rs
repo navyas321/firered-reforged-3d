@@ -478,13 +478,64 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
 /// A start of the game's own scenes (reports/own-scene-starts-*.json: a place and the `conditions` its person stands under) as
 /// the recipe the state maker reads.
 fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
-    Ok(start.clone())
+    use firered_native_prototype::own_scenes::term;
+    use serde_json::json;
+    let number = |name: &str| term(name).map(|(n, _)| format!("0x{n:X}"));
+    // (a new game has the shoes and a Pokemon's worth of story behind none of these: it has the team the other lists play with)
+    let mut flags = vec![json!(["FLAG_SYS_POKEMON_GET", number("FLAG_SYS_POKEMON_GET")?])];
+    let (mut clear, mut vars) = (Vec::new(), std::collections::BTreeMap::new());
+    let (mut national, mut owned) = (false, None);
+    for c in start["conditions"].as_array().ok_or("no conditions")? {
+        let set = c["set"].as_bool();
+        if let Some(name) = c["flag"].as_str() {
+            national |= name == "FLAG_SYS_NATIONAL_DEX" && set == Some(true);
+            if set.ok_or_else(|| format!("{c}: no set"))? { &mut flags } else { &mut clear }.push(json!([name, number(name)?]));
+        } else if let Some(name) = c["var"].as_str() {
+            let value = c["value"].as_u64().ok_or_else(|| format!("{c}: no value"))?;
+            // The least value the lower bounds ask for; an upper bound alone leaves the new game's 0.
+            let least = match c["op"].as_str() {
+                Some("ge" | "eq") => value,
+                Some("gt") => value + 1,
+                Some("lt" | "le") => 0,
+                _ => return Err(format!("{c}: an operator the maker does not know")),
+            };
+            let now = vars.entry(name.to_owned()).or_insert(0);
+            *now = least.max(*now);
+        } else if let Some(rule) = c["rule"].as_str() {
+            // The game's own rules are all on in a new game.
+            if set != Some(true) {
+                return Err(format!("{c}: a rule a new game has on"));
+            }
+            national |= rule == "national_dex";
+        } else if let Some(n) = c["caught"].as_u64() {
+            owned = Some(n);
+        } else {
+            return Err(format!("{c}: not a condition the maker knows"));
+        }
+    }
+    let vars = vars.into_iter().filter(|(_, v)| *v > 0).map(|(name, v)| Ok(json!([name, number(&name)?, v]))).collect::<Result<Vec<_>, String>>()?;
+    let mut step = json!({"beat": "the conditions it stands under", "flags": flags, "clear": clear, "vars": vars, "national_dex": national});
+    if let Some(n) = owned {
+        step["dex_owned"] = json!(n);
+    }
+    Ok(json!({"about": start["about"], "place": start["place"], "starter": "CHARMANDER", "money": 50000,
+        "party": [{"species": "SPECIES_CHARIZARD", "level": 70}], "steps": [step]}))
 }
 
 /// Every scene of `list` on the two grids: its id and verdict line.
 fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &std::collections::HashMap<String, Vec<Fact>>, made: &Ground, firered: Option<&Ground>) -> Vec<(Verdict, String)> {
     let text = std::fs::read_to_string(list).unwrap_or_else(|e| panic!("{list}: {e}"));
-    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{list}: {e}"));
+    let mut value: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{list}: {e}"));
+    // A list of starts told by their conditions is made into recipes, in a file of the run's own.
+    let mut list = list.to_owned();
+    if let Some(starts) = value["scenes"].as_object_mut().filter(|s| s.values().any(|s| s.get("conditions").is_some())) {
+        for (id, start) in starts.iter_mut() {
+            *start = recipe_of(start).unwrap_or_else(|e| panic!("{list}#{id}: {e}"));
+        }
+        let made = std::env::temp_dir().join(format!("fr3d-proof-own-{}.json", firered_native_prototype::test_run_id()));
+        std::fs::write(&made, value.to_string()).unwrap();
+        list = made.display().to_string();
+    }
     let scenes = value["scenes"].as_object().unwrap_or_else(|| panic!("{list}: no scenes"));
     scenes.iter().filter(|(id, _)| only.is_none_or(|o| o.contains(*id))).map(|(id, recipe)| {
         let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
