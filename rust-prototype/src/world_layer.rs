@@ -2143,7 +2143,9 @@ mod tests {
         assert_eq!(end(&world, 60), Some(Cell(2, 0)), "onto the door's cell");
         let stands: crate::Npc = serde_json::from_value(json!({"at": [2, 3], "name": "x", "lines": [], "script": "", "elevation": 3, "movement": "", "graphics": ""})).unwrap();
         world.maps.iter_mut().find(|m| m.id == "town").unwrap().npcs.push(stands);
-        assert_eq!(end(&world, 70), Some(Cell(1, 3)), "beside the one who stands there, on his own side");
+        // (two cells beside her are as near to him: either will do)
+        let beside = end(&world, 70);
+        assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
     }
 
     /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside
