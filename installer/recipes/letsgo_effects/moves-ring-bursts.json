@@ -1,0 +1,7 @@
+{
+  "id": "moves-ring-bursts",
+  "areas": "all",
+  "changes": "A Let's Go move's ring of pieces is thrown whole, one to each part of its circle, not a single piece",
+  "gains": "Bursts such as Crunch's ring of spikes, as their own game throws them",
+  "at": "2.0.3"
+}
