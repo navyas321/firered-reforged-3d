@@ -3141,3 +3141,46 @@ def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, mo
     assert make_zone.ledged(zone, asked) == ['.' * 9, '.' * 9, '.v.......', '.' * 9, '.' * 9]
     made, _ = make_zone.make_things(asked, zone, None, None, None, pieces, str(tmp_path), lambda line: None)
     assert [(r['model'], r['at'][0], r['turn']) for r in made] == [('pieces/lip.glb', 1.5, 0)]
+
+
+def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
+    """Places are made side by side and share pictures and pieces by name: one worker's half-written or open file is no other's fault."""
+    into = tmp_path / 'pieces' / 'a.glb'
+    into.parent.mkdir()
+    with open(str(into) + '.part', 'wb'):      # another worker's own, still open
+        make_zone.write(str(into), b'piece')
+    assert into.read_bytes() == b'piece'
+    with open(into, 'rb'):      # another worker reads it while this one writes the same bytes
+        make_zone.write(str(into), b'piece')
+    assert into.read_bytes() == b'piece' and [p.name for p in into.parent.glob('a.glb*') if p.name != 'a.glb.part'] == ['a.glb']
+
+
+def made_up_reads():
+    """A worker's setup for the test below: the made-up source in place of Let's Go's files (a worker process sees no monkeypatch)."""
+    model, settings, _ = made_up()
+    tex = os.environ['FR3D_TEST_WORLD_TEX']
+    make_zone.read_source = lambda romfs, source, work: (model, settings, tex)
+
+
+def test_places_made_side_by_side_are_the_same_files_as_one_by_one(tmp_path, monkeypatch):
+    _, _, boxes = made_up()
+    tex = folder(tmp_path / 'tex', brick=(1, 2, 3, 255))
+    monkeypatch.setenv('FR3D_TEST_WORLD_TEX', str(tex))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    monkeypatch.setattr(make_zone, 'read_source', make_zone.read_source)      # made_up_reads puts it back after the one-worker run
+    got = []
+    for workers in (1, 2):
+        world = tmp_path / ('world%d' % workers)
+        (world / 'zones').mkdir(parents=True)
+        for area in ('one', 'two', 'three'):      # three areas, each its own source: three units
+            for name, box in boxes.items():
+                zone = dict(origin=list(box[:2]), width=box[2], height=box[3], area=area, source=dict(pack='made/' + area))
+                (world / 'zones' / (area + name + '.json')).write_text(json.dumps(zone))
+        if workers == 1:
+            made_up_reads()
+        ticks, said = [], []
+        made = make_zone.make_world('no romfs', str(world), str(tmp_path / ('work%d' % workers)), log=said.append, tick=lambda done, of: ticks.append((done, of)),
+                                    workers=workers, setup=made_up_reads)
+        assert ticks == [(i + 1, 6) for i in range(6)]
+        got.append((sorted(made), sorted(said), {str(p.relative_to(world)): p.read_bytes() for p in sorted(world.rglob('*')) if p.is_file()}))
+    assert len(got[0][0]) == 6 and got[0] == got[1]
