@@ -37,5 +37,29 @@ pub(super) fn drive(
     mut film: ResMut<Film>,
     mut launcher: ResMut<Launcher>,
 ) {
-    let _ = (&time, &keys, &buttons, moved.read().count(), &gate, &mut film, &mut launcher);
+    let moving = moved.read().count() > 0;
+    if !film.allowed || !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
+    if std::mem::take(&mut film.pending) {
+        film.start(&mut launcher);
+        return;
+    }
+    let pressed = keys.get_just_pressed().next().is_some() || buttons.get_just_pressed().next().is_some();
+    if film.playing {
+        film.seconds += time.delta_secs_f64();
+        if pressed || film.frame().is_some_and(|f| f >= numbers::LENGTH) {
+            (film.playing, film.idle) = (false, 0.);
+            launcher.film_over();
+        }
+        return;
+    }
+    if !launcher.on_entries() || pressed || moving {
+        film.idle = 0.;
+        return;
+    }
+    film.idle += time.delta_secs_f64();
+    if numbers::replay_due((film.idle * 60.) as u32) {
+        film.start(&mut launcher);
+    }
 }

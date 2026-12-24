@@ -238,6 +238,8 @@ pub struct Preferences {
     /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
     /// (false, FireRed's default) does.
     pub battle_set: bool,
+    /// The intro film has been shown on this install (D-1662: ahead of the launcher once).
+    pub intro_film_seen: bool,
     /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
     pub import_line: String,
     /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
@@ -313,6 +315,7 @@ impl Preferences {
             roaming: !ini.contains("roaming=0"),
             battle_set: ini.contains("battle_style=set"),
             autosave: ini.contains("autosave=1"),
+            intro_film_seen: ini.contains("intro_film_seen=1"),
             import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
             actor_scenes: own.scenes,
             red_model: !ini.contains("red_model=0"),
@@ -386,6 +389,7 @@ impl Preferences {
         let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\ndense_particles={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume, u8::from(self.dense_particles));
         let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
 ", self.import_line) };
+        let text = if self.intro_film_seen { format!("{text}intro_film_seen=1\n") } else { text };
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }

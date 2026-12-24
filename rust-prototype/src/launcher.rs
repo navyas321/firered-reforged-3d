@@ -265,6 +265,8 @@ pub(super) struct Launcher {
     crash_dir: Option<PathBuf>,
     /// The addresses REPORT A PROBLEM opened in a test run, where no browser is ever opened.
     pub sent: Vec<String>,
+    /// The intro film is playing (intro_film_play.rs).
+    film: bool,
 }
 
 impl Launcher {
@@ -272,8 +274,16 @@ impl Launcher {
     pub fn on_entries(&self) -> bool {
         self.open && self.page == Page::Entries && self.question.is_none()
     }
-    pub fn film_on(&mut self) {}
-    pub fn film_over(&mut self) {}
+    /// The intro film is over the screen: the launcher stays made, hidden, and takes no input.
+    pub fn film_on(&mut self) {
+        self.film = true;
+    }
+    /// The press that ended the film must not also act on the title.
+    pub fn film_over(&mut self) {
+        self.film = false;
+        self.just_changed = true;
+        self.click = false;
+    }
     /// What the launcher has selected, for the cursor sound.
     pub fn selection(&self) -> String {
         format!("{}/{:?}/{}/{:?}", self.cursor, self.page, self.card_cursor, self.question)
@@ -371,8 +381,8 @@ pub(super) fn mouse(
 ) {
     let l = &mut *launcher;
     let moving = moved.read().count() > 0;
-    // Nothing is chosen, or kept, while the loading screen is up (title_gate.rs, ST-3).
-    if !super::title_gate::allows(gate.as_deref()) {
+    // Nothing is chosen, or kept, while the loading screen is up (title_gate.rs, ST-3) or the intro film plays.
+    if l.film || !super::title_gate::allows(gate.as_deref()) {
         l.click = false;
         return;
     }
@@ -451,7 +461,7 @@ pub(super) fn controls(
     let l = &mut *launcher;
     let clicked = std::mem::take(&mut l.click);
     // A key pressed while the loading screen is up does nothing and is not kept (title_gate.rs, ST-3).
-    if !super::title_gate::allows(gate.as_deref()) {
+    if l.film || !super::title_gate::allows(gate.as_deref()) {
         return;
     }
     let right = buttons.just_pressed(MouseButton::Right);
@@ -678,7 +688,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
     let list = shown(&l);
     let cursor = l.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
-    let state = format!("{} {cursor} {list:?} {:?} {} {:?} {:?} {pad_ui} {:?}", l.open, l.page, l.card_cursor, l.question, l.line, l.cards);
+    let state = format!("{} {} {cursor} {list:?} {:?} {} {:?} {:?} {pad_ui} {:?}", l.film, l.open, l.page, l.card_cursor, l.question, l.line, l.cards);
     if l.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -806,6 +816,9 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
             }
         })
         .id();
+    if l.film {
+        c.entity(root).insert(Visibility::Hidden);
+    }
     l.root = Some(root);
 }
 
