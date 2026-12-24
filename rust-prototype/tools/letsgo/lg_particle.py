@@ -167,7 +167,9 @@ def slot_of(block, k, names, infos):
     repeat = [1 + (rep & 1), 1 + (rep >> 1 & 1)] if rep <= 3 else [1, 1]
     return dict(slot=k, picture=name, frames=max(count, 1), cells=cells,
                 across=lay[0] if lay else None, down=lay[1] if lay else None, layout='read' if read_cells else 'likely' if lay else 'unknown',
-                wrap=wrap, repeat=repeat)
+                wrap=wrap, repeat=repeat,
+                # the frame table, kept where it is not simply the cells one after another (a cell held for some steps)
+                **({'table': used} if max(used) and used != list(range(len(used))) else {}))
 
 
 def unnamed(block, names):
