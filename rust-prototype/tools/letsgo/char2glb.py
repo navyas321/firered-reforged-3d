@@ -213,6 +213,32 @@ def fx_colour(m, mat, texdir):
     return None, constant('ConstantColor02')
 
 
+def fx_shape(m, mat, texdir):
+    """The shape of an effect card drawn in one colour: its Tex01 picture's alpha (a two-channel picture's is its second channel),
+    where the material takes its clearness from it (R0_A1_Tex01_Alpha 1). Written beside the picture as white with that alpha; its
+    path, or None."""
+    if not ((mat['shader'] or '').startswith('Fx') and mat['switches'].get('Tex01Enable') and mat['values'].get('R0_A1_Tex01_Alpha') == 1):
+        return None
+    slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)
+    name = tex_name(m, mat, slot) if slot else None
+    path = os.path.join(texdir, name + '.png') if name else None
+    if not (path and os.path.exists(path)):
+        return None
+    from PIL import Image
+    with Image.open(path) as img:
+        r, g, b, a = img.convert('RGBA').split()
+    if a.getextrema()[0] < 250:
+        shape = a
+    elif b.getextrema()[1] == 0 and g.getextrema()[0] < 250:
+        shape = g
+    else:
+        return None
+    white = Image.new('L', shape.size, 255)
+    out = os.path.join(texdir, name + '__shape.png')
+    Image.merge('RGBA', (white, white, white, shape)).save(out)
+    return out
+
+
 def char_extras_drawn(mat, m):
     """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
     shader = mat['shader'] or ''
@@ -1289,8 +1315,12 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
                 # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
-                mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut,
-                                 [*fx_factor[:3], 1.0] if fx_factor else None, ex)
+                # A card drawn in one colour keeps its picture's shape (a leaf, not a square board).
+                card = fx_shape(m, mat, texdir) if fx_factor and not tn else None
+                if card:
+                    ex['tex'][0] = g.wrapped(g.image(card), None)
+                mid = g.material(mat['name'] + ('__blend' if blend else ''), card or (os.path.join(texdir, tn + '.png') if tn else None),
+                                 cut or bool(card), cut or bool(card), [*fx_factor[:3], 1.0] if fx_factor else None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 alpha = fx_alpha(mat)

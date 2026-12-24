@@ -1,1 +1,3 @@
-{"zone": "road012", "firered": "route12", "rows": []}
+{"zone": "road012", "firered": "route12", "rows": [
+ {"event": "npc:10", "cell": [18, 37]}
+]}

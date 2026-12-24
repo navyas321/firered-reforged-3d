@@ -215,7 +215,10 @@ pub(super) fn draw(
     let pictures: Vec<Portrait> = record.team.iter().map(|m| portraits.of_kind(&server, &member_key(&session.data, m))).collect();
     let models_ready = pictures.iter().filter(|p| matches!(p, Portrait::Model(_))).count();
     let pad_ui = pad.shows_pad();
-    let state = format!("{} {} {} {pad_ui} {models_ready}", screen.index, screen.pc, session.state.hall_of_fame.len());
+    // The induction shows the player after the team (Task_Hof_DisplayPlayer); the PC's records do not.
+    let player = (!screen.pc).then(|| (portraits.trainer(), session.state.player_name().to_string(), format!("IDNo. {:05}", session.state.trainer_id & 0xFFFF)));
+    let player_ready = player.as_ref().is_some_and(|p| p.0.is_some());
+    let state = format!("{} {} {} {pad_ui} {models_ready} {player_ready}", screen.index, screen.pc, session.state.hall_of_fame.len());
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -272,6 +275,15 @@ pub(super) fn draw(
                         p.spawn(kit.text(t::BODY, format!("Lv. {level}"), t::INK));
                     });
                 }
+                if let Some((picture, name, id)) = &player {
+                    parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() }, |p| {
+                        if let Some(Portrait::Model(img)) = picture {
+                            p.spawn((ImageNode::new(img.clone()), Node { width: px(PICTURE), height: px(PICTURE), ..default() }));
+                        }
+                        p.spawn(kit.text(t::ROW_NAME, name.clone(), t::INK));
+                        p.spawn(kit.text(t::BODY, id.clone(), t::INK));
+                    });
+                }
             });
             parts::help_line(root, &kit, &line);
             parts::prompt_bar(root, &kit, &[(ok, "CLOSE")]);
@@ -325,5 +337,39 @@ mod tests {
         // The old rule's answer, for the record: the kind's plain front whatever the member is.
         let m = mon("SPECIES_UNOWN", 1, true);
         assert_eq!(pick(has, &crate::models::species_form_key(&data, m.species, m.form)), Pick::Front("battle/unown_front.png".into()));
+    }
+}
+
+#[cfg(test)]
+mod inducted_tests {
+    use super::*;
+
+    /// Task_Hof_DisplayPlayer (hall_of_fame.c 600-640): after the team the induction shows the player, with name and ID number.
+    /// The PC's records show the team alone.
+    #[test]
+    fn a_new_entry_shows_the_player_and_the_pcs_record_does_not() {
+        for (pc, shown) in [(false, true), (true, false)] {
+            let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+            let mut game = firered_native_prototype::Game::new(&world, "pallet");
+            let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+            session.state.girl = true;
+            session.state.trainer_id = 0x1234_5678;
+            session.state.enter_hall_of_fame();
+            let name = session.state.player_name().to_string();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Image>();
+            app.insert_resource(session)
+                .insert_resource(Fonts { bold: Handle::default(), medium: Handle::default() })
+                .insert_resource(Icons::default())
+                .init_resource::<super::super::gamepad::Pad>()
+                .init_resource::<portraits::Portraits>()
+                .insert_resource(HallOfFameScreen { open: true, pc, ..Default::default() })
+                .add_systems(Update, draw);
+            app.update();
+            let w = app.world_mut();
+            let texts: Vec<String> = w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect();
+            assert_eq!(texts.iter().any(|t| *t == name), shown, "pc {pc}: {texts:?}");
+            assert_eq!(texts.iter().any(|t| t == "IDNo. 22136"), shown, "pc {pc}: {texts:?}");
+        }
     }
 }
