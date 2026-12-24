@@ -319,7 +319,7 @@ fn the_variable_s_gates_of_lance_ember_and_the_tower_work_on_made_zones() {
         let (mut app, id) = rig_on(source);
         // (the made grid walks Mt. Ember's door, as Let's Go's zone does: the layer's gate on it is what is shut there)
         let door = |l: &mut firered_native_prototype::world_layer::Layer| if source == "MtEmber_Exterior" {
-            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![Cell(42 + by.0, 39 + by.1)], model: None, at: [0.; 3], turn: 0. });
+            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![Cell(42 + by.0, 39 + by.1)], model: None, at: [0.; 3], turn: 0., opens: vec![] });
         };
         made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &door));
         app.world_mut().resource_mut::<Session>().state.events.var_set(var, value).unwrap();
@@ -374,7 +374,7 @@ fn each_kind_of_gate_is_shut_and_opened_by_firered_s_own_condition_on_a_made_zon
         let cell = Cell(x + by.0, y + by.1);
         let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
             l.open.push(cell);
-            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![cell], model: None, at: [0.; 3], turn: 0. });
+            l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![cell], model: None, at: [0.; 3], turn: 0., opens: vec![] });
         };
         made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
         let walked = |app: &App| app.world().resource::<Simulation>().world.map(&id).terrain_walkable(cell);
@@ -396,6 +396,27 @@ fn each_kind_of_gate_is_shut_and_opened_by_firered_s_own_condition_on_a_made_zon
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// D-1670: a holder's gate opens in the field the moment his flag is set, with no script and no new entry.
+#[test]
+fn a_holder_s_gate_opens_in_the_field_when_his_flag_is_set() {
+    let (mut app, id) = rig_on("RocketHideout_B1F");
+    let cell = Cell(21, 20);
+    let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
+        l.named.retain(|n| (n[2], n[3]) != (cell.0, cell.1));
+        l.open.push(cell);
+        let opens = vec![firered_native_prototype::world_layer::Opens::Flag { flag: 0x2FE, set: true }];
+        l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![cell], model: None, at: [0.; 3], turn: 0., opens });
+    };
+    made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], Cell(1, 1), &gate));
+    enter_again(&mut app);
+    let walked = |app: &App| app.world().resource::<Simulation>().world.map(&id).terrain_walkable(cell);
+    assert!(!walked(&app), "shut while he stands");
+    set_flag(&mut app, 0x2FE);
+    let mut said = Vec::new();
+    settle(&mut app, &mut said);
+    assert!(walked(&app), "open once his flag is set");
+}
+
 /// A gate's cell no script names (the path check's wider cells, layers/close.py) shuts and opens with the gate.
 #[test]
 fn a_gate_s_unnamed_cell_shuts_and_opens_with_the_gate() {
@@ -405,7 +426,7 @@ fn a_gate_s_unnamed_cell_shuts_and_opens_with_the_gate() {
     let gate = move |l: &mut firered_native_prototype::world_layer::Layer| {
         l.named.retain(|n| (n[2], n[3]) != (plain.0, plain.1));
         l.open.extend([named, plain]);
-        l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![named, plain], model: None, at: [0.; 3], turn: 0. });
+        l.gates.push(firered_native_prototype::world_layer::Gate { cells: vec![named, plain], model: None, at: [0.; 3], turn: 0., opens: vec![] });
     };
     made_world(&mut app, firered_native_prototype::made_grids::laid_with(world(), &[&id], by, &gate));
     enter_again(&mut app);
