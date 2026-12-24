@@ -7653,7 +7653,7 @@ pub(crate) mod mesh_handover_tests {
 }
 
 /// The clip a battle's Pokemon moves to its place with: running (the intro film's two sliding in), or walking (the follower at a start).
-pub(super) fn slide_clip(walking: bool, running: bool) -> Option<u32> {
+pub(super) fn slide_clip(walking: bool, running: bool) -> Option<usize> {
     if running { Some(2) } else { walking.then_some(1) }
 }
 
