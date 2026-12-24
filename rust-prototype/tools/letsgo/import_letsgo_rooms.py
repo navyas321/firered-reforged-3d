@@ -8546,8 +8546,9 @@ def copy_picture(source, target, how):
 
 
 def rows_asked(rows, only, upper):
-    """rooms.json's rows a run makes: those FR3D_ONLY_ROOMS names, if any."""
-    return [r for r in rows if not only or r["map"] in only]
+    """rooms.json's rows a run makes: those FR3D_ONLY_ROOMS names, if any; with `upper` (Setup, a made world) the Pokemon Centers' upper
+    floors alone, the only rooms the game still builds: a made zone stands in every other room's place."""
+    return [r for r in rows if (not only or r["map"] in only) and (not upper or r["map"].endswith("_PokemonCenter_2F"))]
 
 
 def import_rooms(romfs, out, proto=PROTO, log=print):

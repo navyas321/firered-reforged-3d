@@ -2330,6 +2330,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole && !skipped, &plan);
+        upper_rooms_only(&mut cmd, world_made(&plan.scripts, dir));
         world_areas(&mut cmd, groups);
         bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
@@ -2411,7 +2412,7 @@ fn letsgo_parts(scripts: &[&str]) -> Option<Vec<&'static str>> {
 /// With a world made (by this run, or standing whole in the game) the old field maps are not made: the game reads a made zone in their place.
 /// -> whether the field script was taken out of the plan.
 fn without_replaced_field(plan: &mut LetsGoPlan, dir: &Path) -> bool {
-    let world = plan.scripts.contains(&WORLD_SCRIPT) || dir.join("assets/letsgo/world/whole").is_file();
+    let world = world_made(&plan.scripts, dir);
     if !world || !plan.scripts.contains(&LETSGO_SCRIPTS[0]) {
         return false;
     }
@@ -2426,7 +2427,14 @@ fn world_made(scripts: &[&str], dir: &Path) -> bool {
 }
 
 /// Tells the rooms importer which rooms the game will read.
-fn upper_rooms_only(_cmd: &mut std::process::Command, _world: bool) {}
+/// With a made world it builds them for the Pokemon Centers' upper floors alone, which the world lays nothing on.
+fn upper_rooms_only(cmd: &mut std::process::Command, world: bool) {
+    if world {
+        cmd.env("FR3D_LETSGO_UPPER_ROOMS", "1");
+    } else {
+        cmd.env_remove("FR3D_LETSGO_UPPER_ROOMS");      // a variable the player's own environment holds must not narrow the rooms
+    }
+}
 
 /// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
 fn put_letsgo(made: &Path, game: &Path, parts: Option<&[&str]>) -> Result<(), String> {
