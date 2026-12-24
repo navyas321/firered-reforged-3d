@@ -1,1 +1,3 @@
-{"zone": "road016_1", "firered": "route16", "cut": true, "rows": []}
+{"zone": "road016_1", "firered": "route16", "cut": true, "rows": [
+  {"event": "warp:20,6", "cell": [20, 7], "why": "the upper road's gate is Let's Go's upper house: one with the lower hall it walked round the Snorlax"}
+]}

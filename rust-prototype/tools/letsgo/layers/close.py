@@ -451,10 +451,47 @@ def prune(case, added):
         layer["gates"] = [g for g in layer["gates"] if g["cells"]]
 
 
+def _house_walls(case):
+    """A gate house's ways FireRed walls apart (Route 16's two corridors) stay apart, whatever its gate does: the fewest cells that part
+    them are shut for good, where nothing FireRed reaches is lost by it. -> the case without those cells."""
+    place, never, layer, pads = case["place"], case.get("never", ()), case["layer"], case.get("pads", ())
+    if not never or not ("_gate" in place or "_entrance" in place):
+        return case
+    groups = [{way} for way in sorted(case["ways"])]
+    for way in sorted(case["ways"]):
+        linked = {way} | {b for b in case["ways"] if (way, b) not in never and (b, way) not in never}
+        joined = [g for g in groups if g & linked]
+        groups = [g for g in groups if not g & linked] + [set().union(*joined)]
+    if len(groups) < 2:
+        return case
+    open_floor = case["floor"] - {tuple(layer["cells"][i]) for i in case["people"]}
+    stood = {w: set().union(set(), *(({c} & open_floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & open_floor) for c in case["ways"][w])) for w in case["ways"]}
+    at = [set().union(set(), *(stood[w] for w in g)) for g in groups]
+    ends = list(at)
+    for i, g in enumerate(groups):  # each side keeps its own walk: the cut runs between the sides, not round one side's doors
+        others = set().union(set(), *(a for j, a in enumerate(ends) if j != i))
+        for a, b in itertools.permutations(sorted(g), 2):
+            if b in case["connected"].get(a, ()):
+                at[i] = at[i] | _walk(open_floor, stood[a], stood[b], others, pads)
+    stay = {tuple(c) for c in layer["cells"].values()}
+    stands = case.get("fr_shut", lambda cell: None)
+    shut = set()
+    for i, mine in enumerate(at):
+        others = set().union(set(), *(a for j, a in enumerate(at) if j != i))
+        got = cut(open_floor - shut, mine, others, {c: 1 if stands(c) else 1000 for c in open_floor - shut - stay - mine - others}, pads)
+        shut |= got or set()
+    after = dict(case, floor=case["floor"] - shut)
+    if not shut or _lost(after, layer) - _lost(case, layer):
+        return case
+    layer.setdefault("blocked", []).extend({"cell": list(c), "what": stands(c) or "wall"} for c in sorted(shut))
+    return after
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
     for case in cases:
+        case = _house_walls(case)
         before = copy.deepcopy(case["layer"])
         was = {tuple(before["cells"][i]) for i in case["people"]}
         had = _lost(case, before, was)
