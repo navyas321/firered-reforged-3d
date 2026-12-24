@@ -4,6 +4,7 @@ import struct
 import added_cells
 import made_edges
 import made_ground
+import make_zone
 from test_added_cells import STAIRS, place, zone
 
 TOPS = {'r': 1.0}
@@ -99,3 +100,66 @@ def test_a_course_cut_carries_its_edge_layer():
 def test_the_water_wall_is_cut_upright():
     (cut, at), = made_edges.upright(two_courses(), placed, 'cliff03_com', 2, 1, 1.0)
     assert abs(at[2] - 2.225) < 0.01 and cut['height'] == 1.0      # by the line of its own faces, not by its top's
+
+
+def rows_of(half_only=False):
+    """A made-up set of cuts: each names its row, its part and its length."""
+    cuts = lambda part: {n: [('%s%s' % (part, n), 0.0)] for n in (4, 2, 1, 0.5)}
+    grass = dict(whole=cuts('whole'), half=cuts('half'), wall=cuts('wall'), whole_corner=('whole_c', 0.0), half_corner=('half_c', 0.0), wall_corner=('wall_c', 0.0))
+    return dict(grass=grass, sand=dict(half=cuts('sand'), wall=cuts('sandwall')))
+
+
+def courses(cells, heights, **more):
+    zone = dict(ground(cells, heights), **more)
+    got = make_zone.cliff_courses(zone, dict(cliffs=rows_of(), cliff_sets={}))
+    assert all(r['scale'] == [1, 1, 1] for r in got), got      # never a stretched course, nor a squeezed length
+    return got
+
+
+def test_the_cliff_row_is_by_the_ground_on_top_then_the_tileset():
+    sets = {'sevii_islands_67': 'bare', 'mt_ember_exterior': 'bare'}
+    row = lambda role, tileset, zone='z': make_zone.cliff_row(role, dict(zone=zone, tileset=tileset), sets)
+    assert [row('sand', 'sevii_islands_67'), row('rock', 'fuchsia_city'), row('lid', 'sevii_islands_67'), row('grass', 'sevii_islands_123'),
+            row('lid', 'sevii_islands_123', 'mt_ember_exterior')] == ['sand', 'bare', 'bare', 'grass', 'bare']
+
+
+def test_a_side_wears_whole_courses_and_never_a_stretched_one():
+    for height, want in ((0.5, [('half', 31)]), (1.0, [('whole', 31)]), (1.5, [('whole', 31), ('half', 131)]), (2.0, [('whole', 31), ('whole', 131)])):
+        top = 31 + int(height * 100)
+        got = courses(['.', '#', '.'], [[top], [top], [31]])
+        assert sorted((r['model'].rstrip('1'), round(r['at'][1] * 100)) for r in got if r['turn'] == 0) == sorted(want), height
+
+
+def test_no_course_stands_in_water():
+    got = courses(['.#~'], [[131, 131, 0]])
+    east = sorted((r['model'], r['at'][1], r['at'][0]) for r in got if r['turn'] == 90)
+    assert east == [('wall1', -0.69, 2.2), ('whole1', 0.31, 1.65)], east      # the upright wall's top on the land's height, 0.2 out; a course on it
+
+
+def test_half_a_cell_of_run_takes_a_cut_length():
+    zone = ground(['.', '.'], [[81], [31]])
+    half = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=0.5, low=0.31, high=0.81, low_role='grass', high_role='grass', foot=0.31, lean=0)
+    got = make_zone.courses_on([half], zone, dict(cliffs=rows_of(), cliff_sets={}))
+    assert [(r['model'], r['scale']) for r in got] == [('half0.5', [1, 1, 1])]
+
+
+def test_a_ledge_wears_one_half_course():
+    got = courses(['..', '..'], [[81, 81], [31, 31]])
+    assert [(r['model'], r['at'], r['turn']) for r in got] == [('half2', [1.0, 0.31, 1.0], 0)]
+
+
+def test_the_waterfall_s_side_has_no_course_behind_it():
+    zone = ground(['.', '.', '~'], [[231], [131], [0]])
+    zone.update(floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'})
+    got = make_zone.cliff_courses(zone, dict(cliffs=rows_of(), cliff_sets={}))
+    assert not [r for r in got if r['turn'] == 0 and r['at'][2] == 2.0]
+
+
+def test_a_flight_wears_let_s_go_s_stair_a_cell():
+    zone = ground(['..', '..', '..', '..'], [[131, 131], [106, 106], [56, 56], [31, 31]])
+    zone.update(floor=['gg', 'xx', 'xx', 'gg'], floor_kinds={'g': 'grass', 'x': 'stairs'})
+    cuts = {part: (part, 0.0) for part in ('left', 'middle', 'right', 'narrow_left', 'narrow_right')}
+    got = make_zone.stair_pieces(zone, cuts)
+    assert sorted((r['model'], r['at'], r['scale']) for r in got) == [
+        ('left', [0.4, 0.32, 2.5], [1, 1, 1]), ('left', [0.4, 0.82, 1.5], [1, 1, 1]),
+        ('right', [1.6, 0.32, 2.5], [1, 1, 1]), ('right', [1.6, 0.82, 1.5], [1, 1, 1])]

@@ -412,6 +412,12 @@
   },
   "cave_sets": {"cave": "cave", "rock_tunnel": "cave", "tanoby_ruins": "cave", "mt_ember": "mountain", "sevii_islands_123": "mountain", "seafoam_islands": "cave_seafoam", "navel_rock": "cave_cerulean", "digletts_cave": "cave_diglett"},
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "island_harbor": "room_harbor"},
+  "cliffs": {"rows": {
+    "grass": {"whole": {"from": "road003", "material": "cliff03_com_grass01_com"}, "half": {"from": "road003", "material": "cliff01_com_grass01_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
+    "bare": {"whole": {"from": "road003", "material": "cliff04_com_soil09_com"}, "half": {"from": "road003", "material": "cliff04_com_soil09_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
+    "sand": {"half": {"from": "road020", "material": "cliff01_com_sand01_com"}, "wall": {"from": "road020", "material": "cliff06_com_sand01_com", "high": 2.0}}},
+    "stair": {"from": "town004", "material": "stairs01_03_area04"}},
+  "cliff_sets": {"sevii_islands_67": "bare", "mt_ember_exterior": "bare"},
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
     "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
