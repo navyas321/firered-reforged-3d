@@ -35,11 +35,13 @@ def parts(kind, length):
     if kind in ('ladder_down', 'ladder_up'):      # a ladder's two rails and rungs on the north part of its cell, going down in a dark opening
         rails = [('ladder_wood', (x - 0.04, x + 0.04, 0.0, 0.75, -0.46, -0.38)) for x in (-0.2, 0.2)]
         return ([('hole_dark', (-0.3, 0.3, 0.0, 0.014, -0.48, -0.08))] if kind == 'ladder_down' else []) + rails + [('ladder_wood', (-0.2, 0.2, y, y + 0.05, -0.44, -0.4)) for y in (0.18, 0.4, 0.62)]
-    if kind == 'ice_whole':      # thin ice's three states (FORM.md `shown`): the sheet, the sheet with its cracks, the floor hole
-        return [('thin_ice', (-0.48, 0.48, 0.0, 0.016, -0.48, 0.48))]
+    # thin ice's three states (FORM.md `shown`): a rim on the ice the ground there wears, the rim with its cracks, the floor hole
+    rim = [('thin_ice', (x0, x1, 0.0, 0.016, z0, z1)) for x0, x1, z0, z1 in ((-0.48, 0.48, -0.48, -0.44), (-0.48, 0.48, 0.44, 0.48), (-0.48, -0.44, -0.44, 0.44), (0.44, 0.48, -0.44, 0.44))]
+    if kind == 'ice_whole':
+        return rim
     if kind == 'ice_cracked':
         cracks = [(-0.36, 0.08, -0.04, 0.0), (0.04, 0.08, 0.0, 0.36), (0.02, 0.4, -0.16, -0.12), (-0.2, -0.16, -0.34, -0.02)]
-        return [('thin_ice', (-0.48, 0.48, 0.0, 0.016, -0.48, 0.48))] + [('ice_crack', (x0, x1, 0.016, 0.02, z0, z1)) for x0, x1, z0, z1 in cracks]
+        return rim + [('ice_crack', (x0, x1, 0.016, 0.02, z0, z1)) for x0, x1, z0, z1 in cracks]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
         return [('hole_rim', (-0.44, 0.44, 0.0, 0.012, -0.44, 0.44)), ('hole_dark', (-0.34, 0.34, 0.012, 0.016, -0.34, 0.34))]
     if kind == 'stall_pole':      # a market awning's thin post

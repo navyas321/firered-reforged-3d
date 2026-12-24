@@ -3184,3 +3184,36 @@ def test_places_made_side_by_side_are_the_same_files_as_one_by_one(tmp_path, mon
         assert ticks == [(i + 1, 6) for i in range(6)]
         got.append((sorted(made), sorted(said), {str(p.relative_to(world)): p.read_bytes() for p in sorted(world.rglob('*')) if p.is_file()}))
     assert len(got[0][0]) == 6 and got[0] == got[1]
+
+
+def test_a_shut_cell_deep_inside_a_room_stands_as_a_block_and_the_rooms_outside_stays_bare():
+    """The Rocket Warehouse's black strips: a shut cell with no floor beside it, inside the room, took no piece at all. It stands as the
+    wall's block; the shut cells of the room's outline that nothing touches stay bare."""
+    cells = ['########', '#......#', '#.###..#', '#.###..#', '#.###..#', '#......#', '########', '########']
+    zone = dict(zone='z', kind='room', cells=cells, width=8, height=8)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    blocks = {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == 'wall.glb'}
+    assert (3, 3) in blocks, 'the middle of a thick wall'
+    assert not any(y == 7 for x, y in blocks), 'past the walls'
+
+
+def test_the_gate_house_on_fire_reds_plan_has_a_floor_under_every_way_and_a_wall_between_them():
+    """Route 16's gate house: two ways that never join, on FireRed's 13 by 18 cells. Every walked cell has a floor, and every shut cell
+    between the ways stands as a wall block, none left a black gap."""
+    walk = {(x, z) for z in (2, 3, 4, 5, 8, 10, 11, 12, 13, 14) for x in range(1, 12)}
+    walk |= {(x, z) for z in (15,) for x in (8, 9)} | {(x, z) for z in (16, 17) for x in (1, 2, 3, 4, 5, 6, 8, 9)}
+    cells = [''.join('.' if (x, z) in walk else '#' for x in range(13)) for z in range(18)]
+    zone = dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2', cells=cells, width=13, height=18)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    at = lambda model: {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == model}
+    assert at('floor.glb') == walk
+    assert {(x, z) for z in (1, 6, 7, 9) for x in range(1, 12)} <= at('wall.glb')
+
+
+def test_a_rooms_floor_that_ends_over_water_has_a_quay_face_under_its_edge():
+    """A harbour room's floor stands above its water and nothing closed the step: black gaps between the walkway and the water. The wall's
+    block stands sunk under each floor cell at the water, its top under the floor tile; a floor cell away from the water takes none."""
+    zone = dict(zone='z', kind='room', cells=['...', '...', '~~~'], heights=[[31] * 3, [31] * 3, [0] * 3], width=3, height=3)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    under = sorted((int(r['at'][0]), int(r['at'][2]), r['at'][1]) for r in out if r['model'] == 'wall.glb')
+    assert under == [(x, 1, round(0.31 - 1.22, 4)) for x in range(3)], under

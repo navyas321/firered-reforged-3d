@@ -12,7 +12,7 @@
 //!
 //! MO-39: with FireRed alone there is no manifest and no row changes; every row works whole without this. Nothing here reads a game's files
 //! but the manifest Setup made; the repository holds none. Pure: no engine, so every rule is a unit test on a made-up manifest.
-use crate::move_looks::{Looks, ModelPart, Piece, Place, Row, Side};
+use crate::move_looks::{Looks, ModelPart, Piece, Place, Row, Shape, Side};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
 
@@ -249,6 +249,10 @@ pub fn dress(row: &Row, fx: &Effects) -> Option<Row> {
     let mut out = row.clone();
     // Pictures.
     let mut pool = fx.own_pictures(part);
+    // With Let's Go's own pictures of the move, the library's solid pieces (which have none) are left out of a look that has emitters.
+    if !pool.is_empty() && out.parts.iter().any(|p| matches!(p, Piece::Emitter(_))) {
+        out.parts.retain(|p| !matches!(p, Piece::Mesh(m) if matches!(m.shape, Shape::Streak | Shape::Cylinder | Shape::Sphere | Shape::Cone)));
+    }
     if pool.is_empty() {
         pool = fx.type_pictures(&row.kind);
     }
@@ -422,6 +426,18 @@ mod tests {
         if pics.len() > 1 {
             assert_eq!(pics[1], "lg:p_spark");
         }
+    }
+
+    /// The library's solid pieces have no picture of Let's Go's: beside Let's Go's own they stand as flat solid columns and balls.
+    #[test]
+    fn a_move_with_let_s_go_s_own_pictures_has_none_of_the_library_s_solid_pieces() {
+        let mut r = looks().row("MOVE_THUNDER_WAVE").unwrap().clone();
+        r.num = 52;
+        let solid = |r: &Row| r.parts.iter().filter(|p| matches!(p, Piece::Mesh(m) if matches!(m.shape, Shape::Streak | Shape::Cylinder | Shape::Sphere | Shape::Cone))).count();
+        assert!(solid(&r) > 0, "the library's look has some");
+        let d = dress(&r, &manifest(52, false)).unwrap();
+        assert_eq!(solid(&d), 0);
+        assert_eq!(d.parts.len(), r.parts.len() - solid(&r), "everything else stays");
     }
 
     #[test]
