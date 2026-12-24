@@ -3835,11 +3835,32 @@ DONOR_WIDTHS = {('t008r0101', 'shelf06'): 1.24, ('t008r0201', 'showcase_01'): 1.
                 ('t001r0201', 'bm_picture01'): 0.79, ('r005r0101', 'machine05_01'): 0.59, ('t003r0101', 'display_screen'): 0.56, ('t007r0401', 'poster02'): 0.99,
                 ('r012r0101', 'teaset01_01'): 0.3, ('r002g0101', 'dustbox01'): 0.45, ('r002r0101', 'cup01_01'): 0.3, ('r025r0101', 'toolbox_bottom'): 0.49,
                 ('r012r0101', 'cutting_board'): 0.42, ('t009gym01', 'tv01'): 1.14, ('r012r0101', 'kitchenset'): 0.34, ('r004d0101', 'signboard_keiziban'): 0.95}
-AWAITING_A_PICK = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: no Let's Go piece of the kind fits
+AT_OWN_SIZE = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: laid at their own size (below)
 
 
 def test_no_piece_of_firered_s_furniture_is_shrunk_under_eight_tenths_of_its_size():
     """A donor over 1.25 cells wide was scaled to 1 over its width: a showcase at a third, a shelf at a quarter (the owner's sunk PC was one)."""
     from world import made_furniture
-    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AWAITING_A_PICK and DONOR_WIDTHS.get(v, 9) > 1.25}
+    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AT_OWN_SIZE and DONOR_WIDTHS.get(v, 9) > 1.25}
     assert wide == {}
+
+
+@pytest.mark.parametrize('behavior, span, donor, at', [
+    (0x85, 1, 'com_pc_map_01', 1.5), (0x85, 2, 'com_pc_map_01', 2.0),
+    (0x93, 2, 'whiteboard', 2.0), (0x8E, 3, 'whiteboard', 2.5),
+    (0x93, 1, 'signboard_keiziban', 1.5)])
+def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_cells(behavior, span, donor, at):
+    """The region map is never shrunk to a cell; a board FireRed draws over two cells or more is Let's Go's whiteboard whole, one cell's is
+    the notice board."""
+    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23, 'signboard_keiziban': 0.95}
+
+    class Fake:
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, word, one=False):
+            return word, [], widths[word], True
+
+    zone = {'zone': 'made', 'cells': ['#####', '.....'], 'heights': [[0] * 5] * 2}
+    asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
+    out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]

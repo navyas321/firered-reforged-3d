@@ -1,7 +1,7 @@
 {
   "id": "moves-reel-stand-ins",
   "areas": "all",
-  "changes": "HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY, BONE CLUB and CRABHAMMER are made from Let's Go's files, each without the part nobody reads",
-  "gains": "six more moves as Let's Go draws them",
+  "changes": "HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY and BONE CLUB are made from Let's Go's files, each without the part nobody reads",
+  "gains": "five more moves as Let's Go draws them",
   "at": "2.0.3"
 }
