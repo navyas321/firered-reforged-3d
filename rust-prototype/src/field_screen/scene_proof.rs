@@ -277,6 +277,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction: None, run: false, interact: false });
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
+            println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
             if !started {
                 return End::Failed("nothing started".into());
             }
