@@ -1,9 +1,14 @@
 {
  "id": "forest-shafts",
  "areas": [
-  "forest001"
+  "forest001",
+  "t005r0302",
+  "t005r0303",
+  "t005r0304",
+  "t005r0305",
+  "t005r0306"
  ],
- "changes": "A placed light or mist is broken by the grain that lies over it",
- "gains": "Viridian Forest's light shafts are soft, not solid white",
+ "changes": "A placed light or mist is drawn as its shape broken by its grain",
+ "gains": "Viridian Forest's light shafts are soft, and Pokemon Tower's mist is wisps, not slabs",
  "at": "2.0.1"
 }

@@ -116,7 +116,8 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
     (world / 'zones').mkdir(parents=True)
     (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
     reading = lg_particle.read(one_emitter())
-    reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+                                       {'picture': 'noise', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
     reading['emitters'][0]['unnamed'] = [(1, 7)]
     reading['bntx'] = (0, 0)
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)

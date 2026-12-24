@@ -37,25 +37,74 @@ def named(world):
     return out
 
 
+def shapes_elsewhere(particles, data, r, out_dir):
+    """The second picture of each emitter that names one lying in another particle file (`lg_particle`'s `unnamed`), saved in
+    `out_dir`: ({emitter's number: its slot, with its `file`}, {picture name: its row})."""
+    import lg_particle
+    import import_letsgo_effects
+    from moves import made
+    ids = {i for e in r['emitters'] for k, i in e.get('unnamed', ()) if k == 1}
+    held, rows = {}, {}
+    for i, (path, picture) in made.holders(particles, ids).items() if ids else ():
+        with open(path, 'rb') as f:
+            other = f.read()
+        reading = lg_particle.read(other)
+        if picture in reading['pictures'] and reading['bntx']:
+            held[picture] = (other, reading)
+            rows[i] = (picture, reading['pictures'][picture])
+    out, infos = {}, {}
+    for n, e in enumerate(lg_particle.read(data, rows)['emitters'] if rows else ()):
+        for slot in e['slots']:
+            if slot['slot'] != 1 or slot['picture'] not in held or not any(k == 1 for k, _i in r['emitters'][n].get('unnamed', ())):
+                continue
+            other, reading = held[slot['picture']]
+            files = import_letsgo_effects.export_pictures(other, reading, {(slot['picture'], '')}, out_dir, {}, {})
+            out[n] = dict(slot, file=files.get((slot['picture'], '')))
+            infos[slot['picture']] = reading['pictures'][slot['picture']]
+    return out, infos
+
+
 def grain(made, e, slots, infos, out_dir):
-    """A card whose first picture is a shape drawn once and whose second one tiles is drawn as the one laid over the other: the shape
-    alone is a solid beam with cut ends (the forest's light shafts). How Let's Go slides the grain and what its further pictures do
-    are not read: the grain lies still."""
+    """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
+    drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
+    (Pokemon Tower's mist) the sheet's cells are what is drawn, each broken by the grain. One picture alone is a solid beam with cut
+    ends, or a slab with straight edges. How Let's Go slides the grain and what its third picture does are not read: the grain lies still."""
     from PIL import Image, ImageChops
     picture = e.get('picture')
-    if not picture or 'mesh' in e or 'trail' in e or len(slots) < 2:
+    if not picture or 'mesh' in e or 'trail' in e or len(slots) < 2 or not slots[1].get('file'):
         return
-    shape, over = slots[0], slots[1]
-    if shape.get('wrap') != ['clamp', 'clamp'] or over.get('wrap') != ['repeat', 'repeat'] or not over.get('file'):
+    first, second = slots[0], slots[1]
+
+    def load(name, slot):
+        info = infos.get(slot['picture'])
+        with Image.open(os.path.join(out_dir, name)) as img:
+            return made.mapped(img, info['map']) if info and info['map'] != made.SAME else img.convert('RGBA')
+
+    tiles = ['repeat', 'repeat']
+    if first.get('wrap') == ['clamp', 'clamp'] and second.get('wrap') == tiles:
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            shape = img.convert('RGBA')
+        out = ImageChops.multiply(shape, load(os.path.join('pictures', second['file'] + '.png'), second).resize(shape.size))
+        over = second['file']
+    elif first.get('wrap') == tiles and first.get('cells', 1) == 1 and second.get('cells', 1) > 1:
+        shape = load(os.path.join('pictures', second['file'] + '.png'), second)
+        across, down = second.get('across') or 1, second.get('down') or 1
+        cell = (shape.width // across, shape.height // down)
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            noise = img.convert('RGBA').resize(cell)
+        cover = Image.new('RGBA', shape.size)
+        for x in range(across):
+            for y in range(down):
+                cover.paste(noise, (x * cell[0], y * cell[1]))
+        out = ImageChops.multiply(shape, cover)
+        over = second['file']
+        picture.update(across=across, down=down, frames=second.get('frames') or 1)
+        picture.pop('tiles', None)
+    else:
         return
-    with Image.open(os.path.join(out_dir, picture['file'])) as img:
-        out = img.convert('RGBA')
-    info = infos.get(over['picture'])
-    with Image.open(os.path.join(out_dir, 'pictures', over['file'] + '.png')) as img:
-        cover = made.mapped(img, info['map']) if info and info['map'] != made.SAME else img.convert('RGBA')
-    rel = 'made/pictures/%s-over-%s.png' % (picture['file'].rsplit('/', 1)[-1][:-len('.png')], over['file'])
+    rel = 'made/pictures/%s-over-%s.png' % (picture['file'].rsplit('/', 1)[-1][:-len('.png')], over)
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-    ImageChops.multiply(out, cover.resize(out.size)).save(os.path.join(out_dir, rel))
+    out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
 
 
@@ -90,9 +139,11 @@ def make(romfs, world, log=print):
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
                     laid[key][i]['picture'] = dict(picture)
             made.lay(laid, {key: infos}, out_dir)
+            shapes, more = shapes_elsewhere(os.path.join(romfs, *PARTICLES.split('/')[:-1], 'particle'), data, r, folder)
             for i, e in enumerate(laid[key]):
                 if i < len(told) and told[i]['name'] == e['name']:
-                    grain(made, e, told[i]['slots'], r['pictures'], out_dir)
+                    slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
+                    grain(made, e, slots, {**r['pictures'], **more}, out_dir)
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}
