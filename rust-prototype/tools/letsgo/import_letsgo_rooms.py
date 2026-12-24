@@ -6500,6 +6500,15 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             continue      # (no lumps of a thing that carries others: cut into its lumps they were lost)
         things.append({"bone": bone, "e": e, "words": own_room.words_carried(bone, found, carried, mdl.under), "class": "piece", "box": outline(e)})
 
+    def parts_of(t):
+        """The parts thing `t` is made of on a run: its own, what rides on it, and what holds it (a thing's case, top or stem may be another
+        part's). The check of a window and the cut both make this set: made() leaves faces out by the whole set it is given."""
+        bones = [t["bone"]] + carried.get(t["bone"], [])
+        case = mdl.held_by(t["bone"])
+        if case is not None and case not in bones:
+            bones.append(case)
+        return bones
+
     def stands(t, r):
         """(turn, window, cost) of thing `t` on run `r`, or None where it cannot stand there (O5)."""
         # review-1700 M2: a thing standing at its run's place faces as the run does, so it is measured (and written) turned from that side to the south,
@@ -6523,8 +6532,13 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             return None
         window = tuple((a * UNIT, b * UNIT) for a, b in what) if how == "window" else None
         # (the window is laid by the part's raw faces; the piece as made leaves some out, and a window that holds none of the rest is no cut)
-        if window and not clip_to_window(made(mdl, [t["bone"]] + carried.get(t["bone"], []), False)[0], window)[0]:
-            return None
+        if window:      # made as the cut makes it: the run's kind sets what is tidied and trimmed (make_rooms sets both anew for each kind)
+            was = TIDY[0], TRIM[0]
+            TIDY[0], TRIM[0] = True, r["kind"] == "counter"
+            cut = clip_to_window(made(mdl, parts_of(t), False)[0], window)[0]
+            TIDY[0], TRIM[0] = was
+            if not cut:
+                return None
         # (what is drawn of a windowed thing is its cells; the cut is a small loss beside a thing that stands whole)
         return q, window, (0.25 if window else size_cost(e, q, r["size"])) - 0.001 * len(carried.get(t["bone"], []))      # on a tie, the thing that carries the more
     stood = {}
@@ -6542,10 +6556,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         if not how:
             continue
         q, window, _ = how
-        bones = [t["bone"]] + carried.get(t["bone"], [])
-        case = mdl.held_by(t["bone"])      # (a thing's case, top or stem may be another part's)
-        if case is not None and case not in bones:
-            bones.append(case)
+        bones = parts_of(t)
         at = min(r["cells"], key=lambda c: (c[1], c[0]))
         picks.setdefault(r["kind"], {})[(r["size"][0], r["size"][1], at[0], at[1])] = dict(
             item=(0, mdl, t["bone"], t["e"], None, None, 1.0), e=t["e"], q=q, place="own room, the run's own thing", order=0, bones=bones, window=window)
@@ -8508,6 +8519,15 @@ def rooms_to_update(named, known, old, room_of=None):
     return named
 
 
+def rooms_remade(named, known, old, room_of, upper):
+    """`rooms_to_update`, held to the rooms this run can make: with `upper` a named room of any other kind is neither cleared nor made
+    (its files and entry stay as they are; a made zone stands in its place). Cleared and not made, its entry would name files that are gone."""
+    remade = rooms_to_update(named, known, old, room_of)
+    if remade is None or not upper:
+        return remade
+    return {r["map"] for r in rows_asked([{"map": n} for n in remade], set(), True)}
+
+
 def files_to_clear(old_rooms, remade):
     """The files only the remade rooms' old entries name: a piece a room no longer makes must not stay behind (a whole run starts empty).
     A file a kept room also names (a picture two rooms of one model share) stays."""
@@ -8548,6 +8568,12 @@ def copy_picture(source, target, how):
         shutil.copy2(source, target)
 
 
+def rows_asked(rows, only, upper):
+    """rooms.json's rows a run makes: those FR3D_ONLY_ROOMS names, if any; with `upper` (Setup, a made world) the Pokemon Centers' upper
+    floors alone, the only rooms the game still builds: a made zone stands in every other room's place."""
+    return [r for r in rows if (not only or r["map"] in only) and (not upper or r["map"].endswith("_PokemonCenter_2F"))]
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
@@ -8560,7 +8586,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     work = os.path.join(HERE, "work")
     dest = os.path.join(out, "rooms")
     os.makedirs(dest, exist_ok=True)
-    rows = [r for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
+    rows = rows_asked(rooms_data["rooms"], ONLY, os.environ.get("FR3D_LETSGO_UPPER_ROOMS") == "1")
     # D-1108: an update names the rooms its rows change; the others keep what the game has. Anything it cannot read makes every room.
     named = [n for n in os.environ.get("FR3D_LETSGO_ROOMS", "").split(",") if n]
     old = None
@@ -8569,7 +8595,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             old = load_json(os.path.join(dest, "rooms.json"))
         except (OSError, ValueError):
             old = None
-        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old, room_names(load_json(game_data.data_file("world.json", proto))))
+        remade = rooms_remade(named, [r["map"] for r in rooms_data["rooms"]], old, room_names(load_json(game_data.data_file("world.json", proto))),
+                              os.environ.get("FR3D_LETSGO_UPPER_ROOMS") == "1")
         if remade is None:
             log(f"rooms: FR3D_LETSGO_ROOMS names {sorted(set(named))}: a room this importer does not make, or no manifest to keep, so every room is made")
             old = None

@@ -61,3 +61,10 @@ def test_route_12s_tm_ball_lies_on_lets_gos_own_item_spot():
     the far side of the Snorlax. It is picked up from the water beside it."""
     rows = alias.read(alias.ROWS).files["road012"]["rows"]
     assert {"event": "npc:10", "cell": [18, 37]} in rows
+
+
+def test_route_10s_pocket_behind_the_power_plant_is_walked_into():
+    """(Changed: a ledge was asked here, as FireRed drops south from the plant's back door. The back door leads to the front here, so the
+    ledge shut the pocket, and the MAX ETHER hidden in it, for good: the corridor is its only way in.)"""
+    rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
+    assert not [row for row in rows if "ledge" in row]

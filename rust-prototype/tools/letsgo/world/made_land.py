@@ -7,6 +7,8 @@ import struct
 import tempfile
 
 from PIL import Image
+
+import made_ice
 import gf2glb
 import made_gates
 
@@ -172,7 +174,6 @@ def islet(model, cells, zone, deep=0.0):
 
 
 NEAR = 0.25      # cells: a flat face this near a cell's height is its ground
-ICE_PALE, ICE_SHARE = (205, 232, 255), 0.65      # what the rock's picture is mixed with for a sheet of our making, and how much of it
 
 
 def under_cells(triangles_, zone, kind):
@@ -191,20 +192,9 @@ def under_cells(triangles_, zone, kind):
     return max(area, key=area.get) if area else None
 
 
-def iced(picture):
-    """`picture` mixed pale: the look of an ice sheet of our making."""
-    picture = picture.convert('RGB')
-    return Image.blend(picture, Image.new('RGB', picture.size, ICE_PALE), ICE_SHARE)
-
-
 def ice_sheet(settings, texdir, log):
-    """(model materials, settings, a texture folder) of an ice sheet of our making, for where Let's Go's files hold none: the picture of the
-    rock `settings` (a material's settings, its pictures in `texdir`) mixed pale."""
-    picture = next(m['picture'] for m in settings['maps'] if os.path.isfile(os.path.join(texdir, m['picture'] + '.png')))
-    folder = tempfile.mkdtemp()
-    with Image.open(os.path.join(texdir, picture + '.png')) as rock:
-        iced(rock).save(os.path.join(folder, 'ice_made.png'))
-    model = dict(textures=['ice_made'], materials=[dict(name='ice_made', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})])
-    made = [dict(name='ice_made', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='ice_made', sampler={})])]
-    log("world: an ice sheet is made from Let's Go's rock picture %s (its files hold no sheet of their own)" % picture)
-    return model, made, folder
+    """(model materials, settings, a texture folder) of an ice sheet of our making (made_ice.py), for where Let's Go's files hold none. No
+    picture of `settings` is read: ice is never a tint of another surface."""
+    model, made, pictures = made_ice.material()
+    log('world: an ice sheet is made by rule (made_ice.py): the files hold no sheet of their own')
+    return model, made, made_ice.saved(pictures)

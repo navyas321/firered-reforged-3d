@@ -17,6 +17,12 @@ pub(super) const BADGES: [&str; 8] =
 /// FLAG_BADGE01_GET (SYS_FLAGS + 0x20, SYS_FLAGS = 0x800).
 pub(super) const FIRST_BADGE_FLAG: u16 = 0x820;
 
+/// Badge `n`'s picture (1 to 8) under the assets folder: FireRed's own, when Setup made it (tools/import_item_icons.py); else the card draws its disc.
+fn badge_picture(assets: &std::path::Path, n: usize) -> Option<String> {
+    let file = format!("items/badges/{n}.png");
+    assets.join(&file).is_file().then_some(file)
+}
+
 /// What the card shows, as label and value, and the badges won.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shown {
@@ -123,6 +129,7 @@ pub(super) fn draw(
     let picture = portraits.trainer();
     shown.picture = picture.is_some();
     shown.back = card.back;
+    let assets = super::models::asset_root();
     let pad_ui = pad.shows_pad();
     let state = format!("{shown:?} {pad_ui}");
     if card.drawn.as_ref() == Some(&state) {
@@ -186,15 +193,15 @@ pub(super) fn draw(
                                 r.spawn(kit.text(t::DETAIL_NUMBER, value.clone(), t::INK));
                             });
                         }
-                        // The eight badges: a disc each, filled in the accent once won.
+                        // The eight badges: a disc each; one that is won wears FireRed's picture of it (filled in the accent without one).
                         p.spawn(Node { justify_content: JustifyContent::SpaceBetween, padding: UiRect::top(px(t::CARD_ROW_GAP)), ..default() }).with_children(|r| {
                             for (i, won) in shown.badges.iter().enumerate() {
                                 r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
-                                    b.spawn((
-                                        Node { width: px(t::BADGE_DISC), height: px(t::BADGE_DISC), ..default() },
-                                        BackgroundColor(if *won { accent.main() } else { t::TRACK }),
-                                        BorderRadius::all(px(t::BADGE_DISC / 2.)),
-                                    ));
+                                    let disc = Node { width: px(t::BADGE_DISC), height: px(t::BADGE_DISC), ..default() };
+                                    match badge_picture(&assets, i + 1).filter(|_| *won) {
+                                        Some(file) => b.spawn((ImageNode::new(server.load(file)), disc)),
+                                        None => b.spawn((disc, BackgroundColor(if *won { accent.main() } else { t::TRACK }), BorderRadius::all(px(t::BADGE_DISC / 2.)))),
+                                    };
                                     b.spawn(kit.text(t::SMALL_CHIP, (i + 1).to_string(), t::INK_SOFT));
                                 });
                             }
@@ -221,6 +228,16 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_badge_wears_firered_s_picture_when_setup_made_it() {
+        let assets = std::env::temp_dir().join(format!("fr3d-badges-{}", std::process::id()));
+        std::fs::create_dir_all(assets.join("items/badges")).unwrap();
+        std::fs::write(assets.join("items/badges/2.png"), b"png").unwrap();
+        assert_eq!(badge_picture(&assets, 2).as_deref(), Some("items/badges/2.png"));
+        assert_eq!(badge_picture(&assets, 1), None, "none made: the disc");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
 
     #[test]
     fn badge_flags_are_firered_s() {

@@ -2326,9 +2326,14 @@ fn hex(bytes: &[u8]) -> String {
 /// only their own packs.
 fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside, bd: Option<&Bdsp>) -> Result<String, String> {
     let mut added = String::new();
-    let plan = letsgo_plan(groups);
+    let mut plan = letsgo_plan(groups);
+    let whole = plan.scripts.len() == LETSGO_SCRIPTS.len();
+    let skipped = without_replaced_field(&mut plan, dir);
     let scripts = &plan.scripts;
-    let whole = scripts.len() == LETSGO_SCRIPTS.len();
+    // (an update whose rows name only maps a made world replaces has nothing left to run)
+    if scripts.is_empty() {
+        return Ok(added);
+    }
     let made = |group: &str| groups.iter().any(|g| g.group == group);
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
     // Pokémon into models.
@@ -2423,6 +2428,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
         let bring = |folder: &str| -> Result<(), String> {
             let have = dir.join("assets").join(folder);
+            // Only the folders the scripts write, and the kit the people's script reads, where the scripts say which.
+            if let (true, Some(parts)) = (folder == "letsgo", letsgo_parts(scripts)) {
+                std::fs::create_dir_all(assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                for part in parts_to_read(&parts, made("letsgo_people"), clear_rooms).into_iter().filter(|p| have.join(p).is_dir()) {
+                    system::copy_dir(&have.join(part), &assets.join(folder).join(part)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                }
+                return Ok(());
+            }
             if have.is_dir() {
                 // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
                 let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
@@ -2481,13 +2494,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             }
             crate::goes_on::begin(work, dir, s);
         }
-        let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
+        let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole && !skipped, &plan);
         if beside.live() {
             cmd.env("FR3D_IMPORT_CLAIMS", claims_dir(work));
         } else {
             cmd.env_remove("FR3D_IMPORT_CLAIMS");
         }
         cmd.env_remove("FR3D_IMPORT_BESIDE");
+        upper_rooms_only(&mut cmd, world_made(&plan.scripts, dir));
         world_areas(&mut cmd, groups);
         bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
@@ -2526,7 +2540,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         crate::goes_on::strip(work);
         cx.mark("Let's Go: copying what was made into the game's folder");
         if writes_letsgo {
-            replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
+            put_letsgo(&assets.join("letsgo"), &dir.join("assets/letsgo"), letsgo_parts(scripts).filter(|_| !whole).as_deref())?;
         }
         if writes_models {
             replace_dir(&assets.join("models"), &dir.join("assets/models"))?;
@@ -2546,6 +2560,66 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
     result.map(|()| added)
+}
+
+/// The folders of `assets/letsgo` that the scripts write, when none of them writes beside them (the field and spawns scripts write at its
+/// top, among the scenery's files); None then, and the whole folder is copied there and back.
+fn letsgo_parts(scripts: &[&str]) -> Option<Vec<&'static str>> {
+    let mut parts = Vec::new();
+    for script in scripts {
+        match *script {
+            "import_letsgo_kit.py" => parts.push("kit"),
+            "import_letsgo_rooms.py" => parts.push("rooms"),
+            "import_letsgo_battle.py" => parts.push("battle"),
+            "import_letsgo_world.py" => parts.push("world"),
+            // (these write outside `assets/letsgo`)
+            "import_letsgo_trainers.py" | "import_letsgo_pokemon.py" | "import_letsgo_effects.py" | "import_letsgo_items.py" => {}
+            _ => return None,
+        }
+    }
+    Some(parts)
+}
+
+/// The folders of the game's `assets/letsgo` the work copy starts with when only `parts` are written: those, and the kit the people's script reads;
+/// not the rooms when they are all made anew.
+fn parts_to_read(parts: &[&'static str], people: bool, clear_rooms: bool) -> Vec<&'static str> {
+    let kit = (people && !parts.contains(&"kit")).then_some("kit");
+    parts.iter().copied().chain(kit).filter(|p| !(*p == "rooms" && clear_rooms)).collect()
+}
+
+/// With a world made (by this run, or standing whole in the game) the old field maps are not made: the game reads a made zone in their place.
+/// -> whether the field script was taken out of the plan.
+fn without_replaced_field(plan: &mut LetsGoPlan, dir: &Path) -> bool {
+    let world = world_made(&plan.scripts, dir);
+    if !world || !plan.scripts.contains(&LETSGO_SCRIPTS[0]) {
+        return false;
+    }
+    plan.scripts.retain(|s| *s != LETSGO_SCRIPTS[0]);
+    (plan.field_maps, plan.keyed_maps) = (None, None);
+    true
+}
+
+/// Whether the game will have a made world: this run makes it, or one stands whole.
+fn world_made(scripts: &[&str], dir: &Path) -> bool {
+    scripts.contains(&WORLD_SCRIPT) || dir.join("assets/letsgo/world/whole").is_file()
+}
+
+/// Tells the rooms importer which rooms the game will read.
+/// With a made world it builds them for the Pokemon Centers' upper floors alone, which the world lays nothing on.
+fn upper_rooms_only(cmd: &mut std::process::Command, world: bool) {
+    if world {
+        cmd.env("FR3D_LETSGO_UPPER_ROOMS", "1");
+    } else {
+        cmd.env_remove("FR3D_LETSGO_UPPER_ROOMS");      // a variable the player's own environment holds must not narrow the rooms
+    }
+}
+
+/// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
+fn put_letsgo(made: &Path, game: &Path, parts: Option<&[&str]>) -> Result<(), String> {
+    match parts {
+        Some(parts) => parts.iter().try_for_each(|p| replace_dir(&made.join(p), &game.join(p))),
+        None => replace_dir(made, game),
+    }
 }
 
 /// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
@@ -5205,6 +5279,109 @@ mod tests {
             super::drop_bd_leftovers(t.path(), bd_made, ended_well);
             assert_eq!(made.exists(), stays, "made {bd_made}, ended well {ended_well}");
         }
+    }
+
+    /// A run that makes only the made world copies and replaces that folder alone: the old scenery's files are not rewritten.
+    #[test]
+    fn a_run_that_writes_one_folder_of_the_scenery_replaces_that_folder_alone() {
+        assert_eq!(super::letsgo_parts(&["import_letsgo_world.py"]), Some(vec!["world"]));
+        assert_eq!(super::letsgo_parts(&["import_letsgo_rooms.py", "import_letsgo_pokemon.py", "import_letsgo_world.py"]), Some(vec!["rooms", "world"]));
+        assert_eq!(super::letsgo_parts(&["import_letsgo_field.py", "import_letsgo_world.py"]), None, "the field script writes at the top");
+        assert_eq!(super::letsgo_parts(&["import_letsgo_spawns.py"]), None);
+        let root = std::env::temp_dir().join(format!("fr3d-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (made, game) = (root.join("made"), root.join("game"));
+        std::fs::create_dir_all(made.join("world")).unwrap();
+        std::fs::create_dir_all(game.join("world")).unwrap();
+        std::fs::write(made.join("world/index.json"), "new").unwrap();
+        std::fs::write(game.join("world/index.json"), "old").unwrap();
+        std::fs::write(game.join("a_0.glb"), "an old map").unwrap();
+        super::put_letsgo(&made, &game, super::letsgo_parts(&["import_letsgo_world.py"]).as_deref()).unwrap();
+        assert_eq!(std::fs::read_to_string(game.join("world/index.json")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(game.join("a_0.glb")).unwrap(), "an old map", "what no script wrote stays where it is");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Setup's plan to its end with a world: the field script is in neither a first install's run nor an update's, and the importer is told the rest.
+    #[test]
+    fn a_setup_that_has_a_made_world_runs_no_field_script() {
+        let all = crate::notes::recipes();
+        let group = |name: &str| all.iter().find(|r| r.group == name).unwrap().clone();
+        let root = std::env::temp_dir().join(format!("fr3d-skip-field-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A first install: every group of Let's Go's.
+        let first: Vec<_> = all.iter().filter(|r| r.group.starts_with("letsgo_")).cloned().collect();
+        let mut plan = super::letsgo_plan(&first);
+        assert_eq!(plan.scripts.len(), super::LETSGO_SCRIPTS.len());
+        assert!(super::without_replaced_field(&mut plan, &root));
+        assert_eq!(plan.scripts, super::LETSGO_SCRIPTS[1..], "every other script, the kit among them");
+        let cmd = super::letsgo_import_cmd(Path::new("work"), Path::new("romfs"), &plan.scripts, false, &plan);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let only = &args[args.iter().position(|a| a == "--only").expect("--only") + 1];
+        assert!(!only.contains("field") && only.contains("import_letsgo_kit.py") && only.contains("import_letsgo_world.py"), "{only}");
+        // With the world made the game builds old rooms for the Pokemon Centers' upper floors alone: the rooms importer is told so.
+        let told = |world: bool| {
+            let mut cmd = super::letsgo_import_cmd(Path::new("work"), Path::new("romfs"), &plan.scripts, false, &plan);
+            super::upper_rooms_only(&mut cmd, world);
+            cmd.get_envs().find(|(k, _)| *k == std::ffi::OsStr::new("FR3D_LETSGO_UPPER_ROOMS")).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert!(super::world_made(&plan.scripts, &root), "this run makes it");
+        assert_eq!(told(true), Some(Some("1".to_owned())));
+        assert_eq!(told(false), Some(None), "a variable the player's own environment holds must not narrow the rooms");
+        // An update that names maps, in a game whose world stands whole: nothing of the field is left to run.
+        let mut scenery = group("letsgo_scenery");
+        scenery.areas = Some(vec!["route24".into()]);
+        let mut plan = super::letsgo_plan(std::slice::from_ref(&scenery));
+        assert!(!super::without_replaced_field(&mut plan, &root), "no world: the old maps are what the game draws");
+        assert_eq!(plan.scripts, [super::LETSGO_SCRIPTS[0]]);
+        std::fs::create_dir_all(root.join("assets/letsgo/world")).unwrap();
+        std::fs::write(root.join("assets/letsgo/world/whole"), "").unwrap();
+        assert!(super::without_replaced_field(&mut plan, &root));
+        assert!(plan.scripts.is_empty() && plan.field_maps.is_none() && plan.keyed_maps.is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An update from 2.0.0, whose world stands whole: what the rows it lacks ask for runs, and no old field map is made.
+    #[test]
+    fn an_update_of_a_2_0_0_game_makes_no_old_field_map() {
+        let root = std::env::temp_dir().join(format!("fr3d-from-2-0-0-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/letsgo/world")).unwrap();
+        std::fs::write(root.join("assets/letsgo/world/whole"), "").unwrap();
+        let files = vec![crate::notes::Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let groups = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items", "letsgo_world"];
+        // What the game reads under assets/letsgo, as 2.0.0 left it.
+        let read = ["scenery.json", "route1_0.glb", "spawns.json", "kit/kit.json", "rooms/rooms.json", "rooms/lab_table.glb", "battle/grass.glb", "world/index.json"];
+        for lacking in ["letsgo_world", "letsgo_rooms", "letsgo_scenery"] {
+            let mut notes: Vec<_> = groups.iter().map(|g| crate::notes::note(g, files.clone(), "")).collect();
+            notes.iter_mut().filter(|n| n.group == lacking).for_each(|n| {
+                n.rows.pop();
+            });
+            crate::notes::write(&root, &notes).unwrap();
+            let made = crate::notes::to_make(&root, "Let's Go", &files, false);
+            assert!(made.iter().any(|g| g.group == lacking), "{lacking}");
+            let mut plan = super::letsgo_plan(&made);
+            super::without_replaced_field(&mut plan, &root);
+            assert!(!plan.scripts.contains(&super::LETSGO_SCRIPTS[0]) && plan.field_maps.is_none(), "{lacking}: {:?}", plan.scripts);
+            assert_eq!(plan.scripts.contains(&super::WORLD_SCRIPT), made.iter().any(|g| g.group == "letsgo_world"), "{lacking}");
+            // Setup's copy there and back, the scripts changing nothing: every file the game reads is still there.
+            let Some(parts) = super::letsgo_parts(&plan.scripts) else { continue };
+            let (game, work) = (root.join("assets/letsgo"), root.join("work"));
+            for file in read {
+                std::fs::create_dir_all(game.join(file).parent().unwrap()).unwrap();
+                std::fs::write(game.join(file), file).unwrap();
+            }
+            for part in super::parts_to_read(&parts, false, false).into_iter().filter(|p| game.join(p).is_dir()) {
+                crate::system::copy_dir(&game.join(part), &work.join(part)).unwrap();
+            }
+            super::put_letsgo(&work, &game, Some(&parts)).unwrap();
+            for file in read {
+                assert!(game.join(file).is_file(), "{lacking}: {file}");
+            }
+            let _ = std::fs::remove_dir_all(&work);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

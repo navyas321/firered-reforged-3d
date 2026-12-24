@@ -975,11 +975,8 @@ impl Actors {
             .filter(|a| a.present)
             .map(|a| Npc {
                 at: a.at,
-                name: a
-                    .object
-                    .graphics
-                    .replace("OBJ_EVENT_GFX_", "")
-                    .replace('_', " "),
+                // A person drawn by a variable has no name of their own: no speaker's tag (as `World::load_keeping`).
+                name: if a.object.graphics.starts_with("OBJ_EVENT_GFX_VAR_") { String::new() } else { a.object.graphics.replace("OBJ_EVENT_GFX_", "").replace('_', " ") },
                 lines: Vec::new(),
                 script: a.object.script.clone(),
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
@@ -1960,6 +1957,55 @@ mod tests {
         assert!(!state.events.flag_get(flag) && state.events.flag_get(reveal), "Route 20 resets the puzzle");
         actors.load(&data, "seafoam_islands_1f", &state, &[]).unwrap();
         assert!(actors.actors.iter().any(|a| a.object.local_id == id && a.present && a.at == home), "the boulder is back on its own cell");
+    }
+
+    /// A story game's people are rebuilt from the actors: the box's tag for Viridian's old man (his picture is a variable) is the
+    /// name the talk hands the script, and it must be none.
+    #[test]
+    fn a_talk_with_a_person_drawn_by_a_variable_names_no_speaker() {
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut actors = Actors::default();
+        actors.load(&data, "viridian", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let talk = |world: &World, id: u16| {
+            let man = world.map("viridian").npcs.iter().find(|n| n.local_id == id).expect("on the map").clone();
+            let mut game = crate::Game::new(world, "viridian");
+            game.field_scripts = true;
+            game.position = crate::Cell(man.at.0, man.at.1 + 1);
+            game.facing = crate::Cell(0, -1);
+            game.elevation = man.elevation;
+            game.tick(world, crate::Input { direction: None, run: false, interact: true });
+            game.pending_script
+        };
+        assert_eq!(talk(&world, 4), Some(("ViridianCity_EventScript_TutorialOldMan".to_owned(), String::new())), "no tag at all");
+        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN 3".to_owned()), "a person with a picture of their own keeps the name");
+    }
+
+    /// The rule for every map, not Viridian's alone: the Trainer Tower's trainers, the Union Room's people, the old man and the rest.
+    #[test]
+    fn no_person_drawn_by_a_variable_is_named_after_it() {
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut seen = 0;
+        let maps: Vec<String> = data.maps.iter().filter(|(_, m)| m.objects.iter().any(|o| o.graphics.starts_with("OBJ_EVENT_GFX_VAR_"))).map(|(id, _)| id.clone()).collect();
+        for id in maps {
+            if !world.maps.iter().any(|m| m.id == id) {
+                continue;
+            }
+            let mut actors = Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            let drawn: Vec<u16> = data.maps[&id].objects.iter().filter(|o| o.graphics.starts_with("OBJ_EVENT_GFX_VAR_")).map(|o| o.local_id).collect();
+            for n in world.map(&id).npcs.iter().filter(|n| drawn.contains(&n.local_id)) {
+                assert_eq!(n.name, "", "{id} local id {}", n.local_id);
+                seen += 1;
+            }
+        }
+        assert!(seen >= 36, "the Trainer Tower's 32, Viridian's old man and the others: {seen}");
     }
 
     /// 0.21.0 (Victory Road, HandleBoulderActivateVictoryRoadSwitch): a boulder at rest on a floor switch runs the coord event of its cell, once

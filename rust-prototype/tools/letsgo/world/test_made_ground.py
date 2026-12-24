@@ -1,4 +1,6 @@
 """The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import struct
+
 import made_ground
 
 # 6 x 4: a mass of rock north, a raised floor with a ledge and stairs down, a pond south. Heights in hundredths, as the cell table writes them.
@@ -71,14 +73,14 @@ def test_a_wall_faces_the_lower_side_and_the_ground_faces_up():
         assert not before or before[0][1] <= min(p[1] for p in q) + 1e-9, (role, q)
 
 
-def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_three_states(tmp_path):
+def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_states(tmp_path):
     import make_zone
     zone = dict(zone='z', cells=['...'], heights=[[0, 50, 0]], floor=['lon'], floor_kinds={'l': 'ladder', 'o': 'pit', 'n': 'thin_ice'})
     pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
     placed_, shown, files = make_zone.cell_things(zone, pieces)
     assert [p['at'] for p in placed_] == [[0.5, 0.0, 0.5], [1.5, 0.5, 0.5]] and placed_[0]['model'] != placed_[1]['model']
-    assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('whole', 'cracked', 'broken')]
-    assert len({r['model'] for r in shown}) == 3 and {p['model'] for p in placed_ + shown} <= files
+    assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('cracked', 'broken')]
+    assert len({r['model'] for r in shown}) == 2 and {p['model'] for p in placed_ + shown} <= files
     corners = [c for _, three in make_zone.made_triangles((tmp_path / placed_[0]['model']).read_bytes()) for c in three]
     assert max(c[1] for c in corners) >= 0.7 and max(c[2] for c in corners) <= 0.0 + 1e-6      # the ladder stands, on the cell's north part
 
@@ -119,15 +121,47 @@ def test_a_shut_cell_on_the_water_s_edge_raises_no_block_above_its_bank():
     assert tops[2] == (1.0, 'lid'), tops                          # level with the water: the rock is its only face
 
 
-def test_thin_ice_is_a_rim_and_its_cracks_on_the_ice_the_ground_wears(tmp_path):
-    """Icefall's thin ice read as flat pale plates: a plate of one colour lay over the whole cell, over the ice picture the ground there
-    wears. Only a rim marks the cell, with the cracks once it is stepped on; the ice shows through."""
+def test_cracked_thin_ice_is_one_flat_face_of_cracks_on_the_ice(tmp_path):
+    """Whole thin ice is the sheet itself; once stepped on, lines that branch out to the cell's edges lie on it: no plate, no strip, no bar."""
+    import made_ice
     import make_zone
     zone = dict(zone='z', cells=['.'], heights=[[0]], floor=['n'], floor_kinds={'n': 'thin_ice'})
     _, shown, _ = make_zone.cell_things(zone, make_zone.Pieces('romfs', str(tmp_path), str(tmp_path)))
-    for row, most in ((shown[0], 0.25), (shown[1], 0.45)):
-        corners = [three for _, three in make_zone.made_triangles((tmp_path / row['model']).read_bytes())]
-        top = max(c[1] for t in corners for c in t)
-        covered = sum(abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 for a, b, c in corners if min(a[1], b[1], c[1]) >= top - 0.01)
-        assert covered <= most, (row['shown_when'], covered)
-    assert shown[0]['model'] != shown[1]['model']
+    cracked = [three for _, three in make_zone.made_triangles((tmp_path / shown[0]['model']).read_bytes())]
+    assert len(cracked) == 2 and len({c[1] for t in cracked for c in t}) == 1
+    alpha = made_ice.cracks_picture().getchannel('A')
+    size = alpha.width
+    assert sum(1 for p in alpha.getdata() if p == 0) > size * size / 2
+    near = size // 10
+    edges = [alpha.crop(box).getbbox() for box in ((0, 0, near, size), (size - near, 0, size, size), (0, 0, size, near), (0, size - near, size, size))]
+    assert sum(e is not None for e in edges) >= 3
+
+
+ICE_ROWS = dict(kind='cave', cells=['....'] * 3, floor=['cccc', 'cnnc', 'cccc'], floor_kinds={'c': 'cave', 'n': 'thin_ice'}, heights=[[0] * 4] * 3)
+
+
+def test_frost_follows_the_body_of_ice_not_each_cell():
+    faces = made_ground.faces(ICE_ROWS, {'r': 1.0})
+    assert len(faces['frost']) == 6
+    assert not any(min(p[0] for p in q) < 2 < max(p[0] for p in q) for q in faces['frost'])      # none across the side the two share
+
+
+def test_the_ice_s_picture_runs_on_from_cell_to_cell():
+    faces = made_ground.faces(ICE_ROWS, {'r': 1.0})
+    model = made_ground.model_of({'thin_ice': faces['thin_ice']}, {'thin_ice': (0, None, 0.25)}, dict(textures=[], materials=[]))
+    values = struct.unpack('<%df' % (len(model['meshes'][0]['data']) // 4), model['meshes'][0]['data'])
+    us = {round(values[i], 4) for i in range(6, len(values), 8)}
+    assert us == {0.25, 0.5, 0.75}, us
+
+
+def test_a_bank_has_water_on_any_side():
+    zone = dict(kind='town', cells=['~#.'], walls=[' r '], heights=[[0, 131, 131]])
+    assert made_ground.surface(zone, {'r': 1.0})[2, 0] == (1.31, 'grass')
+
+
+def test_the_sides_are_the_walls_the_ground_draws():
+    zone = dict(kind='town', cells=['...', '#.#', '~.~'], walls=['   ', 'r r', '   '], floor=['ggg', 'gxg', 'gkg'],
+                floor_kinds={'g': 'grass', 'x': 'stairs', 'k': 'plank'}, heights=[[131] * 3, [131, 81, 131], [0, 31, 0]])
+    listed = [(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})]
+    drawn = [(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(made_ground.faces(zone, {'r': 1.0}))]
+    assert sorted(listed) == sorted(drawn)

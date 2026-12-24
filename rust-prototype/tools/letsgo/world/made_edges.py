@@ -108,6 +108,11 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
         top = level + tall if foot is not None else math.inf
         mine = [f for f in faces if max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6
                 and level - 0.25 <= f[3][1] < top and abs(f[3][2] - z_at) <= REACH]
+        if foot is None:      # a cliff leans: it is stood by the line of its top, so all of it lies in front of the face it dresses
+            corners = [p for f in mine if f[5] == 'south' for p in f[6]]
+            high = max(p[1] for p in corners)
+            crest = [p[2] for p in corners if p[1] >= high - 0.05]
+            z_at = sum(crest) / len(crest)
         cut = clipped(model, mine, (0, 1), ((0, x0, True), (0, x0 + length, False)) + (((1, top, False),) if foot is not None else ()))
         cut['height'] = round(cut['height'] - level, 3)
         out.append((cut, (x0 + length / 2, level, round(z_at, 3))))
@@ -204,6 +209,48 @@ def shaped(cells, open_, lengths, corner):
                 mid = start + min(each, n) / 2
                 out.append(((mid, edge) if dz else (edge, mid), turn, round(min(each, n) / each, 4), each))
                 start, n = start + min(each, n), n - min(each, n)
+    return out
+
+
+def on_sides(sides, lengths, corner):
+    """[(middle, turn, scale, which, foot, high, wet)] of the pieces standing on the upright sides `sides` (made_ground.sides): sides that touch
+    and share turn, foot and height are one run, covered by the longest of `lengths(foot, high, wet)` that fit; with `corner`, a cell whose two
+    whole sides meet at one foot and height takes the corner piece (which: 'corner')."""
+    held = {}      # (cell, turn, foot, high, wet) -> [sides]
+    for s in sides:
+        held.setdefault((s['cell'], s['turn'], s['foot'], s['high'], s['low_role'] == 'bed'), []).append(s)
+    out, done = [], set()
+    if corner:
+        turns = {((0, 1), (1, 0)): (0, 90), ((1, 0), (0, -1)): (90, 180), ((0, -1), (-1, 0)): (180, 270), ((-1, 0), (0, 1)): (270, 0)}
+        for (cell, turn, foot, high, wet), mine in sorted(held.items()):
+            for pair, stood in CORNERS:
+                first, second = turns[pair]
+                other = (cell, second, foot, high, wet)
+                if turn != first or len(mine) != 2 or len(held.get(other, ())) != 2:
+                    continue
+                if (cell, turn, foot, high, wet) in done or other in done:
+                    continue
+                out.append(((cell[0] + 0.5, cell[1] + 0.5), stood, 1.0, 'corner', foot, high, wet))
+                done |= {(cell, turn, foot, high, wet), other}
+    lines = {}
+    for key, mine in held.items():
+        if key not in done:
+            lines.setdefault((key[1], mine[0]['line'], key[2], key[3], key[4]), []).extend((s['start'], s['length']) for s in mine)
+    for (turn, line, foot, high, wet), parts in sorted(lines.items()):
+        runs_ = []
+        for start, length in sorted(parts):
+            if runs_ and abs(runs_[-1][0] + runs_[-1][1] - start) < 1e-6:
+                runs_[-1][1] += length
+            else:
+                runs_.append([start, length])
+        fitting = lengths(foot, high, wet)
+        for start, n in runs_ if fitting else ():
+            while n > 1e-6:
+                each = max((v for v in fitting if v <= n + 1e-6), default=min(fitting))
+                take = min(each, n)
+                mid = start + take / 2
+                out.append(((mid, line) if turn in (0, 180) else (line, mid), turn, round(take / each, 4), each, foot, high, wet))
+                start, n = start + take, n - take
     return out
 
 
