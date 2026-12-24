@@ -184,6 +184,19 @@ def stops(field, label):
     return None
 
 
+def posted_until(field, label):
+    """Who a map's on-load script stands elsewhere while a flag is not set: {local id: that flag}."""
+    if label not in field["labels"]:
+        return {}
+    data, names, flag, out = bytes(field["bytes"]), [h.replace("ScrCmd_", "") for h in field["handlers"]], None, {}
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name == "checkflag":
+            flag = arg(0)
+        elif name == "call_if" and flag and arg(0, 1) == 0:
+            out.update({a(0): flag for inner, a in _block(data, names, arg(1, 4)) if inner == "setobjectxyperm"})
+    return out
+
+
 def posted(field, label):
     """Who a map's on-load script stands elsewhere while a flag is not set: {local id: (x, z)}."""
     if label not in field["labels"]:

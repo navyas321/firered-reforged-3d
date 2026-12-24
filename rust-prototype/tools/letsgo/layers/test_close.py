@@ -52,6 +52,28 @@ def test_a_card_key_door_parts_two_ways_and_the_item_stands_behind_it():
     assert close._touches(tuple(one["layer"]["cells"]["npc:1"]), close._flood(ROOM - shut, {(6, 0)}))
 
 
+def test_a_way_firered_only_drops_down_is_gated_until_the_holder_s_flag():
+    import held
+    """A town and a south-east corridor: FireRed drops from the corridor into the town and never climbs back; no ledge is laid there."""
+    floor_ = floor(".....",
+                   ".....",
+                   ".....")
+    one = case("ticket", floor_, {}, {"warp:0,1": (0, 1), "the west join": (0, 2), "the south join": (4, 2), "the east join": (4, 0)}, {},
+               connected={"warp:0,1": {"warp:0,1", "the west join"}, "the south join": {"the south join", "the east join", "the west join"},
+                          "the east join": {"the east join", "the south join", "the west join"}, "the west join": {"the west join", "warp:0,1"}}, until=0x234)
+    one["layer"]["cells"] = {}
+    close._drop_gate(one)
+    gate, = one["layer"]["gates"]
+    shut = {tuple(c) for c in gate["cells"]}
+    assert gate["opens"] == [{"flag": 0x234, "set": True}] and gate["shut"]
+    assert not close._walk(floor_ - shut, {(0, 1)}, {(4, 0), (4, 2)}, ()), "the town walks neither way out before the flag"
+    assert close._walk(floor_ - shut, {(4, 2)}, {(4, 0)}, ()), "what FireRed walks both ways stays walked"
+    assert held.flag_shut([gate], set()) == shut and held.flag_shut([gate], {"ticket"}) == set()
+    bare = case("ticket", floor_, {}, {}, {})
+    close._drop_gate(bare)
+    assert "gates" not in bare["layer"], "nobody posted until a flag: no gate"
+
+
 def test_a_guard_s_line_is_widened_and_the_house_behind_him_stays_behind():
     lines = [{"events": ["trigger:3,0"], "cells": [[3, 0]]}]
     one = case("badge1", ROOM, {"triggers": lines, "cells": {"trigger:3,0": [3, 0], "sign:9,9": [5, 1]}},
@@ -107,7 +129,9 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": ["..#"]}')
     (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}, "ledges": [{"cell": [1, 0], "way": "south"}, {"cell": [2, 0], "way": "south"}]}')
 
-    def leaks(maps, zones, layers, gates, cases):
+    def leaks(maps, zones, layers, gates, cases=None, only=None):
+        if only:
+            return {}  # the finished layers, asked again for their trees
         assert zones["z"]["cells"] == [".v#"], "a ledge the layer asks is one for the check too, on flat ground only"
         cases.append(dict(place="town", kind="cut", layer=layers[0], floor=floor(".......") | {(x, 1) for x in range(7)}, walls=set(), things={}, people=[], lines=set(), gate=None,
                           ways={"warp:0,0": {(0, 0)}, "warp:6,0": {(6, 0)}}, connected={"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0"}}))
