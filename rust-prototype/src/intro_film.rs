@@ -270,6 +270,16 @@ pub fn tuft(frame: u32) -> Option<f32> {
     Some(1.4 - 2.9 * t as f32 / 48.)
 }
 
+/// The clump's own piece: a tuft of the grass arena's (`btl_N_grass`), by its mesh's name, and how tall it stands before the lens (metres).
+pub const TUFT_MESH: &str = "addgrass_15_01";
+pub const TUFT_TALL: f32 = 0.45;
+
+/// The arena's tuft lies far from its file's own zero, in the file's units. -> (the scale that makes it TUFT_TALL, where to set it so
+/// that the middle of its box is on the clump's place).
+pub fn tuft_fit(_min: [f32; 3], _max: [f32; 3]) -> (f32, [f32; 3]) {
+    (1., [0.; 3])
+}
+
 /// The dust NIDORINO throws up as it lands and slides: seven pairs. -> (the puff's number, its age in seconds).
 pub fn puffs(frame: u32) -> Vec<(u32, f32)> {
     // 5 frames of crouch and 16 in the air, then a pair every other frame; a puff lives 0.7 s (field_fx's dust).
@@ -296,6 +306,17 @@ pub fn plays_at_start(seen: bool, test_run: bool, launcher_flag: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_clump_is_the_arenas_own_tuft_stood_before_the_lens() {
+        // (the file's own box of addgrass_15_01)
+        let (min, max) = ([-1185.49, 0., -1527.68], [-881.93, 154.4, -1283.82]);
+        let (scale, at) = super::tuft_fit(min, max);
+        assert!((154.4 * scale - super::TUFT_TALL).abs() < 1e-4, "{scale}");
+        for k in 0..3 {
+            assert!(((min[k] + max[k]) / 2. * scale + at[k]).abs() < 1e-4, "{k}: {at:?}");
+        }
+    }
+
     use super::*;
 
     #[test]
