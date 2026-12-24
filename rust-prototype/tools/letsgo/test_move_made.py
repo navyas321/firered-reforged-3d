@@ -936,3 +936,17 @@ def test_a_lets_go_record_that_shows_the_others_again_is_read():
     got = lg.read(timeline(record(16, 16, 0, 0x1b, (0,)), record(40, 40, 1, 0x1b, (1,))), 4)
     assert [(s['do'], s['at'], s['visible']) for s in got['steps']] == [('visible_others', 16, 0), ('visible_others', 40, 1)]
     assert not got['unread']
+
+
+def test_a_sheet_drawn_twice_along_an_axis_has_half_as_many_cells_where_that_closes_its_cards(tmp_path):
+    from PIL import Image, ImageDraw
+    os.makedirs(tmp_path / 'pictures')
+    sheet = Image.new('RGBA', (16, 4), (0, 0, 0, 0))     # two whole puffs side by side, told as four cells drawn twice across
+    for left in (1, 9):
+        ImageDraw.Draw(sheet).rectangle((left, 1, left + 5, 2), fill=(255, 255, 255, 255))
+    sheet.save(tmp_path / 'pictures' / 'two.png')
+    slot = {'picture': 'two', 'file': 'two', 'slot': 0, 'across': 4, 'down': 1, 'cells': 4, 'frames': 1, 'repeat': [2, 1], 'wrap': ['mirror', 'mirror']}
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'a'}]}, {'x/x.ptcl': {'emitters': [{'name': 'a', 'slots': [slot]}]}})
+    made.open_cards(out['files'], str(tmp_path))
+    e = out['files']['x.ptcl'][0]
+    assert e['picture'] == {'file': 'pictures/two.png', 'across': 2, 'down': 1, 'frames': 1} and 'open_card' not in e

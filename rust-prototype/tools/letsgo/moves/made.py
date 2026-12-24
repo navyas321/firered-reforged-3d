@@ -67,6 +67,10 @@ def merge(move, records, manifest):
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
+                # A sheet the slot draws more than once along an axis may hold that many fewer cells there (`open_cards`).
+                (rx, ry), (across, down) = first.get('repeat') or (1, 1), (e['picture']['across'], e['picture']['down'])
+                if (rx, ry) != (1, 1) and first.get('cells', 1) > 1 and e['picture']['frames'] == 1 and not across % rx and not down % ry:
+                    e['picture']['drawn'] = [across // rx, down // ry]
                 # A sheet that repeats both ways is a grain: what shapes a mesh that wears it is in its further pictures.
                 if first.get('wrap') == ['repeat', 'repeat'] and sum(1 for s in slots if s.get('file')) > 1:
                     e['picture']['tiles'] = True
@@ -437,9 +441,17 @@ def card(e):
 
 def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
-    (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
+    (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
+    A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
+    pictures: four told and drawn twice is a sheet of two whole puffs)."""
     for name, emitters in files.items():
         for e in emitters:
+            drawn = e.get('picture', {}).pop('drawn', None)
+            if drawn and card(e) and shows_at_border(name, e, out_dir):
+                told = e['picture']['across'], e['picture']['down']
+                e['picture']['across'], e['picture']['down'] = drawn
+                if shows_at_border(name, e, out_dir):
+                    e['picture']['across'], e['picture']['down'] = told
             if card(e) and shows_at_border(name, e, out_dir):
                 e['open_card'] = True
 
