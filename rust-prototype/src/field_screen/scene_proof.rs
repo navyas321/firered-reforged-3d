@@ -364,6 +364,9 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
     let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.script.clone(), a.at)).collect();
     let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return go_to_the_sign(app, name) };
+    // (not where a trainer looks on: his battle would come before the talk)
+    let watched: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0 && a.at != there)
+        .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter)
@@ -372,7 +375,8 @@ fn go_to_the_person(app: &mut App, about: &str) {
     }
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
-    let found = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).find(|(c, _)| free(*c));
+    let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
+    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next());
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
