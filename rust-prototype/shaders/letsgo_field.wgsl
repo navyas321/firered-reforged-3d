@@ -266,6 +266,8 @@ struct CharLight {
     open: f32, // how much of the light no cast shadow takes (1 all of it)
 }
 
+const LIGHT2_TO: vec3<f32> = vec3<f32>(-0.536618, 0.768723, 0.348003);
+
 fn char_light(pbr_input: PbrInput) -> CharLight {
     let view_z = dot(vec4<f32>(
         view_bindings::view.view_from_world[0].z,
@@ -279,6 +281,9 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     var open = 0.0;
     var full = view_bindings::lights.ambient_color.rgb;
     let n = view_bindings::lights.n_directional_lights;
+    // An outdoor object's turn is read against Let's Go's own light for it (`white.z`: LightSetNo 2), not the shadow light: by the
+    // shadow light a pitched roof came out lit where Let's Go shades it.
+    let own = lg.kind == 0u && lg.white.z > 0.5 && fade_data.f.x < 1.0;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
         let light = &view_bindings::lights.directional_lights[i];
         let w = max(dot((*light).color.rgb, LUMA), 1e-4);
@@ -287,7 +292,7 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
                 && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
             shadow = shadows::fetch_directional_shadow(i, pbr_input.world_position, pbr_input.world_normal, view_z);
         }
-        let half = 0.5 + 0.5 * dot(pbr_input.N, (*light).direction_to_light.xyz);
+        let half = 0.5 + 0.5 * dot(pbr_input.N, select((*light).direction_to_light.xyz, LIGHT2_TO, own));
         facing += w * half;
         turn += w * (1.0 - mix(min(half, SHADOW_SIDE), half, shadow));
         weight += w;

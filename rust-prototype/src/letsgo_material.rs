@@ -77,6 +77,13 @@ const F_HEDGE: u32 = 268435456;
 /// The material is drawn with its picture read from the bottom (`picture_turn`, v -> 1 - v): Rust only, the shader never reads it; the scene
 /// animation (scene_anim.rs) reads it so a moving picture keeps its turn.
 const F_V_TURNED: u32 = 536870912;
+
+/// 1 on an outdoor object, which Let's Go lights by its own second light (lights.json, default set); it rides `white.z`, which only
+/// people, Pokemon and leaves use for anything else.
+fn own_light(kind: u32, shader: &str) -> f32 {
+    let object = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"].iter().any(|s| shader.starts_with(s));
+    if kind == KIND_PLAIN && object && !shader.ends_with("_room") { 1.0 } else { 0.0 }
+}
 /// The importer's made rock worn as the plain glTF material wore it (`fade_made_rock`): the camera-line fade reaches it and nothing else of the field look does,
 /// not F_ON's gain and rim, not SWEET SCENT's red, not the weather's shade, and `toggle` leaves it alone.
 const F_PLAIN: u32 = 1 << 30;
@@ -1350,7 +1357,7 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
-                    white: Vec4::new(0., 0., 0., ground_mix(lg)),
+                    white: Vec4::new(0., 0., own_light(kind, shader), ground_mix(lg)),
                     stripe: Vec4::ZERO,
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
