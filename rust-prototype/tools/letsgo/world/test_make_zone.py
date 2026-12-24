@@ -3096,3 +3096,17 @@ def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
     assert rows[0]['at'] == [2.0, 0.0, 2.0] and rows[0]['scale'] == [1.0, 1, round(2 / 3, 4)] and taken == {(1, 1), (2, 1), (1, 2), (2, 2)}
     assert rows[1]['at'] == [4.5, 0.0, 2.5]      # one that stands wholly on walked floor stays where it is named
     assert rows[2]['at'] == [0.5, 0.0, 3.0]      # and so does one with no shut cells behind (a stair, a seat)
+
+
+def test_a_place_whose_record_is_2_0_0_s_is_made_again(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    for name, box in boxes.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=list(box[:2]), width=box[2], height=box[3], source=dict(pack='made/up'))))
+    world, now = str(tmp_path), make_zone.MADE
+    monkeypatch.setattr(make_zone, 'MADE', 54)      # as 2.0.0's maker recorded it
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+    monkeypatch.setattr(make_zone, 'MADE', now)
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']

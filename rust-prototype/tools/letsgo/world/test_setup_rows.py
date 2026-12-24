@@ -48,3 +48,12 @@ def test_switched_on_the_table_holds_the_world_group_with_its_rows(tmp_path):
     ids = [r['id'] for r in group['rows']]
     assert {'w0-pallet-six-zones', 'w1-whole-world'} <= set(ids) and len(ids) == len(set(ids))
     assert [r['areas'] for r in group['rows'] if r['id'] == 'w1-whole-world'] == ['all']
+
+
+def test_an_update_from_2_0_0_makes_every_place_again():
+    """The maker's mends since 2.0.0 was cut reach most of the world: MADE is above 2.0.0's 54, and 2.0.1's row runs the world's step."""
+    row = read(ROWS, 'letsgo_world', 'w2-mends-since-2-0-0.json')
+    assert row['areas'] == 'all' and row['at'] == '2.0.1' and row['id'] == 'w2-mends-since-2-0-0'
+    sys.path.insert(0, os.path.join(HERE, '..'))
+    import make_zone
+    assert make_zone.MADE > 54
