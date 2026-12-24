@@ -286,6 +286,8 @@ def widen_one(case):
     seam = {c for i, mine in enumerate(cells) for c in mine & joins if any((c[0] + dx, c[1] + dy) in apart[i] & joins for dx, dy in STEPS)}
     at_ways = (set().union(*cells) if cells else set()) - seam
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
+    if case["kind"] == "cut" and take:
+        near -= case.get("bare", set())  # the cells taken are trees': none on water or a bridge
     steps = {tuple(c) for c in case.get("steps", ())}
     # a doorstep takes no wall; one who goes with the beat may stand on it, as FireRed's guard before a door does
     stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | (steps if take or held_by_nothing else set())
