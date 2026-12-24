@@ -51,20 +51,23 @@ enum Verdict {
     NotJudged,
 }
 
+const TAGGED: &str = "a box is tagged ";
+
 /// `firered` is the same scene on FireRed's own maps, where it was played.
 fn verdict(made: &End, firered: Option<&End>) -> Verdict {
     match (made, firered) {
         (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
+        (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
     }
 }
 
 /// A tag that reads a picture variable ("VAR 0") names no one: the game's fault on either grid.
-fn bad_tag(_tag: &str) -> bool {
-    false
+fn bad_tag(tag: &str) -> bool {
+    tag.starts_with("VAR ")
 }
 
 fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
@@ -75,6 +78,9 @@ fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
     Changes { flags, vars, ..Default::default() }
 }
 fn differs(made: &Changes, firered: &Changes) -> Option<String> {
+    if made.speakers != firered.speakers {
+        return Some(format!("speakers made {:?} firered {:?}", made.speakers, firered.speakers));
+    }
     let flag = made.flags.keys().chain(firered.flags.keys()).find(|k| made.flags.get(k) != firered.flags.get(k));
     if let Some(k) = flag {
         return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made.flags.get(k), firered.flags.get(k)));
@@ -229,6 +235,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
+    let mut speakers = std::collections::BTreeSet::new();
     let mut battles = Vec::new();
     let mut started = false;
     let mut boxes = 0;
@@ -336,6 +343,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
+        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
+            speakers.insert(tag.clone());
+        }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
             let world = app.world().resource::<Simulation>().world.clone();
@@ -353,9 +363,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
-            return match stepped.take().or_else(|| unseen(facts, &people, sim.game.position)) {
+            let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
+            return match tagged.or_else(|| stepped.take()).or_else(|| unseen(facts, &people, sim.game.position)) {
                 Some(why) => End::Failed(why),
-                None => End::Ran(Changes { battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
+                None => End::Ran(Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
             };
         }
     }
