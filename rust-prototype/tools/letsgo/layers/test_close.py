@@ -723,3 +723,14 @@ def test_the_one_cell_between_a_trainer_who_never_leaves_and_a_switch_is_the_doo
     assert close.widen([one]) == []
     shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
     assert (3, 0) in shut and not close._touches((2, 0), close._flood(lane - shut - {(2, 0)}, {(6, 0)}))
+
+
+def test_two_joins_that_touch_on_the_plan_are_parted_on_their_seam():
+    """Cerulean: two of FireRed's north joins lie side by side on the made edge, a wall of FireRed's between them. A guard elsewhere
+    holds the same gate: the seam is walled, not given to him to stand in."""
+    edge = floor("......", "......")
+    one = case("flute", edge, {"cells": {"npc:1": [0, 1]}}, {"the north join 1": (0, 0), "the north join 4": (5, 0)}, {}, people=["npc:1"])
+    one["ways"] = {"the north join 1": {(0, 0), (1, 0), (2, 0)}, "the north join 4": {(3, 0), (4, 0), (5, 0)}}
+    assert close.widen([one]) == []
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"]["npc:1"])}
+    assert not close._flood(edge - shut, {(0, 0)}) & {(5, 0)} and one["layer"]["cells"]["npc:1"] == [0, 1]

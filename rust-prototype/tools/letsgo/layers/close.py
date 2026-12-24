@@ -273,7 +273,10 @@ def widen_one(case):
     stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
     cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
-    at_ways = set().union(*cells) if cells else set()
+    # two joins of different sides that touch on the plan: no other cell parts them, so their seam is no way's to keep
+    joins = set().union(set(), *(stood[w] for w in ways if w.startswith("the ")))
+    seam = {c for i, mine in enumerate(cells) for c in mine & joins if any((c[0] + dx, c[1] + dy) in apart[i] & joins for dx, dy in STEPS)}
+    at_ways = (set().union(*cells) if cells else set()) - seam
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
     steps = {tuple(c) for c in case.get("steps", ())}
     # a doorstep takes no wall; one who goes with the beat may stand on it, as FireRed's guard before a door does
@@ -370,7 +373,7 @@ def widen_one(case):
     elif held_by_nothing:  # walled for good
         stood = {c: shut_for_good(c) or "wall" for c in more}
     elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
-        stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
+        stood = {c: case.get("fr_shut", lambda c: None)(c) or ("wall" if seam & {c, *((c[0] + dx, c[1] + dy) for dx, dy in STEPS)} else None) for c in more}  # a seam is nobody's to stand in
         gaps = sorted(c for c, what in stood.items() if not what)
         if len(gaps) > len(case["people"]) + WALLED:
             return left + ["a gap of %d cells and %d to stand in it" % (len(gaps), len(case["people"]))]
