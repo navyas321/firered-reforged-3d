@@ -74,3 +74,32 @@ def test_each_emitter_holds_what_the_player_bears_particles_by_and_its_picture(t
     assert {'delay', 'duration', 'count', 'every', 'life', 'size', 'colour', 'alpha', 'blend', 'loop'} <= set(e)
     assert e['picture'] == {'file': 'pictures/glow.png', 'across': 1, 'down': 1, 'frames': 1}
     assert (world / 'effects' / e['picture']['file']).is_file()      # where the game looks: under world/effects
+
+
+def test_a_shaft_s_shape_is_broken_by_the_grain_that_lies_over_it(tmp_path, monkeypatch):
+    """A card whose first picture is a shape drawn once and whose second one tiles (Viridian Forest's light shafts: a blur and a
+    flow of streaks): Let's Go lays the two over each other. The shape alone was drawn, a solid white beam with cut ends."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'blur', 'slot': 0, 'wrap': ['clamp', 'clamp']},
+                                       {'picture': 'flow', 'slot': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        from PIL import Image
+        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/blur.png')
+        Image.new('RGBA', (4, 4), (51, 51, 51, 255)).save(out_dir + '/flow.png')
+        return {(name, form): name for name, form in wanted}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    from PIL import Image
+    with Image.open(world / 'effects' / e['picture']['file']) as img:
+        assert img.convert('RGBA').size == (8, 8)
+        assert img.convert('RGBA').getpixel((3, 3)) == (40, 40, 40, 200)      # a fifth of the light, the shape's own outline
