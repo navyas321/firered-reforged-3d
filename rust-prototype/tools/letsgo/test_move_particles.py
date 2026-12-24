@@ -878,5 +878,10 @@ def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
 
 
 def test_thunderbolts_kinds_of_word_are_read():
-    # D-1668: a kind of word is drawn once a look at a move of that kind (THUNDERBOLT) has been seen right.
+    # The kinds THUNDERBOLT is drawn with.
     assert set(('colour', 'mix', 'add', 'gain', 'channel')) <= lg_particles.ON
+
+
+def test_a_card_in_its_emitters_own_plane_is_read():
+    # The kinds CRUNCH is drawn with.
+    assert 'own' in lg_particles.ON
