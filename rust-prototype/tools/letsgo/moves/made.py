@@ -308,9 +308,11 @@ def bake(e, words, further, infos, out_dir):
         one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
         if not one or not any('BlendType' in name for name in words):
             continue
-        if sliding:
-            if blends != (0, 0):
+        if sliding:     # the player joins the two it wears: the second's alpha may be added or taken away; a third is not worn
+            if k == 1 and blends[0]:
                 e['sliding_join'] = True
+            elif k == 1 and blends[1]:
+                picture['second']['join'] = ('add', 'subtract')[min(blends[1], 2) - 1]
             continue
         other, more, layer = held(one, k)
         layers.append((layer, (one['across'], one['down']), *(min(b, 2) for b in blends)))

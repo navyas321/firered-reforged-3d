@@ -14,7 +14,7 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -43,9 +43,16 @@ fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let first = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    let one = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
     // With no second picture the texture is plain white and changes nothing.
-    let t = first * textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    let two = textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    var t = one * two;
+    // x: the second picture's alpha is added to the first's (1) or taken from it (2), not multiplied.
+    if (p.join.x > 1.5) {
+        t.a = clamp(one.a - two.a, 0.0, 1.0);
+    } else if (p.join.x > 0.5) {
+        t.a = min(one.a + two.a, 1.0);
+    }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     if (p.added.y > 1.5) {
@@ -94,6 +101,8 @@ pub(super) struct Particle {
     pub over: Vec4,
     /// The wraps of both (`made_move::Picture::wraps`).
     pub wrap: Vec4,
+    /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`).
+    pub join: Vec4,
 }
 
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
@@ -295,6 +304,14 @@ pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
 #[cfg(test)]
 mod cut_tests {
     /// ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of one.
+    /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
+    #[test]
+    fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
+        assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        let said = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined();
+        assert_eq!([said(""), said(r#","join":"add""#), said(r#","join":"subtract""#)], [0., 1., 2.]);
+    }
+
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));

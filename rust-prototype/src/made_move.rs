@@ -153,9 +153,21 @@ pub struct Picture {
     pub second: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
+    /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
+    #[serde(default)]
+    pub join: String,
 }
 
 impl Picture {
+    /// How the shader joins the second picture's alpha to the first's: 0 multiplied, 1 added, 2 taken away.
+    pub fn joined(&self) -> f32 {
+        match self.join.as_str() {
+            "add" => 1.,
+            "subtract" => 2.,
+            _ => 0.,
+        }
+    }
+
     /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
     /// has it, 1 mirrored, 2 repeated, 3 the edge drawn out.
     pub fn wraps(&self) -> [f32; 4] {
