@@ -389,3 +389,22 @@ def test_a_step_with_sand_on_top_wears_the_bare_course_and_the_sand_wall():
     side = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=1.0, low=-0.4, high=1.31, low_role='bed', high_role='sand', foot=-0.4, lean=0.5)
     got = sorted(r['model'] for r in make_zone.courses_on([side], zone, dict(cliffs=cuts, cliff_sets={})))
     assert got == ['bare1', 'sandwall1'], got
+
+
+def test_a_cave_s_length_can_be_mitred_at_an_inside_corner():
+    """A cave's course is cut whole-height (no `high`): with an end marked, its crest runs a lean past it, on the diagonal."""
+    wide = made_donor(south=range(-2, 6))
+    cut, (mx, level, _) = made_edges.straights(wide, placed, ('cliff03_com', 'edge_cliff03_com'), 1, 1, ends=(False, True))[0]
+    east = mx + 0.5
+    points = [p for _, p in kept(cut) if level - 0.2 <= p[1] <= level + 1.01]
+    assert max(p[0] for p in points if p[1] >= level + 0.99) > east + 0.4, 'the crest goes on past the end'
+    assert all(p[0] + p[2] <= east + 2.52 + 0.03 for p in points), 'cut on the plane through the foot corner'
+
+
+def test_a_cave_s_wall_takes_the_mitred_cut_at_an_inside_corner():
+    zone = dict(zone='z', kind='cave', width=4, height=4, cells=['####', '##.#', '#..#', '####'],
+                walls=['rrrr', 'rr r', 'r  r', 'rrrr'], heights=[[0] * 4 for _ in range(4)], spots=[dict(cell=[1, 2])])
+    cuts = lambda name: [(name, 0.0)]
+    edge = dict(lengths={2: cuts('two'), 1: cuts('one')}, top=1.0, inside={end: cuts('mitre_' + end) for end in ('west', 'east', 'both')})
+    got = make_zone.rock_on_sides(zone, {'edges': {'r': edge}}, edge, 'r', {(x, z): 'r' for z, row in enumerate(zone['walls']) for x, c in enumerate(row) if c == 'r'}, ())
+    assert any(r['model'].startswith('mitre') for r in got), [(r['model'], r['at'], r['turn']) for r in got]

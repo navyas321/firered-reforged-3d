@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 15      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 16      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1645,8 +1645,20 @@ def one_thing(model):
 # A thing FireRed has in a cell and Let's Go lacks there (R15, the layers' keys): ONE RULE. It is made of Let's Go's own: its model of that
 # thing when it has one (THINGS: the model, and which of its parts), stood on the middle of the cell's floor, its own size unless that is wider
 # than the cell, then shrunk evenly to fit; when it has none (the stand), built by rule in the material of what stands beside it (stand.py).
-THINGS = {'pc': ('pc_machine.gfbmdl', ('com_pc', 'b2dc425fa7c75d1e')),    # the computer and its desk (`pc`), not the healing balls or the wall
-          'door': ('town008_door03.gfbmdl', None)}                       # a door one cell wide (`doors_made`), its back to the wall north
+THINGS = {'door': ('town008_door03.gfbmdl', None)}                       # a door one cell wide (`doors_made`), its back to the wall north
+# FireRed's computer (`pc`, and every one a room's furniture lacks) is a house's of Let's Go, whole and at its own size: its desk, the monitor on it
+# and the screen's picture, three parts of one room. Let's Go's own Centers hold none. Never shrunk to the cell (owner 12-24: the Center's healing
+# machine, shrunk to a quarter, was a thin frame at the floor with no screen).
+COMPUTER_ROOM = 't011r0102'
+COMPUTER = 'bm_desk01|bm_pc01|pclight2'
+
+
+def computer(pieces, x, z, floor, turn=0):
+    """(the piece of a computer standing on the cell's floor, its files), or None where Let's Go's room is not at hand."""
+    stood = pieces.part(COMPUTER_ROOM, COMPUTER)
+    if not stood:
+        return None
+    return [dict(model=stood[0], at=[x + 0.5, round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
 def asked_of(world, zone):
@@ -2097,11 +2109,15 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     into = {0: (0, -1), 90: (-1, 0), 180: (0, 1), 270: (1, 0)}
     # PROUD in front of it: on the back line itself the cut's face lay in the made slope and only its bulges showed
     back = lambda s: s['lean'] and s['lean'] - PROUD
-    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
+    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), edge=s['line'], lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
-    for (x, z), turn, scale, which, foot, high, wet, _ in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):
+    inside = edge.get('inside') or {}
+    for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, bool(edge.get('corner')), bool(inside)):
         cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
+        west, east = ends if turn in (0, 270) else ends[::-1]      # the piece's own ends (courses_on)
+        if (west or east) and which == 1:
+            cuts = fits(inside.get('both' if west and east else 'west' if west else 'east') or [], foot, high, wet) or cuts
         if not cuts:
             continue
         uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
@@ -3100,6 +3116,19 @@ def edge_shapes(romfs, world, work, asked):
                     other, more, its_lift = edge_model(world, source, (up, found[1]))
                     longer[uri], heights[other], files = (other, its_lift), TALL, files | more
             files |= theirs
+    inside = {}      # end -> [(path, lift)] of a cell's length mitred there for an inside corner (a cliff with corners alone)
+    for end, ends in (('west', (True, False)), ('east', (False, True)), ('both', (True, True))) if sided and lengths and asked.get('corner') else ():
+        material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
+        for found in made_edges.straights(source[0], source[3], material, 1, asked.get('variants', 1), asked.get('tall', 1.2), ends=ends):
+            uri, theirs, lift = edge_model(world, source, found)
+            inside.setdefault(end, []).append((uri, lift))
+            files |= theirs
+            if found[0].get('height'):
+                heights[uri] = round(found[0]['height'], 4)
+                up = made_edges.raised(found[0], source[3], found[1][1], found[0]['height'], TALL, found[1][2])
+                if up:
+                    other, more, its_lift = edge_model(world, source, (up, found[1]))
+                    longer[uri], heights[other], files = (other, its_lift), TALL, files | more
     if not lengths:
         let_go(source)
         return None, set()
@@ -3112,7 +3141,7 @@ def edge_shapes(romfs, world, work, asked):
         files |= theirs
     let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
 
 
 def footprint(model):
@@ -3443,9 +3472,13 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             source = made_furniture.source(behavior, (x, z), zone, furnished)
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
-            if source in THINGS:
-                stood = pieces.piece(*THINGS[source])
-                made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
+            if source == 'pc':
+                stood = computer(pieces, x, z, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, made_furniture.face(behavior, (x, z), zone)[1])
+                if stood:
+                    out += stood[0]
+                    files.update(stood[1])
+                    continue
+                made = None
             else:
                 made = source and pieces.part(*source, one=True)      # one cell takes one thing
         if not made:
@@ -3510,6 +3543,14 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         x, z = cell
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         scale = 1
+        if what == 'pc':
+            stood = computer(pieces, x, z, floor)
+            if not stood:
+                log('world: no computer for %s: no %s' % (cell, COMPUTER_ROOM))
+                continue
+            out += stood[0]
+            files.update(stood[1])
+            continue
         if what == 'stand':
             found = None
             if model:      # the highest flat thing on a cell beside: the table it stands by

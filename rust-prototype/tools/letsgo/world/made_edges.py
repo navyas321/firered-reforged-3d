@@ -297,7 +297,24 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
             top_ = max(p[1] for p in corners)
             crest = [p[2] for p in corners if p[1] >= top_ - 0.05]
             z_at = sum(crest) / len(crest)
-        cut = clipped(model, mine, (0, 1), ((0, x0, True), (0, x0 + length, False)) + (((1, top, False),) if foot is not None else ()))
+        if foot is None and any(ends):      # a leaning course at an inside corner: a lean longer there, cut on the diagonal (box_cut's mitre)
+            foot_z = max(p[2] for p in corners)
+            lean = foot_z - z_at
+            west, east = x0 - (lean if ends[0] else 0), x0 + length + (lean if ends[1] else 0)
+            wide = [(0, west, True), (0, east, False)]
+            if ends[0]:
+                wide.append(((1.0, 0.0, -1.0), x0 - foot_z, True))
+            if ends[1]:
+                wide.append(((1.0, 0.0, 1.0), x0 + length + foot_z, False))
+            mine = [f for f in faces if max(p[0] for p in f[6]) > west + 1e-6 and min(p[0] for p in f[6]) < east - 1e-6
+                    and level - 0.25 <= f[3][1] and abs(f[3][2] - z_at) <= REACH]
+            pieces = [(f, boxed(f[6], wide)) for f in mine]
+            crests = [p[0] for _, s in pieces for tri in fanned(s) for _, p in tri if p[1] >= top_ - 0.05]
+            if not crests or (ends[0] and min(crests) > west + 0.05) or (ends[1] and max(crests) < east - 0.05):
+                continue      # the source does not go on that far
+            cut = built(model, [(f, [w for w, _ in s]) for f, s in pieces if fanned(s)])
+        else:
+            cut = clipped(model, mine, (0, 1), ((0, x0, True), (0, x0 + length, False)) + (((1, top, False),) if foot is not None else ()))
         cut['height'] = round(cut['height'] - level, 3)
         out.append((cut, (x0 + length / 2, level, round(z_at, 3))))
     return out

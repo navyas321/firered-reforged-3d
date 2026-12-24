@@ -1916,20 +1916,33 @@ def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
 
 
-def test_firered_s_computer_is_let_s_go_s_computer_not_the_room_s_whole_object_set():
-    """BUG-af651ff9: a word that begins every part of a room cut the whole set, shrunk to a black square in the floor."""
+def test_firered_s_computer_is_let_s_go_s_desk_monitor_and_screen_at_their_own_size():
+    """OWNER 12-24: "pc in pkm crnter is missing screen and sinks to the ground". The computer was cut from the Center's healing machine
+    (four cells wide, shrunk to one: a thin frame at the floor). Let's Go's own is a room's desk, the monitor on it and the screen's picture,
+    never shrunk to a cell."""
     class Fake:
-        wide, low = {make_zone.THINGS['pc']: 2.0}, {}
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, word, one=False):
+            assert zone == 't011r0102' and {'bm_desk01', 'bm_pc01', 'pclight2'} <= set(word.split('|')) and not one, (zone, word)
+            return 'computer', ['pictures/screen.png'], 1.89, False
 
         def piece(self, name, parts=None):
-            return 'pieces/pc.glb', [], 0
+            raise AssertionError('cut from a placed model: %s' % name)
 
-        def part(self, zone, word):
-            raise AssertionError('cut from a room: %s %s' % (zone, word))
+    zone = {'zone': 'made', 'cells': ['###', '#.#', '...'], 'heights': [[50] * 3] * 3}
+    for asked in [('act', {'cell': [1, 0], 'behavior': 0x83})], [('pc', [1, 0])]:
+        out, files = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
+        assert [(p['model'], p['at'], p['scale']) for p in out] == [('computer', [1.5, 0.5, 0.5], [1, 1, 1])]
+        assert {'computer', 'pictures/screen.png'} <= set(files)
 
-    zone = {'zone': 'made', 'cells': ['###', '#.#', '...']}
-    out, _ = make_zone.make_things([('act', {'cell': [1, 0], 'behavior': 0x83})], zone, None, None, None, Fake(), 'nowhere', print)
-    assert [(p['model'], p['scale'][0], p['at'][2]) for p in out] == [('pieces/pc.glb', 0.5, 0.5)]
+
+def test_a_part_is_cut_by_any_of_its_names():
+    from world import made_furniture
+    bones = [dict(name='root', parent=-1), dict(name='a_obj/bm_pc01', parent=0), dict(name='a_trans/pclight2', parent=0),
+             dict(name='a_trans/pclight1', parent=0)]
+    got = made_furniture.part_of(dict(bones=bones, groups=[dict(bone=k) for k in (1, 2, 3)]), 'bm_pc01|pclight2')
+    assert [g['bone'] for g in got['groups']] == [1, 2]
 
 
 def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
