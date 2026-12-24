@@ -252,6 +252,8 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     }
     // The rig's own app with the scene's world, game and state in it.
     let (mut app, dir) = rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]);
+    // (a technique's line and its show are a field system of their own: STRENGTH's at a boulder waits for its press)
+    app.add_systems(Update, super::super::field_move_use::drive);
     app.insert_resource(session);
     app.insert_resource(Field::new(0).on(&on.world));
     {
