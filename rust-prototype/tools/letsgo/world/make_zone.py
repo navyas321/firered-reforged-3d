@@ -1935,7 +1935,7 @@ def cliff_cuts(romfs, world, work, asked):
                     piece, (mx, level, mz) = found
                     xs = [p[0] for f in made_edges.faced(piece, placed_at, '') for p in f[6]]
                     # the source's run ends inside it, or it is a lip alone: either would leave a gap
-                    if max(xs) - min(xs) < length - 0.1 or piece['height'] < 0.7 * min(high, 1.0):
+                    if max(xs) - min(xs) < length - (0.2 if part == 'wall' else 0.1) or piece['height'] < 0.7 * min(high, 1.0):
                         continue
                     over = WALL_TALL - piece['height'] if part == 'wall' else 0      # the wall's top stands where it is asked for
                     lengths.setdefault(length, []).append(kept(from_, found, over - level))
@@ -1946,9 +1946,10 @@ def cliff_cuts(romfs, world, work, asked):
                 continue
             rows.setdefault(row, {})[part] = lengths
             found = made_edges.corner(model, placed_at, (name, 'edge_' + name), high)
-            if found and part != 'wall':
-                found = made_edges.footless(found[0], placed_at, found[1][1]), found[1]
-                found[0].setdefault('height', max(p[1] for f in made_edges.faced(found[0], placed_at, '') for p in f[6]))
+            if found and part != 'wall':      # its height is its highest point, above its own level (as straights() cuts say it)
+                top = max(p[1] for f in made_edges.faced(found[0], placed_at, '') for p in f[6])
+                found = made_edges.bare_of_flats(found[0], placed_at, found[1][1], high), found[1]
+                found[0]['height'] = top
             if found:
                 over = WALL_TALL - (found[0]['height'] - found[1][1]) if part == 'wall' else 0
                 rows[row][part + '_corner'] = kept(from_, found, over - found[1][1])

@@ -183,3 +183,31 @@ def test_a_course_cut_leaves_the_ground_at_its_foot_behind():
     model['groups'].append(dict(bone=0, mesh=len(model['meshes']) - 1))
     (cut, _), = made_edges.course(model, placed, 'cliff03_com', 2, 1, 1.0)
     assert not [p for _, p in kept(cut) if p[2] > 2.7]
+
+
+def test_a_course_cut_leaves_its_flat_top_to_the_made_ground():
+    """The donor's grass cap on a course lay half a cell back: stacked, and at corners, it stood out in flat blades. The made ground is the top."""
+    model = two_courses()
+    cap = [(0, 1, 2.0), (1, 1, 2.0), (0, 1, 1.45)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 1, 0) for p in cap)
+    model['meshes'].append(dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=model['meshes'][0]['attrs'], data=data))
+    model['groups'].append(dict(bone=0, mesh=len(model['meshes']) - 1))
+    (cut, _), = made_edges.course(model, placed, 'cliff03_com', 2, 1, 1.0)
+    assert not [p for _, p in kept(cut) if p[2] < 1.5] and cut['height'] == 1.0
+
+
+def test_a_wall_length_a_little_short_of_its_cell_still_stands(monkeypatch):
+    """Let's Go's sea wall ends short of a whole cell (0.84 of one): held to the courses' width no land by water had its wall."""
+    bone = dict(name='part', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
+    points = [(0, 0, 0), (0.84, 0, 0), (0.84, 1, 0), (0, 0, 0), (0.84, 1, 0), (0, 1, 0)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in points)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    piece = dict(materials=[dict(name='cliff07')], bones=[bone], groups=[dict(bone=0, mesh=0)], height=1.0,
+                 meshes=[dict(polys=[dict(material=0, faces=list(range(6)))], attrs=attrs, data=data)])
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: (piece, None, None, placed))
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: ('wall', set(), 0.0))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_edges, 'upright', lambda model, at, name, length, count, high: [(piece, (0.42, 0, 0))] if length == 1 else [])
+    monkeypatch.setattr(make_zone.made_edges, 'corner', lambda *a: None)
+    rows, _, _ = make_zone.cliff_cuts('', '', '', dict(rows=dict(grass=dict(wall={'from': 'z', 'material': 'cliff07'}))))
+    assert rows['grass']['wall'][1], rows
