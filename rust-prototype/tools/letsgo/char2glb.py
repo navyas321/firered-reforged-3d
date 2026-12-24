@@ -213,6 +213,10 @@ def fx_colour(m, mat, texdir):
     return None, constant('ConstantColor02')
 
 
+def fx_shape(m, mat, texdir):
+    return None
+
+
 def char_extras_drawn(mat, m):
     """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
     shader = mat['shader'] or ''
