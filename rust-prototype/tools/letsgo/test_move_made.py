@@ -956,3 +956,20 @@ def test_an_emitter_the_game_fades_by_depth_keeps_its_soft_distance():
     out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}, {'name': 'flash'}]},
                      {'x/x.ptcl': {'emitters': [{'name': 'smoke', 'slots': [], 'soft': 0.005}, {'name': 'flash', 'slots': []}]}})
     assert out['files']['x.ptcl'] == [{'name': 'smoke', 'soft': 0.005}, {'name': 'flash'}]
+
+
+def test_a_model_whose_material_names_pictures_its_file_holds_none_of_is_said(tmp_path):
+    """IRON TAIL's ground crack lay as a flat lavender sheet over the floor: its pictures are its shape, and none was made."""
+    import json
+    import struct
+    def glb(name, images):
+        doc = json.dumps({'images': images} if images else {}).encode()
+        (tmp_path / name).write_bytes(b'glTF' + struct.pack('<II', 2, 20 + len(doc)) + struct.pack('<I', len(doc)) + b'JSON' + doc)
+    glb('crack.glb', [])
+    glb('hand.glb', [])
+    glb('coin.glb', [{'uri': 'a.png'}])
+    materials = {'crack': [{'maps': [('Tex01WRAP', 0), ('MaskTexWRAP', 1)]}], 'hand': [{'maps': [('LightTableTex', 0)]}],
+                 'coin': [{'maps': [('Tex01WRAP', 0)]}]}
+    models = {n + '.gfbmdl': n + '.glb' for n in materials}
+    held = {n: {'source': n} for n in materials}
+    assert made.bare_models(models, str(tmp_path), held, materials.get) == ['crack.gfbmdl']
