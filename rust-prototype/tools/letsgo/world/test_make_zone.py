@@ -3323,3 +3323,24 @@ def test_the_risers_of_a_flight_wear_the_treads_rock(tmp_path, monkeypatch):
     riser = [q for q in zone['stairs'] if max(p[1] for p in q) - min(p[1] for p in q) > 0.1 and all(1 <= p[0] <= 2 for p in q) and len({p[2] for p in q}) == 1
              and q[0][2] == 1.5]
     assert riser, 'the face between the two treads is the stairs\' own'
+
+
+def test_a_grass_card_takes_the_lawns_second_picture_by_the_same_blend_picture_as_the_ground(tmp_path):
+    """The lawns showed rows of flat dark leaves: Let's Go lays its second grass over a grass card by the lawn's own blend picture."""
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200)):
+        data += struct.pack('<3f2f4f', x, 0, z, 0.25, 0.75, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    slots = (('TextureMap01', 'grass'), ('TextureMap02', 'grass2'), ('green_blend', 'noise'))
+    made = []
+    for names in (slots, slots[:2], (slots[0], ('TextureMap02', 'cut'), slots[2])):      # all three; no blend picture; the second is a shape
+        model = dict(textures=[n for _, n in names], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                     materials=[dict(name='tuft', shader='FieldGrassShader02', maps=[(s, i) for i, (s, _) in enumerate(names)], switches={}, values={}, colors={})],
+                     meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='tuft', shader='FieldGrassShader02', switches={}, values={}, colors={}, render={},
+                         maps=[dict(slot=s, picture=p, sampler={}) for s, p in names])]
+        where = str(len(made))
+        tex = folder(tmp_path / ('tex' + where), grass=(40, 140, 40, 255), grass2=(90, 160, 40, 255), noise=(128, 128, 128, 255), cut=(255, 255, 255, 128))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / ('world' + where)), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        made.append([j['materials'][p['material']]['extras']['lg'].get('mix') for p in j['meshes'][0]['primitives']])
+    assert made == [[1], [None], [None]]
