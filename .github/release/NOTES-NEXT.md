@@ -20,7 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. If your Let's Go files are where they were, Setup builds the new Kanto from them by itself. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 12 GB of free disk and 3 GB of free memory, so close big programs first.
+Open the new setup and click **Update**. If your Let's Go files are where they were, Setup makes Kanto's maps again from them by itself, with this version's changes. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 12 GB of free disk and 3 GB of free memory, so close big programs first.
 
 Your saves and settings are kept. The places have moved, so a save from before 2.0.0 wakes up where you last healed.
 
@@ -30,23 +30,23 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>
 
-**Maps and rooms**
+**Maps and story**
 
-- Kanto's towns and routes are Let's Go's own ground, houses, cliffs and trees, with FireRed's people, items and story laid on them.
-- Houses, Marts, Pokémon Centers, Gyms, gates and the League are Let's Go's own rooms.
-- Rooms and Gyms are seen from Let's Go's own camera, and nothing turns see-through any more.
-- You walk from one outdoor place into the next with no loading screen.
-- The S.S. ANNE sails from Vermilion City's harbor.
+- Icefall Cave has its rock walls on every side.
+- Rooms Let's Go never had, such as One Island's Pokémon Center, have their walls.
+- The S.S. ANNE's harbor has the sky behind it by day.
+- Places the story keeps shut can no longer be walked around: the roads where SNORLAX sleeps, the tree before Vermilion City's Gym and Victory Road's barrier.
+- GIOVANNI at SILPH CO., the master of Saffron City's Dojo and the thief behind Cerulean City's robbed house stand where FireRed has them.
+- The Hall of Fame shows you beside your team.
+- The light in Viridian Forest no longer washes the picture out in white.
 
-**You and the people**
+**Pokémon Centers and battles**
 
-- You can play the whole story as the girl: a new game asks, and she has her own model in the field, in battle, on your TRAINER CARD and on a mount.
-- People blink.
+- The healing machine shows each of your Pokémon in its own ball, and its screen runs while they are healed.
+- Move effects that belong right in front of the camera play there, and a move that darkens the scene darkens all of it.
+- HARDEN no longer turns its user into a black shape, and LEECH SEED's sprouts have real leaves.
 
-**Battles**
+**Setup**
 
-- Battles on the new maps take place in Let's Go's own arenas, chosen by the ground you stand on.
-- The camera moves as Let's Go's does while you choose, at a send-out and when a legendary Pokémon arrives.
-- Many more moves play Let's Go's or Brilliant Diamond's own effects and sounds.
-- A double battle no longer stops when a side's second Pokémon faints.
-- A game saved where a trainer can see you no longer closes when you load it.
+- Setup makes several of Kanto's places at the same time, so the maps take less time.
+- Setup makes Brilliant Diamond's models while it brings in Let's Go's, not after.

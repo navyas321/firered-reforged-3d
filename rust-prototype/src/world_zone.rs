@@ -882,6 +882,13 @@ impl Fog {
     }
 }
 
+/// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
+pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
+    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
+}
+
 /// The zone's fog, None where it says none.
 pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -891,6 +898,21 @@ pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
 #[cfg(test)]
 mod fog_tests {
     use super::*;
+
+    /// The Tower's lower floors have Let's Go's own mist (an effect the zone places): FireRed's fog weather is not drawn over it. A floor
+    /// with none (7F's two candle flames) keeps FireRed's, and clear weather stays clear.
+    #[test]
+    fn a_zone_with_lets_gos_own_mist_draws_no_firered_fog() {
+        let dir = std::env::temp_dir().join(format!("fr3d-own-mist-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("misty.json"), r#"{"effects":[{"name":"ef_env_pokeTower_mist01"}]}"#).unwrap();
+        std::fs::write(dir.join("zones").join("top.json"), r#"{"effects":[{"name":"ef_env_pokeTower_fire01"}],"fog":{"colour":[0.5,0.3,0.7]}}"#).unwrap();
+        assert!(!firered_fog(&dir, "misty", true));
+        assert!(firered_fog(&dir, "top", true));
+        assert!(firered_fog(&dir, "none", true));
+        assert!(!firered_fog(&dir, "top", false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_zone_s_fog_fills_its_box() {
@@ -912,6 +934,14 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
+}
+
+/// A room that lies in a town's own area (`area09`, where a house or a gym has an area of its own): the harbour, open to the sky though
+/// both games call it a room.
+pub fn open_air(folder: &Path, zone: &str) -> bool {
+    let Some(json) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()) else { return false };
+    json["kind"].as_str() == Some("room") && json["area"].as_str().is_some_and(|area| area.starts_with("area"))
 }
 
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
@@ -1220,6 +1250,22 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    /// A room to both games that lies in a town's own area is out of doors (Let's Go's harbour, the S.S. ANNE beside it): a gym with a
+    /// pool, a cave and the town itself say nothing of the kind.
+    #[test]
+    fn a_room_in_a_towns_area_is_under_the_open_sky() {
+        let dir = std::env::temp_dir().join(format!("fr3d-open-air-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        for (zone, kind, area) in [("harbour", "room", "area09"), ("gym", "room", "t004gym"), ("cave", "cave", "area09"), ("town", "town", "area09")] {
+            std::fs::write(dir.join("zones").join(format!("{zone}.json")), format!(r#"{{"kind":"{kind}","area":"{area}"}}"#)).unwrap();
+        }
+        assert!(open_air(&dir, "harbour"));
+        for zone in ["gym", "cave", "town", "none"] {
+            assert!(!open_air(&dir, zone), "{zone}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The healing machine's row says where its balls and cards stand, from the piece's own origin: they stand where the piece does.
     #[test]
     fn the_healing_machines_places_stand_with_its_piece() {

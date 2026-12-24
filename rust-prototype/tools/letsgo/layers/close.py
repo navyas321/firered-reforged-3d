@@ -7,6 +7,8 @@ import os
 from collections import deque
 
 import anchors
+import ledges
+import walks
 
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
@@ -270,15 +272,23 @@ def widen_one(case):
             more |= got
         lost = [(a, b) for g in members for a, b in itertools.permutations(g, 2) if b in case["connected"][a]
                 and _walk(floor, stood[a], stood[b], (), pads) - through and not _walk(floor - more, stood[a], stood[b], (), pads)]
+        # a step line FireRed reaches from a way (a boulder's switch) stays walked to from it: a gate that shuts it off can never be opened
+        lines = {tuple(layer["cells"][t]): reaching for t, reaching in case["things"].items() if t.startswith("trigger") and t in layer["cells"] and t not in case["lines"]}
+        lost += [(a, cell) for cell, reaching in lines.items() for a in sorted(reaching & set(stood))
+                 if _walk(floor, stood[a], {cell}, (), pads) - through and not _walk(floor - more, stood[a], {cell}, (), pads)]
         if not lost:
             break
         for a, b in lost:
-            through |= _walk(floor, stood[a], stood[b], set().union(set(), *(stood[w] for w in ways if w not in (a, b) and b not in case["connected"][w])), pads) or _walk(floor, stood[a], stood[b], (), pads)
+            to, shun = (stood[b], [w for w in ways if w not in (a, b) and b not in case["connected"][w]]) if b in stood else ({b}, [w for w in ways if w != a and a not in case["connected"][w]])
+            through |= _walk(floor, stood[a], to, set().union(set(), *(stood[w] for w in shun)), pads) or _walk(floor, stood[a], to, (), pads)
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
-        if not more or not walled and any(not shut_for_good(c) for c in more):
+        if not more or not walled and not case.get("stops") and any(not shut_for_good(c) for c in more):
             return widen_one(dict(case, never=())) if walled and got_held else ["nothing of the layer holds it"]
-    if held_by_nothing:  # walled for good
+    if held_by_nothing and case.get("stops"):
+        layer.setdefault("gates", []).append({"cells": [list(c) for c in sorted(more)], "model": None, "make": "barrier", "opens": [{"flag": case["stops"], "set": True}], "shut": True})
+        stood = {}
+    elif held_by_nothing:  # walled for good
         stood = {c: shut_for_good(c) or "wall" for c in more}
     elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
@@ -487,11 +497,38 @@ def _house_walls(case):
     return after
 
 
+def _one_way(case):
+    """A way FireRed never walks is not opened by a ledge: where the plan hops down one from a way to another FireRed does not reach from
+    it, the ledge's landing is shut, whatever else joins the two the other way round. Nothing FireRed walks to is lost. -> the case without it."""
+    layer, ways, pads, connected = case["layer"], case["ways"], case.get("pads", ()), case["connected"]
+    ledges = case.get("ledges", set())
+    floor = set(case["floor"])
+    stood = lambda w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w]))
+    stay = {tuple(c) for c in layer["cells"].values()}
+    pairs = list(itertools.permutations(sorted(ways), 2))
+    for a, b in ((a, b) for a, b in pairs if b not in connected.get(a, ())):
+        while True:
+            path = _walk(floor, stood(a), stood(b), (), pads)
+            doors = set().union(set(), *(stood(w) for w in ways))
+            mine = {(x, z) for x, z in path}
+            landings = sorted(y for x, y in pads if x in mine and y in mine and ((x[0] + y[0]) // 2, (x[1] + y[1]) // 2) in ledges and y not in stay | doors)
+            walked = [(p, q) for p, q in pairs if q in connected.get(p, ()) and _walk(floor, stood(p), stood(q), (), pads)]
+            for y in landings:
+                floor.discard(y)
+                if all(_walk(floor, stood(p), stood(q), (), pads) for p, q in walked):
+                    layer.setdefault("blocked", []).append({"cell": list(y), "what": "wall"})
+                    break
+                floor.add(y)
+            else:
+                break
+    return dict(case, floor=floor)
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
     for case in cases:
-        case = _house_walls(case)
+        case = _one_way(_house_walls(case))
         before = copy.deepcopy(case["layer"])
         was = {tuple(before["cells"][i]) for i in case["people"]}
         had = _lost(case, before, was)
@@ -582,7 +619,7 @@ def seal(leak):
     return sorted(more)
 
 
-def lay(world, maps):
+def lay(world, maps, field=None):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import held
 
@@ -601,11 +638,17 @@ def lay(world, maps):
     for layer in layers:
         back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
         gates.setdefault(layer["firered"], set()).update(back[tuple(c)] for g in layer.get("gates", []) for c in g["cells"] if tuple(c) in back)
+    for layer in layers:  # the one-way ledges the layer asks of the maker: they are there for the checks too
+        zones[layer["zone"]]["cells"] = ledges.marked(zones[layer["zone"]]["cells"], layer.get("ledges", ()))
     cases = []
     held.leaks(maps, zones, layers, gates, cases)
     for case in cases:
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
+        # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
+        stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
+        if stops:
+            case["stops"], case["gate"] = stops, case["kind"]
     left = widen(cases)
     for leak in held.story_leaks(maps, zones, layers):
         if not seal(leak):

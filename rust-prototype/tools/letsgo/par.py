@@ -28,7 +28,7 @@ class WorkerDied(RuntimeError):
 def workers(units=None, memory_each=0):
     """How many processes to use: FR3D_IMPORT_WORKERS when it is a whole number of 1 or more, else every core but one (at
     least 1). `units` caps it at the number of units of work; `memory_each` (bytes one worker may need) caps it at what the
-    machine has free (or at most FR3D_IMPORT_MEMORY bytes: import_all.py gives each stage its share, since several run at once), so a PC
+    machine has free (or at most FR3D_IMPORT_MEMORY bytes, when a run is held to a figure by hand), so a PC
     with little memory runs fewer workers instead of swapping."""
     raw = os.environ.get('FR3D_IMPORT_WORKERS', '').strip()
     if raw.isdigit() and int(raw) >= 1:
@@ -152,9 +152,9 @@ def _gb(n):
 
 
 def memory_note(free, share, largest=FIELD_LARGEST_PEAK):
-    """The plain words Setup says before the field stage when the memory it may take (`share` of the `free` memory at the start, import_all.py's
-    MEMORY_SHARE) is below what the stage's biggest map needs at its peak (`largest`): how much is free, how much the biggest map needs, and what
-    to do. None when it is enough, or when the free memory could not be read (free = 0). It says so and Setup goes on: it stops nothing."""
+    """The plain words Setup says before the field stage when the memory it may take (`share` of the `free` memory at the start; import_all.py gives 1.0,
+    since what the other stages claim is taken off as they go) is below what the stage's biggest map needs at its peak (`largest`): how much is free,
+    how much the biggest map needs, and what to do. None when it is enough, or when the free memory could not be read (free = 0). It says so and Setup goes on: it stops nothing."""
     if not free or free * share >= largest:
         return None
     return ('memory: this PC has about %s of memory free and the scenery step may use %s of it; its biggest map needs about %s at its peak. '
@@ -240,6 +240,90 @@ def reserve():
     return int(float(os.environ.get('FR3D_IMPORT_RESERVE_GB') or 0) * (1 << 30))
 
 
+# Setup runs Brilliant Diamond's importer beside Let's Go's (bd-models-beside). A gate sees only its own workers, so the two share a folder of claims:
+# what each importer's process may still take (its running units' rest and the unit it has just let start), one file per process, read and written
+# under one lock, so the same free memory is never given twice.
+CLAIMS_ENV = 'FR3D_IMPORT_CLAIMS'
+# Named for Brilliant Diamond's process alone: a file that is there while Let's Go's import runs. Until it is gone few of its units run at once
+# (beside_cap) and BESIDE_RESERVE stays free beside them (one large map's growth), so Let's Go's maps keep the memory; after, all the memory allows.
+BESIDE_ENV = 'FR3D_IMPORT_BESIDE'
+BESIDE_RESERVE = 6 << 30
+
+
+def total_memory():
+    """The physical memory of the PC, in bytes."""
+    if sys.platform == 'win32':
+        return int(_memory_status().total)
+    return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+
+
+def beside_cap():
+    """2 units beside Let's Go on a PC with 32 GB (Windows reports a little less), 1 below that."""
+    return 2 if total_memory() >= 28 << 30 else 1
+
+
+def process_alive(pid):
+    if sys.platform == 'win32':
+        import ctypes
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
+        handle = k32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION (never os.kill: on Windows it ends the process)
+        if not handle:
+            return ctypes.get_last_error() == 5             # refused: it is there
+        code = ctypes.c_ulong()
+        got = k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        return not got or code.value == 259                 # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+@contextlib.contextmanager
+def claims_lock(folder):
+    """One process at a time, on a lock file of the folder. A lock that cannot be had within a few seconds raises OSError."""
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, 'claims.lock'), 'a+b') as f:
+        f.seek(0)
+        if sys.platform == 'win32':
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+
+def claim_file(folder, pid):
+    return os.path.join(folder, 'claim-%d.txt' % pid)
+
+
+def other_claims(folder):
+    """What the other importers' processes have claimed, in bytes; the claim of a process that has ended is dropped."""
+    total = 0
+    for name in os.listdir(folder):
+        if not (name.startswith('claim-') and name.endswith('.txt') and name[6:-4].isdigit()):
+            continue
+        pid = int(name[6:-4])
+        if pid == os.getpid():
+            continue
+        if process_alive(pid):
+            total += read_figure(os.path.join(folder, name))
+        else:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(folder, name))
+    return total
+
+
 class MemoryGate:
     """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
     `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of
@@ -273,7 +357,7 @@ class MemoryGate:
         elif gate == 'rooms':      # a room worker grows to its peak over many rooms: never start from the first, small one
             import field_peaks
             self.floor = field_peaks.ROOMS
-        elif gate in ('wet', 'borders'):      # their units are 'wet:<map>' and 'borders:<map>'
+        elif gate in ('wet', 'borders', 'world'):      # their units are 'wet:<map>', 'borders:<map>' and 'world:<zone>'
             import field_peaks
             self.shipped = {'%s:%s' % (gate, m): b for m, b in getattr(field_peaks, gate.upper()).items()}
 
@@ -312,17 +396,47 @@ class MemoryGate:
         return self.share
 
     def may_start(self, running, workers, free=None, figure=None, running_figures=None, paired=False):
+        """_may_start, with what another importer beside this one claims (CLAIMS_ENV) taken off the free memory first and this one's claim
+        written under the same lock; and, beside Let's Go's import (BESIDE_ENV), no more than beside_cap() units."""
+        beside = beside_now()
+        if beside and running >= beside_cap():
+            return False
+        self.extra = BESIDE_RESERVE if beside else 0
+        folder = os.environ.get(CLAIMS_ENV, '').strip()
+        if folder:
+            try:
+                with claims_lock(folder):
+                    others = other_claims(folder)
+                    given = (free_commit() if free is None else free) - others
+                    ok = self._may_start(running, workers, given, figure, running_figures, paired, others=others)
+                    write_figure(claim_file(folder, os.getpid()), self.still + (self.begin if ok else 0))
+                    return ok
+            except OSError:
+                pass      # a folder that cannot be locked or read: this gate decides alone
+        return self._may_start(running, workers, free, figure, running_figures, paired)
+
+    def release(self):
+        """This process claims nothing more (its pass of units is over)."""
+        folder = os.environ.get(CLAIMS_ENV, '').strip()
+        if folder:
+            with contextlib.suppress(OSError):
+                os.remove(claim_file(folder, os.getpid()))
+
+    def _may_start(self, running, workers, free, figure, running_figures, paired, others=0):
         """`running`: the units of work running now; `workers`: ProcessMemory of each worker process that may hold memory now
         (running a unit or idle between units). A running unit whose worker is not among them yet (a process just started)
         may still take the whole figure. `free`: the commit free now (default free_commit()).
         `figure`: the bytes the unit that would start may take (figure_for), `running_figures`: the same for each running unit (in the order of
         `workers` when `paired` and there are as many; else only their sum counts against what the workers hold: a pool's workers are not tied to a unit). Left out, one figure serves all: the largest
         any unit has held (this run's, or the kept one), as before; a unit whose figure is not known takes that one."""
-        if running == 0:
-            return True
         start = max(self.measured or self.kept, self.floor)
+        if running == 0 and not others:      # nothing runs here or beside: one always starts, so the run cannot stand
+            self.still, self.begin = 0, figure or start
+            return True
+        self.still, self.begin = 0, 0
         if figure is None and not start:
-            return False
+            # nothing measured: a second unit waits; the first, beside another importer's claims, needs the reserve alone
+            return running == 0 and (free_commit() if free is None else free) >= reserve() + self.extra
         held = [w.read() for w in workers]
         share = self.current_share()
         if figure is None and running_figures is None:
@@ -332,7 +446,9 @@ class MemoryGate:
             figure = max([start] + [peak for _, peak in held])
             nows = sorted(now for now, _ in held)
             grows = sum(max(0, figure - now) for now in nows[:running + 1]) + figure * max(0, running + 1 - len(nows))
-            if (free_commit() if free is None else free) - grows < reserve():
+            self.still = sum(max(0, figure - now) for now in nows[:running]) + figure * max(0, running - len(nows))
+            self.begin = grows - self.still
+            if (free_commit() if free is None else free) - grows < reserve() + self.extra:
                 return False
             return share is None or sum(nows) + grows <= share
         else:
@@ -343,11 +459,23 @@ class MemoryGate:
             else:
                 still = max(0, sum(each) - sum(now for now, _ in held))
             still += begin * max(0, running - len(each)) if len(each) < running else 0
-        if (free_commit() if free is None else free) - still < begin + reserve():
+        self.still, self.begin = still, begin
+        if (free_commit() if free is None else free) - still < begin + reserve() + self.extra:
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False
         return True
+
+
+def beside_now():
+    """Whether this importer runs beside Let's Go's and that one still runs."""
+    mark = os.environ.get(BESIDE_ENV, '').strip()
+    return bool(mark) and os.path.exists(mark)
+
+
+def priority_class():
+    """A worker's priority on Windows: below normal; idle beside Let's Go's import, which then takes the cores first."""
+    return 0x40 if beside_now() else 0x4000      # IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS
 
 
 def start_worker(initializer=None, initargs=(), pids=None):
@@ -359,7 +487,7 @@ def start_worker(initializer=None, initargs=(), pids=None):
     try:
         if sys.platform == 'win32':
             import ctypes
-            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), priority_class())
         else:
             os.nice(5)
     except (OSError, AttributeError):
@@ -380,6 +508,11 @@ def pool(n, initializer=None, initargs=(), pids=None, fresh=False):
 def _measured(func, unit):
     """func(unit) in a worker, with the most the worker process has held by its end (for MemoryGate)."""
     return func(unit), peak_memory()
+
+
+def memory_line(peak_line, unit, peak):
+    """The log's line for the most a worker had held by the end of `unit` (`run_ordered`'s `peak_line`: the unit's name), as the field's parts say theirs."""
+    print('field memory: %s %d bytes at most' % (peak_line(unit), peak), flush=True)
 
 
 class NoMemory:
@@ -441,11 +574,6 @@ def _again_alone(func, units, n, started, finished, initializer, initargs, memor
         if finished:
             finished(i, unit, results[place])
     return results
-
-
-def memory_line(peak_line, unit, peak):
-    """The log's line for the most a worker had held by the end of `unit` (`run_ordered`'s `peak_line`: the unit's name), as the field's parts say theirs."""
-    print('field memory: %s %d bytes at most' % (peak_line(unit), peak), flush=True)
 
 
 def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None, unit_key=None, fresh=False, again_alone=False,
@@ -589,6 +717,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                     fut.cancel()
                 raise
     finally:
+        gate.release()
         wall, share = time.monotonic() - began, gate.current_share()
         print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s'
               % (name, len(units), ran / wall if wall else 0, held_worker, held_memory, max(gate.measured, gate.floor) / (1 << 30),

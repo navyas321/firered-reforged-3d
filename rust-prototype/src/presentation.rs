@@ -7143,7 +7143,8 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
-    clear.0 = super::letsgo_material::outside_at(m.indoor && !rooms.scenes.contains_key(&m.source), false, look.sky());
+    let open = zone && super::zone_scene::open_sky(&mut Default::default(), zones.as_deref(), &s.world, &s.game.map, s.game.position);
+    clear.0 = super::letsgo_material::outside_at(m.indoor && !rooms.scenes.contains_key(&m.source) && !open, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -7351,6 +7352,12 @@ pub(super) fn animate(
                 rotation = Quat::from_rotation_y(to.x.atan2(to.z));
             }
             transform.translation = Vec3::new(at[0], 0., at[1]) + rotation * part.offset;
+            // A person who faces such a thing stands before it too (the rival at his ball).
+            let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
+            if !part.pokemon && (at[0] - cell.0 as f32).hypot(at[1] - cell.1 as f32) < 0.01 {
+                let (x, z) = s.world.laid.as_deref().map_or((0., 0.), |l| l.aside(&s.game.map, cell, facing));
+                transform.translation += Vec3::new(x, 0., z);
+            }
             // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
             // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
             if part.emote {
@@ -7369,8 +7376,11 @@ pub(super) fn animate(
         (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32)
     };
     let rotation = Quat::from_rotation_y(yaw);
+    // Things drawn off their cells (the lab's three balls): he stands before the one he faces, over his last step onto the cell.
+    let (ax, az) = s.world.laid.as_deref().map_or((0., 0.), |l| l.aside(&s.game.map, s.game.position, s.game.facing));
+    let there = (1. - (s.displayed.x - s.game.position.0 as f32).hypot(s.displayed.z - s.game.position.1 as f32)).clamp(0., 1.);
     for (part, mut t, mut visibility, emote) in &mut actors {
-        t.translation = s.displayed + rotation * part.0;
+        t.translation = s.displayed + Vec3::new(ax, 0., az) * there + rotation * part.0;
         t.rotation = rotation * Quat::from_rotation_z(emote.map_or(0., |e| e.1));
         *visibility = if emote.is_some() {
             if field.actors.player_emote > 0 && field.actors.player_emote_kind == emote.map_or(0, |e| e.0) { Visibility::Inherited } else { Visibility::Hidden }

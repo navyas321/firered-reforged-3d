@@ -288,3 +288,20 @@ def test_thin_ice_on_an_added_place_is_named_to_the_game():
     place = dict(PLACE, behaviors=behaviors)
     layer = make.layer(place, make.zone(place, {"floor": "woodenfloor", "light": "room"}))
     assert layer["acts"] == [{"cell": [3, 2], "behavior": 0x26}, {"cell": [3, 3], "behavior": 0x27}]
+
+
+def test_lets_gos_own_door_on_a_way_into_an_added_place_leads_there(tmp_path):
+    """Route 16's gate made from FireRed's cells: the road's doors still led into Let's Go's own gate room, which holds nothing of FireRed's."""
+    for sub in ("zones", "layers"):
+        (tmp_path / sub).mkdir()
+    door = lambda cells, to, arrive: {"cells": cells, "to": to, "arrive": arrive}
+    zones = {"road": {"doors": [door([[20, 12], [20, 13]], "lg_room", [2, 7]), door([[5, 5]], "other", [1, 1])]},
+             "made": {"doors": [door([[1, 12]], "road", [20, 12]), door([[9, 16]], "road", [5, 5])]}, "lg_room": {"doors": []}, "other": {"doors": []}}
+    for name, data in zones.items():
+        (tmp_path / "zones" / (name + ".json")).write_text(json.dumps(data))
+    for zone, place in (("road", "route"), ("made", "gate"), ("other", "house")):
+        (tmp_path / "layers" / (zone + ".json")).write_text(json.dumps({"zone": zone, "firered": place, "cells": {}}))
+    make.lead_in(str(tmp_path), ["made"])
+    ways = json.loads((tmp_path / "zones" / "road.json").read_text())["doors"]
+    assert (ways[0]["to"], ways[0]["arrive"]) == ("made", [1, 12]), "the door on the way in"
+    assert ways[1]["to"] == "other", "a door to a room that holds a place of FireRed's stays"

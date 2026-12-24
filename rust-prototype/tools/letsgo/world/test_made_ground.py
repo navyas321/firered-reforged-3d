@@ -106,3 +106,28 @@ def test_the_ground_raises_no_rock_under_a_building(monkeypatch):
     make_zone.ground_of_place('', zone, {'ground': [(('donor',), wear)]}, under={(1, 1)})
     tops = {(int(min(p[0] for p in q)), int(min(p[2] for p in q))): max(p[1] for p in q) for q in seen[0]['lid']}
     assert (1, 1) not in tops and tops[0, 0] == 1.0 and zone['cells'][1] == '###'
+
+
+def test_a_shut_cell_on_the_water_s_edge_raises_no_block_above_its_bank():
+    """One Island's pier: a shut rock cell whose bank already stands a step above the water was raised a cell more, a tall plain brown block
+    beside the steps. Its bank is its face; a rock cell over land still rises, and so does one level with the water."""
+    zone = dict(kind='town', cells=['###', '~.~'], walls=['rrr', '   '], heights=[[100, 100, 0], [0, 100, 0]])
+    half = made_ground.surface(zone, {'r': 1.0})
+    tops = [half[2 * x, 1] for x in range(3)]
+    assert tops[0] == (1.0, 'grass'), tops                        # water south, a bank a cell high: no block
+    assert tops[1] == (2.0, 'lid'), tops                          # land south: the rock rises
+    assert tops[2] == (1.0, 'lid'), tops                          # level with the water: the rock is its only face
+
+
+def test_thin_ice_is_a_rim_and_its_cracks_on_the_ice_the_ground_wears(tmp_path):
+    """Icefall's thin ice read as flat pale plates: a plate of one colour lay over the whole cell, over the ice picture the ground there
+    wears. Only a rim marks the cell, with the cracks once it is stepped on; the ice shows through."""
+    import make_zone
+    zone = dict(zone='z', cells=['.'], heights=[[0]], floor=['n'], floor_kinds={'n': 'thin_ice'})
+    _, shown, _ = make_zone.cell_things(zone, make_zone.Pieces('romfs', str(tmp_path), str(tmp_path)))
+    for row, most in ((shown[0], 0.25), (shown[1], 0.45)):
+        corners = [three for _, three in make_zone.made_triangles((tmp_path / row['model']).read_bytes())]
+        top = max(c[1] for t in corners for c in t)
+        covered = sum(abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 for a, b, c in corners if min(a[1], b[1], c[1]) >= top - 0.01)
+        assert covered <= most, (row['shown_when'], covered)
+    assert shown[0]['model'] != shown[1]['model']
