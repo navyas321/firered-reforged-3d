@@ -41,6 +41,11 @@ const MONITOR: [(usize, u64); 6] = [(1, 5), (2, 5), (3, 7), (2, 5), (1, 5), (0, 
 /// How bright each picture of the monitor is (0 dark, 3 full).
 const MONITOR_GLOW: [f32; 4] = [0., 0.4, 0.75, 1.];
 
+/// A card of Let's Go's screen rises to its place over these frames (pc_poke01 to 06: five frames at 30 a second).
+pub const CARD_RISE: u64 = 10;
+/// The cards draw together and fade over these frames from the jingle (pc_poke_s: 60 frames at 30 a second).
+pub const CARD_GO: u64 = 120;
+
 /// What the effect does at each frame for a team of `mons` (1 to 6; a team of none is a team of one: FireRed's
 /// script plays the effect anyway).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +95,19 @@ impl Timeline {
             return GLOW[step] + (GLOW[step + 1] - GLOW[step]) * into;
         }
         1.
+    }
+    /// Where card `k` of the screen is at `frame`: (how far it has risen to its place, how far it has drawn to the middle and faded), both
+    /// 0 to 1; None while it is not shown.
+    pub fn card(&self, frame: u64, k: usize) -> Option<(f32, f32)> {
+        if k >= self.mons || frame < self.placed_at(k) || frame >= self.balls_go() {
+            return None;
+        }
+        let together = frame.checked_sub(self.light_from()).map_or(0., |t| t as f32 / CARD_GO as f32);
+        (together < 1.).then(|| (((frame - self.placed_at(k)) as f32 / CARD_RISE as f32).min(1.), together))
+    }
+    /// The seconds into the screen's own heal clip at `frame`; None while the screen rests.
+    pub fn screen(&self, frame: u64) -> Option<f64> {
+        (frame >= self.light_from() && frame < self.balls_go()).then(|| (frame - self.light_from()) as f64 / 60.)
     }
     /// How bright the machine's monitor is at `frame`: its flicker, three loops, from the jingle's start.
     pub fn monitor(&self, frame: u64) -> f32 {

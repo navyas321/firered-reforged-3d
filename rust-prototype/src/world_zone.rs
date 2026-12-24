@@ -983,6 +983,57 @@ pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
         .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
 }
 
+/// What a healing machine's piece says of the heal (FORM.md `heal`), in the game's places: where the piece stands, the balls' places on the
+/// machine, the places of the team's cards before the screen, and the screen's clip as its file's text (scene_anim.rs reads it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heal {
+    pub at: [f32; 3],
+    pub balls: Vec<[f32; 3]>,
+    pub cards: Vec<[f32; 3]>,
+    pub screen: Option<String>,
+}
+
+pub fn heals(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Heal>, String> {
+    #[derive(Deserialize)]
+    struct Said {
+        #[serde(default)]
+        balls: Vec<[f32; 3]>,
+        #[serde(default)]
+        cards: Vec<[f32; 3]>,
+        #[serde(default)]
+        screen: Option<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        at: [f32; 3],
+        #[serde(default)]
+        turn: f32,
+        #[serde(default = "whole")]
+        scale: [f32; 3],
+        #[serde(default)]
+        heal: Option<Said>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Row>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let listed: Listed = parsed(&list)?;
+    Ok(listed.pieces.into_iter().filter_map(|row| {
+        let said = row.heal?;
+        let at = [row.at[0] + offset.0 as f32, row.at[1], row.at[2] + offset.1 as f32];
+        let (sin, cos) = row.turn.to_radians().sin_cos();
+        let stood = |p: &[f32; 3]| {
+            let (x, y, z) = (p[0] * row.scale[0], p[1] * row.scale[1], p[2] * row.scale[2]);
+            placed([at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos])
+        };
+        Some(Heal { at: placed(at), balls: said.balls.iter().map(stood).collect(), cards: said.cards.iter().map(stood).collect(), screen: said.screen.map(|s| s.to_string()) })
+    }).collect())
+}
+
 /// The names of a GLB's motions, in the file's order.
 pub fn motions(file: &Path) -> Vec<String> {
     let json = || -> Option<serde_json::Value> {

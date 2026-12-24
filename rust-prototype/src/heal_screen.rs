@@ -3,7 +3,7 @@
 //! jingle plays; the nurse turned to the machine, and her bow. The rules and FireRed's frame counts are heal_scene.rs;
 //! the clock is the sound player's own (sound.rs `heal_frame`): the sight and the sounds begin and end together, and
 //! nothing the player holds hurries them. The healing itself, the words and the sounds stay the nurse's script's.
-use super::{field_screen::Field, models, persistence::Session, sound_device::SoundPlayer, Preferences, Simulation};
+use super::{field_screen::Field, models, persistence::Session, scene_anim::SceneAnimRoot, sound_device::SoundPlayer, zone_scene::ZoneHeal, Preferences, Simulation};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use firered_native_prototype::heal_scene::{self, Machine, Timeline};
@@ -13,6 +13,19 @@ use firered_native_prototype::{Cell, Service};
 /// across); the machine's cups take it as it is. No second number: the places are fractions of the machine's own rectangle
 /// (`heal_scene::places`), so nothing of the machine asks the ball to be larger; the glow and the pulse scale with the radius.
 use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
+/// How far from the nurse a made machine is still hers, in cells.
+const HEAL_REACH: f32 = 6.;
+
+/// The rectangle of the plan around the balls' places.
+fn around(balls: &[[f32; 3]]) -> firered_native_prototype::rooms::Rect {
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for b in balls {
+        lo = [lo[0].min(b[0] - BALL_RADIUS * 2.), lo[1].min(b[2] - BALL_RADIUS * 2.)];
+        hi = [hi[0].max(b[0] + BALL_RADIUS * 2.), hi[1].max(b[2] + BALL_RADIUS * 2.)];
+    }
+    firered_native_prototype::rooms::Rect { lo, hi }
+}
+
 /// How many times wider than the row of balls the close view is (the row spans a third of the picture's width).
 const ROW_IN_VIEW: f32 = 2.;
 /// A ball is put down over this many frames (it grows from nothing to its size).
@@ -76,6 +89,24 @@ pub(super) fn ball_models(balls: &[u16], has: &dyn Fn(&str) -> bool) -> Vec<Opti
         .collect()
 }
 
+/// The kinds the screen's cards show, in the team's order (the order the balls go down in).
+pub(super) fn card_kinds(data: &firered_native_prototype::core::Data, team: &[firered_native_prototype::core::Pokemon]) -> Vec<String> {
+    team.iter().map(|m| models::pokemon_key(data, m)).collect()
+}
+
+/// A card of the screen, in metres (Let's Go's own: 0.98 by 0.81).
+const CARD: [f32; 2] = [0.98, 0.81];
+/// How far under the floor a card waits before its ball (Let's Go's own parked place).
+const PARKED: f32 = -0.84;
+
+/// One card: its sprite's quad, its material, its place before the screen and the place under it.
+struct Card {
+    root: Entity,
+    material: Handle<StandardMaterial>,
+    spot: Vec3,
+    parked: Vec3,
+}
+
 #[derive(Component)]
 pub(super) struct HealPart;
 
@@ -100,6 +131,7 @@ struct Show {
     top: f32,
     spots: Vec<[f32; 2]>,
     balls: Vec<Ball>,
+    cards: Vec<Card>,
     pad: Entity,
     pad_material: Handle<StandardMaterial>,
     light: Entity,
@@ -154,11 +186,12 @@ pub(super) fn update(
     field: Res<Field>,
     sound: Res<SoundPlayer>,
     session: Res<Session>,
-    (s, p, rooms, catalog, _time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
+    (s, p, rooms, catalog, time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
     (mut meshes, mut materials, mut exhibit, windows): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
+    (server, mut screens): (Res<AssetServer>, Query<(&ZoneHeal, Option<&mut SceneAnimRoot>)>),
 ) {
     let heal = &mut *heal;
     let map = s.world.map(&s.game.map);
@@ -183,6 +216,9 @@ pub(super) fn update(
                 c.entity(b.root).despawn();
                 c.entity(b.halo).despawn();
             }
+            for card in &sc.cards {
+                c.entity(card.root).despawn();
+            }
             c.entity(sc.pad).despawn();
             c.entity(sc.light).despawn();
         }
@@ -191,7 +227,15 @@ pub(super) fn update(
     if heal.scene.is_none() && !heal.begun && frame.is_some() {
         heal.begun = true;
         if let Some(nurse) = nurse_of(map, field.selected_person()).filter(|_| map.indoor) {
-            if let Some(machine) = heal_scene::machine(map, nurse.at) {
+            // A made place's machine says where its balls and cards stand: the machine nearest the nurse, within a room's reach of her.
+            let near = Vec3::new(nurse.at.0 as f32, 0., nurse.at.1 as f32);
+            let flat = |h: &ZoneHeal| Vec3::new(h.0.at[0], 0., h.0.at[2]).distance(near);
+            let said = screens.iter().map(|(h, _)| h).filter(|h| flat(h) < HEAL_REACH && !h.0.balls.is_empty()).min_by(|a, b| flat(a).total_cmp(&flat(b))).map(|h| h.0.clone());
+            let machine = match &said {
+                Some(h) => Some(Machine { rect: around(&h.balls), front: firered_native_prototype::rooms::Side::South }),
+                None => heal_scene::machine(map, nurse.at),
+            };
+            if let Some(machine) = machine {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
                 let art = built.as_ref().and_then(|(look, _)| look.pieces.get("healing machine"));
                 // A built Center with no machine piece (its nurse's counter stands on the machine's cells) rests the balls on the piece
@@ -209,10 +253,16 @@ pub(super) fn update(
                 let tops = art.and_then(|a| a.tops.as_ref());
                 let keys = ball_models(&team, &|k| catalog.has(k));
                 let timeline = Timeline::new(team.len());
-                let spots = heal_scene::places(&machine, timeline.mons);
+                let spots = match &said {
+                    Some(h) => h.balls.iter().take(timeline.mons).map(|b| [b[0], b[2]]).collect(),
+                    None => heal_scene::places(&machine, timeline.mons),
+                };
                 // BL-3269: each ball stands on the machine's surface where it lies (its back panel is higher than its tray); the machine's
                 // highest point only where its surface is not known (an import from before).
-                let levels = heal_scene::heights(&surface, tops, &spots, drawn.unwrap_or(FLAT_TOP));
+                let levels = match &said {
+                    Some(h) => h.balls.iter().take(spots.len()).map(|b| b[1] - LIFT).collect(),
+                    None => heal_scene::heights(&surface, tops, &spots, drawn.unwrap_or(FLAT_TOP)),
+                };
                 let top = if levels.is_empty() { drawn.unwrap_or(FLAT_TOP) } else { levels.iter().sum::<f32>() / levels.len() as f32 };
                 heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let [cx, cz] = machine.rect.centre();
@@ -232,6 +282,25 @@ pub(super) fn update(
                     let halo = c.spawn((Mesh3d(halo_mesh.clone()), MeshMaterial3d(halo_material.clone()), Transform::from_translation(base + Vec3::Y * BALL_RADIUS), hidden())).id();
                     balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root, halo, halo_material });
                 }
+                let mut cards = Vec::new();
+                if let Some(h) = &said {
+                    let kinds = card_kinds(&session.data, &session.state.party);
+                    for (kind, spot) in kinds.iter().zip(&h.cards).take(timeline.mons) {
+                        let (picture, half) = match super::portraits::fallback(&server, kind) {
+                            super::ui_parts::Portrait::Battle(p) => (p, false),
+                            super::ui_parts::Portrait::Icon(p) => (p, true),
+                            _ => continue,
+                        };
+                        // (the party icon is two frames, one above the other: the first alone)
+                        let uv = if half { bevy::math::Affine2::from_scale(Vec2::new(1., 0.5)) } else { bevy::math::Affine2::IDENTITY };
+                        let material = materials.add(StandardMaterial { base_color_texture: Some(picture), uv_transform: uv, unlit: true, alpha_mode: AlphaMode::Blend,
+                            double_sided: true, cull_mode: None, ..default() });
+                        let spot = Vec3::from(*spot);
+                        let parked = Vec3::new(spot.x, h.at[1] + PARKED, spot.z);
+                        let root = c.spawn((Mesh3d(meshes.add(Rectangle::new(CARD[0], CARD[1]))), MeshMaterial3d(material.clone()), Transform::from_translation(parked), hidden())).id();
+                        cards.push(Card { root, material, spot, parked });
+                    }
+                }
                 let pad_material = glow_material(&mut materials);
                 let (tilt, pad_at) = pad_lie(&surface, tops, top);
                 let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, pad_at + 0.006, cz).with_rotation(tilt).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
@@ -243,8 +312,21 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, close: drawn.is_some(), top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, close: said.is_none() && drawn.is_some(), top, spots, balls, pad, pad_material, light });
             }
+        }
+    }
+    // The made machine's screen: at rest at its clip's first frame, run from the jingle and held at its end until the balls go.
+    let now = time.elapsed_secs_f64();
+    let running = match (&heal.scene, frame) {
+        (Some(sc), Some(f)) => sc.timeline.screen(f),
+        _ => None,
+    };
+    for (_, root) in &mut screens {
+        let Some(mut root) = root else { continue };
+        let end = (root.data.frames.saturating_sub(1)) as f64 / root.data.fps as f64;
+        if let Some(bound) = root.bound.as_mut() {
+            bound.start = now - running.map_or(0., |s| s.min(end));
         }
     }
     // The camera is on the balls while the effect plays, from the first ball put down to the jingle's end: the museum exhibit's framing
@@ -287,6 +369,20 @@ pub(super) fn update(
             }
             if let Some(m) = materials.get_mut(&ball.halo_material) {
                 m.base_color = Color::srgba(WARM[0], WARM[1], WARM[2], glow * 0.55);
+            }
+        }
+        let middle = sc.cards.iter().map(|card| card.spot).sum::<Vec3>() / sc.cards.len().max(1) as f32;
+        for (k, card) in sc.cards.iter().enumerate() {
+            let shown = sc.timeline.card(f, k);
+            if let Ok((mut t, mut v)) = placed.get_mut(card.root) {
+                *v = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+                if let Some((rise, together)) = shown {
+                    t.translation = card.parked.lerp(card.spot, rise).lerp(middle, together);
+                    t.scale = Vec3::splat(1. - together);
+                }
+            }
+            if let Some(m) = materials.get_mut(&card.material) {
+                m.base_color = Color::WHITE.with_alpha(shown.map_or(0., |(_, together)| 1. - together));
             }
         }
         heal.seen.balls = heal.seen.balls.max(drawn);
