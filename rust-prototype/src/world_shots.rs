@@ -129,6 +129,13 @@ pub(super) struct Shot {
     pub pick: Vec<[f32; 2]>,
 }
 
+impl Shot {
+    /// The name its files take.
+    fn file_stem(&self) -> String {
+        self.name.clone()
+    }
+}
+
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
 #[derive(Resource, Default)]
 pub(super) struct ViewOverride {
@@ -783,6 +790,16 @@ mod tests {
 
     fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
         ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// A row with no pitch is taken as play sees the place; one that names a pitch of its own, or a boom, says so in its picture's name.
+    #[test]
+    fn a_row_that_names_the_view_says_so_in_its_picture_s_name() {
+        let row = |name: &str, more: &str| format!(r#"{{"name": "{name}", "map": "pallet", "x": 5, "z": 5, "look": 0{more}}}"#);
+        let rows = [row("a", ""), row("b", r#", "pitch": 0.559"#), row("c", r#", "pitch": 0.42"#), row("d", r#", "boom": 9"#)].join(",");
+        let rows = parse(&format!("[{rows}]")).expect("a row need not name a pitch");
+        assert_eq!(rows[0].pitch, firered_native_prototype::riding::CAMERA_PITCH);
+        assert_eq!(rows.iter().map(Shot::file_stem).collect::<Vec<_>>(), ["a", "b-not-play-view", "c", "d-not-play-view"]);
     }
 
     /// A run that left a shot out ends as failed; one that took them all ends as its pictures say.
