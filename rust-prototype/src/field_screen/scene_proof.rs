@@ -424,6 +424,18 @@ fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     })
 }
 
+/// One walk a script gave: who, which movement, from where, and the end of the way the zone's layer gave in its place.
+pub(super) fn walk_line(who: u16, movement: u32, from: Option<Cell>, way: Option<&[Cell]>) -> String {
+    let _ = (who, movement, from, way);
+    String::new()
+}
+
+/// The S.S. Anne after a scene that could move it: whether it sailed and whether her object is gone; None for a scene elsewhere.
+fn ship_line(map: &str, sailed: bool, gone: Option<bool>) -> Option<String> {
+    let _ = (map, sailed, gone);
+    None
+}
+
 fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String {
     let name = match verdict {
         Verdict::Played => "PLAYED",
@@ -865,4 +877,14 @@ fn an_arrival_that_only_walks_has_started() {
 #[test]
 fn the_hall_of_fame_is_gone_through() {
     assert_eq!(played("hof", "hall_of_fame: EnterRoom (plays on arrival)", r#""place": {"map": "hall_of_fame", "cell": [5, 12], "facing": [0, -1]}"#), "ran");
+}
+
+#[test]
+fn a_walk_and_the_ship_are_said_in_a_line() {
+    let way = [Cell(2, 3), Cell(2, 4)];
+    assert_eq!(walk_line(4, 9, Some(Cell(1, 3)), Some(&way)), "WALK person 4 movement 0x9 from 1,3 on the layer's way to 2,4");
+    assert_eq!(walk_line(255, 9, None, None), "WALK the player movement 0x9 from nowhere as FireRed steps it");
+    assert_eq!(ship_line("ssanne_exterior", true, Some(true)).as_deref(), Some("SHIP sailed, her object gone"));
+    assert_eq!(ship_line("vermilion", false, Some(false)).as_deref(), Some("SHIP did not sail, her object still there"));
+    assert_eq!(ship_line("pallet", false, Some(false)), None);
 }

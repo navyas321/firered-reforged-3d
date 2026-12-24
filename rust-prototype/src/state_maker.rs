@@ -1029,6 +1029,13 @@ fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
     }
 }
 
+/// Where a scene that walks into a trigger line starts when `at`, facing `facing`, is not before it: a free cell beside one of the
+/// line's cells and the way to step onto it; None where the start stands before it already, or no cell beside it is free.
+fn before_trigger(line: &[Cell], at: Cell, facing: Cell, free: impl Fn(Cell) -> bool) -> Option<(Cell, Cell)> {
+    let _ = (line, at, facing, free);
+    None
+}
+
 /// The recipe's place is the thing talked to (a notebook on its table): the player stands on a free cell beside it, facing it.
 fn beside_the_thing(game: &mut Game, world: &World) -> bool {
     let map = world.map(&game.map);
@@ -1147,6 +1154,19 @@ mod tests {
 
     /// By hand: each start of a scene list stands where its `about` says, facing its person (press A) or the trigger line it walks into.
     /// FR3D_SCENES names the list, FR3D_WORLD_ZONES the made world; without a list there is nothing to check.
+    #[test]
+    fn a_start_not_before_its_trigger_line_is_set_before_it() {
+        // A line across x = 3 to 5 at z = 4; the recipe stands elsewhere, facing south.
+        let line = [Cell(3, 4), Cell(4, 4), Cell(5, 4)];
+        let free = |_: Cell| true;
+        assert_eq!(before_trigger(&line, Cell(9, 9), Cell(0, 1), free), Some((Cell(5, 3), Cell(0, 1))), "the nearest of the line's cells, walked into the recipe's way");
+        assert_eq!(before_trigger(&line, Cell(4, 3), Cell(0, 1), free), None, "before it already");
+        let north_shut = |c: Cell| c.1 != 3;
+        assert_eq!(before_trigger(&line, Cell(9, 9), Cell(0, 1), north_shut), Some((Cell(5, 5), Cell(0, -1))), "another side where that one is shut");
+        assert_eq!(before_trigger(&[], Cell(0, 0), Cell(0, 1), free), None);
+    }
+
+    /// By hand: see below.
     #[test]
     fn a_scene_list_s_starts_stand_where_their_about_says() {
         use firered_native_prototype::{world_zone, MB_COUNTER};
