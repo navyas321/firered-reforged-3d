@@ -3254,3 +3254,25 @@ def test_a_run_that_goes_on_skips_an_added_room_and_an_added_place_that_are_unch
     assert run() == ['house'] and at()[1] == first[1]
     monkeypatch.setattr(make_zone, 'ADDED', make_zone.ADDED + 1)
     assert sorted(run()) == ['house', 'yard']
+
+
+def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_path, monkeypatch):
+    """Pallet's model holds two signs far apart and the word names both: cut together they were 9 cells wide, shrunk to a ninth to fit a
+    cell, and every sign by rule was a white speck on the road."""
+    corners = [(0, 0, 0), (100, 0, 0), (0, 80, 20), (100, 80, 20), (900, 0, 700), (1000, 0, 700), (900, 80, 700)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    model = dict(textures=['wood'], materials=[dict(name='sign', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0), dict(bone=1, mesh=1)],
+                 bones=[dict(part(), name='signboard01'), dict(part(), name='signboard_town001')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])], attrs=attrs, data=data),
+                         dict(polys=[dict(material=0, faces=[4, 5, 6])], attrs=attrs, data=data)])
+    settings = [dict(name='sign', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', wood=(120, 80, 40, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'town001.json').write_text(json.dumps(dict(source=dict(town='town001'))))
+    zone = dict(zone='B', cells=['...', '...'])
+    pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
+    out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x87))], zone, None, None, None, pieces, str(tmp_path), lambda *a: None)
+    sign, = out
+    assert sign['scale'] == [1, 1, 1], 'one sign fits its cell at its own size'
