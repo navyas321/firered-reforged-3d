@@ -1,0 +1,9 @@
+{
+  "id": "sign-not-tree",
+  "areas": [
+    "town006"
+  ],
+  "changes": "A shut cell where FireRed has a sign gets a signboard, not a tree",
+  "gains": "Vermilion Gym's sign stands as a signboard again, no longer a tree over the cut tree",
+  "at": "2.1.1"
+}
