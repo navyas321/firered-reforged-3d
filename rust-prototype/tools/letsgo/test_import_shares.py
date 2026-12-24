@@ -19,7 +19,7 @@ def test_the_claims_folder_is_gone_after_the_run(monkeypatch, tmp_path, fails):
         if fails:
             raise RuntimeError('a stage that fails')
 
-    script = 'import_letsgo_rooms.py'
+    script = 'import_letsgo_battle.py'
     if fails:
         with pytest.raises(RuntimeError):
             import_all.run_together([script], {script: []}, runner=runner, mark=str(tmp_path / 'mark'))
