@@ -186,7 +186,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             **({'effects': found} if (found := made_effects.placed(lists.get(name, {}).get(made_effects.LIST, []), f['origin'])) else {}),
             **({'fog': fog} if (fog := made_fog.placed(lists.get(name, {}).get(made_fog.LIST, []), f['origin'])) else {}),
             **({'sounds': heard} if (heard := made_sounds.placed(lists.get(name, {}).get(made_sounds.LIST, []), f['origin'])) else {}),
-            **({'cameras': views} if (views := made_cameras.placed(lists.get(name, {}).get(made_cameras.LIST, []), f['origin'], walked[name])) else {}),
+            **({'cameras': views} if (views := made_cameras.placed(lists.get(name, {}).get(made_cameras.LIST, []), f['origin'], walked[name] | {tuple(c) for c in shut(name, g, walked[name])})) else {}),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
