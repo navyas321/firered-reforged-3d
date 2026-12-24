@@ -950,3 +950,9 @@ def test_a_sheet_drawn_twice_along_an_axis_has_half_as_many_cells_where_that_clo
     made.open_cards(out['files'], str(tmp_path))
     e = out['files']['x.ptcl'][0]
     assert e['picture'] == {'file': 'pictures/two.png', 'across': 2, 'down': 1, 'frames': 1} and 'open_card' not in e
+
+
+def test_an_emitter_the_game_fades_by_depth_keeps_its_soft_distance():
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}, {'name': 'flash'}]},
+                     {'x/x.ptcl': {'emitters': [{'name': 'smoke', 'slots': [], 'soft': 0.005}, {'name': 'flash', 'slots': []}]}})
+    assert out['files']['x.ptcl'] == [{'name': 'smoke', 'soft': 0.005}, {'name': 'flash'}]

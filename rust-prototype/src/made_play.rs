@@ -686,7 +686,8 @@ mod tests {
     fn a_soft_emitter_s_sprite_wears_the_own_material_with_its_distance() {
         assert_eq!(laid_soft(Some(1.), true), (1., true));
         assert_eq!(laid_soft(None, true), (0., true));
-        assert_eq!(laid_soft(Some(1.), false), (0., true), "a move's particles do not fade");
+        assert_eq!(laid_soft(Some(1.), false), (0., true));
+        assert_eq!(laid_soft(Some(1.), MOVES_FADE), (1., true), "a move's soft card thins where it meets the ground, as the game's does");
     }
 
     #[test]

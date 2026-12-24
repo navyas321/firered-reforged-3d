@@ -2032,6 +2032,19 @@ mod tests {
     }
 
     #[test]
+    fn a_push_on_the_mouth_leaves_it_the_way_it_faces() {
+        // FLAMETHROWER's fire: pushed up in its file, it leaves the mouth along the mouth's facing, not up into the air.
+        let m = lone(r#"{"count":1,"life":50,"size":[5,5,5],"direction":[0,1,0],"push":10,"follows":true}"#);
+        let mouth = |_: usize, node: u32| Anchor { pos: if node & AHEAD != 0 { [0., 1., 1.] } else { [0., 1., 0.] }, yaw: 0. };
+        let at = m.sprites(10., mouth).remove(0).pos;
+        assert!((at[1] - 1.).abs() < 0.01 && at[2] > 0.9, "{at:?}");
+        // Turned with its side too: the mouth of one who looks the other way.
+        let back = |_: usize, node: u32| Anchor { pos: if node & AHEAD != 0 { [0., 1., -1.] } else { [0., 1., 0.] }, yaw: std::f32::consts::PI };
+        let at = m.sprites(10., back).remove(0).pos;
+        assert!((at[1] - 1.).abs() < 0.01 && at[2] < -0.9, "{at:?}");
+    }
+
+    #[test]
     fn particles_of_a_donut_are_born_in_the_tube_round_its_ring() {
         let m = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"donut","radius":[100,100,100],"tube":25,"speed":10}"#);
         let from = anchor(0, 0);
