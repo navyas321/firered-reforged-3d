@@ -137,3 +137,11 @@ def test_after_a_stop_only_the_people_not_whole_are_made(tmp_path, setup_run, mo
     assert made == [c[1] for c in bdsp_people.CLASSES[1:]]
     manifest = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())
     assert sorted(e['key'] for e in manifest) == sorted(c[1] for c in bdsp_people.CLASSES)
+
+
+def test_a_run_beside_lets_go_keeps_its_records_until_it_is_taken_in(tmp_path, setup_run, monkeypatch):
+    monkeypatch.setenv('FR3D_IMPORT_BESIDE', str(tmp_path / 'letsgo-runs'))
+    assert run(tmp_path, []) == 0
+    read = []      # Setup was stopped while Let's Go still ran: the next run makes none of them again
+    assert run(tmp_path, read) == 0
+    assert read == []
