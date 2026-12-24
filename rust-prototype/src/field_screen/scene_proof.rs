@@ -912,8 +912,11 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
     // Meant as far as the way goes, the same walk ends there and the script goes on.
     let bumped = walk(&spec, &bot_lines(&format!("bump {toward} 2\nwait 1\n")).unwrap(), &on);
     assert!(matches!(bumped, End::Ran(_)), "{bumped:?}");
+    // As the QA bot, which stops at what is in the way and goes on: a script whose last press is answered has reached its goal.
+    let stopped_then_talked = walk(&spec, &bot_lines(&format!("walk {toward} 2\na\ntalk 5\n")).unwrap(), &on);
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
+    assert!(matches!(stopped_then_talked, End::Ran(_)), "{stopped_then_talked:?}");
 }
 
 /// `capture`, `log` and `camera` show something and change nothing; `end` ends the script.
@@ -1041,6 +1044,8 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         (game.map.clone(), game.position)
     };
     settled(&mut app);
+    // A walk that stops at a wall goes on, as the QA bot's does; it is told only when the script's last press then finds nothing.
+    let (mut stopped_at, mut answered) = (None, false);
     for (number, line) in lines.iter().enumerate() {
         match *line {
             Line::Walk(way, steps) | Line::Bump(way, steps) => {
@@ -1064,12 +1069,16 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                             break;
                         }
                         let at = place(&app);
-                        return End::Failed(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
+                        stopped_at.get_or_insert(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
+                        break;
                     }
                 }
             }
             Line::Face(way) => app.world_mut().resource_mut::<Simulation>().game.facing = way,
-            Line::A => key(&mut app, None, true, false),
+            Line::A => {
+                key(&mut app, None, true, false);
+                answered = app.world().resource::<Field>().active() || app.world().resource::<Simulation>().game.dialogue.is_some();
+            }
             Line::Talk => {
                 if !settled(&mut app) {
                     return End::Failed(format!("line {}: the talk did not end: {}", number + 1, holds(&app)));
@@ -1098,6 +1107,9 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     }
     if !settled(&mut app) {
         return End::Failed(format!("did not end: {}", holds(&app)));
+    }
+    if let Some(why) = stopped_at.filter(|_| !answered) {
+        return End::Failed(why);
     }
     let at = place(&app);
     println!("PROOF WALK {spec}: ended at {} {},{}", at.0, at.1 .0, at.1 .1);
