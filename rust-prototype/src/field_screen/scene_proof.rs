@@ -73,7 +73,10 @@ fn differs(made: &Changes, firered: &Changes) -> Option<String> {
         return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made.flags.get(k), firered.flags.get(k)));
     }
     let var = made.vars.keys().chain(firered.vars.keys()).find(|k| made.vars.get(k) != firered.vars.get(k));
-    var.map(|k| format!("var 0x{k:04x} made {:?} firered {:?}", made.vars.get(k), firered.vars.get(k)))
+    if let Some(k) = var {
+        return Some(format!("var 0x{k:04x} made {:?} firered {:?}", made.vars.get(k), firered.vars.get(k)));
+    }
+    (made.battles != firered.battles).then(|| format!("battles made {:?} firered {:?}", made.battles, firered.battles))
 }
 /// The `seen after` column of the scene list, by scene id.
 fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
@@ -215,6 +218,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
+    let mut battles = Vec::new();
     let mut started = false;
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
     for n in 0..6000u32 {
@@ -254,7 +258,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
         }
         if battle_on(&app) {
-            // The battle is not what is proven here: the player wins it.
+            // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
+            let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
+            battles.push(format!("{} {}", foe.species, foe.level));
             end_battle(&mut app, 0);
         }
         let field = app.world().resource::<Field>();
@@ -278,7 +284,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             return match stepped.take().or_else(|| unseen(facts, &people, sim.game.position)) {
                 Some(why) => End::Failed(why),
-                None => End::Ran(changes((&before.0, &before.1), (&after.0, &after.1))),
+                None => End::Ran(Changes { battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
             };
         }
     }
