@@ -1,9 +1,0 @@
-{
-  "id": "ssanne-deck-chairs-left-out",
-  "areas": [
-    "SSAnne_Deck"
-  ],
-  "changes": "The S.S. Anne deck scene leaves out Let's Go's six ship chairs, as it does its tables, cafe juice and dishes: the rule's name for them lacked the underscore Let's Go's chairs have, so they stood over walkable cells of the deck where FireRed's people stand and walk",
-  "gains": "the S.S. Anne deck without chairs standing in its walkways",
-  "at": "1.0.0"
-}

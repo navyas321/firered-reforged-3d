@@ -1,0 +1,26 @@
+{
+ "id": "pc-desk-shuts-its-cell",
+ "areas": [
+  "five_island_center",
+  "four_island_center",
+  "r003pc01",
+  "r009pc01",
+  "seven_island_center",
+  "six_island_center",
+  "t002pc01",
+  "t003pc01",
+  "t004pc01",
+  "t005pc01",
+  "t006pc01",
+  "t007pc01",
+  "t008pc01",
+  "t009pc01",
+  "t010champ01",
+  "t011pc01",
+  "three_island_center",
+  "two_island_center"
+ ],
+ "changes": "The Pokemon Center PC's desk lies over its own cell and the one east of it, which is closed where no way needs it",
+ "gains": "Nobody stands in the PC's desk",
+ "at": "2.0.3"
+}

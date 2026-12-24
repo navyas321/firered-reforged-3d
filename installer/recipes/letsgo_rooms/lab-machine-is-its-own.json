@@ -1,9 +1,0 @@
-{
-  "id": "lab-machine-is-its-own",
-  "areas": [
-    "PalletTown_ProfessorOaksLab"
-  ],
-  "changes": "Oak's Lab's machine is the lab's own animated machine, not another laboratory's machine",
-  "gains": "Oak's Lab's machine in the lab's own look",
-  "at": "1.2.2"
-}

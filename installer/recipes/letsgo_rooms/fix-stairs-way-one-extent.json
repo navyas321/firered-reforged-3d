@@ -1,9 +1,0 @@
-{
-  "id": "fix-stairs-way-one-extent",
-  "areas": [
-    "all"
-  ],
-  "changes": "In the rooms, a flight of stairs goes up or down by its whole model, the same reading that picks it, so a flight whose wall panel is left out is no longer read the other way (the Pewter Museum's stairs_03 read as down), and a Setup that imports every room goes through the Sea Cottage and the stairs rooms",
-  "gains": "Setup importing every room to the end",
-  "at": "0.20.1"
-}

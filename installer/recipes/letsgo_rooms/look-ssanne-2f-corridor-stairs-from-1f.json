@@ -1,9 +1,0 @@
-{
-  "id": "look-ssanne-2f-corridor-stairs-from-1f",
-  "areas": [
-    "SSAnne_2F_Corridor"
-  ],
-  "changes": "The S.S. Anne 2F corridor's way down to the 1F corridor (east of (2, 2), where the stairs from 1F arrive) is the corridor's own Let's Go flight at its true step size, cut at the edges of its 2 x 2 cells with the cut sides closed, instead of that flight squeezed into the cells (which the game drew as a bare floor)",
-  "gains": "the S.S. Anne 2F corridor's own stairs down beside the player who comes up from 1F",
-  "at": "0.20.4"
-}
