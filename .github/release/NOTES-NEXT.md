@@ -34,6 +34,8 @@ This release goes on with the look of places and moves. The list below is everyt
 
 **Game**
 
+- Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
+
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
