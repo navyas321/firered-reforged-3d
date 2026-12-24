@@ -1782,6 +1782,12 @@ def furnished(zone, pieces, log):
     for row in rows:
         x, z, w, d = row['cells']
         turn = row.get('turn', 0)
+        if not (row.get('rule') or row.get('wall') or row.get('sunk')):      # FireRed lets its furniture's front be walked: it stands behind that
+            back = d
+            while back > 1 and all(cells[z + back - 1][cx] == '.' for cx in range(x, x + w)):
+                back -= 1
+            if all(cells[cz][cx] == '#' for cz in range(z, z + back) for cx in range(x, x + w)):      # a stair or a seat walked through stays
+                d = back
         if 'rule' in row:
             kind = row['rule']
             length = row.get('length', (d if turn in (90, 270) else w) if kind in made_gates.LONG else 1)
@@ -2300,7 +2306,8 @@ def room_wear(romfs, world, work, asked):
     if not source:
         return None
     model, settings, texdir = source[:3]
-    found = material_of(model, asked['material'])
+    named = [asked['material']] if isinstance(asked['material'], str) else asked['material']      # the wallpaper first, then the trim
+    found = next((i for i in (material_of(model, name) for name in named) if i is not None), None)
     out = worn_of(world, model, settings, texdir, found) if found is not None else None
     let_go(source)
     return out
