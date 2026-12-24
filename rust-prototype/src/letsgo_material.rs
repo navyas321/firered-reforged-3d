@@ -4712,10 +4712,10 @@ mod picture_turn_tests {
         // Pitched roofs read the toon table against the shadow light and came out lit where Let's Go shades them: its objects
         // (LightSetNo 2) are lit by the second light of lights.json's default set, which travels (0.536618, -0.768723, -0.348003).
         for s in ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"] {
-            assert_eq!(own_light(KIND_PLAIN, s), 1.0, "{s}");
+            assert_eq!(own_light(0, s), 1.0, "{s}");
         }
-        assert_eq!(own_light(KIND_PLAIN, "FieldObjectShader_room"), 0.0, "a room keeps the sun's");
-        assert_eq!(own_light(KIND_CLIFF, "FieldCliffShader01"), 0.0);
+        assert_eq!(own_light(0, "FieldObjectShader_room"), 0.0, "a room keeps the sun's");
+        assert_eq!(own_light(2, "FieldCliffShader01"), 0.0);
         assert_eq!(own_light(KIND_CHAR, "FieldObjectShader"), 0.0);
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("const LIGHT2_TO: vec3<f32> = vec3<f32>(-0.536618, 0.768723, 0.348003);"), "the way to that light");
