@@ -155,6 +155,7 @@ def test_an_emitter_wears_a_picture_that_lies_in_another_effects_file(tmp_path, 
     monkeypatch.setattr(made, 'give_borrowed', lambda waza, data, out, infos, folder=None: asked.append(folder) or
                         {(0, 'light'): {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}})
     slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'), 'shared')
+    assert slots[0]['slots'][0]['slot'] == 0
     assert asked == ['shared'] and trade.with_pictures([{'name': 'light'}], slots)[0]['picture'] == {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}
 
 

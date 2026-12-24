@@ -201,7 +201,7 @@ def slots_of(data, out_dir, shared=None, infos=None):
     if shared:
         from moves import made
         for (i, _name), worn in made.give_borrowed(None, data, os.path.dirname(out_dir), {} if infos is None else infos, folder=shared).items():
-            out[i]['slots'].insert(0, dict(file=os.path.splitext(os.path.basename(worn['file']))[0], across=worn['across'], down=worn['down'], frames=worn['frames']))
+            out[i]['slots'].insert(0, dict(slot=0, file=os.path.splitext(os.path.basename(worn['file']))[0], across=worn['across'], down=worn['down'], frames=worn['frames']))
     return out
 
 
