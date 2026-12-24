@@ -677,6 +677,9 @@ pub struct Map {
     /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
     #[serde(default)]
     pub heights: Vec<f32>,
+    /// A zone's own cameras of its parts (riding::PlaceCamera).
+    #[serde(default)]
+    pub cameras: Vec<riding::PlaceCamera>,
     #[serde(skip)]
     pub arenas: Arenas,
     /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
@@ -1046,6 +1049,7 @@ impl Map {
             warp_doors: Vec::new(),
             source: String::new(),
             heights: Vec::new(),
+            cameras: Vec::new(),
             arenas: Arenas::default(),
             door_faces: Vec::new(),
             joined: Vec::new(),
@@ -1436,6 +1440,7 @@ impl Map {
             connections: vec![],
             source: String::new(),
             heights: vec![],
+            cameras: vec![],
             arenas: Default::default(),
             door_faces: vec![],
             joined: vec![],
@@ -2948,8 +2953,9 @@ mod tests {
             let free: Vec<u64> = all.iter().filter(|n| n["flag"] == "0").map(id).collect();
             assert_eq!(m.npcs.iter().map(|n| u64::from(n.local_id)).collect::<Vec<_>>(), free, "{}", m.id);
             flagged += all.len() - free.len();
-            // (FireRed's objects: the game's own people, which have conditions of their own, are not in the world's file.)
-            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| o.when.is_empty()).map(|o| u64::from(o.local_id)).collect();
+            // (FireRed's objects: the game's own people are not in the world's file.)
+            let own = |local: u16| crate::own_scenes::file().people.iter().any(|p| p.map == m.id && p.local_id == local);
+            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| !own(o.local_id)).map(|o| u64::from(o.local_id)).collect();
             assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
         }
         assert!(flagged > 100, "{flagged}");

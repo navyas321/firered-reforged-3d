@@ -1,6 +1,7 @@
 """Let's Go's own files, read into plain records: the zones' names, boxes, places in the files and warps. `romfs` is the folder the
 player's Let's Go files lie in."""
 import glob
+import math
 import os
 import re
 import struct
@@ -204,6 +205,10 @@ def rows(b, record, number):
         here['size'], here['turn'] = None, 0.0
         if number == 1:                                     # who stands: the sort's and the one's hashes (a person, or one of Let's Go's Pokemon)
             here['who'] = tuple(struct.unpack_from('<Q', b, holder[k])[0] if k in holder else None for k in (1, 2))
+        if number == 6 and 4 in holder and 2 in holder:     # a camera of a part of a map: its box, the eye and the point looked at from there
+            box, eye = _child(b, holder, 2), _child(b, holder, 4)
+            here['camera'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'eye': tuple(flat.number(b, eye, k) for k in (0, 1, 2)),
+                              'look': (flat.number(b, holder, 8), flat.number(b, holder, 9)), 'fov': math.degrees(flat.number(b, holder, 5))}
         if number == 28:                                    # a fog volume: its box, the distances it grows over and its colour
             box = _child(b, holder, 2)
             here['fog'] = {'half': tuple(flat.number(b, box, k) for k in (6, 7, 8)), 'near': flat.number(b, holder, 5),

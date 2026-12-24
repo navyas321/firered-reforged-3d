@@ -171,6 +171,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
             return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
+    for ident in acts.afloat(place, made.cells, data[zone_id]["cells"], zone["walked"]):
+        made.spot_of.pop(ident, None)
     for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
         made.cells[ident] = cell
         made.spot_of.pop(ident, None)
@@ -214,6 +216,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     for ident in anchors.by_boxes(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from),
                                   [c for c, _ in blocked] + list(stands), set(served), walks.addressed(place, field) if field else None, triggers):  # before the walks: a walk is from his cell
+        made.spot_of.pop(ident, None)
+    for ident in anchors.off_lines(place, made.cells, zone["walked"], data[zone_id]["cells"], triggers, tuple(zone_from), [c for c, _ in blocked] + list(stands), list(made.trees) + [c for c, w in blocked if "tree" in w]):
         made.spot_of.pop(ident, None)
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
     if data[zone_id].get("kind", "room") == "room":  # a story person is seen by the one who talks to him; a walk is from his cell

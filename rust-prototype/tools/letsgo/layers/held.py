@@ -625,7 +625,9 @@ def leaks(maps, zones, layers, gates, cases=None):
                 while todo:  # and on through a gate house, from any of its doors walked to
                     for cell in todo:
                         fr_far.update(reach({name: (walked, ledges)}, fr_own, [(name, cell)]).get(name, {}))
-                    on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
+                    # a town's door is a shut cell, walked into from beside it
+                    at_door = {d for d in rounds if d in ways and (d == a or any(anchors._met(fr_far, c) < anchors.FAR for c in ways[d][0]))}
+                    on = {b for d in at_door for b in rounds[d] if b in ways} - through
                     through |= on
                     todo = [c for b in sorted(on) for c in ways[b][0]]
                 for cell in ours:

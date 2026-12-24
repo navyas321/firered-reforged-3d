@@ -1,0 +1,11 @@
+{
+ "id": "person-off-trigger",
+ "areas": [
+  "r016g0101",
+  "road024",
+  "town002"
+ ],
+ "changes": "Nobody stands on the line a story scene starts from",
+ "gains": "Route 24 and Route 16 scenes start wherever the line is crossed",
+ "at": "2.0.3"
+}
