@@ -101,7 +101,6 @@ def run(script, *args, started=None, env=None):
 # The stages in the order they run, and the folder each takes as its second argument: True the scenery's (assets/letsgo),
 # False none (the people and the Pokémon write assets/models themselves), 'effects' the move effects' own (assets/letsgo_effects).
 STAGES = [
-    ('import_letsgo_field.py', True),
     ('import_letsgo_kit.py', True),
     ('import_letsgo_rooms.py', True),
     ('import_letsgo_battle.py', True),
@@ -115,13 +114,12 @@ STAGES = [
 
 
 WORLD_STAGE = 'import_letsgo_world.py'
-# What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
-# scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
+# What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit exports the textures it
+# reads itself, the people list
 # the kit's pieces, and the people and the Pokemon both read and write assets/models/slice-models.json (so one after the other, in
 # the order they always had: its entries come out in that order). The rooms, the battle arenas, the spawns and the move effects
 # read the RomFS alone and write files of their own.
 AFTER = {
-    'import_letsgo_kit.py': 'import_letsgo_field.py',
     'import_letsgo_trainers.py': 'import_letsgo_kit.py',
     'import_letsgo_pokemon.py': 'import_letsgo_trainers.py',
 }
@@ -153,7 +151,6 @@ MODULES = ('numpy', 'lz4', 'texture2ddecoder', 'PIL')
 # ('dir'), a file ('file'), or the first of several files that is there ('any': Pikachu's dump has encount_data_p.bin, Eevee's encount_data_e.bin).
 # A dump that lacks one (a partial copy, another tool's folder layout) stops here with the file named, not later in a stage with a raw traceback.
 READS = {
-    'import_letsgo_field.py': [('dir', 'bin/archive/field')],
     'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_battle.py': [('dir', 'bin/archive/background'), ('file', 'bin/battle/data_table/wait_camera.prmb'),
@@ -250,11 +247,6 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     except OSError:
         pass
     free = par.free_memory()
-    # The scenery step's biggest map needs more than its share of this PC's free memory: say so in plain words and go on (par.memory_note).
-    if 'import_letsgo_field.py' in scripts:
-        note = par.memory_note(free, 1.0)
-        if note:
-            print(note, flush=True)
     finished = {s: threading.Event() for s in scripts}
     processes, failures = [], []
     claims = os.environ.get(par.CLAIMS_ENV, '').strip()
