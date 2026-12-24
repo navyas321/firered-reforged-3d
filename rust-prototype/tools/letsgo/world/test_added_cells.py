@@ -68,3 +68,37 @@ def test_a_ladder_that_only_goes_up_has_no_opening():
               warps=[dict(at=[0, 0], map='made_cave_1f'), dict(at=[2, 0], map='made_cave_b2f')])
     got = added_cells.table(fm, zone(['...'], 'cave'))
     assert [kind_of(got, x, 0) for x in (0, 2)] == ['ladder_up', 'ladder']
+
+
+def test_a_shut_cell_takes_the_walked_level_and_a_rock_in_the_sea_the_water_s():
+    """One Island: the shut cells nearer the sea than the lawn took the sea's height, one rock mass on two bases."""
+    got = added_cells.table(place(['    '], {}), zone(['.##~']))['heights'][0]
+    assert got[1] == got[2] == got[0] > got[3], got
+    got = added_cells.table(place(['    '], {}), zone(['.~#~']))['heights'][0]
+    assert got[2] == got[1] == got[3] < got[0], got
+
+
+def test_a_waterfall_s_cells_are_falling_water_not_lawn():
+    """Cape Brink: FireRed's nine waterfall cells were made as walked grass between the two pools."""
+    got = added_cells.table(place(['...', '...', '...'], {(x, 1): 0x13 for x in range(3)}), zone(['~~~', '...', '~~~']))
+    assert [kind_of(got, x, 1) for x in range(3)] == ['waterfall'] * 3
+
+
+def _fall():
+    """A pool under high land, a fall of one cell into a lower pool, and a flight of stairs that sets the high land over the low."""
+    rows = ['.......', '.~~~.#.', '##.###.', '.~~~.#.', '.......']
+    fm = place(['       '] * 5, {(6, 1): STAIRS, (6, 2): STAIRS, (6, 3): STAIRS, (2, 2): 0x13},
+               elevations={(x, z): 4 for z in (0, 1) for x in range(7)})
+    return added_cells.table(fm, zone(rows))
+
+
+def test_a_pool_above_a_fall_keeps_its_own_shore_s_level():
+    got = _fall()
+    high, low = got['heights'][0][0], got['heights'][4][0]
+    assert (high, low) == (181, 31)
+    assert [got['heights'][1][2], got['heights'][3][2]] == [high - 31, low - 31]
+
+
+def test_a_fall_runs_from_the_upper_water_to_the_lower():
+    got = _fall()
+    assert got['heights'][2][2] == (got['heights'][1][2] + got['heights'][3][2]) // 2

@@ -69,11 +69,29 @@ def section(text, heading):
     return text[a:a + 4 + m.start()] if m else text[a:]
 
 
+def headline_problem(text):
+    """A page that lists a change has a headline after the heading's colon and a paragraph right under it."""
+    lines = section(text, "### What's new in ").split('\n')
+    rest = [line.strip() for line in lines[1:] if line.strip()]
+    if not any(line.startswith('- ') for line in rest):
+        return None
+    if not re.fullmatch(r"### What's new in [^:]+: \S.*", lines[0].strip()):
+        return "What's new has no headline after its colon: %r" % lines[0][:60]
+    if rest[0].startswith(('- ', '**')):
+        return "What's new has no paragraph under its heading"
+    return None
+
+
 def style_problem(text):
     for heading, limit in (("### What's new in ", NEW_WORDS),):
+        first = True
         for line in section(text, heading).split('\n')[1:]:
             if not line.strip():
                 continue
+            if first and not line.startswith(('- ', '**')):
+                first = False
+                continue                                    # the paragraph under the heading
+            first = False
             if re.fullmatch(r'\*\*[^*]+\*\*:?', line.strip()):
                 continue                                    # a group's title
             if not line.startswith('- '):
@@ -89,6 +107,25 @@ assert style_problem("x\n### What's new in 1\n\n**Setup**\n\n- One line.\n") is 
 assert 'bold lead' in style_problem("x\n### What's new in 1\n\n- **Lead.** Text.\n\n### Known problems\n")
 assert 'over' in style_problem("x\n### What's new in 1\n\n- " + 'word ' * 60 + "\n\n### Known problems\n")
 assert 'not one bullet' in style_problem("x\n### What's new in 1\n\n- A line\n  that wraps.\n\n### Known problems\n")
+# The headline (owner 12-24, from 2.0.2 on): "### What's new in <version>: <what the release brings>", one short paragraph under it, then the groups.
+HEAD = "x\n### What's new in 1: Caves look right\n\nThis release fixes the caves. The list below is everything that changed since 0.\n\n**Setup**\n\n- One line.\n"
+assert style_problem(HEAD) is None, style_problem(HEAD)
+assert headline_problem(HEAD) is None, headline_problem(HEAD)
+assert 'headline' in headline_problem(HEAD.replace(': Caves look right', ''))
+assert 'headline' in headline_problem(HEAD.replace(' Caves look right', ''))
+assert 'paragraph' in headline_problem("x\n### What's new in 1: Caves look right\n\n**Setup**\n\n- One line.\n")
+assert 'paragraph' in headline_problem("x\n### What's new in 1: Caves look right\n\n- One line.\n")
+assert headline_problem("x\n### What's new in <version>\n\n### What you get\n") is None, 'the next notes, nothing listed yet'
+assert 'not one bullet' in style_problem(HEAD.replace('- One line.', '- One line.\n\nA second paragraph.'))
+
+
+def version_of(text):
+    m = re.match(r'## FireRed Reforged 3D (\d+)\.(\d+)\.(\d+) ', text)
+    return tuple(int(n) for n in m.groups()) if m else None
+
+
+if (version_of(notes) or (0,)) >= (2, 0, 2):
+    assert headline_problem(notes) is None, 'NOTES.md: ' + str(headline_problem(notes))
 for name in ('NOTES.md',):
     assert style_problem(read('.github/release/' + name)) is None, name + ': ' + str(style_problem(read('.github/release/' + name)))
 
@@ -109,5 +146,6 @@ if (root / '.github/release/NOTES-NEXT.md').exists():
         assert heading in nxt, 'the next notes lack %r' % heading
     assert layout_problem(nxt) is None, layout_problem(nxt)
     assert style_problem(nxt) is None, style_problem(nxt)
+    assert headline_problem(nxt) is None, headline_problem(nxt)
     assert 'known problem' not in nxt.lower(), 'the next notes list known problems'
     assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #|#\d{4}\b', nxt), 'the next notes name an internal id or a PR number'

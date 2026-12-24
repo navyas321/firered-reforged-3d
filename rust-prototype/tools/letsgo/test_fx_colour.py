@@ -52,3 +52,31 @@ def test_the_two_pieces_white_in_the_source_stay_white(tmp_path):
     m = model(tmp_path, {})
     for colours in ({'ConstantColor01': (1.0, 1.0, 1.0)}, {'ConstantColor01': (1.0, 1.0, 1.0), 'FresnelColor': (1.0, 1.0, 1.0), 'Shadow_Color': (0.21, 0.21, 0.21)}):
         assert char2glb.fx_colour(m, material(colours=colours), str(tmp_path)) == (None, None)
+
+
+def test_a_leaf_keeps_its_shape_under_a_constant_colour(tmp_path):
+    # Two-channel pictures hold the shape in the second channel; others in their alpha. R0_A1_Tex01_Alpha says it is the card's clearness.
+    shape = Image.new('L', (4, 4), 0)
+    shape.paste(255, (1, 1, 3, 3))
+    full, empty = Image.new('L', (4, 4), 255), Image.new('L', (4, 4), 0)
+    for name, bands in (('two_a', (full, shape, empty, full)), ('four_a', (full, full, full, shape))):
+        Image.merge('RGBA', bands).save(os.path.join(tmp_path, name + '.png'))
+        mat = material([('Tex01WRAP', 0)], {'ConstantColor01': GREEN}, tex01=True)
+        mat['values'] = {'R0_A1_Tex01_Alpha': 1.0}
+        made = char2glb.fx_shape({'textures': [name]}, mat, str(tmp_path))
+        with Image.open(made) as out:
+            assert out.convert('RGBA').getpixel((0, 0))[3] == 0 and out.convert('RGBA').getpixel((2, 2)) == (255, 255, 255, 255), name
+        mat['values'] = {'R0_A1_Tex01_Alpha': 0}
+        assert char2glb.fx_shape({'textures': [name]}, mat, str(tmp_path)) is None, name
+
+
+def test_the_colour_comes_from_the_source_the_material_names(tmp_path):
+    """D-1668: `Tex01_Color_Choice` 1 is the constant, white too; 0 is the Tex01 picture. Ours took the constant first and the picture
+    after a white one."""
+    m = model(tmp_path, {'coin_m': (230, 180, 40, 255)})
+    mat = dict(material([('Tex01WRAP', 0)], {'ConstantColor01': (1.0, 1.0, 1.0)}, tex01=True), values={'Tex01_Color_Choice': 1})
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == (None, (1.0, 1.0, 1.0))
+    mat['values'] = {'Tex01_Color_Choice': 0}
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == ('coin_m', None)
+    unsaid = material([('Tex01WRAP', 0)], {'ConstantColor01': GREEN}, tex01=True)
+    assert char2glb.fx_colour(m, unsaid, str(tmp_path)) == (None, GREEN)

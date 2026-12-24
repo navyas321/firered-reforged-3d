@@ -282,7 +282,8 @@ ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-rel
 # Every table Setup stages from rust-prototype itself (tools/test_payload_importers.py holds the importers to it).
 # The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
 # constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
-PROTO_DATA = ('people-models.json', 'master-trainers.json') + ROOM_DATA
+# own-scenes.json: the game's own people and things, which the layers stand on their zones (layers/own_people.py).
+PROTO_DATA = ('people-models.json', 'master-trainers.json', 'own-scenes.json') + ROOM_DATA
 # The game's made data the importers read from beside them (rust-prototype/data in the staged folder).
 IMPORTER_DATA = ('world.json', 'core.json', 'field.json')
 
@@ -320,6 +321,7 @@ def stage_import_tools():
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     shutil.copy2(PROTO / 'master-trainers.json', repo / 'rust-prototype' / 'master-trainers.json')
+    shutil.copy2(PROTO / 'own-scenes.json', repo / 'rust-prototype' / 'own-scenes.json')
     # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
     for name in ROOM_DATA:
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)

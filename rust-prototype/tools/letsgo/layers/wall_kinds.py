@@ -71,6 +71,28 @@ def path(place, index):
     return len(tilesets) > second and mid - SECONDARY * second in PATHS.get(tilesets[second], ())
 
 
+WATER_TERRAIN, TERRAIN_AT, PRIMARY = 2, 9, 640      # a metatile's attribute word: its terrain's bits; the metatiles of a map's first tileset
+BORDER_KINDS = {'t': 't', 'b': 'b', 'f': 'f', 'r': 'r', 'w': '~'}      # a rock in water is the sea; a house front, a sign or a path is ground
+
+
+def border(place, attributes):
+    """FireRed's border block of a place (four metatiles, two by two, in row order) as four letters: 't' tree, 'b' hedge, 'f' fence, 'r' rock, as
+    the walls name them; '~' water; '.' ground. `attributes`: world.json `metatile_attributes`. None where the place has no 2 x 2 block."""
+    block, tilesets = place.get('border') or (), place.get('tilesets') or ()
+    if len(block) != 4:
+        return None
+    out = ''
+    for word in block:
+        mid = word & METATILE
+        kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
+        words = attributes.get(tilesets[int(mid >= PRIMARY)], ()) if len(tilesets) > int(mid >= PRIMARY) else ()
+        at = mid - PRIMARY * int(mid >= PRIMARY)
+        if not kind and at < len(words) and (words[at] >> TERRAIN_AT) & WATER_TERRAIN:
+            kind = 'w'
+        out += BORDER_KINDS.get(kind, '.')
+    return out
+
+
 def of(place, cells):
     """Rows of letters like the zone's `cells`, ' ' where the cell is not blocked."""
     width, out = len(cells[0]), []

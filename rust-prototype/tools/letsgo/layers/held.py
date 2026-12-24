@@ -34,13 +34,33 @@ LIFTS = {"rocket_hideout_elevator": "liftkey", "silph_co_elevator": None, "celad
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
 
-def round_ways(place, maps):
-    """The doors of `place` that FireRed joins through a gate house, outside the place (walked inside the house from one to the other: a house of
-    two corridors joins each corridor's own): {warp: {the others}}."""
+def stands(npc, held):
+    """Where this one stands in the way: where the place's OnTransition posts him (`posted`, walks.posted) while his need is not held."""
+    return tuple(npc.get("posted", npc["at"]) if needs(npc) not in held else npc["at"])
+
+
+def fixtures(place, layer):
+    """The cells of people who stand for good (no flag takes them, no walk of theirs or of the layer's moves them): nobody walks there, so
+    nothing beside is met from them."""
+    walkers = {w.get("actor") for w in layer.get("walks", []) if w.get("kind") != "still"}
+    out = set()
+    for n in place.get("npcs", []):
+        at = layer["cells"].get("npc:%d" % n["local_id"])
+        moves = any(word in str(n.get("movement", "")) for word in ("WANDER", "WALK", "PACE"))
+        if at and not (needs(n) or moves or n["local_id"] in walkers or str(n.get("flag", "0")) != "0" or str(n.get("graphics", "")).endswith(("_ITEM_BALL", "PUSHABLE_BOULDER"))):
+            out.add(tuple(at))
+    return out
+
+
+def round_ways(place, maps, held=None):
+    """The doors of `place` that FireRed joins through a house or gate house, outside the place (walked inside from one door to the other: a house
+    of two corridors joins each corridor's own): {warp: {the others}}. A door whose step is shut by one not yet moved (`held`) leads nowhere."""
+    posts = set() if held is None else {stands(n, held) for n in place.get("npcs", []) if needs(n) and needs(n) not in held}
     houses = {}
     for w in place.get("warps", []):
-        if "_gate" in w["map"] and w["map"] in maps and w.get("to") is not None:
-            houses.setdefault(w["map"], []).append(("warp:%d,%d" % tuple(w["at"]), tuple(w["to"])))
+        x, y = w["at"]
+        if w["map"] != place.get("id") and w["map"] in maps and w.get("to") is not None and not posts & {(x, y), (x, y + 1)}:
+            houses.setdefault(w["map"], []).append(("warp:%d,%d" % (x, y), tuple(w["to"])))
     out = {}
     for name, doors in houses.items():
         house = maps[name]
@@ -114,7 +134,7 @@ def fr_world(maps, gates, held):
             walked = walked | gates.get(name, set())
         else:
             walked = walked - gates.get(name, set())
-        shut = {tuple(n["at"]) for n in place.get("npcs", []) if needs(n) and needs(n) not in held}
+        shut = {stands(n, held) for n in place.get("npcs", []) if needs(n) and needs(n) not in held}
         line = {tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) and line_needs(t.get("script")) not in held}
         # who stands beside a line closes the way's last cell (checks.closers: Pewter's guide)
         shut |= line | {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in line)}
@@ -486,11 +506,59 @@ def late(maps, zones, layers):
     return {key: step for key, step in later.items() if key not in mute}
 
 
+def live_cells(maps, gates, held):
+    """FireRed's cells walked to from some door of its world with everything held: what is not (border scenery) is no way and no ground."""
+    grids, edges, _ = fr_world(maps, gates, held)
+    seeds = [(name, c) for name, place in maps.items() for w in place.get("warps", [])
+             for c in [(w["at"][0], w["at"][1]), *((w["at"][0] + dx, w["at"][1] + dy) for dx, dy in STEPS)] if c in grids[name][0]]
+    return {name: set(far) for name, far in reach(grids, edges, seeds).items()}
+
+
+def _grounds(cells, walked):
+    """`cells` in groups by the ground of `walked` they lie on."""
+    groups, left = [], set(cells)
+    while left:
+        start = min(left)
+        seen, todo = {start}, [start]
+        while todo:
+            x, z = todo.pop()
+            for dx, dz in STEPS:
+                n = (x + dx, z + dz)
+                if n in walked and n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        groups.append(left & seen)
+        left -= seen
+    return groups
+
+
+def side_ways(place, layer, side, theirs, ours, walked, live):
+    """One way for each ground of FireRed's that a side's live cells lie on: {name: (FireRed's cells, the zone's)}. A zone's cell goes to the
+    ground it stands for, else to the nearest live stretch along the side."""
+    import close
+
+    groups = _grounds([c for c in theirs if c in live], walked) or ([set(theirs)] if theirs else [])
+    if len(groups) < 2:
+        return {"the %s join" % side: (sorted(groups[0]) if groups else [], sorted(ours))}
+    along = 1 if side in ("east", "west") else 0
+    groups.sort(key=lambda g: min(c[along] for c in g))
+    stand, mine = close.stands_for(place, layer), [[] for _ in groups]
+    for cell in sorted(ours):
+        fr = stand(cell)
+        hit = next((i for i, g in enumerate(groups) if fr in g), None)
+        if hit is None:
+            at = (fr or cell)[along]
+            hit = min(range(len(groups)), key=lambda i: min(abs(c[along] - at) for c in groups[i]))
+        mine[hit].append(cell)
+    return {"the %s join %d" % (side, min(c[along] for c in g)): (sorted(g), mine[i]) for i, g in enumerate(groups)}
+
+
 def leaks(maps, zones, layers, gates, cases=None):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
     everything = {a for _, adds in STAGES for a in adds}
     out = {}
+    alive = live_cells(maps, gates, everything)
     for layer in layers:
         name, zone = layer["firered"], layer["zone"]
         place = maps.get(name)
@@ -504,6 +572,8 @@ def leaks(maps, zones, layers, gates, cases=None):
             # a gate from before SURF is judged on foot: the water way round it is not there yet, in FireRed or here
             if _beat(kind) < _beat("surf"):
                 have.discard("surf")
+            if kind == "ticket":  # nor is CUT held yet at the S.S. ticket (the next beat): its tree still parts Cerulean's two sides
+                have.discard("cut")
             mine = [x for x in layers if x["zone"] == zone]
             fr_grids, fr_edges, fr_events = fr_world({name: place}, gates, have)
             # FireRed's own pads within the place (Silph Co's) lead on there as the zone's doors to itself do here
@@ -529,8 +599,9 @@ def leaks(maps, zones, layers, gates, cases=None):
                 if side in joined:
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
-                    ways["the %s join" % side] = (sorted(theirs), sorted(ours))
+                    ways.update(side_ways(place, layer, side, theirs, ours, walked, alive.get(name, set())))
             # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
+            fixed = fixtures(place, layer) - {c for _, ours in ways.values() for c in ours if isinstance(c, tuple)}
             rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind}
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
             connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
@@ -540,7 +611,8 @@ def leaks(maps, zones, layers, gates, cases=None):
             for ident in [i for i, (at, _) in targets.items() if i in own_lines or i.startswith("trigger:") and at not in opened[0]]:
                 del targets[ident]
                 reaching.pop(ident, None)
-            never, rounds = set(), round_ways(place, maps)
+            never, rounds = set(), round_ways(place, maps, have)
+            fr_ground = {}  # FireRed's ground walked both ways from each way, no ledge hopped
 
             def got(far, cells):
                 if isinstance(cells, frozenset):
@@ -553,12 +625,17 @@ def leaks(maps, zones, layers, gates, cases=None):
                 while todo:  # and on through a gate house, from any of its doors walked to
                     for cell in todo:
                         fr_far.update(reach({name: (walked, ledges)}, fr_own, [(name, cell)]).get(name, {}))
-                    on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
+                    # a town's door is a shut cell, walked into from beside it
+                    at_door = {d for d in rounds if d in ways and (d == a or any(anchors._met(fr_far, c) < anchors.FAR for c in ways[d][0]))}
+                    on = {b for d in at_door for b in rounds[d] if b in ways} - through
                     through |= on
                     todo = [c for b in sorted(on) for c in ways[b][0]]
                 for cell in ours:
-                    far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
+                    far.update(reach({zone: (ground - fixed, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
+                seeds = [(name, c) for cell in [*theirs, *(c for b in sorted(through) for c in ways[b][0])]
+                         for c in (cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)) if c in walked]
+                fr_ground[a] = set(reach({name: (walked, {})}, fr_own, seeds).get(name, {}))
                 whole = {}
                 for cell in theirs:
                     whole.update(reach({name: opened}, fr_own, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
@@ -578,7 +655,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 rows = zones[zone]["cells"]
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
-                    "round": rounds, "ledges": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in "<>^v"}, "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]) | {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == zone and zones[zone].get("kind") in ("town", "route")},
+                    "round": rounds, "fixed": fixed, "fr_ground": fr_ground, "ledges": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in "<>^v"}, "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]) | {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == zone and zones[zone].get("kind") in ("town", "route")},
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down

@@ -67,15 +67,15 @@ def levels(zone):
     return out
 
 
-def shapes(zone, cells):
+def shapes(zone, cells, lies=None):
     """(sheet, band) for the water cells `cells` of `zone`: each a list of corners (position in cells, picture coordinates, alpha), three a
     triangle. The picture coordinates are the area's (the zone's origin added), as Let's Go's are."""
     rows, heights = zone['cells'], zone.get('heights')
     ox, oz = zone.get('origin', (0, 0))
     inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
-    land = lambda x, z: inside(x, z) and rows[z][x] != '~'
+    land = lambda x, z: inside(x, z) and rows[z][x] != '~' and (x, z) not in cells      # a hot spring's cells are floor under water
     height = lambda x, z: heights[z][x] / 100 if heights else 0.0
-    sheet, band, lies = [], [], levels(zone)
+    sheet, band, lies = [], [], lies or levels(zone)
     for x, z in sorted(cells, key=lambda c: (c[1], c[0])):
         shores = [(dx, dz) for dx, dz in ((0, 1), (1, 0), (0, -1), (-1, 0)) if land(x + dx, z + dz)]
         level = lies[x, z]

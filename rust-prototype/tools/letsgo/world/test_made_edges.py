@@ -24,7 +24,7 @@ def test_a_run_of_cells_is_covered_by_as_few_lengths_as_hold_it():
 
 
 def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_on_top(tmp_path, monkeypatch):
-    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree004_sha', 'cliff01_com_grass01_com')
+    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree004_sha', 'cliff01_com_grass01_com', 'cliff07_com_grass01_com')
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
 
@@ -32,14 +32,15 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
         data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
         return dict(polys=[dict(material=material, faces=list(range(len(corners))))], attrs=attrs, data=data)
 
-    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 1, 5))]      # six cells of straight cliff
+    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 0.5, 5))]      # six cells of straight half course
     meshes = [shape(0, [(1, 0, 8), (2, 0, 8), (1, 0, 9)]), shape(1, [(9, 0, 9), (9.4, 0, 9), (9, 2, 9)]), shape(2, [(9, 2, 9), (9.4, 2, 9), (9, 3, 9)]),
-              shape(3, face)]
-    model = dict(textures=['leaf'], materials=materials, bones=[part()], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(4)])
+              shape(3, face),
+              shape(4, [p for i in range(8) for x in (i,) for p in ((x, 0, 5), (x + 1, 0, 5), (x + 1, 1, 5), (x, 0, 5), (x + 1, 1, 5), (x, 1, 5))])]      # its wall
+    model = dict(textures=['leaf'], materials=materials, bones=[part()], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(5)])
     settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
     (tmp_path / 'zones').mkdir()
-    for name in ('road001', 'road003'):
+    for name in ('road001', 'road003', 'road025'):
         (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], width=10, height=10, source=dict(pack='made/up'))))
     (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(dict(zone='isle', kind='route', origin=[0, 0], width=5, height=3,
                                                                   cells=['#####', '.....', '#####'], walls=['rrrrt', '     ', 'ttttt'])))
@@ -47,11 +48,10 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
-    assert ([2.0, -0.2, 1], 0, [1.0, 1.195, 1]) in cliffs      # one length under the four rock cells, facing the floor: its flat foot sunk under
-    # the floor and the water (it lay over the sea as saw teeth), its top a hair under the ground's (its own flat soil there fought the grass)
+    assert cliffs == [([0, 0, 0], 0, [1, 1, 1])], 'the made ground alone wears the course: no cut piece stands on a side'
     lid = [corners for p in pieces if p['at'] == [0, 0, 0] for _, corners in make_zone.made_triangles((tmp_path / p['model']).read_bytes())
-           if all(abs(c[1] - 1.0) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
-    assert lid and {(min(c[0] for c in t), max(c[0] for c in t)) for t in lid} == {(0, 1), (1, 2), (2, 3), (3, 4)}
+           if all(abs(c[1] - 0.5) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
+    assert lid and (min(c[0] for t in lid for c in t), max(c[0] for t in lid for c in t)) == (0, 3.75)      # its end beside the tree leans too
     trees = [p for p in pieces if 'tree004_sha' in worn_by[p['model']]]
     assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
 
@@ -251,3 +251,94 @@ def test_a_bush_is_taken_whole_not_cut_at_the_cell_s_bounds():
     kept = [i for m in cut['meshes'] for p in m['polys'] for i in p['faces']]
     assert sorted(kept) == list(range(18)) and (round(mx, 2), low, round(mz, 2)) == (3.0, 0, 5.0) and cut['height'] == 1
     assert made_edges.clump(model, at_cells(model), 'nothing') is None
+
+
+def test_a_leaning_cut_is_stood_by_the_line_of_its_top():
+    def quad(a, b, c, d, n):
+        return [(p, n) for p in (a, b, c, a, c, d)]
+    corners = []
+    for i in range(2):
+        corners += quad((i, 0, 2.4), (i + 1, 0, 2.4), (i + 1, 1, 2.0), (i, 1, 2.0), (0, 0, 1))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in corners)
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                 meshes=[dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)])
+    found = made_edges.straight(model, at_cells(model), 'cliff0', 2)
+    assert found[1][2] == 2.0, found[1]
+
+
+def test_a_raised_cut_is_the_whole_course_with_its_lip_and_foot_at_their_own_size():
+    """Let's Go's cliff is two courses of half a cell, each with its own lip: a tall face takes the lower one, which runs the whole length, its
+    rock alone drawn longer."""
+    attrs = [dict(type=0, fmt=0, count=3)]
+    lower = [(0, 1.0, 0.3), (1, 1.0, 0.3), (0, 1.15, 0.25), (0, 1.17, 0.25), (1, 1.35, 0.1), (1, 1.33, 0.1), (0, 1.48, -0.05), (1, 1.48, -0.05), (0, 1.4, 0.0)]
+    upper = [(0, 1.5, -0.1), (0.6, 1.5, -0.1), (0, 1.98, -0.35)]
+
+    def shape(low, high):
+        data = b''.join(struct.pack('<3f', x * 100, y * 100, z * 100) for x, y, z in low + high)
+        return dict(materials=[dict(name='cliff')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                    meshes=[dict(polys=[dict(material=0, faces=list(range(len(low + high))))], attrs=attrs, data=data)])
+    placed = lambda bone, v, direction=False: tuple(c / 100 for c in v)
+    got = made_edges.raised(shape(lower, upper), placed, 1.0, 0.98, 2.0, 0.0)
+    kept = got['meshes'][0]['polys'][0]['faces']
+    points = [tuple(c / 100 for c in struct.unpack_from('<3f', got['meshes'][0]['data'], 12 * v)) for v in kept]
+    assert len(points) == len(lower) and got['height'] == 2.0
+    ys = [round(p[1], 3) for p in points]
+    assert min(ys) == 1.0 and max(ys) == 3.0
+    assert ys[2] == 1.15 and ys[6] == 3.0 and ys[8] == 2.92      # the foot and the lip at their own size
+    assert min(p[2] for p in points if p[1] > 2.99) > 0.0      # all of it in front of the face
+    assert made_edges.raised(shape(lower, upper), placed, 1.0, 0.4, 2.0, 0.0) is None      # one course: nothing to leave out
+    short = [(x * 0.5, y, z) for x, y, z in lower]
+    assert made_edges.raised(shape(short, [(1, 1.5, 0), (0, 1.5, 0), (1, 1.98, 0)]), placed, 1.0, 0.98, 2.0, 0.0) is None
+
+
+def test_the_half_of_a_side_no_neighbour_lies_beside_is_carried_on():
+    """Three Island (3,32) and Two Island (13,6): sky past the edge. The neighbour covered half the side, so the whole side counted as closed."""
+    import skirt
+    zone = dict(zone='z', kind='town', width=4, height=4, cells=['....'] * 4, joins=[dict(to='n', side='west', offset=[-9, 0])])
+    zones = dict(n=dict(width=9, height=2))
+    cells, _ = skirt.skirt(zone, skirt.open_sides(zone, set(), zones), zones=zones)
+    past = {(x, z) for x, z, _ in cells if x < 0}
+    assert {(-1, 2), (-1, 3)} <= past and not {(-1, 0), (-1, 1)} & past
+    assert 'west' not in skirt.open_sides(dict(zone, joins=[dict(to='n', side='west', offset=[-9, 0])]), set(), dict(n=dict(width=9, height=4)))
+
+
+def test_on_sides_names_the_ends_at_inside_corners():
+    """An L of rock: a south run that meets a west face going on south from its east end; each is mitred at that one end."""
+    side = lambda cell, turn, line, start, length: dict(cell=cell, turn=turn, line=line, start=start, length=length, foot=0.0, high=1.0, low_role='grass')
+    south = [side((0, 0), 0, 1.0, 0.0, 1.0), side((1, 0), 0, 1.0, 1.0, 1.0)]
+    west = [side((2, 1), 270, 2.0, 1.0, 1.0)]
+    got = {(turn, middle): ends for middle, turn, _, _, _, _, _, ends in made_edges.on_sides(south + west, lambda *_: [2, 1], False)}
+    assert got == {(0, (1.0, 1.0)): (False, True), (270, (2.0, 1.5)): (True, False)}
+
+
+def banded_donor():
+    """A made-up course of two cells as Let's Go holds one: rows at its own heights, each its way back, with two further sets and a colour."""
+    heights, backs = (0.0, 0.17, 0.39, 0.63, 0.88, 1.0), (0.0, 0.05, 0.11, 0.37, 0.41, 0.5)
+    fringe, colour = (0.95, 0.99, 0.99, 0.6, 0.52, 0.47), ((46, 123, 110, 255), (255,) * 4, (255,) * 4, (255,) * 4, (255,) * 4, (80, 122, 117, 255))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
+    data, faces, n = bytearray(), [], 0
+    for i in range(5):
+        for x0 in range(2):
+            corners = [(x0, i), (x0 + 1, i), (x0 + 1, i + 1), (x0, i + 1)]
+            for x, k in corners:
+                bare = i in (1, 2)
+                data += struct.pack('<10f4B', x * 100, (1.0 + heights[k]) * 100, (2.5 - backs[k]) * 100, 0, 0, 1, 8 + 0.5 * x, heights[k],
+                                    -0.05 if bare else 8 + 0.5 * x, fringe[k], *colour[k])
+            faces += [n, n + 1, n + 2, n, n + 2, n + 3]
+            n += 4
+    material = dict(name='cliff03_com', shader='FieldCliffShader01')
+    bone = dict(name='part', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
+    return dict(materials=[material], bones=[bone], groups=[dict(bone=0, mesh=0)],
+                meshes=[dict(polys=[dict(material=0, faces=faces)], attrs=attrs, data=bytes(data))])
+
+
+def test_a_course_s_profile_is_its_rows_by_height():
+    placed = lambda bone, v, direction=False: tuple(v) if direction else tuple(c / 100 for c in v)
+    got = made_edges.profile(banded_donor(), placed, 'cliff03_com', 1.0, (0.0, 0.17, 0.39, 0.63, 0.88, 1.0))
+    assert [r['up'] for r in got['rows']] == [0.0, 0.17, 0.39, 0.63, 0.88, 1.0]
+    assert [r['back'] for r in got['rows']] == [0.0, 0.05, 0.11, 0.37, 0.41, 0.5] and got['high'] == 1.0
+    assert abs(got['rate'] - 0.5) < 0.01
+    assert [r['fringe'] and r['fringe'][0] for r in got['rows']] == [0.5, 0.5, None, 0.5, 0.5, 0.5]      # bare rock between foot and lip
+    assert got['rows'][0]['fringe'][1] == 0.95 and got['rows'][0]['colour'] == (46, 123, 110, 255) and got['rows'][2]['colour'] == (255,) * 4
+    assert abs(got['rows'][3]['up_value'] - 0.63) < 0.01

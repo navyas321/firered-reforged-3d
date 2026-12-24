@@ -7,7 +7,7 @@ the picture an LZ77 block of nine 4-bit tiles in a 3 x 3 row (item_icon.c CopyIt
 disc takes its move type's). The table, the symbol map Setup ships (data/symbols) and the file are all that is read. Each item's picture is written,
 colour 0 clear, made four times larger without smoothing (a pixel picture stays crisp), to assets/items/icons/<key>.png, <key> the item's constant
 lowercase without ITEM_ (ITEM_PARALYZE_HEAL -> paralyze_heal: the game's src/item_picture.rs key, and the `file` of tools/letsgo/item_twins.json), and
-listed in assets/items/icons/icons.json. The table's unused rows (ITEM_NONE, named "????????") have no picture here.
+listed in assets/items/icons/icons.json. The Trainer Card's eight badges go to assets/items/badges (BUG-640ee246). The table's unused rows (ITEM_NONE, named "????????") have no picture here.
 """
 import hashlib
 import json
@@ -117,6 +117,48 @@ def run(rom, symbols, items, out):
     return made
 
 
+# FireRed's card draws all eight in greys, in empty frames (badges.gbapal). The owner wants them in colour: each takes the main colour of its
+# gym's crest (import_letsgo_rooms.GYM_BADGES) over FireRed's own shading; the Boulder badge is a grey stone and stays; the Rainbow badge has a
+# colour to each side of its flower, as its crest does.
+BADGE_COLOURS = (None, (56, 115, 217), (250, 204, 51), None, (237, 92, 158), (230, 173, 41), (230, 71, 31), (26, 133, 117))
+PETALS = ((230, 77, 82), (89, 184, 97), (77, 140, 230), (242, 168, 56))      # top, right, bottom, left
+HEART = (250, 235, 115)
+
+
+def paint(badge, x, y, tone):
+    """The colour of the pixel (x, y) of badge 0 to 7, whose own colour is `tone`: the greys darken or lighten the badge's colour."""
+    colour = BADGE_COLOURS[badge]
+    if badge == 3:
+        dx, dy = x - 7.5, y - 7.5
+        colour = HEART if dx * dx + dy * dy < 9 else PETALS[(2 if dy > 0 else 0) if abs(dy) >= abs(dx) else (1 if dx > 0 else 3)]
+    light = sum(tone) / 3
+    if colour is None or light < 40 or light > 245:      # the grey badge, the outline and the shine stay
+        return tone
+    if light <= 180:
+        return tuple(int(c * light / 180) for c in colour)
+    return tuple(int(c + (255 - c) * (light - 180) / 90) for c in colour)
+
+
+def badges(rom, symbols, out):
+    """The Trainer Card's eight badges (BUG-640ee246), <out>/1.png to 8.png, in the order they are won. FireRed keeps them in one sheet of 16 tiles a
+    row, two rows (trainer_card.c DrawStarsAndBadgesOnCard): badge i is the tiles 2i, 2i + 1, 2i + 16 and 2i + 17, all in one palette."""
+    tiles = lz(rom, symbols['sKantoTrainerCardBadges_Gfx'])
+    assert len(tiles) == 32 * 32, len(tiles)
+    colours = colours_of(rom[symbols['sKantoTrainerCardBadges_Pal']:])
+    out.mkdir(parents=True, exist_ok=True)
+    for i in range(8):
+        rows = []
+        for y in range(16):
+            row = []
+            for x in range(16):
+                tile = 2 * i + x // 8 + (y // 8) * 16
+                byte = tiles[tile * 32 + (y % 8) * 4 + (x % 8) // 2]
+                n = byte >> 4 if x % 2 else byte & 15
+                row.append((0, 0, 0, 0) if n == 0 else paint(i, x, y, colours[n]) + (255,))
+            rows.append(row)
+        (out / ('%d.png' % (i + 1))).write_bytes(png(rows))
+
+
 def main():
     rom = (ROOT / 'rom/firered_usa.gba').read_bytes()  # the player's own file, copied here by Setup
     sha = hashlib.sha1(rom).hexdigest()
@@ -128,6 +170,7 @@ def main():
             symbols.setdefault(f[-1], int(f[0], 16) - 0x08000000)
     items = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['items']
     run(rom, symbols, items, ROOT / 'assets/items/icons')
+    badges(rom, symbols, ROOT / 'assets/items/badges')
 
 
 if __name__ == '__main__':

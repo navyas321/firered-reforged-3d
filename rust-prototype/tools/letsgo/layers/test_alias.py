@@ -36,7 +36,7 @@ def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert all(table.files[table.zone_of[name]]["from"] in table.zone_of for name in six), "wave 0's six say where they are entered from"
-    assert len(table.zone_of) == 227, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways)"
+    assert len(table.zone_of) == 226, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways); not Route 16's gate house, made of FireRed's cells as an added place"
 
 
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
@@ -54,3 +54,24 @@ def test_route_11_is_cut_in_two_by_lets_gos_gate():
     table = alias.read(alias.ROWS)
     assert table.zones_of["route11"] == ["road011_1", "road011_2"]
     assert all(table.files[zone].get("cut") for zone in table.zones_of["route11"])
+
+
+def test_route_12s_tm_ball_lies_on_lets_gos_own_item_spot():
+    """The spot is on a rock in the sea, no floor under it, so the match dropped it and gave the ball the next item spot, 80 cells south,
+    the far side of the Snorlax. It is picked up from the water beside it."""
+    rows = alias.read(alias.ROWS).files["road012"]["rows"]
+    assert {"event": "npc:10", "cell": [18, 37]} in rows
+
+
+def test_route_10s_pocket_behind_the_power_plant_is_walked_into():
+    """(Changed: a ledge was asked here, as FireRed drops south from the plant's back door. The back door leads to the front here, so the
+    ledge shut the pocket, and the MAX ETHER hidden in it, for good: the corridor is its only way in.)"""
+    rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
+    assert not [row for row in rows if "ledge" in row]
+
+
+def test_silph_7fs_rival_stands_a_step_from_the_line_he_walks_up_to():
+    """FireRed has him two cells below the step line, on the player's side of the shutter; laid seven off, his one step up went into a wall."""
+    rows = alias.read(alias.ROWS).files["t011r0407"]["rows"]
+    assert {"event": "npc:1", "cell": [6, 8]} in rows
+    assert {"event": "npc:2", "cell": [4, 9]} in rows  # the LAPRAS giver, two left of him as in FireRed, not behind the shutter

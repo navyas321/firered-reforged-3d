@@ -17,6 +17,28 @@ pub(super) const BADGES: [&str; 8] =
 /// FLAG_BADGE01_GET (SYS_FLAGS + 0x20, SYS_FLAGS = 0x800).
 pub(super) const FIRST_BADGE_FLAG: u16 = 0x820;
 
+/// Badge `n`'s picture (1 to 8) under the assets folder: FireRed's own, when Setup made it (tools/import_item_icons.py); else the card draws its disc.
+fn badge_picture(assets: &std::path::Path, n: usize) -> Option<String> {
+    let file = format!("items/badges/{n}.png");
+    assets.join(&file).is_file().then_some(file)
+}
+
+/// The name under badge `i` (0 to 7): FireRed's without its "BADGE".
+fn short_name(i: usize) -> &'static str {
+    BADGES[i].trim_end_matches("BADGE")
+}
+
+/// The line under the card. The badges carry their own names, so the front says something only while there are none.
+fn help(shown: &Shown) -> &'static str {
+    if shown.back {
+        if shown.photo_kinds.iter().all(|k| *k == 0) { "No photo has been printed." } else { "The photo from the Game Corner's printer." }
+    } else if shown.badges.contains(&true) {
+        ""
+    } else {
+        "No BADGES yet."
+    }
+}
+
 /// What the card shows, as label and value, and the badges won.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shown {
@@ -123,6 +145,7 @@ pub(super) fn draw(
     let picture = portraits.trainer();
     shown.picture = picture.is_some();
     shown.back = card.back;
+    let assets = super::models::asset_root();
     let pad_ui = pad.shows_pad();
     let state = format!("{shown:?} {pad_ui}");
     if card.drawn.as_ref() == Some(&state) {
@@ -186,31 +209,23 @@ pub(super) fn draw(
                                 r.spawn(kit.text(t::DETAIL_NUMBER, value.clone(), t::INK));
                             });
                         }
-                        // The eight badges: a disc each, filled in the accent once won.
+                        // The eight badges, each over its name: a disc each; one that is won wears FireRed's picture of it (filled in the accent without one).
                         p.spawn(Node { justify_content: JustifyContent::SpaceBetween, padding: UiRect::top(px(t::CARD_ROW_GAP)), ..default() }).with_children(|r| {
                             for (i, won) in shown.badges.iter().enumerate() {
-                                r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
-                                    b.spawn((
-                                        Node { width: px(t::BADGE_DISC), height: px(t::BADGE_DISC), ..default() },
-                                        BackgroundColor(if *won { accent.main() } else { t::TRACK }),
-                                        BorderRadius::all(px(t::BADGE_DISC / 2.)),
-                                    ));
-                                    b.spawn(kit.text(t::SMALL_CHIP, (i + 1).to_string(), t::INK_SOFT));
+                                r.spawn(Node { width: px(t::BADGE_SLOT_W), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
+                                    let disc = Node { width: px(t::BADGE_DISC), height: px(t::BADGE_DISC), ..default() };
+                                    match badge_picture(&assets, i + 1).filter(|_| *won) {
+                                        Some(file) => b.spawn((ImageNode::new(server.load(file)), disc)),
+                                        None => b.spawn((disc, BackgroundColor(if *won { accent.main() } else { t::TRACK }), BorderRadius::all(px(t::BADGE_DISC / 2.)))),
+                                    };
+                                    b.spawn(kit.text(t::TYPE_CHIP, short_name(i), t::INK_SOFT));
                                 });
                             }
                         });
                     },
                 );
             });
-            let won: Vec<&str> = BADGES.iter().zip(shown.badges).filter(|(_, w)| *w).map(|(n, _)| *n).collect();
-            let line = if shown.back {
-                if shown.photo_kinds.iter().all(|k| *k == 0) { "No photo has been printed.".to_string() } else { "The photo from the Game Corner's printer.".to_string() }
-            } else if won.is_empty() {
-                "No BADGES yet.".to_string()
-            } else {
-                won.join(", ")
-            };
-            parts::help_line(root, &kit, &line);
+            parts::help_line(root, &kit, help(&shown));
             parts::prompt_bar(root, &kit, &[(turn, "TURN OVER"), (back, "BACK")]);
         })
         .id();
@@ -221,6 +236,34 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_badge_wears_firered_s_picture_when_setup_made_it() {
+        let assets = std::env::temp_dir().join(format!("fr3d-badges-{}", std::process::id()));
+        std::fs::create_dir_all(assets.join("items/badges")).unwrap();
+        std::fs::write(assets.join("items/badges/2.png"), b"png").unwrap();
+        assert_eq!(badge_picture(&assets, 2).as_deref(), Some("items/badges/2.png"));
+        assert_eq!(badge_picture(&assets, 1), None, "none made: the disc");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
+
+    /// The owner's words: the numbers under the badges and a line of names at the bottom do not go together; each badge wears its short name.
+    #[test]
+    fn each_badge_wears_its_short_name_and_no_line_names_them() {
+        assert_eq!((0..8).map(short_name).collect::<Vec<_>>(), ["BOULDER", "CASCADE", "THUNDER", "RAINBOW", "SOUL", "MARSH", "VOLCANO", "EARTH"]);
+        let mut all = Shown { badges: [true; 8], ..default() };
+        assert_eq!(help(&all), "", "no names line under the card");
+        all.badges = [false; 8];
+        assert_eq!(help(&all), "No BADGES yet.");
+        // Eight names side by side inside the card, at the size they are drawn in.
+        let face = ttf_parser::Face::parse(t::POPPINS_BOLD, 0).unwrap();
+        for name in (0..8).map(short_name) {
+            let wide: f32 = name.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum();
+            let wide = wide / f32::from(face.units_per_em()) * t::TYPE_CHIP.size;
+            assert!(wide <= t::BADGE_SLOT_W, "{name} is {wide} wide");
+        }
+        assert!(8. * t::BADGE_SLOT_W <= t::CARD_PANEL_W - 2. * t::PANEL_PAD);
+    }
 
     #[test]
     fn badge_flags_are_firered_s() {

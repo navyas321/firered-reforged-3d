@@ -920,6 +920,13 @@ impl Fog {
     }
 }
 
+/// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
+pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
+    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
+}
+
 /// The zone's fog, None where it says none.
 pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
     serde_json::from_value(kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?.get("fog")?.clone()).ok()
@@ -928,6 +935,21 @@ pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
 #[cfg(test)]
 mod fog_tests {
     use super::*;
+
+    /// The Tower's lower floors have Let's Go's own mist (an effect the zone places): FireRed's fog weather is not drawn over it. A floor
+    /// with none (7F's two candle flames) keeps FireRed's, and clear weather stays clear.
+    #[test]
+    fn a_zone_with_lets_gos_own_mist_draws_no_firered_fog() {
+        let dir = std::env::temp_dir().join(format!("fr3d-own-mist-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("misty.json"), r#"{"effects":[{"name":"ef_env_pokeTower_mist01"}]}"#).unwrap();
+        std::fs::write(dir.join("zones").join("top.json"), r#"{"effects":[{"name":"ef_env_pokeTower_fire01"}],"fog":{"colour":[0.5,0.3,0.7]}}"#).unwrap();
+        assert!(!firered_fog(&dir, "misty", true));
+        assert!(firered_fog(&dir, "top", true));
+        assert!(firered_fog(&dir, "none", true));
+        assert!(!firered_fog(&dir, "top", false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_zone_s_fog_fills_its_box() {
@@ -1121,6 +1143,13 @@ fn triangles_of(file: &Path) -> std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>> {
 /// The names of a GLB's motions, in the file's order.
 pub fn motions(file: &Path) -> Vec<String> {
     glb_json(file).and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
+}
+
+/// The faces of a model's file that are solid (no water, foam, sky, fire or gas), as its nodes stand them; none for a file that cannot
+/// be read. A battle's arena is asked for its walls.
+pub fn model_faces(file: &Path) -> Vec<[[f32; 3]; 3]> {
+    let triangles = std::fs::read(file).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default();
+    triangles.into_iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)).map(|(_, t)| t).collect()
 }
 
 /// The triangles of a GLB's bytes, each with its material's Let's Go kind, where its nodes stand them; None where it is not one.

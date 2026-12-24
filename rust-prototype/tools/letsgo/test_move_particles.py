@@ -569,6 +569,27 @@ def test_a_dissolve_keeps_its_first_picture_whole():
     assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
 
 
+def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_its_second_colour():
+    """The dissolve's stand-in once the material says its keys: the picture wears away (`alpha_erode`), more as the second key falls,
+    the fade the first colour had multiplies what is left, the second colour draws the dark parts, and the move is no longer held."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 2.0, 1.0, 0.0), (0.88, 1.5, 1.0, 0.5), (0.85, 0.5, 1.0, 1.0), (0.85, 0.5, 1.0, 1.0)]
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert e['alpha_erode'] == 1 and e['alpha'] == [[0.0, 0.0], [0.5, 0.25], [1.0, 0.75]] and 'alpha_low' not in e
+    assert e['alpha_2'] == [[0.0, 1.0]], "the first colour's own fade"
+    assert e['combine'] == 'mix' and e['mix'] is True and e['colour_2'] == [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]]
+    assert 'unread' not in e
+    # keys whose second number does not fall: it wears by our own curve
+    still = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': [(0.95, 0.8, 1.0, 0.0)] * 2})
+    assert still['alpha'] == bd_particles.WEAR and still['alpha_erode'] == 1 and 'unread' not in still
+    # without keys it is held as before, and a material without the keyword is left alone
+    bare = bd_particles.emitter('made', system(CustomDataModule=colours), words)
+    assert bare['unread'] == ['combiner dissolve_tex01_col_multi'] and 'alpha_erode' not in bare
+    plain = bd_particles.emitter('made', system(CustomDataModule=colours), {'_ColorTextureExpression': 1.0, '_dissolve_keys': keys})
+    assert 'alpha_erode' not in plain and 'colour_2' not in plain and 'unread' not in plain
+
+
 def test_the_alpha_expression_says_whether_the_second_alpha_joins():
     """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and the three others."""
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
@@ -736,13 +757,15 @@ def test_a_half_turn_at_birth_turns_the_card_half_way_round():
 
 
 def test_a_half_turn_the_player_cannot_give_holds_its_move():
-    # The player turns a mesh about the upright only. A card stretched along its flight it turns end for end since it learned to
-    # (CELEBRATE's shafts of light), so that one is played.
-    for drawn in ({'mesh': {}},):
-        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
-        assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+    # moves-held-kinds (8 moves): a mesh born half turned. The player gives a mesh its whole start turn (`turn3`) since Brilliant
+    # Diamond's meshes, so the half turn is written as one; a mesh that also turns by chance at birth is still held.
+    e = lg_particles.half_turned({'rotation': 3.1416, 'mesh': {}})
+    assert e['turn3'] == [[0, 0], [0, 0], [3.1416, 3.1416]] and 'rotation' not in e and 'unread' not in e
+    e = lg_particles.half_turned({'rotation': 3.1416, 'turn_random': 0.5, 'mesh': {}})
+    assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
     for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}, {'draw': 'stretched'}):
-        assert 'unread' not in lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        assert 'unread' not in e and e['rotation'] == 3.1416 and 'turn3' not in e
     assert 'unread' not in lg_particles.half_turned({'mesh': {}})
 
 
@@ -752,3 +775,98 @@ def test_brilliant_diamonds_material_with_its_depth_test_off_says_so():
     assert of({'_ZTest': 0.0}) is True
     assert of({'_ZTest': 4.0}) is False
     assert of({}) is False
+
+
+def test_a_lets_go_emitter_says_its_colour_and_alpha_words_from_its_block(monkeypatch):
+    """D-1668: the block says how the two colours and the picture meet (0x8f8) and how the alpha is made (0x8f9) with Brilliant
+    Diamond's own numbers; three guesses of ours stood in their place."""
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('colour', 'picture', 'mix', 'add', 'gain', 'cut', 'erode')))
+    def of(colour, alpha):
+        return lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.5)], ints=[(0x6c, 0)], bytes_=[(0x8f8, colour), (0x8f9, alpha)]))
+
+    added = of(3, 1)
+    assert added['combine'] == 'add' and added['alpha_gain'] is True and 'colour_2' in added
+    picture = of(1, 0)
+    assert picture['combine'] == 'picture' and 'colour_2' not in picture and 'alpha_2' not in picture
+    assert of(0, 0)['combine'] == 'colour'
+    assert of(2, 2)['alpha_cut'] is True and of(2, 2)['mix'] is True
+    assert of(2, 4)['alpha_erode'] == 4
+    assert 'combine' in of(7, 0)['unread']
+
+
+def test_a_lets_go_particle_file_says_every_word_its_block_holds():
+    words = lg_particles.said(block(bytes_=[(0x8f8, 3), (0x8fa, 1), (0x903, 1), (0x995, 2)]))
+    assert (words['_ColorTextureExpression'], words['_ColorTexture1BlendType'], words['_AlphaTexture0Channel'], words['_FresnelAlphaType']) == (3, 1, 1, 2)
+
+
+def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
+    """D-1668: the words are read and a kind is drawn only once it has been seen right."""
+    b = block(floats=[(0x9b0, 1.0), (0x9b4, 0.5)], bytes_=[(0x8f8, 3), (0x8f9, 1)])
+    off = lg_particles.emitter('made', b)
+    assert 'combine' not in off and 'alpha_gain' not in off and 'colour_2' in off
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('gain',)))
+    one = lg_particles.emitter('made', b)
+    assert one['alpha_gain'] is True and 'combine' not in one
+
+
+def test_a_lets_go_emitters_channels_and_joins_go_with_it_once_switched_on(monkeypatch):
+    b = block(bytes_=[(0x8fa, 1), (0x903, 1), (0x8f8, 0)])
+    assert 'said' not in lg_particles.emitter('made', b)
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel', 'join', 'colour')))
+    words = lg_particles.emitter('made', b)['said']
+    assert (words['_AlphaTexture0Channel'], words['_ColorTexture1BlendType'], words['_ColorTextureExpression']) == (1, 1, 0)
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('join',)))
+    assert '_AlphaTexture0Channel' not in lg_particles.emitter('made', b)['said']
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel',)))
+    assert 'picture channel' in lg_particles.emitter('made', block(bytes_=[(0x903, 9)]))['unread']
+
+
+def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch):
+    """D-1668: a trail part's two numbers after its history and divide count are the strip's alpha at its head and at its tail."""
+    plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
+    for tag, size, at, head in ((b'EP02', 44, 0x14, 0x1c), (b'EP03', 132, 0x18, 0x20)):
+        body = bytearray(size)
+        struct.pack_into('<f', body, at, 10.0)
+        struct.pack_into('<2f', body, head, 1.0, 0.0)
+        monkeypatch.setattr(lg_particles, 'ON', frozenset())
+        assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0]]
+        monkeypatch.setattr(lg_particles, 'ON', frozenset(('trail',)))
+        assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0], [1.0, 0.0]], tag
+
+
+def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
+    assert 'stand 6' in e['unread'] and 'draw' not in e
+    assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
+    own = block(bytes_=[(0x8aa, 3)])
+    assert 'draw' not in lg_particles.emitter('made', own) and 'stand 3' in lg_particles.emitter('made', own)['unread']
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('own',)))
+    on = lg_particles.emitter('made', own)
+    assert on['draw'] == 'own' and 'unread' not in on
+
+
+def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
+    """A mesh's random turn about z is a turn about its own length, not about the upright (Thunderbolt's bolts, made along z, swung
+    round and crossed the eye): the player is given the whole start turn (`turn3`). The emitter's own turn (0x788, by chance
+    0x794) lies about x and y with the particle's (0x700, by chance 0x710)."""
+    own = lambda floats, **e: lg_particles.own_turn({'mesh': {}, **e}, block(floats=floats))
+    assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
+    assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
+    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
+    assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
+    half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
+    assert lg_particles.own_turn(dict(half), block(floats=[(0x798, 3.1416)])) == half
+
+
+
+
+
+def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
+    assert of(2, 8) == 16.0
+    assert of(2, 0) == of(2, 1) == 2.0
+    assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
+

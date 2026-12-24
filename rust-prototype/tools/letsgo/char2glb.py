@@ -189,14 +189,19 @@ def fx_colour(m, mat, texdir):
     models came out white. In this order: the colour constant ConstantColor01 where it is not white (the whips, the hands, the tail, the
     egg); else the picture in the Tex01 slot where it is not plain white (the coins, the shells), times Tex01_Multiply_Color; else that colour alone where
     the picture is plain white (the scissors, the bone); else
-    ConstantColor02 (the beams). Returns (picture name or None, colour or None)."""
+    ConstantColor02 (the beams). Where the material names its source (`Tex01_Color_Choice`, with Tex01 on) that decides: 1 the
+    constant, 0 the picture. Returns (picture name or None, colour or None)."""
     if not (mat['shader'] or '').startswith('Fx'):
         return None, None
     def constant(key):
         c = mat['colors'].get(key)
         return tuple(c[:3]) if c and min(c[:3]) < 0.99 else None
+    choice = (mat.get('values') or {}).get('Tex01_Color_Choice') if mat['switches'].get('Tex01Enable') else None
     first = constant('ConstantColor01')
-    if first:
+    if choice == 1:      # the file names the constant, white too
+        c = mat['colors'].get('ConstantColor01')
+        return None, tuple(c[:3]) if c else first
+    if first and choice != 0:
         return None, first
     if mat['switches'].get('Tex01Enable'):
         slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)
@@ -211,6 +216,32 @@ def fx_colour(m, mat, texdir):
             if constant('Tex01_Multiply_Color'):
                 return None, constant('Tex01_Multiply_Color')
     return None, constant('ConstantColor02')
+
+
+def fx_shape(m, mat, texdir):
+    """The shape of an effect card drawn in one colour: its Tex01 picture's alpha (a two-channel picture's is its second channel),
+    where the material takes its clearness from it (R0_A1_Tex01_Alpha 1). Written beside the picture as white with that alpha; its
+    path, or None."""
+    if not ((mat['shader'] or '').startswith('Fx') and mat['switches'].get('Tex01Enable') and mat['values'].get('R0_A1_Tex01_Alpha') == 1):
+        return None
+    slot = next((s for s, _ in mat['maps'] if s.startswith('Tex01')), None)
+    name = tex_name(m, mat, slot) if slot else None
+    path = os.path.join(texdir, name + '.png') if name else None
+    if not (path and os.path.exists(path)):
+        return None
+    from PIL import Image
+    with Image.open(path) as img:
+        r, g, b, a = img.convert('RGBA').split()
+    if a.getextrema()[0] < 250:
+        shape = a
+    elif b.getextrema()[1] == 0 and g.getextrema()[0] < 250:
+        shape = g
+    else:
+        return None
+    white = Image.new('L', shape.size, 255)
+    out = os.path.join(texdir, name + '__shape.png')
+    Image.merge('RGBA', (white, white, white, shape)).save(out)
+    return out
 
 
 def char_extras_drawn(mat, m):
@@ -1289,8 +1320,12 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
                 # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
-                mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut,
-                                 [*fx_factor[:3], 1.0] if fx_factor else None, ex)
+                # A card drawn in one colour keeps its picture's shape (a leaf, not a square board).
+                card = fx_shape(m, mat, texdir) if fx_factor and not tn else None
+                if card:
+                    ex['tex'][0] = g.wrapped(g.image(card), None)
+                mid = g.material(mat['name'] + ('__blend' if blend else ''), card or (os.path.join(texdir, tn + '.png') if tn else None),
+                                 cut or bool(card), cut or bool(card), [*fx_factor[:3], 1.0] if fx_factor else None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 alpha = fx_alpha(mat)

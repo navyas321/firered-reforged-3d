@@ -61,6 +61,10 @@ with tempfile.TemporaryDirectory() as d:
     faults.write_text('{\n  "faults": [\n    {"id": "story-a", "x": 1},\n    {"id": "story-b", "x": 2},\n    {"id": "frame-stutter", "x": 3}\n  ]\n}\n', encoding='utf-8')
     assert ks.drop_entries(faults, ['story-a', 'frame-stutter']) == ['story-a', 'frame-stutter']
     assert [e['id'] for e in json.loads(faults.read_text(encoding='utf-8'))['faults']] == ['story-b'], 'the file still reads after its last entry went'
+    # the list as it is written now: one entry over many lines, a list inside it, CRLF
+    faults.write_bytes(b'{\r\n  "faults": [\r\n    {\r\n      "id": "story-a",\r\n      "versions": [\r\n        "1.3.3"\r\n      ]\r\n    },\r\n    {\r\n      "id": "story-b"\r\n    },\r\n    {\r\n      "id": "frame-stutter"\r\n    }\r\n  ]\r\n}\r\n')
+    assert ks.drop_entries(faults, ['story-a', 'frame-stutter']) == ['story-a', 'frame-stutter'], 'an entry over many lines is taken out too'
+    assert faults.read_bytes() == b'{\r\n  "faults": [\r\n    {\r\n      "id": "story-b"\r\n    }\r\n  ]\r\n}\r\n', 'the rest stays byte for byte'
     closed = pathlib.Path(d) / 'closed.json'
     closed.write_text(json.dumps({'id': 'BUG-2', 'known': ['story-b']}), encoding='utf-8')
     (q / 'BUG-1.json').write_text(json.dumps(open_recs[0]), encoding='utf-8')

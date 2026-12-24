@@ -8,6 +8,7 @@ from .zones import CELL
 LIST = 9                              # the placement list that holds them
 NONE = 0xcbf29ce484222645             # a row's condition mark when it has none (FNV-1a of no name)
 PARTICLES = 'bin/field/effect/particle'
+BATTLE_PARTICLES = 'bin/battle/waza/particle'
 
 
 def placed(rows, origin):
@@ -64,6 +65,39 @@ def shapes_elsewhere(particles, data, r, out_dir):
     return out, infos
 
 
+def _edges(img):
+    """Whether the picture's alpha still shows at its border (`moves/made.open_cards`' measure)."""
+    alpha = img.getchannel('A')
+    w, h = alpha.size
+    return any(alpha.crop(side).getextrema()[1] > 32 for side in ((0, 0, 1, h), (w - 1, 0, w, h), (0, 0, w, 1), (0, h - 1, w, h)))
+
+
+def _shows_edges(path):
+    from PIL import Image
+    with Image.open(path) as img:
+        return _edges(img.convert('RGBA'))
+
+
+def unpack(e, out_dir):
+    """A picture of packed masks (blue is the outside, the inverse of alpha; red and green two different shapes) worn by an
+    emitter of two colours is no colour picture: drawn as one, the body came out a bright green. Its green (the whole body,
+    fading to the rim) says where the first colour lies over the second: a reading."""
+    from PIL import Image, ImageChops, ImageStat
+    picture, one, two = e.get('picture'), e.get('colour'), e.get('colour_2')
+    if not picture or not one or not two or [c[1:] for c in one] == [c[1:] for c in two]:
+        return
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        red, green, blue, alpha = img.convert('RGBA').split()
+    if (alpha.getextrema()[0] == 255 or ImageStat.Stat(ImageChops.difference(blue, ImageChops.invert(alpha))).mean[0] > 3
+            or ImageStat.Stat(ImageChops.difference(red, green)).mean[0] <= 8):
+        return
+    rel = 'made/pictures/%s-weight.png' % picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    Image.merge('RGBA', (green, green, green, alpha)).save(os.path.join(out_dir, rel))
+    picture.update(file=rel, linear=True)
+    e['combine'] = 'mix'
+
+
 def grain(made, e, slots, infos, out_dir):
     """A card of two pictures, one a shape and one a tiling grain, is drawn as the one laid over the other. Where the first is a shape
     drawn once (the forest's light shafts) the grain lies over it; where the first tiles and the second is a sheet of several shapes
@@ -92,20 +126,68 @@ def grain(made, e, slots, infos, out_dir):
         cell = (shape.width // across, shape.height // down)
         with Image.open(os.path.join(out_dir, picture['file'])) as img:
             noise = img.convert('RGBA').resize(cell)
+        # (the grain the file names a second time lies over it too: one grain alone left the floor covered, not wisps on it)
+        if len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
+            noise = ImageChops.multiply(noise, load(os.path.join('pictures', slots[2]['file'] + '.png'), slots[2]).resize(cell))
+        # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
+        # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
+        # (a card that lies flat on the floor is not cut by it)
+        if e.get('draw') != 'flat':
+            fade = Image.new('L', (1, cell[1]))
+            fade.putdata([round(255 * min(1.0, max(0.0, (0.5 - (y + 0.5) / cell[1]) / 0.25))) for y in range(cell[1])])
+            noise = ImageChops.multiply(noise, Image.merge('RGBA', [fade.resize(cell)] * 4))
+            for key in ('turn_random', 'spin', 'spin_random', 'fall'):      # (nor sinks: its clear half would go under)
+                e.pop(key, None)
         cover = Image.new('RGBA', shape.size)
         for x in range(across):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
-        over = second['file']
+        over = second['file'] if e.get('draw') == 'flat' else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
         picture.update(across=across, down=down, frames=second.get('frames') or 1)
         picture.pop('tiles', None)
+    elif _shows_edges(os.path.join(out_dir, picture['file'])) and not _edges(load(os.path.join('pictures', second['file'] + '.png'), second)):
+        # The first picture reaches its card's border (a swirl): alone it is a square with hard edges. The shape is another
+        # of the file's pictures, one that fades before its border; each further single picture lies over it too.
+        with Image.open(os.path.join(out_dir, picture['file'])) as img:
+            out = img.convert('RGBA')
+        for slot in slots[1:]:
+            if slot.get('file') and slot.get('cells', 1) == 1:
+                out = ImageChops.multiply(out, load(os.path.join('pictures', slot['file'] + '.png'), slot).resize(out.size))
+        over = second['file']
     else:
         return
     rel = 'made/pictures/%s-over-%s.png' % (picture['file'].rsplit('/', 1)[-1][:-len('.png')], over)
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
+
+
+def tables(data, r):
+    """{emitter's number: the frame table of its first picture} where that table is not the sheet's cells one after another; a
+    picture of another particle file has its table in this one's emitter (read with a stand-in for that file's picture)."""
+    import lg_particle
+    ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
+    if ids:
+        r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
+    firsts = ((n, min(e['slots'], key=lambda s: s.get('slot', 0))) for n, e in enumerate(r['emitters']) if e.get('slots'))
+    return {n: slot['table'] for n, slot in firsts if 'table' in slot}
+
+
+def in_step(e, table):
+    """The emitter's sheet shows its cells as the file's table orders them over a particle's life (`frames_at`: a place in the
+    sheet from 0 to 1 by the share of the life gone); the game would otherwise count one cell a step and start over."""
+    picture = e.get('picture')
+    cells = picture and (picture.get('across') or 1) * (picture.get('down') or 1)
+    if not picture or cells != max(table) + 1 or picture.get('frames') != len(table) or any(k in picture for k in ('frames_at', 'play', 'fps')):
+        return
+    keys, start = [], 0
+    for end in range(1, len(table) + 1):
+        if end == len(table) or table[end] != table[start]:
+            at = (table[start] + 0.5) / cells
+            keys += [[round(start / len(table), 4), round(at, 4)], [round(end / len(table) - 0.001, 4), round(at, 4)]]
+            start = end
+    picture['frames_at'] = keys
 
 
 def make(romfs, world, log=print):
@@ -133,7 +215,11 @@ def make(romfs, world, log=print):
             files = import_letsgo_effects.export_pictures(data, r, wanted, folder, seen, saved) if wanted and r['bntx'] else {}
             told = [dict(e, slots=[dict(s, file=files.get((s['picture'], import_letsgo_effects.form_of(s)))) for s in e['slots']]) for e in r['emitters']]
             key = name + '.ptcl'
-            lent = made.give_borrowed(os.path.join(romfs, *PARTICLES.split('/')[:-1]), data, out_dir, infos := dict(r['pictures']))
+            # (a picture the file does not hold lies in another field effect's file, or, for a torch's sparks, only in a battle's)
+            infos, lent = dict(r['pictures']), {}
+            for held in (PARTICLES, BATTLE_PARTICLES):
+                for who, picture in made.give_borrowed(os.path.join(romfs, *held.split('/')[:-1]), data, out_dir, infos).items():
+                    lent.setdefault(who, picture)
             laid = made.merge(0, {key: lg_particles.read(data, world=True)}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
@@ -144,6 +230,11 @@ def make(romfs, world, log=print):
                 if i < len(told) and told[i]['name'] == e['name']:
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
                     grain(made, e, slots, {**r['pictures'], **more}, out_dir)
+            steps = tables(data, r)
+            for i, e in enumerate(laid[key]):
+                unpack(e, out_dir)
+                if i in steps:
+                    in_step(e, steps[i])
             made.square_ends(laid, out_dir)
             made.open_cards(laid, out_dir)
             effects[name] = {'emitters': [dict(e, set=t['set']) for e, t in zip(laid[key], r['emitters'])]}

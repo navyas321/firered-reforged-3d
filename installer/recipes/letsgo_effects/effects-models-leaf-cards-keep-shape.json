@@ -1,0 +1,7 @@
+{
+  "id": "effects-models-leaf-cards-keep-shape",
+  "areas": "all",
+  "changes": "An effect card drawn in one colour keeps the shape Let's Go's own picture gives it, so a leaf is a leaf and not a plain square",
+  "gains": "Leech Seed's leaves and the other one-colour effect cards in their own shapes",
+  "at": "2.0.0"
+}

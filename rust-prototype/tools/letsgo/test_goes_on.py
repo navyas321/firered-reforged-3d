@@ -4,6 +4,8 @@ import os
 
 import pytest
 
+import subprocess
+import sys
 import goes_on
 import map_keys
 
@@ -197,3 +199,13 @@ def test_a_newer_setups_rows_make_their_maps_again_after_the_copy_is_put_back(tm
     write(out, goes_on.REMAKE, b'["*"]')
     field.keyed_plan(out, 'no-romfs', [], {})
     assert map_keys.unpassed(out)['maps'] == []
+
+
+def test_the_world_s_maker_loads_nothing_of_the_field_maps_keys():
+    """goes_on keeps the maker's records too; the field maps' keys (map_keys, and step_reach behind it) are theirs alone."""
+    import map_keys
+    assert (goes_on.KEYS, goes_on.UNPASSED) == (map_keys.FILE, map_keys.UNPASSED)
+    here = os.path.dirname(os.path.abspath(goes_on.__file__))
+    said = subprocess.run([sys.executable, '-c', 'import sys, goes_on; print(sorted({"map_keys", "step_reach"} & set(sys.modules)))'],
+                          cwd=here, capture_output=True, text=True, check=True).stdout.strip()
+    assert said == '[]', said
