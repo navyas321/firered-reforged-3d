@@ -4701,6 +4701,15 @@ mod picture_turn_tests {
     /// material-parts (d): a cliff's top takes its second ground as the lawn does (make_zone: `mix` on a cliff), and the edge band's own
     /// layer (`edge`) is the ground times BorderTex, as far as its alpha says, at the second coordinates.
     #[test]
+    fn a_rocks_rim_is_lit_at_the_places_own_level() {
+        // Mt. Moon: every rock wore a bright yellow outline: the rim was added whole in a cave lit at 0.3.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = "if (lg.kind == KIND_CLIFF || (lg.kind == 0u && lg.rim.w > 1.5 && !plant)) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);";
+        assert!(shader.contains(line), "a rock's and an object's rim goes down with the light of its place");
+        assert!(shader.find(line) < shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);"), "before the rim is added");
+    }
+
+    #[test]
     fn a_cliff_takes_its_second_ground_and_its_edge_band() {
         assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
