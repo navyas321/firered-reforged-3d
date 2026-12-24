@@ -44,6 +44,18 @@ def heads_of(d):
     return out
 
 
+def places(d):
+    """Where each track's thing stands and how large it is, {track: [(frame, 'at' | 'scale', [x, y, z])]}: the records 0xd (centimetres
+    of the room) and 0xf."""
+    out = {}
+    for offset, start, _end, track, op in heads_of(d):
+        if op in (0xd, 0xf):
+            values = struct.unpack_from('<3f', d, offset + 16)
+            kind, by = ('at', CM) if op == 0xd else ('scale', 1)
+            out.setdefault(track, []).append((start, kind, [round(v * by, 4) for v in values]))
+    return out
+
+
 PATH = re.compile(rb'data:/bin/demo/res/([^\x00]+)')
 NAME = re.compile(rb'(locator[_a-z0-9]*|Play_[A-Za-z0-9_]+)\x00')
 
