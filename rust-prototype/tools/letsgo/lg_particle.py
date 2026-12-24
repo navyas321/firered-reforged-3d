@@ -1,7 +1,7 @@
 """Let's Go particle files (bin/battle/waza/particle/**/*.ptcl, Nintendo's VFX binary 'VFXB'): the pictures inside and the
 sheet layout their emitters give them (for the importer of Let's Go's move effects, design 0.11.0 ML-10, ML-11, ML-4).
 
-Only the container is read, never an emitter's behaviour (ML-4): the sections, the picture names, the BNTX pictures, and per
+Only the container is read, never an emitter's behaviour (ML-4) but for one switch, its fade by depth (`soft`): the sections, the picture names, the BNTX pictures, and per
 emitter the texture slots (which picture, and the frame pattern the slot names).
 
 File: 0x20-byte header ('VFXB', ...), sections from 0x40. A section header (0x20 bytes) is: tag, u32 size, u32 first child,
@@ -49,6 +49,8 @@ SLOT_REPEAT = 0xa54
 SLOT_REPEAT_STEP = 0x10
 SLOT_CELLS = 0x308     # floats: cells across, cells down
 SLOT_CELLS_STEP = 0x50
+SOFT = 0x994           # byte: 2 the emitter's own program fades by the scene's depth behind its card (every mist), 0 it does not
+SOFT_DISTANCE = 0x9e0  # float, Let's Go's hundredths of a cell: the distance behind at which the card is whole
 
 
 class ParticleError(ValueError):
@@ -221,6 +223,8 @@ def read(d, more=None):
             sizes = dict({name: info for name, info in (more or {}).values()}, **infos)
             slots = [x for x in (slot_of(block, k, lent | names, sizes) for k in range(SLOTS)) if x]
             emitters.append(dict(set=set_name, name=cstr(d, e['data'] + 0x10), slots=slots))
+            if len(block) >= SOFT_DISTANCE + 4 and block[SOFT] == 2:
+                emitters[-1]['soft'] = round(struct.unpack_from('<f', block, SOFT_DISTANCE)[0] / 100, 4)
             elsewhere = unnamed(block, names)
             if elsewhere:
                 emitters[-1]['unnamed'] = elsewhere
