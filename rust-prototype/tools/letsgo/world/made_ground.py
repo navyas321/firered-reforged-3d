@@ -511,6 +511,14 @@ def faces(zone, tops, row=None):
     tops_, field = rock_field(zone)
     rock = rocks(zone) - {(i // 2, j // 2) for (i, j), (_, role) in half.items() if role == 'face'}      # whose sides lean: a face is its own slope
 
+    def along_of(x, z):      # which way a face's picture runs on the cell: across the way it falls, one for the whole cell
+        fall = [0.0, 0.0]
+        for q in ((i, j) for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1) if (i, j) in field):
+            a, b, c, d = field[q][0]      # (i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)
+            fall[0] += abs(c + d - a - b)
+            fall[1] += abs(b + c - a - d)
+        return 0 if fall[1] >= fall[0] - EDGE else 2
+
     def level(q, vj):      # a quarter's own height along the lattice line z = vj / 2: flat, but on a cave's flight
         cell = q[0] // 2, q[1] // 2
         if cell in slopes:
@@ -583,7 +591,7 @@ def faces(zone, tops, row=None):
             name = sloped and q in field and row and row('rock')      # the bare rock's: a grass cliff lays lawn on a gentle face
             if name:      # a face is banded by its own height (course_mesh)
                 for tri in ((turned[0], turned[1], turned[2]), (turned[0], turned[2], turned[3])):
-                    out.setdefault('course_' + name, []).append(dict(slope=tri, foot=field[q][1], high=field[q][2]))
+                    out.setdefault('course_' + name, []).append(dict(slope=tri, foot=field[q][1], high=field[q][2], along=along_of(q[0] // 2, q[1] // 2)))
                 continue
             add('wall' if sloped else 'rock' if (q[0] // 2, q[1] // 2) in tops_ else half[q][1], *turned)
 
@@ -696,7 +704,7 @@ def course_mesh(courses, wear):
                         have = normals.setdefault(p, [0.0, 0.0, 0.0])
                         for i in range(3):
                             have[i] += n[i] / length
-                    slopes.append((q, values, 0 if abs(n[2]) >= abs(n[0]) else 2, profile))
+                    slopes.append((q, values, side.get('along', 0 if abs(n[2]) >= abs(n[0]) else 2), profile))
                 continue
             left, right = side
             if role.startswith('bank'):
@@ -737,8 +745,9 @@ def course_mesh(courses, wear):
                 n = normals[p]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
                 s = p[along]
+                # set 0 is the side set turned over, as the game reads it on a steep triangle: whatever a face's tilt, it wears the rock's side
                 data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *[c / length for c in n],
-                                    p[0] / 3, -p[2] / 3, s * profile['rate'], up_value, *((s * fringe[0], fringe[1]) if fringe else (-0.05, 0.9)), *colour)
+                                    s * profile['rate'], 1 - up_value, s * profile['rate'], up_value, *((s * fringe[0], fringe[1]) if fringe else (-0.05, 0.9)), *colour)
             polys.setdefault(profile['material'], []).extend(x for n in range(1, len(q) - 1) for x in (count, count + n, count + n + 1))
             count += len(q)
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in (3, 4, 5)] + [dict(type=7, fmt=3, count=4)]
