@@ -338,11 +338,12 @@ def widen_one(case):
                 if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
                     continue
                 x, y = layer["cells"][ident]
-                beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
-                wider = cut(floor - more, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                stood_on = case.get("fixed", set()) - {(x, y)} - at_ways  # nobody walks there or meets him from there
+                beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor - stood_on)
+                wider = cut(floor - more - stood_on, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
                 if wider is None and take and not reaching:  # behind the gate from every way, and the gate's own cells are not between
                     far = {c: 1000 + min(abs(c[0] - a) + abs(c[1] - b) for a, b in now) for c in floor - at_ways - stay - through if abs(c[0] - x) + abs(c[1] - y) > 1}
-                    wider = cut(floor - more, mine, beyond, far, pads)
+                    wider = cut(floor - more - stood_on, mine, beyond, far, pads)
                 if wider is not None:
                     others, got = beyond, wider
             more |= got
@@ -417,7 +418,7 @@ def widen_one(case):
     for c, what in sorted(stood.items()):
         if what:  # FireRed has it there for good: it stands so, whatever the gate does
             layer.setdefault("blocked", []).append({"cell": list(c), "what": what})
-    open_floor = floor - more
+    open_floor = floor - more - (case.get("fixed", set()) - at_ways)  # a cell one stands on is no way through
     regions = [_flood(open_floor, c, pads) for c in cells]
     pocket = open_floor - set().union(*regions) if regions else open_floor
     walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell

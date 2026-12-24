@@ -656,3 +656,12 @@ def test_the_side_that_may_hop_is_cut_on_the_ground_only():
                connected={"the west join": {"the west join", "the east join"}, "the east join": {"the east join"}}, hops=[((2, 0), (4, 0))],
                pads=[((2, 0), (4, 0))], never={("the east join", "the west join")})
     assert close.widen_one(one) == []
+
+
+def test_the_ring_round_a_person_leaves_out_the_cell_another_stands_on():
+    """Route 12: the camper is shut behind the gate; the one standing beside him needs no tree and no cell of his is a way to the camper."""
+    room = floor(".......", ".......", ".......")
+    one = case("cut", room, {"trees": [[1, 0]], "cells": {"npc:1": [3, 1], "npc:2": [3, 0]}}, {"warp:3,2": (3, 2)}, {"npc:2": []}, fixed={(3, 1)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert not close._touches((3, 0), close._flood(room - shut - {(3, 1)}, {(3, 2)}))
