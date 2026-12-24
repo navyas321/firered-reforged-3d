@@ -140,6 +140,27 @@ pub fn star(frame: u32) -> Option<(f32, f32)> {
     (x >= -8.).then_some((x, 55. + frame as f32 + wave.floor()))
 }
 
+/// The notice of shot 1: how much of it shows (in over 9 frames, held to the 140th, out by the shot's end).
+pub fn notice_alpha(_frame: u32) -> f32 {
+    0.
+}
+
+/// The share of the screen's height each black bar covers: the whole of it between them in shot 1, a band opening in shot 2, 32 of
+/// FireRed's 160 lines from then on (intro.c 1139).
+pub fn bar(_frame: u32) -> f32 {
+    0.
+}
+
+/// The name, in FireRed's maker's name's place: 96 frames in from the 40th of shot 4, held, out over 40 in shot 5 (intro.c 1195, 1232).
+pub fn name_alpha(_frame: u32) -> f32 {
+    0.
+}
+
+/// The small lights: behind the star as it flies, and from the 30th frame of its shot where the name will be. -> (x, y, how bright), FireRed px.
+pub fn sparkles(_frame: u32) -> Vec<(f32, f32, f32)> {
+    Vec::new()
+}
+
 pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
@@ -204,6 +225,17 @@ mod tests {
         assert_eq!(star(0).map(|s| s.0), Some(248.));
         assert!(star(42).is_some());
         assert_eq!(star(43), None);
+    }
+
+    #[test]
+    fn the_star_is_off_the_left_edge_after_43_frames_and_the_name_is_whole_96_frames_after_it_begins() {
+        assert_eq!(star(43), None);
+        let name = start_of(4) + 40;
+        assert_eq!((name_alpha(name), name_alpha(name + 96), name_alpha(start_of(6))), (0., 1., 0.));
+        assert!((name_alpha(name + 48) - 0.5).abs() < 0.01);
+        assert_eq!((notice_alpha(0), notice_alpha(100), notice_alpha(start_of(2))), (0., 1., 0.));
+        assert_eq!((bar(0), bar(start_of(3))), (0.5, 0.2));
+        assert!(!sparkles(start_of(3) + 10).is_empty() && !sparkles(start_of(3) + 90).is_empty() && sparkles(start_of(6)).is_empty());
     }
 
     #[test]
