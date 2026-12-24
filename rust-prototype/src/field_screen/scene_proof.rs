@@ -226,6 +226,10 @@ fn run_frame(app: &mut App, press: bool) {
             app.world_mut().resource_mut::<Simulation>().game.pushing = 0;
         }
     }
+    // (the dock's truck, pushed and at rest, gives its place to what lay under it, as `drive` does)
+    app.world_mut().resource_scope::<Session, _>(|app_world, mut session| {
+        firered_native_prototype::mew_truck::settle(&mut app_world.resource_mut::<Field>().actors, &mut session.state);
+    });
     // (there is no sound device here: the sound player's clock is advanced by hand)
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
 }

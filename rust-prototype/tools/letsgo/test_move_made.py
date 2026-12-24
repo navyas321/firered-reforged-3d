@@ -660,6 +660,76 @@ def test_the_users_run_holds_no_move():
     assert made.lacks(move(1), {}, {}) == ['step motion']
 
 
+def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
+    # D-1683, the owner's "Draw": SHARPEN's cube and glints come from the game's file. Its black highlight part (no picture, no edge
+    # light) is left out, its steps with it, and its cube is drawn without the highlight table no reader reads.
+    move = {'unread': [], 'steps': [{'do': 'model', 'at': 0, 'handle': 1, 'file': 'a.gfbmdl'}, {'do': 'model', 'at': 0, 'handle': 2, 'file': 'glint.gfbmdl'},
+                                    {'do': 'model_scale', 'at': 1, 'handle': 2}, {'do': 'model_scale', 'at': 1, 'handle': 1},
+                                    {'do': 'particle', 'at': 0, 'handle': 2, 'file': 'p.ptcl'}]}
+    models = {'a.gfbmdl': 'models/a.glb', 'glint.gfbmdl': 'models/glint.glb'}
+    made.leave_out(move, models, ['glint.gfbmdl'])
+    assert models == {'a.gfbmdl': 'models/a.glb'}
+    assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
+    assert made.STAND_INS[159] == ('black', 'glint')
+    assert made.lacks(move, {'p.ptcl': []}, models) == []
+
+
+def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
+    # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
+    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], **said}
+    materials = {'cube': [part(switches={'Tex01Enable': True}, maps=[('HighLightTableTex', 0)])],
+                 'black': [part(colors={'ConstantColor01': (0.0, 0.0, 0.0)})]}
+    held = {name: {'file': 'models/%s.glb' % name, 'complete': True, 'source': name} for name in materials}
+    monkeypatch.setattr(made, 'materials_of', lambda waza, source: materials[source])
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'model', 'at': 0, 'handle': 1, 'file': 'cube.gfbmdl'}, {'do': 'model', 'at': 0, 'handle': 2, 'file': 'black.gfbmdl'},
+        {'do': 'model_scale', 'at': 1, 'handle': 2}]})
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    for number in (159, 160):
+        (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
+    out = tmp_path / 'out'
+    assert made.make(str(tmp_path / 'waza'), str(out), {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}) == [159]
+    wrote = json.loads((out / 'made' / '159.json').read_text())
+    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb'}
+    assert [(s['do'], s['handle']) for s in wrote['move']['steps']] == [('model', 1)]
+
+
+def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
+    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
+    # (87) without those cards; the same made-up move under another number is held
+    number_of = {}
+
+    def read(data, number):
+        number_of['now'] = number
+        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0x8c', 'at': 1}] if number != 87 else [], 'steps': []}
+
+    def merge(move, records, manifest):
+        cards = [{'name': 'cloud', 'open_card': True}, {'name': 'spark'}] if number_of['now'] != 56 else [{'name': 'spark'}]
+        return {'format': made.FORMAT, 'move': move, 'files': {'a.ptcl': cards}}
+
+    monkeypatch.setattr(made.lg, 'read', read)
+    monkeypatch.setattr(made, 'merge', merge)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    monkeypatch.setattr(made.points, 'bake', lambda *a: None)
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    numbers = (56, 57, 63, 87)
+    for number in numbers:
+        (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
+    out = tmp_path / 'out'
+    manifest = {'particles': {}, 'models': {}, 'moves': {str(n): {} for n in numbers}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [56, 63, 87]
+    for number in (56, 63, 87):
+        wrote = json.loads((out / 'made' / ('%d.json' % number)).read_text())
+        shown = [(e['name'], e.get('draw')) for e in wrote['files']['a.ptcl']]
+        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else [('cloud', 'none'), ('spark', None)])
+
+
+def test_a_stood_in_move_drops_only_what_is_named_for_it():
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125, 152)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+                                                                        125: ('glint',), 152: ('glint',)}
+
+
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
     # lost in the white light behind it. A plain effect model (a light table only) is not held.
@@ -749,6 +819,25 @@ def test_a_lets_go_pictures_alpha_comes_from_the_channel_its_block_names(tmp_pat
     assert [p[3] for p in out] == [200, 0] and e['picture']['file'] == 'made/pictures/p-r.png' and 'said' not in e
     assert [p[3] for p in lg_laid(tmp_path / 'one', {'_AlphaTexture0Channel': 2})[1]] == [255, 255]
     assert lg_laid(tmp_path / 'own', {'_AlphaTexture0Channel': 0})[0]['picture']['file'] == 'pictures/p.png'
+
+
+def test_a_second_picture_lies_once_on_each_cell_of_the_first(tmp_path):
+    """The card shows one cell of the first picture's sheet and the whole of the second over it: laid once over the sheet it was
+    stretched across the cells, and a soft spot showed cut at every card's edge (Thunderbolt's sparks)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name, alphas in (('p', (100, 100, 100, 100)), ('q', (100, 0))):
+        img = Image.new('RGBA', (len(alphas), 1))
+        for x, alpha in enumerate(alphas):
+            img.putpixel((x, 0), (100, 100, 100, alpha))
+        img.save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name, across: {'file': 'pictures/%s.png' % name, 'across': across, 'down': 1, 'frames': across}
+    for cells, expected in ((2, [200, 100, 200, 100]), (1, [209, 179, 121, 100])):     # one cell: stretched over it, as before
+        e = {'name': 'a', 'said': {'_AlphaTexture1BlendType': 1}, 'picture': one('p', cells), 'pictures': {1: one('q', 1)}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        out = Image.open(tmp_path / e['picture']['file']).convert('RGBA')
+        assert [out.getpixel((x, 0))[3] for x in range(4)] == expected, cells
 
 
 def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):

@@ -315,8 +315,10 @@ def bake(e, words, further, infos, out_dir):
                 picture['second']['join'] = ('add', 'subtract')[min(blends[1], 2) - 1]
             continue
         other, more, layer = held(one, k)
-        layers.append((layer, (one['across'], one['down']), *(min(b, 2) for b in blends)))
-        told.append('%s%s:%d%d' % (other, more, *blends))
+        # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
+        times = (picture.get('across', 1) / one['across'], picture.get('down', 1) / one['down'])
+        layers.append((layer, times, *(min(b, 2) for b in blends)))
+        told.append('%s%s:%d%d' % (other, more, *blends) + ('@%g,%g' % times if times != (1, 1) else ''))
     if not ends and not layers:
         return
     if layers:
@@ -552,6 +554,27 @@ def glint_part(models, held, materials):
             if (m.get('shader') or '').startswith('Fx') and any(slot == 'HighLightTableTex' for slot, *_ in m.get('maps', ())):
                 return True
     return False
+
+
+# Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
+# 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
+# without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# '0x..', that timeline command, which has no name, is left out.
+STAND_INS = {6: ('glint',),             # PAY DAY
+             56: ('0x8c',),             # HYDRO PUMP
+             63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
+             87: ('open',),             # THUNDER: its background clouds
+             125: ('glint',),           # BONE CLUB
+             152: ('glint',),           # CRABHAMMER
+             159: ('black', 'glint')}   # SHARPEN
+
+
+def leave_out(move, models, names):
+    """Takes the models `names` out of `models` and out of the move: their `model` steps and every step on their handles."""
+    handles = {s.get('handle') for s in move['steps'] if s['do'] == 'model' and s['file'] in names}
+    for name in names:
+        models.pop(name, None)
+    move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
 
 
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
@@ -876,10 +899,20 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        stood = STAND_INS.get(number, ())
+        made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
+        if 'open' in stood:         # drawn as nothing, its place kept: a child names its parent by place
+            for emitters in made['files'].values():
+                for e in emitters:
+                    if e.pop('open_card', False):
+                        e['draw'] = 'none'
+        if 'black' in stood:
+            leave_out(made['move'], made['models'], [n for n in made['models']
+                                                     if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
