@@ -142,7 +142,7 @@ pub(super) fn update(
     play.at = Some(at + time.delta_secs() * 60.);
     let frame = at as u32;
     for wave in scene.waves_in(play.heard, frame) {
-        sound.sounds.wave(&super::models::asset_root().join("letsgo_effects/cell").join(wave).to_string_lossy());
+        sound.sounds.wave_at(&super::models::asset_root().join("letsgo_effects/cell").join(wave).to_string_lossy(), firered_native_prototype::sound::SCENE_WAVE_LEVEL);
     }
     play.heard = Some(frame);
     let shot = scene.shot(at);
