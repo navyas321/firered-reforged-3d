@@ -4649,14 +4649,23 @@ mod picture_turn_tests {
         }
     }
 
-    /// Beside Let's Go a house's wall turned from the sun is its lit colour times Shadow_Color in the picture's own values (nearly
-    /// black); multiplied in linear light ours stayed two thirds as light as the front.
+    /// A sign's board in a tree's shadow was almost black where Let's Go's stays brown wood: Shadow_Color was taken to the power 2.2 before
+    /// it was multiplied in, about the colour laid on twice. In the shade a surface is its picture times the material's shadow colour, once.
     #[test]
-    fn a_wall_s_shade_colour_multiplies_the_picture_s_own_values() {
+    fn a_shaded_object_is_its_picture_times_the_materials_shadow_colour_once() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn object_shading(").nth(1).expect("object_shading").split("\n}\n").next().unwrap();
-        // (the lit share is object_lit since the rim rule)
-        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), object_lit(l))"), "{body}");
+        let line = body.lines().find(|l| l.trim_start().starts_with("let base = col * mix(")).expect("the shade line");
+        let tint = line.split("mix(").nth(1).unwrap().split(", vec3<f32>(1.0), object_lit(l))").next().expect("lit by object_lit");
+        // What the shader multiplies the picture by with no light of its own left: the colour, or a `let` of the body's that makes it.
+        let said = body.lines().find_map(|l| l.trim().strip_prefix(&format!("let {tint} = "))).unwrap_or(tint);
+        let power = said.split("vec3<f32>(").nth(1).map_or(1.0, |n| n.split(')').next().unwrap().parse::<f32>().unwrap());
+        assert!(said.contains("lg.shadow.rgb"), "{said}");
+        // A made-up board (0.40, 0.22, 0.08) with the Forest sign's kind of Shadow_Color: shaded it keeps 0.18, 0.27, 0.29 of each.
+        let shaded = [(0.40f32, 0.18f32), (0.22, 0.27), (0.08, 0.29)].map(|(col, shadow)| (col * shadow.powf(power), col * shadow));
+        for (drawn, wanted) in shaded {
+            assert!((drawn - wanted).abs() < 1e-6, "{drawn} for {wanted}: {said}");
+        }
     }
 
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
