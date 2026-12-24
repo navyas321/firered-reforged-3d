@@ -28,9 +28,9 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.0.2: The caves and Victory Road's torches look right, moves show both their colors, and two lost items can be reached again
+### What's new in 2.0.2: Victory Road's torches burn in real flames, the Trainer Card shows its badges in color, and two lost items can be reached again
 
-This release fixes how many places look, among them Victory Road's torches, the light in every cave and Lavender Town's signs. THUNDERBOLT and ten other moves are drawn in both of their colors, and the Trainer Card shows your badges in color with their names. Two items that could not be reached since 2.0.1, the MAX ETHER behind the Power Plant and the TM on Route 12, can be picked up again. The list below is everything that changed since 2.0.1.
+This release fixes how many places look, among them Victory Road's torches, the signs at Pokémon Centers, shops and routes, and the S.S. Anne at Vermilion's pier. The Trainer Card shows your badges in color with their names. Two items that could not be reached since 2.0.1, the MAX ETHER behind the Power Plant and the TM on Route 12, can be picked up again. The list below is everything that changed since 2.0.1.
 
 **Game**
 
@@ -50,7 +50,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
 - The S.S. Anne lies right against Vermilion's pier.
 - Water plants no longer hang over Route 24's bridge.
-- Holes in cave floors are dark openings, no longer framed squares.
+- Holes in cave floors are dark openings.
 - Dirt roads have no straight-edged pale patches.
 - Paths meet the lawn as in Let's Go, without a pale stripe along them.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
