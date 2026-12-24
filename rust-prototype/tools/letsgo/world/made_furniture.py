@@ -32,6 +32,17 @@ IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way
 SIDES = (((0, 1), 0), ((1, 0), 90), ((-1, 0), 270), ((0, -1), 180))      # the open side looked for, and the turn that faces it
 
 
+SIGNS = (0x87, 0x88, 0x91, 0x92)
+
+
+def unstood(asked, planted):
+    """The signs, as (cell, behavior), whose board is not stood: the cell lies in a planter and the same sign has a clear cell beside it,
+    where its board stands. The cell still reads out."""
+    signs = {(tuple(a['cell']), a['behavior']) for a in asked if a['behavior'] in SIGNS}
+    return {((x, z), b) for (x, z), b in signs if (x, z) in planted
+            and any(((x + dx, z + dz), b) in signs and (x + dx, z + dz) not in planted for (dx, dz), _ in SIDES)}
+
+
 def lacking(asked, zone):
     """Of the layers' answers `asked` (dict(cell, behavior)), those with no piece of their kind in the zone on their cell, one a cell."""
     out = {}

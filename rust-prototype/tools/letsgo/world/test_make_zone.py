@@ -3638,6 +3638,23 @@ def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_p
     assert sign['scale'] == [1, 1, 1], 'one sign fits its cell at its own size'
 
 
+def test_a_sign_s_board_is_not_stood_in_a_planter_while_the_cell_beside_keeps_one(tmp_path):
+    """Viridian's Pokemon Center: FireRed's sign is two cells, and one of them fell on Let's Go's flower box: a board stood in it. The sign
+    stands on its clear cell alone; both cells still read (the layers' rows are not touched). A sign of one cell keeps its board."""
+    rows = [dict(cell=[2, 8], behavior=0x87), dict(cell=[3, 8], behavior=0x87), dict(cell=[9, 8], behavior=0x87), dict(cell=[5, 5], behavior=0x86)]
+    assert make_zone.made_furniture.unstood(rows, {(2, 8), (9, 8), (5, 5)}) == {((2, 8), 0x87)}
+    assert make_zone.made_furniture.unstood(rows, {(2, 8), (3, 8)}) == set()      # both planted: nowhere better, they stay
+    (tmp_path / 'pieces').mkdir()
+    for name, material in (('flower', 'flower03_com'), ('bench', 'roadbench')):
+        body = json.dumps(dict(materials=[dict(name=material)])).encode()
+        (tmp_path / 'pieces' / (name + '.glb')).write_bytes(struct.pack('<4sIIII', b'glTF', 2, 20 + len(body), len(body), 0x4E4F534A) + body)
+    scene = [dict(model='pieces/flower.glb', at=[2.5, 0.0, 8.5]), dict(model='pieces/bench.glb', at=[3.5, 0.0, 8.5])]
+    face = lambda name, x, z: (0, [(x, 0, z), (x + 1, 0, z), (x, 0, z + 1)])
+    model = dict(materials=[dict(name='plant01_area02'), dict(name='roadstone01')])
+    faces = [(0, [(6, 0, 4), (7, 0, 4), (6, 0, 5)]), (1, [(1, 0, 1), (2, 0, 1), (1, 0, 2)])]
+    assert make_zone.planted_cells(scene, str(tmp_path), model, faces) == {(2, 8), (6, 4)}
+
+
 def shore_place(**more):
     return dict(zone='p', kind='town', cells=['...', '###', '~~~'], walls=['   ', 'rrr', '   '], heights=[[131] * 3, [131] * 3, [0] * 3], **more)
 
