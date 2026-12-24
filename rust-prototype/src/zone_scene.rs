@@ -1459,9 +1459,19 @@ mod tests {
                 .add_systems(Update, retry_failed_zone_files);
             let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("x.flaky#Scene0");
             let root = app.world_mut().spawn((SceneRoot(scene.clone()), ZonePiece(7), Stood("pallet x".into()))).id();
-            for _ in 0..120 {
+            // The retries are counted on the manual clock, the reads run on the asset server's own threads: the test waits for
+            // what it looks for, however late a loaded machine brings it, then goes on a while to see that nothing more follows.
+            let mut after = 0;
+            for _ in 0..6000 {
                 app.update();
                 std::thread::sleep(std::time::Duration::from_millis(5));
+                let settled = if bad == 2 { matches!(app.world().resource::<AssetServer>().load_state(&scene), LoadState::Loaded) } else { app.world().get::<GivenUp>(root).is_some() };
+                if settled {
+                    after += 1;
+                    if after > 40 {
+                        break;
+                    }
+                }
             }
             assert_eq!(reads.load(SeqCst), reads_wanted, "bad reads: {bad}");
             let state = app.world().resource::<AssetServer>().load_state(&scene);
