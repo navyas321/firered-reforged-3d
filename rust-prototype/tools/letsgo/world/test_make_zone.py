@@ -1785,7 +1785,7 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
     class Doors:
         def doorway(self):
             return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
-    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='route')}, Doors())
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='cave')}, Doors())      # under the sky both sides: none (below)
     assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
                                                              ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
@@ -3008,3 +3008,15 @@ def test_a_place_with_laid_grass_and_a_gate_makes_both(tmp_path, monkeypatch):
     zone = dict(zone='meadow', kind='route', cells=['...'], heights=[[0, 0, 0]])
     make_zone.make_things([('grass', [1, 0]), ('gate', dict(cells=[[2, 0]], make='barrier'))], zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
     assert given == [None]
+
+
+def test_no_doorway_stands_on_a_way_between_two_places_under_the_sky():
+    """Out of doors the dark doorway has no wall round it: from behind it was a white slab in the middle of the route."""
+    zone = dict(zone='isle', kind='route', cells=['.' * 8] * 8, doors=[dict(id='isle:door:0', cells=[[3, 6]], dir='south', to='far'),
+                                                                        dict(id='isle:door:1', cells=[[1, 3]], dir='west', to='cave')])
+
+    class Doors:
+        def doorway(self):
+            return 'pieces/frame.glb', set(), 0.1
+    rows = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='town'), 'cave': dict(kind='cave')}, Doors())[0]
+    assert [r['way'] for r in rows] == ['isle:door:1']
