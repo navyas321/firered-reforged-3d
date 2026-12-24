@@ -193,6 +193,31 @@ fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A made world's json file, parsed once and kept while the file stays as it is (its length and time).
+pub fn kept_json(path: &Path) -> Result<std::sync::Arc<serde_json::Value>, String> {
+    parsed(path).map(std::sync::Arc::new)
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::kept_json;
+
+    /// The crossing's pause: a zone's file asked for again is not parsed again; one that changed is.
+    #[test]
+    fn a_zone_s_file_is_parsed_once_and_again_only_when_it_changes() {
+        let dir = crate::TestPath::new(format!("kept-json-{}", crate::test_run_id()));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let file = dir.join("pallet.json");
+        std::fs::write(&file, r#"{"water": 1}"#).unwrap();
+        let (first, again) = (kept_json(&file).unwrap(), kept_json(&file).unwrap());
+        assert!(std::sync::Arc::ptr_eq(&first, &again), "parsed once");
+        std::fs::write(&file, r#"{"water": 0, "tops": []}"#).unwrap();
+        assert_eq!(kept_json(&file).unwrap()["water"], 0, "a file written anew is read anew");
+        std::fs::remove_file(&file).unwrap();
+        assert!(kept_json(&file).is_err(), "a file that is gone is not answered from what was kept");
+    }
+}
+
 /// How many of the folder's zones the game takes, and the others by their cause.
 pub fn coverage(made: &Made, folder: &Path) -> String {
     let mut causes = std::collections::BTreeMap::<&str, Vec<&str>>::new();
