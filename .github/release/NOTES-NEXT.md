@@ -10,6 +10,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### What you need
 
+- One Island's pier runs to the harbour house without bushes across it.
 - Caves and rooms that Let's Go never had now have walls like its own: rock that leans and rises in steps, real ladders, and full room walls.
 - A Windows PC.
 - Your own files, all optional:

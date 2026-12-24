@@ -3640,6 +3640,14 @@ def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     assert stood(dict(zone, kind='town')) == [(1.5, 0.5, 270)]
 
 
+def test_no_bush_stands_on_a_house_front_at_a_pier_s_head():
+    zone = dict(zone='z', kind='town', width=5, height=2, cells=['~...~', '~###~'], walls=['     ', ' hhh '], heights=[[31] * 5, [31] * 5], floor=['gkkkg', 'ggggg'],
+                floor_kinds={'g': 'grass', 'k': 'plank'})
+    dress = dict(floor={'grass': 'pieces/floor.glb'}, wall='pieces/bush.glb')
+    assert not [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'pieces/bush.glb']
+    assert [p for p in make_zone.dressed(dict(zone, floor=['ggggg'] * 2), dress, ground=False) if p['model'] == 'pieces/bush.glb']
+
+
 def test_a_thing_hung_behind_a_tall_shelf_goes_to_the_nearest_free_column_of_the_same_wall():
     """BUG-893e1a13: behind a fridge or a full-height shelf the map was still inside it."""
     box = lambda top, x: [[(x, 0.0, 2), (x + 1, top, 2), (x + 1, top, 3)]]
