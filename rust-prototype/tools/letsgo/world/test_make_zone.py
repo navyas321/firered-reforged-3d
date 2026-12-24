@@ -2754,19 +2754,40 @@ def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothin
     assert (mx, mz) == (150 / make_zone.UNITS, 50 / make_zone.UNITS)
 
 
-def test_a_forest_of_one_material_gives_a_whole_tree_its_trunk_with_the_leaves_over_it():
-    """Viridian Forest's tree08_01 holds trunks and leaf clusters, none joined: one leaf cluster alone stood on every shut cell of Berry Forest,
-    a dark half cone with no trunk."""
+def fir(x):
+    """[the triangles] of a fir standing at x as Let's Go builds it, in cells: a trunk 0.9 wide and 4.8 high, a skirt 4.4 wide whose low edge is
+    1.4 up, a bough 1.8 wide set 1.2 off the axis, a cap; no two share a corner."""
+    mid = x + 0.45
+    return [[(x, 0, 0), (x + 0.9, 0, 0), (x, 4.8, 0.9)],
+            [(mid - 2.2, 1.4, 0.45), (mid + 2.2, 1.4, 0.45), (mid, 2.4, 0.45)],
+            [(mid + 0.3, 3.5, 0.45), (mid + 2.1, 3.5, 0.45), (mid + 1.2, 3.8, 0.45)],
+            [(mid - 0.35, 4.7, 0.45), (mid + 0.35, 4.7, 0.45), (mid, 5.0, 0.45)]]
+
+
+def as_faces(triangles):
+    return [(0, 0, [3 * n, 3 * n + 1, 3 * n + 2], 0, points) for n, points in enumerate(triangles)]
+
+
+def test_a_forest_of_one_material_gives_a_whole_tree_every_cluster_of_its_own_trunk():
+    """Berry Forest's trees were poles with a tuft: the skirts begin low on the trunk and reach 2.5 cells out, and only a cluster within 1.3 of the
+    trunk and over its middle was kept (7 of the fir's 26). A leaf cluster is its nearest trunk's, whole."""
     u = make_zone.UNITS
-    trunk = [(0, 0, 0), (0.5 * u, 0, 0), (0, 5 * u, 0)]
-    leaf = lambda x, y: [(x * u, y * u, 0), ((x + 1) * u, y * u, 0), (x * u, y * u, u)]
-    points = trunk + leaf(-0.2, 4.5) + leaf(-0.3, 0.2) + leaf(20, 1) + leaf(30, 1)      # over the trunk; at its foot; two bushes far off
+    bush = [[(30, 1, 0), (31, 1, 0), (30, 2, 0)]]
+    points = [tuple(c * u for c in p) for face in fir(0) + fir(8) + bush for p in face]
     data = b''.join(struct.pack('<3f', *p) for p in points)
     mesh_ = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data, polys=[dict(material=0, faces=list(range(len(points))))])
     model = dict(textures=[], materials=[dict(name='leaf', maps=[])], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh_])
     tree, (mx, mz), low = make_zone.one_tree(model, 'leaf', 'leaf')
-    assert tree['meshes'][0]['polys'][0]['faces'] == [0, 1, 2, 3, 4, 5] and low == 0
-    assert (mx, mz) == (0.25, 0)
+    assert tree['meshes'][0]['polys'][0]['faces'] == list(range(12)) and tree['whole'] and low == 0
+    assert (mx, mz) == pytest.approx((0.45, 0.45))
+
+
+def test_a_trunk_with_no_leaf_low_on_it_is_not_taken():
+    trunk, skirt, _, cap = fir(0)
+    assert make_zone.whole_tree(as_faces([trunk, cap])) is None
+    skirt = [(x, 0.3 * 4.8, z) for x, _, z in skirt]
+    faces, mx, _ = make_zone.whole_tree(as_faces([trunk, cap, skirt]))
+    assert len(faces) == 3 and mx == pytest.approx(0.45)
 
 
 def test_a_tree_alone_is_cut_where_its_crown_stands():
@@ -3949,3 +3970,80 @@ def test_a_stair_is_as_wide_as_its_flight(monkeypatch):
         a, b, middle = map(float, piece['model'].split())
         spans.append((round(piece['at'][0] + a - middle, 4), round(piece['at'][0] + b - middle, 4)))
     assert sorted(spans) == [(0.0, 1.0), (1.0, 2.0)], spans
+
+
+@pytest.mark.parametrize('trunk, crown, big', [('leaf', 'leaf', True), ('trunk', 'crown', False)])
+def test_a_forest_of_one_material_cuts_one_tree_in_two_sizes(tmp_path, monkeypatch, trunk, crown, big):
+    """A small fir 1.5 cells wide and a big one 3.5 wide from the same cut; a dress of two materials keeps the one size."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        entry = dict(json.load(f)['kinds']['forest'], tree=dict(trunk=trunk, crown=crown))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / (entry['from'] + '.json')).write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['forest'], kinds=dict(forest=entry))))
+    model = dict(materials=[dict(name=n, maps=[], values={}) for n in (entry['floor'], trunk, crown)], textures=[])
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (repr(built).encode(), []))
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    monkeypatch.setattr(make_zone, 'one_tree', lambda *a: (dict(whole=True), (0, 0), 1.0))
+    monkeypatch.setattr(make_zone, 'footprint', lambda tree: 4.7)
+    dress, _ = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'forest')
+    assert dress['wall_scale'] == round(1.5 / 4.7, 4) and dress['wall_lift'] == round(-1.0 * dress['wall_scale'], 4)
+    if big:
+        assert dress['wall_big'] == dict(scale=round(3.5 / 4.7, 4), lift=round(-1.0 * round(3.5 / 4.7, 4), 4))
+    else:
+        assert 'wall_big' not in dress
+
+
+def forest_stood(rows):
+    """(the cells with a big tree, the cells with a small one) of a place drawn as rows: '#' a tree cell, '.' open."""
+    zone = dict(cells=[r for r in rows], walls=[''.join('t' if c == '#' else ' ' for c in r) for r in rows])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.3, wall_lift=0.0, wall_big=dict(scale=0.7, lift=0.0))
+    stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    assert {p['scale'][0] for p in stood} <= {0.3, 0.7}
+    return tuple(sorted((int(p['at'][0]), int(p['at'][2])) for p in stood if p['scale'][0] == s) for s in (0.7, 0.3))
+
+
+def test_a_wide_wood_stands_big_firs_and_a_thin_one_small():
+    assert forest_stood(['.###.'] * 9) == ([(2, 0), (2, 3), (2, 6), (2, 8)], [])
+    big, small = forest_stood(['.##.'] * 4)
+    assert big == [] and len(small) == 8
+
+
+def test_every_tree_cell_holds_a_trunk_or_stands_beside_a_big_one():
+    rows = ['............',
+            '.#####......',
+            '.#####...#..',
+            '.#####......',
+            '.#####......',
+            '.#####......',
+            '............',
+            '.#..........',
+            '.#..........',
+            '.#..........',
+            '.######.....',
+            '............']
+    big, small = forest_stood(rows)
+    tree = {(x, z) for z, r in enumerate(rows) for x, c in enumerate(r) if c == '#'}
+    near = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1
+    assert big and small and (9, 2) in small
+    assert all(c in big or c in small or any(near(c, b) for b in big) for c in tree), 'every tree cell is filled'
+    assert all((b[0] + dx, b[1] + dz) in tree for b in big for dx in (-1, 0, 1) for dz in (-1, 0, 1)), 'no big crown leans over a walk'
+    assert not any(a != b and near(a, b) for a in big for b in big)
+
+
+def test_the_forests_setup_row_names_every_place_of_a_kind_cut_from_one_material():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    row = os.path.join(os.path.dirname(make_zone.DRESS), '..', '..', '..', '..', 'installer', 'recipes', 'letsgo_world', 'forest-trees.json')
+    with open(row, encoding='utf-8') as f:
+        areas = json.load(f)['areas']
+    firs = {k for k, v in table['kinds'].items() if 'tree' in v and v['tree']['trunk'] == v['tree']['crown']}
+    assert sorted(areas) == sorted(place for place, kind in table['places'].items() if kind in firs)

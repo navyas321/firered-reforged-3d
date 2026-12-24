@@ -46,6 +46,8 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
 - People walking out of a door or up to someone during a scene stay on the floor.
+- People in scenes walk round whoever stands in their way.
+- The rock barrier on Victory Road's first floor can no longer be walked round.
 - In Bill's cottage the two machines light up, open and pass the ball along again.
 
 **Maps and story**
