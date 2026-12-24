@@ -12,7 +12,8 @@ STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "own-scenes.json")
 TOGETHER = (("MEW_TRUCK", "MEW_SWITCH"), ("GF_REMAKER",))
 DESK = "OBJ_EVENT_GFX_REMAKER_DESK"
-PUSHED = "OwnScene_MewTruck"  # one thing in several parts: their cells keep FireRed's offsets
+PUSHED = "OwnScene_MewTruck"
+TRUCK_GROUND = [(0, 0), (1, 0), (2, 0)]  # FireRed's truck: three cells long from the cell its object stands on  # one thing in several parts: their cells keep FireRed's offsets
 
 
 def plan_cell(known, at):
@@ -111,6 +112,7 @@ def lay_place(people, place, layer, zone, arrivals):
         first = group[0]
         start = plan_cell(known, tuple(first["at"])) or min(seen or {(0, 0)})
         off = [(p["at"][0] - first["at"][0], p["at"][1] - first["at"][1]) for p in group]
+        ground = TRUCK_GROUND if first["script"] == PUSHED else []  # what the truck's own picture covers, shut as FireRed's is
         # our own desk is a desk of the zone's own: its parts on the desk, the one who sits at it on the floor beside, as in FireRed
         desk = {tuple(c) for f in zone.get("furniture", []) if "desk" in f["name"] for c in f["cells"]} - {tuple(v) for v in layer.get("cells", {}).values()} - stood
         on = [p["kind"] == DESK for p in group]
@@ -118,9 +120,9 @@ def lay_place(people, place, layer, zone, arrivals):
             fits = lambda b: _at_desk([(b[0] + dx, b[1] + dz) for dx, dz in off], on, desk, seen, taken | stood)
         else:
             # one STRENGTH pushes east (the dock's truck) has free floor behind it, where RED stands to push
-            behind = [(-1, 0)] if first["script"] == PUSHED else []
+            behind = [(-1, 0)] if ground else []
             fits = lambda b: (all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in behind)
-                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off}), seen, taken, stood))
+                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off + ground}), seen, taken, stood))
         everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
         base = next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
         for p, (dx, dz) in zip(group, off):
@@ -128,6 +130,9 @@ def lay_place(people, place, layer, zone, arrivals):
                 left[p["local_id"]] = start  # keeps the game's own guess
                 continue
             layer.setdefault("cells", {})["npc:%d" % p["local_id"]] = [base[0] + dx, base[1] + dz]
+            stood.add((base[0] + dx, base[1] + dz))
+        for dx, dz in ground[1:] if base is not None else []:
+            layer.setdefault("blocked", []).append({"cell": [base[0] + dx, base[1] + dz], "what": "truck"})
             stood.add((base[0] + dx, base[1] + dz))
     return left
 
