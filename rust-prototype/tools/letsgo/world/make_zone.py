@@ -793,6 +793,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
                        and (soft_card(os.path.join(pictures.texdir, first + '.png')) or shade_picture(os.path.join(pictures.texdir, first + '.png')))):
             out['alphaMode'] = 'BLEND'
+            if shader.startswith('FieldObjectShader') and first and shade_picture(os.path.join(pictures.texdir, first + '.png')):
+                lg['shade'] = 1
         elif mask:
             out['alphaMode'] = 'MASK'
             # the game's own height for a cut (letsgo_material: the file's discard value between 0.35 and 0.6)
@@ -903,7 +905,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
-            turns = v_from_bottom and not game_turns(j['materials'][material(index, first)])
+            worn_here = j['materials'][material(index, first)]
+            turns = v_from_bottom and not game_turns(worn_here)
+            # A shade over a room is read as its picture is stored (Viridian Gym's darkness stood solid black over the player, where Let's Go
+            # shows him whole): its V is written turned, which the game's own turn takes back.
+            if worn_here.get('extras', {}).get('lg', {}).get('shade'):
+                turns = game_turns(worn_here)
             attributes = dict(POSITION=acc([tuple(pos[v][c] + normals[v][c] * out_by + (lift if c == 1 else 0.0) - off[c] for c in range(3)) for v in order],
                                            3, target=34962, minmax=True),
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
@@ -1719,6 +1726,9 @@ def computer(pieces, x, z, floor, turn=0, beside=None):
     return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
+SIGN = 0x87      # FireRed's behaviour of a sign that is read (made_furniture.FROM: its board)
+
+
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
     or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
@@ -1733,6 +1743,11 @@ def asked_of(world, zone):
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
+    # A shut cell where FireRed's sign stands is that sign's (Vermilion's gym sign stood as a full fir): Pallet's signboard, nothing else.
+    signs = {tuple(cell) for name, cell in layer.get('cells', {}).items() if name.startswith('sign')}
+    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs}
+    answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
+    shut = [b for b in shut if tuple(b['cell']) not in boards]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
