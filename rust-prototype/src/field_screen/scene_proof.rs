@@ -182,6 +182,10 @@ fn still_the_player_s<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, wa
 fn of_start_map<'a>(people: &'a [(u16, Cell)], map: &str, start: &str) -> &'a [(u16, Cell)] {
     if map == start { people } else { &[] }
 }
+/// The player's cell the facts are asked of: they are the start map's, so after a warp it is the last one he stood on there.
+fn players_cell(map: &str, start: &str, now: Cell, last: Option<Cell>) -> Cell {
+    if map == start { now } else { last.unwrap_or(now) }
+}
 /// Who stands on the cell of a bad step, on which map: what the fault's own line does not say.
 fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) -> String {
     let on: Vec<u16> = here.iter().filter(|p| p.0 != who && p.1 == to).map(|p| p.0).collect();
@@ -536,7 +540,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 return End::Failed(why);
             }
             let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
-            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), of_start_map(&people, &sim.game.map, &stood_at.0), sim.game.position);
+            let off = unheld(&still_the_player_s(left.iter(), stood_last.unwrap_or(sim.game.position), walked), of_start_map(&people, &sim.game.map, &stood_at.0), players_cell(&sim.game.map, &stood_at.0, sim.game.position, stood_last));
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
@@ -916,10 +920,17 @@ fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
     assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
 }
 #[test]
-fn a_puzzle_walk_is_played_with_repel_on() {
+fn nobody_stops_a_puzzle_walk() {
     let mut events = firered_native_prototype::core::Events::default();
-    keep_wild_off(&mut events);
+    clear_the_road(&mut events);
     assert_eq!(events.var_get(0x4020).ok(), Some(9999));
+    assert!(events.flag_get(0x500) && events.flag_get(0x7FF) && !events.flag_get(0x800));
+}
+#[test]
+fn after_a_warp_the_player_is_asked_where_he_left_the_start_s_map() {
+    assert_eq!(players_cell("pallet", "pallet", Cell(1, 1), Some(Cell(2, 2))), Cell(1, 1));
+    assert_eq!(players_cell("lab", "pallet", Cell(10, 14), Some(Cell(2, 2))), Cell(2, 2));
+    assert_eq!(players_cell("lab", "pallet", Cell(10, 14), None), Cell(10, 14));
 }
 #[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
@@ -1102,10 +1113,14 @@ fn pushed(before: Option<u16>, now: Option<u16>) -> bool {
 fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
     ahead == 1 && here != 1 && !mounted
 }
-/// FireRed's REPEL count for the whole of a walk (VAR_REPEL_STEP_COUNT), the party's lead above every wild one: a wild battle met on a
-/// step ended the walk's line, its other presses were dropped and every later line began short.
-fn keep_wild_off(events: &mut firered_native_prototype::core::Events) {
+/// Nobody stops a puzzle walk on its way: FireRed's REPEL count for the whole of it (VAR_REPEL_STEP_COUNT, the party's lead above every
+/// wild one) and every trainer beaten (their flags, 0x500 to 0x7FF). A battle met on a step ended the walk's line, its other presses were
+/// dropped and every later line began short.
+fn clear_the_road(events: &mut firered_native_prototype::core::Events) {
     events.var_set(0x4020, 9999).unwrap();
+    for trainer in 0x500..0x800 {
+        events.flag_set(trainer);
+    }
 }
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
@@ -1113,7 +1128,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         Ok(stood) => stood,
         Err(end) => return end,
     };
-    keep_wild_off(&mut app.world_mut().resource_mut::<Session>().state.events);
+    clear_the_road(&mut app.world_mut().resource_mut::<Session>().state.events);
     let before = events(&app);
     let place = |app: &App| {
         let game = &app.world().resource::<Simulation>().game;
@@ -1153,7 +1168,10 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         // (SURF is asked for at the water's edge: A, yes, and he is on it, which is the recipe's one press)
                         if matches!(line, Line::Walk(..)) && at_the_water(there.elevation(from.1), there.elevation(ahead), sim.game.mount.is_some()) {
                             key(&mut app, None, true, false);
+                            let asked_for = app.world().resource::<Field>().active() || app.world().resource::<Simulation>().game.dialogue.is_some();
                             settled(&mut app);
+                            println!("PROOF SURF {spec} line {} | the A asked {asked_for} | mounted {} | now {:?}", number + 1,
+                                app.world().resource::<Simulation>().game.mount.is_some(), place(&app).1);
                             if place(&app) != from {
                                 continue;
                             }
