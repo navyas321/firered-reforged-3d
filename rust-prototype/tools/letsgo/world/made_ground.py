@@ -5,6 +5,7 @@ import math
 import struct
 
 import added_cells
+import made_ice
 
 UNITS = 100.0
 BED = 0.4      # cells: how far under the water's height its bed lies
@@ -173,6 +174,19 @@ def faces(zone, tops):
                 pieces = [(x + a / 2, z + b / 2, x + a / 2 + 0.5, z + b / 2 + 0.5, half[2 * x + a, 2 * z + b]) for b in (0, 1) for a in (0, 1)]
             for x0, z0, x1, z1, (h, role) in pieces:
                 add(role, (x0, h, z0), (x0, h, z1), (x1, h, z1), (x1, h, z0))
+
+    # frost along every side where a cell of ice meets one that is none
+    iced = lambda x, z: 0 <= x < across and 0 <= z < down and half[2 * x, 2 * z][1] in ('ice', 'thin_ice')
+    wide = made_ice.FROST
+    for z in range(down):
+        for x in range(across):
+            if not iced(x, z):
+                continue
+            up = round(half[2 * x, 2 * z][0] + 0.004, 4)
+            for (dx, dz), (x0, z0, x1, z1) in (((0, -1), (x, z, x + 1, z + wide)), ((0, 1), (x, z + 1 - wide, x + 1, z + 1)),
+                                               ((-1, 0), (x, z, x + wide, z + 1)), ((1, 0), (x + 1 - wide, z, x + 1, z + 1))):
+                if not iced(x + dx, z + dz):
+                    add('frost', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
 
     for s in sides(zone, tops, half):
         line, first, last = s['line'], s['start'], s['start'] + s['length']

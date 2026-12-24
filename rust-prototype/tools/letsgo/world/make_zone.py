@@ -34,6 +34,7 @@ import goes_on  # noqa: E402
 import import_letsgo_pokemon  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
 import made_buildings  # noqa: E402
+import made_ice  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_helpers  # noqa: E402
@@ -59,7 +60,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 1      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 2      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1192,7 +1193,7 @@ class Pieces:
         """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
         key = ('by rule', kind) if length == 1 else ('by rule', kind, length)
         if key not in self.made:
-            shape, settings, folder = made_gates.own(kind, length)
+            shape, settings, folder = made_ice.own(kind) if kind == 'ice_cracked' else made_gates.own(kind, length)
             data, _ = zone_glb(shape, settings, Pictures(self.world, folder), 'piece', {'piece': (0, 0, 1, 1)})
             shutil.rmtree(folder, ignore_errors=True)
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
@@ -2433,7 +2434,7 @@ def kind_ground(romfs, world, work, entry, table):
                 if found is not None and sheet:
                     made, made_settings, folder_ = made_land.ice_sheet(settings[found], texdir, print)
                     donor = (made, made_settings, Pictures(world, folder_))
-                    out.append((donor, {role: (0, None, 1.0) for role in ('ice', 'thin_ice')}))
+                    out.append((donor, {'ice': (0, None, made_ice.REPEAT), 'thin_ice': (0, None, made_ice.REPEAT), 'frost': (1, None, 1.0)}))
                     let_go(source)
                     break
             if found is None:
@@ -2513,7 +2514,7 @@ def ground_of_place(world, zone, dress, under=()):
     plain = chosen.get('ground')
     by_donor = {}
     for role in shapes:
-        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore') else None)      # a kind with no row of its own wears the floor
+        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore', 'frost') else None)      # a kind with no row of its own wears the floor
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     for donor, wear in by_donor.values():
@@ -2524,7 +2525,7 @@ def ground_of_place(world, zone, dress, under=()):
 
 
 def cell_things(zone, pieces):
-    """(pieces, `shown` rows, files) of an added place's cells that are more than ground: a ladder's opening, a pit, thin ice's three states
+    """(pieces, `shown` rows, files) of an added place's cells that are more than ground: a ladder's opening, a pit, thin ice's states
     (the game shows the row its cell's ice is in)."""
     placed_, shown, files = [], [], set()
     kinds = zone.get('floor_kinds', {})
@@ -2543,7 +2544,7 @@ def cell_things(zone, pieces):
                 placed_.append(stand({'ladder': 'ladder_down', 'ladder_up': 'ladder_up', 'pit': 'floor_hole'}[kind], x, z))
             elif kind == 'thin_ice':
                 shown += [stand(piece, x, z, shown_when=[dict(cell=[x, z], ice=state)])
-                          for piece, state in (('ice_whole', 'whole'), ('ice_cracked', 'cracked'), ('floor_hole', 'broken'))]
+                          for piece, state in (('ice_cracked', 'cracked'), ('floor_hole', 'broken'))]      # whole: the sheet itself
     return placed_, shown, files
 
 

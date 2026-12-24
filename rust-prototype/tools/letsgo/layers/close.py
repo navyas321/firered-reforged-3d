@@ -350,6 +350,8 @@ def widen_one(case):
         if ident in case["people"] or ident in case.get("under", {}) or ident.startswith(("trigger", "warp")):
             continue
         at = tuple(layer["cells"][ident])
+        if not _touches(at, case["floor"]) and _touches(at, case.get("water", set())):
+            continue  # out at sea, no floor beside it: taken from the water where it lies, never carried ashore
         own = [i for i, g in enumerate(members) if set(g) & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
         if ident.startswith(("sign:", "hidden:")) and len(own) > 1 and not all(_touches(at, regions[i]) for i in own):
