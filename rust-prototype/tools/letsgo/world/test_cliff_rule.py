@@ -1,5 +1,8 @@
 """The open-air cliff rule of an added town or route: rock is the side of a height step, a flight climbs half a cell a cell."""
+import struct
+
 import added_cells
+import made_edges
 import made_ground
 from test_added_cells import STAIRS, place, zone
 
@@ -57,3 +60,42 @@ def test_an_open_air_flight_is_a_slope_half_a_cell_a_cell():
     assert not {'stairs', 'nose'} & set(faces)
     at_line = lambda z: {p[1] for q in faces['grass'] for p in q if p[2] == z}
     assert [at_line(z) for z in (1, 2, 3)] == [{1.31}, {0.81}, {0.31}]
+
+
+def two_courses():
+    """A made-up cliff of two courses of one cell, south faces over six cells: each leans from z 2.4 at its foot to 2.0 at its top, the upper
+    one set back to z 1.6. Its own material, the `edge_` layer over it, and another cliff's that is not asked for."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+
+    def mesh(material, low, foot_z, top_z):
+        points = []
+        for i in range(6):
+            a, b, c, d = (i, low, foot_z), (i + 1, low, foot_z), (i + 1, low + 1, top_z), (i, low + 1, top_z)
+            points += [a, b, c, a, c, d]
+        data = b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in points)
+        return dict(polys=[dict(material=material, faces=list(range(len(points))))], attrs=attrs, data=data)
+    meshes = [mesh(0, 0, 2.4, 2.0), mesh(1, 0, 2.45, 2.05), mesh(0, 1, 2.0, 1.6), mesh(2, 0, 3.4, 3.0)]
+    materials = [dict(name=n, shader='FieldObjectShader') for n in ('cliff03_com', 'edge_cliff03_com', 'cliff01_com')]
+    bone = dict(name='part', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
+    return dict(materials=materials, bones=[bone], groups=[dict(bone=0, mesh=i) for i in range(4)], meshes=meshes)
+
+
+placed = lambda bone, v, direction=False: tuple(v) if direction else tuple(c / 100 for c in v)
+kept = lambda cut: [(p['material'], tuple(round(c / 100, 3) for c in struct.unpack_from('<3f', m['data'], 24 * v))) for m in cut['meshes'] for p in m['polys'] for v in p['faces']]
+
+
+def test_a_course_cut_is_one_course_high():
+    (cut, at), = made_edges.course(two_courses(), placed, 'cliff03_com', 2, 1, 1.0)
+    ys = [p[1] for _, p in kept(cut)]
+    assert cut['height'] == 1.0 and min(ys) == at[1] == 0 and max(ys) == 1.0      # its lip is in it, nothing of the course above
+    assert abs(at[2] - 2.025) < 0.01      # stood by its top line
+
+
+def test_a_course_cut_carries_its_edge_layer():
+    (cut, _), = made_edges.course(two_courses(), placed, 'cliff03_com', 2, 1, 1.0)
+    assert {m for m, _ in kept(cut)} == {0, 1}
+
+
+def test_the_water_wall_is_cut_upright():
+    (cut, at), = made_edges.upright(two_courses(), placed, 'cliff03_com', 2, 1, 1.0)
+    assert abs(at[2] - 2.225) < 0.01 and cut['height'] == 1.0      # by the line of its own faces, not by its top's
