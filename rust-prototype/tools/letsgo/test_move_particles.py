@@ -874,3 +874,11 @@ def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
     assert of(2, 0) == of(2, 1) == 2.0
     assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
 
+
+
+def test_a_meshs_spin_about_its_other_two_axes_is_read():
+    # PAY DAY's coin: 0.0873 a frame about x, y and z, by chance 0.1396 either way; only z was read, so no coin ever tumbled.
+    floats = [(0x720, 0.0873), (0x724, 0.0873), (0x728, 0.0873), (0x730, 0.1396), (0x734, 0.1396), (0x738, 0.1396)]
+    e = lg_particles.emitter('koban', block(floats=floats))
+    assert [[round(v, 4) for v in axis] for axis in e['spin_across']] == [[0.0873, 0.1396], [0.0873, 0.1396]]
+    assert 'spin_across' not in lg_particles.emitter('card', block(floats=[(0x728, 0.0873)]))
