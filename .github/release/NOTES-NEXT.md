@@ -38,6 +38,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - Nine more moves are drawn from Let's Go's own files: SUPERSONIC, TOXIC, REST, CALM MIND, FLARE BLITZ, AQUA JET, CLEAR SMOG, SCALD and THUNDER WAVE.
+- During a move that has no camera cut of its own, the battle is seen from its wide view, so the whole move is in sight.
 - The opening film plays when the game starts and a button skips it.
 - A battle without a 3D stage no longer shows test wording.
 - Battles in caves are no longer dimmed.
@@ -45,6 +46,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
 - People walking out of a door or up to someone during a scene stay on the floor.
+- In Bill's cottage the two machines light up, open and pass the ball along again.
 
 **Maps and story**
 
