@@ -194,6 +194,8 @@ enum Line {
     Wait(u32),
     /// An item used, as the BAG's USE uses it (`use ITEM_SUPER_ROD`).
     Use(String),
+    /// An item the game must refuse here (`refused ITEM_BICYCLE`: nobody gets off on the Cycling Road).
+    Refused(String),
     Save,
 }
 
@@ -245,7 +247,7 @@ fn said(app: &App) -> Option<&str> {
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
 fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
     let mut game = Game::new_game(&on.world, &on.intro);
-    let session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
+    let mut session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
         Ok(session) => session,
         Err(e) => return Err(End::NotJudged(format!("the state does not load: {e}"))),
     };
@@ -253,6 +255,17 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     // (an arrival stands in its doorway, which is no floor)
     if game.surf.is_none() && !map.terrain_walkable(game.position) && !map.warps.iter().any(|w| w.at == game.position) {
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
+    }
+    // (an egg waiting at the Day Care, check C04: the party's first two are left there and the egg's number drawn, as the game keeps it)
+    if egg_waits(spec) {
+        let data = session.data.clone();
+        for _ in 0..2 {
+            if let Err(e) = firered_native_prototype::breeding::store(&data, &mut session.state, 0) {
+                return Err(End::NotJudged(format!("the Day Care does not take them: {e}")));
+            }
+        }
+        session.state.day_care.offspring = 0x1234;
+        session.state.events.flag_set(firered_native_prototype::breeding::FLAG_PENDING_DAYCARE_EGG);
     }
     // The rig's own app with the scene's world, game and state in it.
     let (mut app, dir) = rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]);
@@ -267,6 +280,13 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         sim.game = game;
     }
     Ok((app, dir))
+}
+
+/// The scene `spec` names (its list, then #its id) asks for an egg waiting at the Day Care (`"egg_waiting": true`).
+fn egg_waits(spec: &str) -> bool {
+    let Some((path, id)) = spec.split_once('#') else { return false };
+    let list: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    list["scenes"][id]["egg_waiting"].as_bool() == Some(true)
 }
 
 fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
@@ -442,6 +462,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
                 let there = sim.world.map(map);
                 let person = field.actors.actors.iter().find(|a| a.present && a.at == ahead).map_or("nobody", |a| a.object.script.as_str());
+                // (what the files cannot show of it: the heights, the step box ahead, the line's own cell to step from, who stands near)
+                let state = &app.world().resource::<Session>().state;
+                let elevation = sim.game.elevation;
+                let data = field.actor_data.maps.get(map.as_str());
+                let boxed = data.map(|m| match m.coord_at(ahead, elevation, state) { Ok(Some(_)) => "one in force", Ok(None) => "none in force", Err(_) => "one the game cannot run" });
+                let line = field.line_map(map).map(|m| m.line_step(*from, *way, elevation, state, &|c| there.terrain_walkable(c)).map_err(|e| e.to_string()));
+                let near: Vec<String> = field.actors.actors.iter().filter(|a| a.present && (a.at.0 - from.0).abs() + (a.at.1 - from.1).abs() <= 3)
+                    .map(|a| format!("{}@{},{}{}", a.object.script, a.at.0, a.at.1, if a.visible { "" } else { " unseen" })).collect();
+                println!("PROOF NOTHING {spec} | heights player {elevation}, from {}, ahead {} | step box ahead: {boxed:?} | line: {line:?} | near: {near:?}", there.elevation(*from), there.elevation(ahead));
                 return End::Failed(format!("nothing started ({map} {},{} facing {},{}; ahead {}, {person}; ended {},{})", from.0, from.1, way.0, way.1,
                     if there.terrain_walkable(ahead) { "floor" } else { "no floor" }, sim.game.position.0, sim.game.position.1));
             }
@@ -870,6 +899,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("talk") => Line::Talk,
             Some("wait") => Line::Wait(count(words.get(1))?),
             Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
+            Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
@@ -996,6 +1026,11 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Refused(ref item) => {
+                if used(&mut app, item).is_ok() {
+                    return End::Failed(format!("line {}: {item} was not refused", number + 1));
+                }
+            }
             Line::Use(ref item) => {
                 if let Err(why) = used(&mut app, item) {
                     return End::Failed(format!("line {}: {why}", number + 1));
@@ -1333,6 +1368,25 @@ fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
         let _ = std::fs::remove_file(list);
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The owner's checks as scenes: C04, the Day Care man hands over a waiting egg; C19, on the Cycling Road nobody gets off the BICYCLE.
+#[test]
+fn the_owner_s_egg_and_cycling_road_checks_are_scenes() {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-owner-checks-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {
+        "c04-egg": {"about": "four_island: DaycareMan (press A)", "egg_waiting": true, "starter": "CHARMANDER",
+            "party": [{"species": "SPECIES_DITTO", "level": 30}, {"species": "SPECIES_PIDGEY", "level": 30}, {"species": "SPECIES_CHARIZARD", "level": 70}],
+            "place": {"map": "four_island", "cell": [16, 14], "facing": [0, -1]}, "steps": [{"beat": "C04", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]]}]},
+        "c19-cycling-road": {"about": "the Cycling Road", "starter": "CHARMANDER", "party": [{"species": "SPECIES_CHARIZARD", "level": 70}],
+            "place": {"map": "route17", "cell": [12, 20], "facing": [0, 1]},
+            "steps": [{"beat": "C19", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_ON_CYCLING_ROAD", "0x830"]], "items": [["ITEM_BICYCLE", 1]]}]}}}"#).unwrap();
+    let on = ground(None);
+    let egg = play(&format!("{}#c04-egg", list.display()), "four_island: DaycareMan (press A)", &[], &on);
+    let road = walk(&format!("{}#c19-cycling-road", list.display()), &bot_lines("use ITEM_BICYCLE\nwalk down 3\nrefused ITEM_BICYCLE\nwalk up 2\n").unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(egg, End::Ran(_)), "C04: {egg:?}");
+    assert!(matches!(road, End::Ran(_)), "C19: {road:?}");
 }
 
 /// A talk with a thing on the wall (a statue, a computer): the player stands before it, facing it as FireRed asks.
