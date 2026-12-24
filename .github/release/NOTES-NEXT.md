@@ -66,6 +66,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The Pokémon Center on One Island and the lobby of the Trainer Tower have their healing machine.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
 - Berry Forest and Pattern Bush have whole fir trees, where bare black trunks stood.
+- The Sevii Islands' rock steps run in straight lines, and their stairs are only as wide as the way up.
 - Cerulean Cave's second floor is in the game again.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
