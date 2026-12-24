@@ -860,7 +860,7 @@ def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
 
 def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_path):
     """A mesh whose two pictures slide apart cannot be joined into one: the player joins them, so the record says how (the second's alpha
-    added or taken away). A colour that does not multiply still holds the move; a third picture is not worn, as before."""
+    added or taken away, and its colour's the same way, D-1699); a third picture is not worn, as before."""
     from PIL import Image
     os.makedirs(tmp_path / 'pictures')
     for name in ('p', 'q', 'r'):
@@ -871,12 +871,13 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     def laid(said):
         e = {'name': 'a', 'mesh': {}, 'said': said, 'picture': {**one('p'), 'frames': 1, 'second': one('q')}, 'pictures': {1: one('q'), 2: one('r')}}
         made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
-        return e['picture']['second'].get('join'), e.get('sliding_join', False)
+        return e['picture']['second'].get('join'), e['picture']['second'].get('colour_join')
 
-    assert laid({'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1, '_ColorTexture2BlendType': 1}) == ('add', False)
-    assert laid({'_AlphaTexture1BlendType': 2}) == ('subtract', False)
-    assert laid({'_AlphaTexture1BlendType': 0}) == (None, False)
-    assert laid({'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}) == (None, True)
+    assert laid({'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1, '_ColorTexture2BlendType': 1}) == ('add', None)
+    assert laid({'_AlphaTexture1BlendType': 2}) == ('subtract', None)
+    assert laid({'_AlphaTexture1BlendType': 0}) == (None, None)
+    assert laid({'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}) == ('add', 'add')
+    assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
 
 
 def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):

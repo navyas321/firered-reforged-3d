@@ -308,11 +308,10 @@ def bake(e, words, further, infos, out_dir):
         one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
         if not one or not any('BlendType' in name for name in words):
             continue
-        if sliding:     # the player joins the two it wears: the second's alpha may be added or taken away; a third is not worn
-            if k == 1 and blends[0]:
-                e['sliding_join'] = True
-            elif k == 1 and blends[1]:
-                picture['second']['join'] = ('add', 'subtract')[min(blends[1], 2) - 1]
+        if sliding:     # the player joins the two it wears: the second's colour and alpha may be added or taken away; a third is not worn
+            for key, blend in (('colour_join', blends[0]), ('join', blends[1])):
+                if k == 1 and blend:
+                    picture['second'][key] = ('add', 'subtract')[min(blend, 2) - 1]
             continue
         other, more, layer = held(one, k)
         # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
@@ -622,8 +621,6 @@ def lacks(move, files, models, states=None, black=False, unshaded=False, glintin
                 out.add('a mesh whose picture tiles')
             if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
                 out.add('a sliding mesh of that blend')
-            if e.get('sliding_join'):
-                out.add('a sliding mesh of that join')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')

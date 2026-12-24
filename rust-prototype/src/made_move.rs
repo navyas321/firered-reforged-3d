@@ -158,12 +158,24 @@ pub struct Picture {
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
     #[serde(default)]
     pub join: String,
+    /// The same of its colour.
+    #[serde(default)]
+    pub colour_join: String,
 }
 
 impl Picture {
     /// How the shader joins the second picture's alpha to the first's: 0 multiplied, 1 added, 2 taken away.
     pub fn joined(&self) -> f32 {
-        match self.join.as_str() {
+        Self::way(&self.join)
+    }
+
+    /// The same of its colour.
+    pub fn joined_colour(&self) -> f32 {
+        Self::way(&self.colour_join)
+    }
+
+    fn way(join: &str) -> f32 {
+        match join {
             "add" => 1.,
             "subtract" => 2.,
             _ => 0.,

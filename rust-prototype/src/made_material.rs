@@ -53,6 +53,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (p.join.x > 0.5) {
         t.a = min(one.a + two.a, 1.0);
     }
+    // y: the colour's own join, the same three ways.
+    if (p.join.y > 1.5) {
+        t = vec4<f32>(max(one.rgb - two.rgb, vec3<f32>(0.0)), t.a);
+    } else if (p.join.y > 0.5) {
+        t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);
+    }
     // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
     var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
     if (p.added.y > 1.5) {
@@ -101,7 +107,7 @@ pub(super) struct Particle {
     pub over: Vec4,
     /// The wraps of both (`made_move::Picture::wraps`).
     pub wrap: Vec4,
-    /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`).
+    /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`); y: its colour (`joined_colour`).
     pub join: Vec4,
 }
 
@@ -310,6 +316,10 @@ mod cut_tests {
         assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
         let said = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined();
         assert_eq!([said(""), said(r#","join":"add""#), said(r#","join":"subtract""#)], [0., 1., 2.]);
+        // Its colour the same way, said by itself.
+        assert!(super::WGSL.contains("if (p.join.y > 1.5) {\n        t = vec4<f32>(max(one.rgb - two.rgb, vec3<f32>(0.0)), t.a);\n    } else if (p.join.y > 0.5) {\n        t = vec4<f32>(min(one.rgb + two.rgb, vec3<f32>(1.0)), t.a);"));
+        let coloured = |join: &str| serde_json::from_str::<firered_native_prototype::made_move::Picture>(&format!(r#"{{"file":"p","across":1,"down":1,"frames":1{join}}}"#)).unwrap().joined_colour();
+        assert_eq!([coloured(""), coloured(r#","colour_join":"add""#), coloured(r#","colour_join":"subtract""#)], [0., 1., 2.]);
     }
 
     #[test]
