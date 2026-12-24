@@ -1071,14 +1071,23 @@ mod tests {
         let rows = ["....", "....", "....", "...."];
         let zone = Zone { zone: "mr".into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
         let zones = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
-        let layers: Vec<world_layer::Layer> = serde_json::from_str(r#"[{"zone": "mr", "firered": "town", "cells": {"npc:1": [2, 1]}, "off": {"npc:1": [-0.5, 0]}}]"#).unwrap();
+        let layers: Vec<world_layer::Layer> = serde_json::from_str(r#"[{"zone": "mr", "firered": "viridian_center", "cells": {"npc:1": [2, 1]}, "off": {"npc:1": [-0.5, 0]}}]"#).unwrap();
         let nurse = serde_json::json!({"local_id": 1, "at": [3, 0], "name": "", "lines": [], "script": "S", "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_NURSE"});
-        let present: World = serde_json::from_value(serde_json::json!({"maps": [{"id": "town", "name": "town", "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0],
+        let present: World = serde_json::from_value(serde_json::json!({"maps": [{"id": "viridian_center", "name": "viridian_center", "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0],
             "behaviors": [0,0,0,0,0,0,0,0,0,0], "encounter_types": [0,0,0,0,0,0,0,0,0,0], "indoor": true, "allow_running": false, "music": 7, "props": [], "npcs": [nurse], "signs": [],
             "warps": [], "connections": [], "source": "MAP_town", "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []}],
-            "respawns": [{"map": "town", "x": 0, "y": 0}]})).unwrap();
-        let world = world_layer::lay(zones, layers, &present, &Default::default(), &Default::default()).unwrap();
-        let (mut app, _dir) = five_frames_of(world, "town", Default::default(), dir);
+            "respawns": [{"map": "viridian_center", "x": 0, "y": 0}]})).unwrap();
+        let mut world = world_layer::lay(zones, layers, &present, &Default::default(), &Default::default()).unwrap();
+        // A story game rebuilds the place's people from its actors; she must stand off her cell's middle after that too.
+        let mut data = firered_native_prototype::actors::Data::source();
+        world.laid.as_deref().expect("laid").lay_actors(&mut data);
+        let state = firered_native_prototype::core::State::new(&firered_native_prototype::core::Data::source(), 1, 2);
+        let mut people = firered_native_prototype::actors::Actors::default();
+        people.load(&data, "viridian_center", &state, &[]).unwrap();
+        people.sync(&mut world, &state);
+        let nurse = world.map("viridian_center").npcs.iter().find(|n| n.local_id == 1).expect("rebuilt");
+        assert_eq!((nurse.at, nurse.graphics.as_str()), (Cell(2, 1), "OBJ_EVENT_GFX_NURSE"), "FireRed's nurse, on the layer's cell");
+        let (mut app, _dir) = five_frames_of(world, "viridian_center", Default::default(), dir);
         let w = app.world_mut();
         let parts: Vec<Vec3> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation).collect();
         // Her stand-in's parts are placed evenly about her.
