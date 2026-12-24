@@ -236,6 +236,11 @@ pub fn slid(frame: u32) -> (f32, f32) {
     }
 }
 
+/// The film's own camera for a frame, in the stage's metres: (eye, look, lens degrees). None: the battle's own view.
+pub fn camera(_frame: u32, _stage: bool) -> Option<([f32; 3], [f32; 3], f32)> {
+    None
+}
+
 pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
@@ -324,6 +329,18 @@ mod tests {
         assert_eq!(nidorino_off(start_of(13)), (-24., 0.), "two hops back");
         assert_eq!(nidorino_off(cue_frame(Cue::Leap) + 61), (40., 48.), "and it hangs at the leap's top");
         assert_eq!((behind_white(cue_frame(Cue::Leap)), behind_white(cue_frame(Cue::Black))), (0., 1.));
+    }
+
+    /// Without Let's Go's arenas there is no camera to move: the flat pictures hold where they stand.
+    #[test]
+    fn without_arenas_the_film_s_camera_shots_are_holds() {
+        assert!((0..LENGTH).all(|f| camera(f, false).is_none()));
+        for shot in [6, 7, 8] {
+            assert!(camera(start_of(shot), true).is_some(), "shot {shot}");
+        }
+        assert!(camera(start_of(9), true).is_none(), "the battle's own view from here");
+        let (gengar, nidorino) = (camera(start_of(8), true).unwrap().1, camera(start_of(8) + 30, true).unwrap().1);
+        assert!(gengar[2] > 0. && nidorino[2] < 0., "one face, then the other: {gengar:?} {nidorino:?}");
     }
 
     #[test]
