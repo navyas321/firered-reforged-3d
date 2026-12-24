@@ -378,7 +378,7 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
 #[test]
 fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
     let on = ground(None);
-    let data = actors::Data::source();
+    let data = firered_native_prototype::actors::Data::source();
     let fat = data.maps["pallet"].objects.iter().find(|o| o.script.ends_with("FatMan")).expect("Pallet's fat man").clone();
     let pallet = on.world.map("pallet");
     let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| fat.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).unwrap();
@@ -446,7 +446,7 @@ fn the_bot_s_lines_are_read_as_keys() {
 #[test]
 fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
     let on = ground(None);
-    let data = actors::Data::source();
+    let data = firered_native_prototype::actors::Data::source();
     let fat = data.maps["pallet"].objects.iter().find(|o| o.script.ends_with("FatMan")).expect("Pallet's fat man").clone();
     let pallet = on.world.map("pallet");
     let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| fat.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).unwrap();
