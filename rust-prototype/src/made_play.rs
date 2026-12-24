@@ -239,6 +239,11 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
     }
 }
 
+/// How a second picture joins the first, as the shader reads it (`Particle::join`): x its alpha, y its colour.
+fn joins(second: Option<&made_move::Picture>) -> Vec4 {
+    second.map_or(Vec4::ZERO, |p| Vec4::new(p.joined(), 0., 0., 0.))
+}
+
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
 fn cell_of(picture: &made_move::Picture, cell: u32) -> (Vec2, Vec2) {
     let (across, down) = (picture.across.max(1), picture.down.max(1));
@@ -497,7 +502,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: Vec4::new(picture.second.as_deref().filter(|_| s.lie.is_some()).map_or(0., made_move::Picture::joined), 0., 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through })
                 })
                 .clone();
@@ -625,6 +630,18 @@ mod tests {
         assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
         let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
         assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_picture_brings_the_join_of_its_alpha_and_of_its_colour() {
+        let second: made_move::Picture = serde_json::from_str(r#"{"file":"p","across":1,"down":1,"frames":1,"join":"add","colour_join":"subtract"}"#).unwrap();
+        assert_eq!(joins(Some(&second)), Vec4::new(1., 2., 0., 0.));
+        assert_eq!(joins(None), Vec4::ZERO);
     }
 }
 
