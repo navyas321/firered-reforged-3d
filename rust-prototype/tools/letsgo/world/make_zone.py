@@ -594,6 +594,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             glow = next((m for m in s['maps'] if m['slot'] == 'lightToonTable' and m['picture']), None)
             light = s['colors'].get('lightColor') if said(s, 'switches').get('LightDir_Hilight') else None
             lg['deep_color'] = [0.0, 0.0, 0.0]
+            if lg['kind'] == gf2glb.KIND_CLIFF:
+                lg['tex'][2] = -1      # the game clamps slot 2 as the ramp: the wall's own side picture left there drew its last column along the wall
             if glow and light and lg['kind'] == gf2glb.KIND_CLIFF:
                 lg['tex'][2] = texture(glow['picture'], (mips.CLAMP_TO_EDGE,) * 2)
                 lg['deep_color'] = list(light[:3])
