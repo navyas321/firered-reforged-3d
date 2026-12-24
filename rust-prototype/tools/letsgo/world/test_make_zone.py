@@ -3195,3 +3195,16 @@ def test_a_shut_cell_deep_inside_a_room_stands_as_a_block_and_the_rooms_outside_
     blocks = {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == 'wall.glb'}
     assert (3, 3) in blocks, 'the middle of a thick wall'
     assert not any(y == 7 for x, y in blocks), 'past the walls'
+
+
+def test_the_gate_house_on_fire_reds_plan_has_a_floor_under_every_way_and_a_wall_between_them():
+    """Route 16's gate house: two ways that never join, on FireRed's 13 by 18 cells. Every walked cell has a floor, and every shut cell
+    between the ways stands as a wall block, none left a black gap."""
+    walk = {(x, z) for z in (2, 3, 4, 5, 8, 10, 11, 12, 13, 14) for x in range(1, 12)}
+    walk |= {(x, z) for z in (15,) for x in (8, 9)} | {(x, z) for z in (16, 17) for x in (1, 2, 3, 4, 5, 6, 8, 9)}
+    cells = [''.join('.' if (x, z) in walk else '#' for x in range(13)) for z in range(18)]
+    zone = dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2', cells=cells, width=13, height=18)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    at = lambda model: {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == model}
+    assert at('floor.glb') == walk
+    assert {(x, z) for z in (1, 6, 7, 9) for x in range(1, 12)} <= at('wall.glb')
