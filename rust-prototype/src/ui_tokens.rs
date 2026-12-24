@@ -372,6 +372,8 @@ pub const SCREEN_COLUMN_GAP: f32 = 24.;
 /// The Trainer Card's panel and its badge discs.
 pub const CARD_PANEL_W: f32 = 760.;
 pub const BADGE_DISC: f32 = 56.;
+/// A badge of the Trainer Card with its name under it.
+pub const BADGE_SLOT_W: f32 = 84.;
 /// The Pokédex list's rows.
 pub const GAP_DEX_ROWS: f32 = 6.;
 /// OPTION's rows: wide enough for the longest name with its value.
