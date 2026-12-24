@@ -120,6 +120,39 @@ def straight(model, placed, prefix, length, tall=1.2):
     return found[0] if found else None
 
 
+def clump(model, placed, prefix):
+    """(the model with only one whole clump of the materials whose names begin `prefix`, the middle (x, lowest y, z) it is stood by): the run
+    of faces sharing corners with the most of them, and every run whose middle lies inside its box (leaf cards); None with no such face."""
+    faces = faced(model, placed, prefix)
+    at = {}
+    for n, f in enumerate(faces):
+        for p in f[6]:
+            at.setdefault(tuple(round(c, 2) for c in p), []).append(n)
+    runs, seen = [], set()
+    for start in range(len(faces)):
+        if start in seen:
+            continue
+        seen.add(start)
+        run, todo = [], [start]
+        while todo:
+            run.append(todo.pop())
+            for p in faces[run[-1]][6]:
+                for n in at[tuple(round(c, 2) for c in p)]:
+                    if n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+        runs.append(run)
+    if not runs:
+        return None
+    box = lambda run: [(min(p[i] for n in run for p in faces[n][6]), max(p[i] for n in run for p in faces[n][6])) for i in range(3)]
+    core = box(max(runs, key=len))
+    mine = [n for run in runs if all(core[i][0] <= sum(box(run)[i]) / 2 <= core[i][1] for i in (0, 2)) for n in run]
+    (x0, x1), (low, high), (z0, z1) = box(mine)
+    cut = only(model, [(faces[n][0], faces[n][1], faces[n][2]) for n in sorted(mine)])
+    cut['height'] = round(high - low, 3)
+    return cut, ((x0 + x1) / 2, low, (z0 + z1) / 2)
+
+
 def corner(model, placed, prefix, tall=1.2):
     """(the model with only one outer corner kept, the middle (x, lowest y, z) of its cell): where a south face near a cell's south edge and an
     east face near its east edge stand in one cell, with neither going on past it; the one with the most faces. None where the source has none."""

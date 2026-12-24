@@ -1048,6 +1048,35 @@ mod tests {
         assert!((heights[0] - (0.49 + 0.25)).abs() < 0.01, "on the table: {}", heights[0]);
     }
 
+    /// A keeper stands where her layer says, off her cell's middle: a Center's counter has its middle on the line between two cells.
+    #[test]
+    fn a_keeper_is_drawn_off_her_cell_s_middle_where_her_layer_says() {
+        use bevy::prelude::*;
+        use crate::presentation;
+        use firered_native_prototype::world_zone::{PlaceSource, Zone, ZonePlaces};
+        use firered_native_prototype::{world_layer, Cell, World};
+        let dir = firered_native_prototype::TestPath::new(format!("zone-keeper-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        std::fs::write(dir.join("world").join("models").join("mr.glb"), b"fixture").unwrap();
+        let rows = ["....", "....", "....", "...."];
+        let zone = Zone { zone: "mr".into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
+        let zones = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
+        let layers: Vec<world_layer::Layer> = serde_json::from_str(r#"[{"zone": "mr", "firered": "town", "cells": {"npc:1": [2, 1]}, "off": {"npc:1": [-0.5, 0]}}]"#).unwrap();
+        let nurse = serde_json::json!({"local_id": 1, "at": [3, 0], "name": "", "lines": [], "script": "S", "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_NURSE"});
+        let present: World = serde_json::from_value(serde_json::json!({"maps": [{"id": "town", "name": "town", "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0],
+            "behaviors": [0,0,0,0,0,0,0,0,0,0], "encounter_types": [0,0,0,0,0,0,0,0,0,0], "indoor": true, "allow_running": false, "music": 7, "props": [], "npcs": [nurse], "signs": [],
+            "warps": [], "connections": [], "source": "MAP_town", "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []}],
+            "respawns": [{"map": "town", "x": 0, "y": 0}]})).unwrap();
+        let world = world_layer::lay(zones, layers, &present, &Default::default(), &Default::default()).unwrap();
+        let (mut app, _dir) = five_frames_of(world, "town", Default::default(), dir);
+        let w = app.world_mut();
+        let parts: Vec<Vec3> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation).collect();
+        // Her stand-in's parts are placed evenly about her.
+        let (low, high) = parts.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.x), h.max(p.x)));
+        let middle = crate::cell_position(Cell(2, 1)).x;
+        assert!(((low + high) / 2. - (middle - 0.5)).abs() < 0.01, "half a cell west of her cell's middle {middle}: {low} to {high}");
+    }
+
     /// The nurse's heal plays the machine's steps (`l`, `r`, `s`) once each time; nothing else moves them.
     #[test]
     fn the_nurses_heal_plays_the_machines_steps() {

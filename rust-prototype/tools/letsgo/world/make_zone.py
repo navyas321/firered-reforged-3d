@@ -2452,7 +2452,8 @@ def edge_piece(romfs, world, work, asked):
     """(the piece's path, its files, the level it was cut at) of the straight length `asked` (a row of dress.json's `edges`) cut from its zone
     (made_edges.straight), its middle at the piece's own; None where the world or the model has none."""
     source = edge_source(romfs, world, work, asked)
-    found = source and made_edges.straight(source[0], source[3], asked['material'], asked['length'])
+    found = source and (made_edges.clump(source[0], source[3], asked['material']) if asked.get('whole')      # a round bush is not cut
+                        else made_edges.straight(source[0], source[3], asked['material'], asked['length']))
     if not found:
         let_go(source)
         return None

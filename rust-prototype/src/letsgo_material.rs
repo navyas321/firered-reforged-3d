@@ -412,11 +412,12 @@ pub(super) struct LgKey {
     decal: bool,
     lowered: bool,
     caster: bool,
+    sea: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster, sea: sea_bias(e.p.kind, e.p.flags) != 0. }
     }
 }
 
@@ -507,6 +508,20 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 /// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
+/// Where a made world's sea stands in the order of the see-through things: before them all.
+/// Past the highest `priority` (3), so no see-through ground of the zone is drawn before it.
+const SEA_FIRST: f32 = -8.;
+fn sea_bias(kind: u32, flags: u32) -> f32 {
+    if kind == KIND_WATER && flags & F_OWN_WATER != 0 { SEA_FIRST } else { 0. }
+}
+
+/// The sea's pipeline: what it has drawn hides what comes after it from below.
+fn sea_writes_depth(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = true;
+    }
+}
+
 /// make_zone's `lg.caster`: a card that only casts a shadow.
 fn caster_says(lg: &serde_json::Value) -> bool {
     lg["caster"].as_u64() == Some(1)
@@ -544,6 +559,9 @@ impl MaterialExtension for LgExt {
         }
         if key.bind_group_data.caster {
             only_casts(descriptor);
+        }
+        if key.bind_group_data.sea {
+            sea_writes_depth(descriptor);
         }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -1283,7 +1301,7 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
-        std.depth_bias += priority_bias(lg) + band_bias(kind);
+        std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
         if eye {
             std.reflectance = 0.;
         }
@@ -4913,6 +4931,36 @@ mod made_rock_tests {
     }
 
     /// Viridian Forest's floor lay as bright as a lawn: Let's Go's shade card hangs over the trees and only casts, its holes the sun's flecks.
+    /// A made world's sea and the see-through layers of its ground stand at one place in the order of what is see-through (all the
+    /// meshes of a zone's model have its origin), so a floor's see-through layer under the water was drawn over it in squares. The sea
+    /// is drawn first of them and writes its depth: what lies under it is then behind it, and what is above it is drawn over it.
+    #[test]
+    fn a_see_through_layer_under_the_made_sea_is_not_drawn_over_it() {
+        use bevy::render::render_resource::{CompareFunction, DepthStencilState, RenderPipelineDescriptor, TextureFormat};
+        let flags = own_water(&serde_json::json!({"water_own": 1}));
+        // Before every see-through ground, one of the highest priority too (1 to 3).
+        assert!(sea_bias(KIND_WATER, flags) < -priority_bias(&serde_json::json!({"priority": 3})));
+        assert_eq!((sea_bias(KIND_WATER, 0), sea_bias(1, flags)), (0., 0.), "the older maps' water and the ground are as they were");
+        let sea = LgExt { p: LgParams { kind: KIND_WATER, flags, ..Default::default() }, ..Default::default() };
+        assert!(LgKey::from(&sea).sea, "it has a pipeline of its own");
+        assert!(!LgKey::from(&LgExt::default()).sea);
+        let depth = DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: false, depth_compare: CompareFunction::Greater, stencil: default(), bias: default() };
+        let mut d = RenderPipelineDescriptor { depth_stencil: Some(depth), ..Default::default() };
+        sea_writes_depth(&mut d);
+        assert!(d.depth_stencil.expect("depth").depth_write_enabled);
+    }
+
+    /// Drawn first, the sea changes nothing for a see-through thing above it (a fall's spray, glass, a bridge's rail): those keep their
+    /// place in the order and their pipelines, and against the sea's depth they pass, being nearer than its surface to a camera over it.
+    #[test]
+    fn a_see_through_piece_above_the_made_sea_is_as_it_was() {
+        let flags = own_water(&serde_json::json!({"water_own": 1}));
+        for kind in [0, KIND_BLEND2, KIND_WAVE, KIND_FIRE] {
+            assert_eq!(sea_bias(kind, flags), 0., "kind {kind} keeps its place");
+            assert!(!LgKey::from(&LgExt { p: LgParams { kind, flags, ..Default::default() }, ..Default::default() }).sea, "kind {kind} writes no depth of the sea's");
+        }
+    }
+
     #[test]
     fn a_shade_card_casts_its_shadow_and_is_not_drawn() {
         use bevy::render::render_resource::{ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, FragmentState, RenderPipelineDescriptor, TextureFormat};
