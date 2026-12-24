@@ -38,13 +38,15 @@ pub struct Battler {
 
 /// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
 /// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
-pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe) -> (Vec<Clip>, Vec<bool>) {
+pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 3]; 3]]) -> (Vec<Clip>, Vec<bool>) {
+    // Only what stands high enough to stand in front of a body: the floor and what lies on it hide no one.
+    let walls: Vec<[[f32; 3]; 3]> = walls.iter().copied().filter(|t| t.iter().any(|v| v[1] > WALL_OVER)).collect();
     let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
     clips
         .iter()
         .map(|clip| {
             if clip.subject == 0 {
-                return (clip.clone(), keeps(clip, &pokemon, safe));
+                return (clip.clone(), keeps(clip, &pokemon, safe) && clear(clip, &pokemon, &walls));
             }
             let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
             let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
@@ -52,13 +54,47 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe) -> (Vec<Clip>, V
             let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
             for b in by {
                 let carried = carry(clip, b);
-                if inside(&carried, &[(b.at, b.height)], safe, false) {
+                if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
                     return (carried, true);
                 }
             }
             (clip.clone(), false)
         })
         .unzip()
+}
+
+/// How high over the arena's middle a face must reach to count as a wall (metres).
+const WALL_OVER: f32 = 1.0;
+/// How many frames of a clip apart the walls are asked for (the last frame always).
+const WALL_EVERY: usize = 6;
+
+/// Whether nothing of `walls` stands between the camera and the middle of any of `battlers`, along the clip's whole slide: a camera
+/// behind a Gym's wall shows the wall and none of the fight, whatever its lens would hold.
+fn clear(clip: &Clip, battlers: &[([f32; 3], f32)], walls: &[[[f32; 3]; 3]]) -> bool {
+    let last = clip.position.len().saturating_sub(1);
+    (0..clip.position.len()).filter(|i| i % WALL_EVERY == 0 || *i == last).all(|i| {
+        let eye = clip.position[i];
+        battlers.iter().all(|&(feet, height)| !walls.iter().any(|t| meets(eye, [feet[0], feet[1] + height / 2., feet[2]], t)))
+    })
+}
+
+/// Whether the line from `a` to `b` passes through the triangle (Moller and Trumbore's test).
+fn meets(a: [f32; 3], b: [f32; 3], t: &[[f32; 3]; 3]) -> bool {
+    let sub = |p: [f32; 3], q: [f32; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let dot = |p: [f32; 3], q: [f32; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let cross = |p: [f32; 3], q: [f32; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    let (dir, one, two) = (sub(b, a), sub(t[1], t[0]), sub(t[2], t[0]));
+    let across = cross(dir, two);
+    let det = dot(one, across);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let from = sub(a, t[0]);
+    let u = dot(from, across) / det;
+    let turned = cross(from, one);
+    let v = dot(dir, turned) / det;
+    let along = dot(two, turned) / det;
+    u >= 0. && v >= 0. && u + v <= 1. && (0. ..=1.).contains(&along)
 }
 
 /// The height in metres at which each size of Pokemon but the first begins (a reading: Let's Go's own sizes are not read).
@@ -303,6 +339,19 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
+    /// A Gym's arena has walls: a clip whose camera stands behind one shows the wall and none of the fight, however well its lens
+    /// would hold the Pokemon (MISTY's Gym at the choice of a move). Such a clip is not played.
+    #[test]
+    fn a_clip_whose_camera_stands_behind_a_wall_is_not_played() {
+        let safe = Safe { aspect: 16. / 9., bottom: 0.74, cards: [(0., 0.3, 0.2), (0.7, 1., 0.2)] };
+        let clip = Clip { name: "w".into(), fps: 1., fov: Lens::One(0.8), position: vec![[0., 1., 9.]], rotation: vec![[0., 0., 0., 1.]], ..Clip::default() };
+        let pokemon = |z: f32, own: bool| Battler { at: [0., 0., z], yaw: 0., height: 0.8, own, trainer: false };
+        let both = [pokemon(1.6, true), pokemon(-2.2, false)];
+        assert_eq!(fitted(std::slice::from_ref(&clip), &both, safe, &[]).1, [true], "in the open it plays");
+        let wall = [[[-10., 0., 5.], [10., 0., 5.], [10., 4., 5.]], [[-10., 0., 5.], [10., 4., 5.], [-10., 4., 5.]]];
+        assert_eq!(fitted(&[clip], &both, safe, &wall).1, [false]);
+    }
+
     use super::*;
 
     fn made_up() -> Vec<Clip> {
@@ -396,9 +445,9 @@ mod tests {
         // The camera stands at (0, 1, 9) looking straight ahead, a lens of 0.6 radians: at the middle plane the picture is 5.6 m high.
         let still = |x: f32, y: f32| Clip { name: "w".into(), fps: 1., avoid: vec![], fov: Lens::One(0.6), position: vec![[0., y, 9.], [x, y, 9.]], rotation: vec![[0., 0., 0., 1.]; 2], ..Clip::default() };
         let both = [([0., 0., 1.6], 0.9), ([0., 0., -2.2], 0.9)];
-        assert!(keeps(&still(0., 1.), &both, safe));
-        assert!(!keeps(&still(20., 1.), &both, safe), "it slides off them");
-        assert!(!keeps(&still(0., 3.), &both, safe), "the camera so high that the near one is behind the text box");
+        assert!(keeps(&still(0., 1.), &both, safe, &[]));
+        assert!(!keeps(&still(20., 1.), &both, safe, &[]), "it slides off them");
+        assert!(!keeps(&still(0., 3.), &both, safe, &[]), "the camera so high that the near one is behind the text box");
         // (The cards end a fifth down the picture: one has to stand this high to be under one. It stood at 1.5 m, a third down, and was not.)
         assert!(!keeps(&still(0., 1.), &[([-3.5, 2.4, 0.], 0.9)], safe), "one under the left column of cards");
         assert!(keeps(&still(0., 1.), &[([0., 2.4, 0.], 0.9)], safe), "as high between the cards it is in view");
@@ -428,26 +477,26 @@ mod tests {
         let pokemon = |z: f32, yaw: f32, height: f32, own: bool| Battler { at: [0., 0., z], yaw, height, own, trainer: false };
         let both = [pokemon(1.6, pi, 0.8, true), pokemon(-2.2, 0., 0.8, false)];
         // The foe faces +z: the clip's place is beyond it by as much, at its middle.
-        let (clips, ok) = fitted(&[by(3)], &both, safe);
+        let (clips, ok) = fitted(&[by(3)], &both, safe, &[]);
         assert_eq!(ok, [true]);
         assert!((clips[0].position[0][1] - 0.4).abs() < 1e-5 && (clips[0].position[0][2] - 0.8).abs() < 1e-5, "{:?}", clips[0].position);
         // The player's faces -z: the same clip stands on the other side of it, turned about.
-        let (clips, ok) = fitted(&[by(1)], &both, safe);
+        let (clips, ok) = fitted(&[by(1)], &both, safe, &[]);
         assert_eq!(ok, [true], "the other one need not be in the picture");
         assert!((clips[0].position[0][2] - (1.6 - 3.)).abs() < 1e-5, "{:?}", clips[0].position);
         let ahead = turned(clips[0].rotation[0], [0., 0., -1.]);
         assert!((ahead[2] - 1.).abs() < 1e-5, "{ahead:?}");
         // A big one is seen from farther off: the third size's number.
-        let (clips, _) = fitted(&[by(3)], &[pokemon(-2.2, 0., 1.2, false)], safe);
+        let (clips, _) = fitted(&[by(3)], &[pokemon(-2.2, 0., 1.2, false)], safe, &[]);
         assert!((clips[0].position[0][2] - (-2.2 + 4.5)).abs() < 1e-5, "{:?}", clips[0].position);
         // A trainer's clip with no such trainer is not played; either side's takes the foe's first.
-        assert_eq!(fitted(&[by(4)], &both, safe).1, [false]);
-        let (clips, ok) = fitted(&[by(5)], &both, safe);
+        assert_eq!(fitted(&[by(4)], &both, safe, &[]).1, [false]);
+        let (clips, ok) = fitted(&[by(5)], &both, safe, &[]);
         assert!(ok[0] && (clips[0].position[0][2] - 0.8).abs() < 1e-5);
         // An arena clip stays where it is and must keep every Pokemon.
         let mut arena = by(0);
         arena.position = vec![[0., 1., 9.]];
-        let (clips, ok) = fitted(&[arena], &both, safe);
+        let (clips, ok) = fitted(&[arena], &both, safe, &[]);
         assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
     }
 
