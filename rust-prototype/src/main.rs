@@ -1811,6 +1811,7 @@ fn main() {
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .init_resource::<cell_screen::CellPlay>()
+        .add_systems(Update, cell_screen::seen_where_they_go.after(cell_screen::update))
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))

@@ -5,6 +5,7 @@
 use super::made_material::{Bend, TwoColour};
 use super::made_play::{self, InWorld, MadeBend, MadeSprite, MadeTwo};
 use super::{field_screen::Field, SceneCamera, Simulation};
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use firered_native_prototype::cell_scene::{Cell as Scene, Clip};
@@ -210,9 +211,30 @@ pub(super) fn update(
     made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects/cell", sprites, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (InWorld, InCell), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), true));
 }
 
+/// The scene's people are never culled: their models stand at the room's corner and their bones carry them metres away, so the box Bevy
+/// culls them by stays behind (BILL walked out of the smoke unseen).
+pub(super) fn seen_where_they_go(mut c: Commands, models: Query<Entity, With<CellModel>>, children: Query<&Children>, meshes: Query<(), (With<Mesh3d>, Without<NoFrustumCulling>)>) {
+    for part in models.iter().flat_map(|e| children.iter_descendants(e)).filter(|d| meshes.contains(*d)) {
+        c.entity(part).try_insert(NoFrustumCulling);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_part_of_the_scenes_people_is_drawn_wherever_their_bones_take_them() {
+        let mut app = App::new();
+        app.add_systems(Update, seen_where_they_go);
+        let model = CellModel { name: "ev0330_tr0006.gfbanmcfg".into(), track: 6, began: 1054, node: None, clips: Vec::new() };
+        let part = app.world_mut().spawn(Mesh3d(Handle::default())).id();
+        let joint = app.world_mut().spawn_empty().add_child(part).id();
+        app.world_mut().spawn((model, InCell)).add_child(joint);
+        let other = app.world_mut().spawn(Mesh3d(Handle::default())).id();
+        app.update();
+        assert!(app.world().get::<NoFrustumCulling>(part).is_some() && app.world().get::<NoFrustumCulling>(other).is_none());
+    }
 
     #[test]
     fn the_scene_starts_once_with_the_machines_on_the_made_cottage_only() {
