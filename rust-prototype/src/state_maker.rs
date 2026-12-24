@@ -1062,7 +1062,8 @@ fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
     let Some(people) = data.maps.get(&game.map) else { return };
     let cells: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
     let map = world.map(&game.map);
-    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    // (nor on a trigger of another name: a step along its own line fires nothing, ssanne_2f_corridor-3)
+    let free = |c: Cell| map.terrain_walkable(c) && !people.coords.iter().any(|t| t.at == c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
     if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free) {
         (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
     }
