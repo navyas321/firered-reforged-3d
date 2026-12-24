@@ -509,8 +509,10 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
 /// The bias a decal's pipeline gets, from what the material's own `depth_bias` had put there.
-fn decal_bias(_own: DepthBiasState) -> DepthBiasState {
-    DECAL_BIAS
+/// The priority (`priority_bias`) stays on top of the decal's own: two cut-out layers laid in one place write depth with the same pull, and
+/// only their priority says which is in front.
+fn decal_bias(own: DepthBiasState) -> DepthBiasState {
+    DepthBiasState { constant: DECAL_BIAS.constant + own.constant, ..DECAL_BIAS }
 }
 
 /// Where a made world's sea stands in the order of the see-through things: before them all.
