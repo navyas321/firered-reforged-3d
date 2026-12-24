@@ -61,7 +61,9 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::NotJudged(_), _) => Verdict::NotJudged,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
-        (End::Unlisted { .. }, _) => Verdict::GameFault,
+        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Both,
+        (End::Unlisted { .. }, Some(End::Ran(_)) | None) => Verdict::GameFault,
+        (End::Unlisted { .. }, Some(_)) => Verdict::Both,
     }
 }
 
@@ -124,14 +126,18 @@ fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
 }
 /// The first of `facts` that does not hold where the people and the player stand. A person who has left is not asked about.
 fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String> {
-    facts.iter().find_map(|f| {
+    unheld(facts, people, player).into_iter().next().map(|u| u.1)
+}
+/// Every one of `facts` that does not hold: whose (0: the player) and the words for it.
+fn unheld(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Vec<(u16, String)> {
+    facts.iter().filter_map(|f| {
         let (name, at) = match f.who {
             Some(n) => (format!("person {n}"), people.iter().find(|p| p.0 == n)?.1),
             None => ("the player".to_owned(), player),
         };
         let beside = f.beside && f.who.is_some() && (at.0 - player.0).abs() + (at.1 - player.1).abs() == 1;
-        (!f.cells.contains(&at) && !beside).then(|| format!("{name} is at {},{}, not where the list has them", at.0, at.1))
-    })
+        (!f.cells.contains(&at) && !beside).then(|| (f.who.unwrap_or(0), format!("{name} is at {},{}, not where the list has them", at.0, at.1)))
+    }).collect()
 }
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -224,6 +230,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
+    let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut battles = Vec::new();
     let mut started = false;
     let mut boxes = 0;
@@ -295,10 +302,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
                 stood.clear();
+                first.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for &(id, at) in &here {
+                first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
@@ -349,9 +358,16 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
-            return match stepped.take().or_else(|| unseen(facts, &people, sim.game.position)) {
-                Some(why) => End::Failed(why),
-                None => End::Ran(Changes { battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
+            let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
+            let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, gone(sim.game.position, came.1))]).collect();
+            let did = Changes { battles: std::mem::take(&mut battles), moved, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            if let Some(why) = stepped.take() {
+                return End::Failed(why);
+            }
+            let off = unheld(facts, &people, sim.game.position);
+            return match off.first() {
+                Some((_, why)) => End::Unlisted { why: why.clone(), who: off.iter().map(|o| o.0).collect(), did },
+                None => End::Ran(did),
             };
         }
     }
@@ -452,6 +468,9 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
         if let Some(d) = differs(m, f) {
             line += &format!(" | {d}");
         }
+    }
+    if verdict == Verdict::Both && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
+        line += " | the list's cell is old: FireRed's run moves them the same way";
     }
     line
 }
