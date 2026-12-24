@@ -580,8 +580,8 @@ def faces(zone, tops, row=None):
             odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             sloped = half[q][1] in ('lid', 'face') and max(ys) - min(ys) > EDGE
             turned = corners[odd:] + corners[:odd]      # the fold goes through the odd corner
-            name = sloped and q in field and row and row(added_cells.PLAIN.get(zone.get('kind'), 'ground'))
-            if name:      # a face is banded by its own height in the place's cliff row (course_mesh)
+            name = sloped and q in field and row and row('rock')      # the bare rock's: a grass cliff lays lawn on a gentle face
+            if name:      # a face is banded by its own height (course_mesh)
                 for tri in ((turned[0], turned[1], turned[2]), (turned[0], turned[2], turned[3])):
                     out.setdefault('course_' + name, []).append(dict(slope=tri, foot=field[q][1], high=field[q][2]))
                 continue
