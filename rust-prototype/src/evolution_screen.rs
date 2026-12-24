@@ -772,7 +772,7 @@ fn ball_image() -> Image {
     Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
 }
 
-fn glow_image(size: usize, core: f32) -> Image {
+pub(super) fn glow_image(size: usize, core: f32) -> Image {
     let mut data = Vec::with_capacity(size * size * 4);
     for y in 0..size {
         for x in 0..size {
