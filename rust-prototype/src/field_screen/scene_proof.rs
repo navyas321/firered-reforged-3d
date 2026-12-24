@@ -454,6 +454,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: true });
         }
+        // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
+        if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
+            app.world_mut().resource_mut::<super::super::team_screen::Team>().open = false;
+            super::super::team_screen::answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &super::super::team_screen::Effect::Cancelled);
+        }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: false });
@@ -526,7 +531,10 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
     let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
-    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next());
+    // (a person with no floor beside them stands behind a counter: two cells off, the counter between)
+    let across = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - 2 * d.0, there.1 - 2 * d.1), d))
+        .filter(|(c, d)| free(*c) && !map.terrain_walkable(Cell(there.0 - d.0, there.1 - d.1)));
+    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next()).or_else(|| across().next());
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
