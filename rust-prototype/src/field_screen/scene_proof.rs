@@ -327,7 +327,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
-            trail.extend(here.iter().copied().filter(|p| !trail.contains(p)).collect::<Vec<_>>());
+            for p in &here { if !trail.contains(p) { trail.push(*p); } }
             for &(id, at) in &here {
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
