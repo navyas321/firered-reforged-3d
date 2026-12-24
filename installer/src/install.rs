@@ -4541,7 +4541,8 @@ mod tests {
         assert_eq!(beside.finish(&mut cx), Some((true, Ok(()))));
         drop(cx);
         let log = std::fs::read_to_string(&log).unwrap();
-        for line in ["models clock: Let's Go began", "models clock: Let's Go ended, 0.0 min", "models clock: Brilliant Diamond began", "models clock: Brilliant Diamond ended, 0."] {
+        // (minutes to one place only: the stand-ins start real processes, which on a loaded PC pass 0.05 min)
+        for line in ["models clock: Let's Go began", "models clock: Let's Go ended, 0.", "models clock: Brilliant Diamond began", "models clock: Brilliant Diamond ended, 0."] {
             assert_eq!(log.matches(line).count(), 1, "{line}: {log}");
         }
     }
