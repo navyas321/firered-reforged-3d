@@ -241,7 +241,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
     whole = timeline(record(30, 30, 10, 0x14, (0, 41)))
-    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):     # 0x1b: a record nobody reads
+    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x7f, (1,))))):     # 0x7f: a record nobody reads
         (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
     manifest = {'particles': {}, 'models': {}, 'moves': {'26': {}, '45': {}, '46': {}}}
     out = tmp_path / 'out'
@@ -428,7 +428,7 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
     from test_move_lg import record, timeline
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
-    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):
+    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x7f, (1,))))):
         (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
     out = tmp_path / 'out'
     assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}, '46': {}}}) == [45]
@@ -928,3 +928,11 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
 
 def test_thunder_wave_is_made_without_its_unnamed_command():
     assert made.STAND_INS.get(86) == ('0x1b',)
+
+
+def test_a_lets_go_record_that_shows_the_others_again_is_read():
+    from moves import lg
+    from test_move_lg import record, timeline
+    got = lg.read(timeline(record(16, 16, 0, 0x1b, (0,)), record(40, 40, 1, 0x1b, (1,))), 4)
+    assert [(s['do'], s['at'], s['visible']) for s in got['steps']] == [('visible_others', 16, 0), ('visible_others', 40, 1)]
+    assert not got['unread']
