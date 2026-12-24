@@ -214,6 +214,13 @@ fn ground(zones: Option<std::path::PathBuf>) -> Ground {
 
 fn run_frame(app: &mut App, press: bool) {
     frame(app, press);
+    // (surf_field.rs `drive` is not in the rig: the people of the room move a boulder that was pushed, as it does)
+    let pushed = app.world_mut().resource_mut::<Simulation>().game.pending_push.take();
+    if let Some((at, way)) = pushed {
+        if !app.world_mut().resource_mut::<Field>().actors.push_boulder(at, way) {
+            app.world_mut().resource_mut::<Simulation>().game.pushing = 0;
+        }
+    }
     // (there is no sound device here: the sound player's clock is advanced by hand)
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
 }
@@ -289,10 +296,13 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         run_frame(&mut app, press);
+        if battle_on(&app) {
+            end_battle(&mut app, 0);
+        }
         // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
         let game = &app.world().resource::<Simulation>().game;
         started |= said(&app).is_some() || (game.map.clone(), game.position) != came;
-        if n > 4 && quiet(&app) {
+        if n > 4 && quiet(&app) && !battle_on(&app) {
             break;
         }
     }
@@ -346,6 +356,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
         sailed |= app.world().resource::<Field>().departure.begun();
+        // (the HALL OF FAME's record screen is not in the rig: gone through with A, it is put away as the screen itself does)
+        if n % 4 == 0 && app.world().resource::<Field>().hall_of_fame != 0 {
+            app.world_mut().resource_mut::<Field>().hall_of_fame = 0;
+        }
         {
             let game = &app.world().resource::<Simulation>().game;
             walked |= was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
@@ -392,7 +406,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         // (A too while a script waits on a screen of its own, the Hall of Fame's: no line of the field's is up then)
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
-        let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
+        let press = asked.is_none() && n % 4 == 0 && (screen || waits_for_a_message(&app) || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
         if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
             speakers.insert(tag.clone());
@@ -567,7 +581,7 @@ fn recipe_of(start: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let number = |name: &str| term(name).map(|(n, _)| format!("0x{n:X}"));
     // (a new game has the shoes and a Pokemon's worth of story behind none of these: it has the team the other lists play with)
-    let mut flags = vec![json!(["FLAG_SYS_POKEMON_GET", number("FLAG_SYS_POKEMON_GET")?])];
+    let mut flags = vec![json!(["FLAG_SYS_POKEMON_GET", "0x828"])];
     let (mut clear, mut vars) = (Vec::new(), std::collections::BTreeMap::new());
     let (mut national, mut owned) = (false, None);
     for c in start["conditions"].as_array().ok_or("no conditions")? {
@@ -1016,18 +1030,21 @@ fn first_minute(on: &Ground) -> End {
         let ways = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
         let mut came: std::collections::HashMap<Cell, (Cell, Cell)> = Default::default();
         let mut todo = std::collections::VecDeque::from([from]);
+        // (a directional stairs or an arrow warp is taken going its own way only: he comes to the cell that way leads from)
+        let own = here.warp_way(door);
+        let goal = own.map_or(door.at, |w| Cell(door.at.0 - w.0, door.at.1 - w.1));
         while let Some(at) = todo.pop_front() {
             for way in ways {
                 let to = at.offset(way);
                 let free = here.terrain_walkable(to) && !here.warps.iter().any(|w| w.at == to) && !people.contains(&to);
-                if to != from && !came.contains_key(&to) && (free || to == door.at) {
+                if to != from && !came.contains_key(&to) && (free || to == goal) {
                     came.insert(to, (at, way));
                     todo.push_back(to);
                 }
             }
         }
         let mut steps = Vec::new();
-        let mut at = door.at;
+        let mut at = goal;
         while at != from {
             let Some(&(back, way)) = came.get(&at) else { return End::Failed(format!("no way from {map} {},{} to {},{}", from.0, from.1, door.at.0, door.at.1)) };
             steps.push(way);
@@ -1035,7 +1052,7 @@ fn first_minute(on: &Ground) -> End {
         }
         steps.reverse();
         // Onto the door, then on through it the way he came, or down off its mat.
-        let last = steps.last().copied().unwrap_or(Cell(0, 1));
+        let last = own.or_else(|| steps.last().copied()).unwrap_or(Cell(0, 1));
         steps.extend([last, Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)]);
         for way in steps {
             if place(&app).0 != map {
@@ -1077,7 +1094,7 @@ fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
     let from = boulder.offset(Cell(-way.0, -way.1));
     let list = std::env::temp_dir().join(format!("fr3d-proof-push-{}.json", std::process::id()));
     std::fs::write(&list, format!(
-        r#"{{"scenes": {{"push": {{"about": "a test", "party": [{{"species": "SPECIES_BLASTOISE", "level": 70, "moves": ["MOVE_STRENGTH"]}}],
+        r#"{{"scenes": {{"push": {{"about": "a test", "party": [{{"species": "SPECIES_BLASTOISE", "level": 70, "moves": ["MOVE_STRENGTH", "MOVE_SURF", "MOVE_BITE", "MOVE_PROTECT"]}}],
 "steps": [{{"beat": "every badge", "flags": [["FLAG_BADGE01_GET", "0x820"], ["FLAG_BADGE02_GET", "0x821"], ["FLAG_BADGE03_GET", "0x822"], ["FLAG_BADGE04_GET", "0x823"]]}}],
 "place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
     let end = walk(&format!("{}#push", list.display()), &[Line::A, Line::Talk, Line::Walk(way, 1)], &on);
@@ -1120,8 +1137,13 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
 fn the_bot_uses_the_bicycle_and_a_rod_and_saves() {
     let list = std::env::temp_dir().join(format!("fr3d-proof-menus-{}.json", std::process::id()));
     let scene = |name: &str, map: &str, x: i32, y: i32, facing: &str| format!(r#""{name}": {{"about": "a test", "girl": true, "starter": "CHARMANDER", "place": {{"map": "{map}", "cell": [{x}, {y}], "facing": {facing}}}, "steps": [{{"beat": "girl", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]], "items": [["ITEM_BICYCLE", 1], ["ITEM_SUPER_ROD", 1]]}}]}}"#);
-    std::fs::write(&list, format!(r#"{{"scenes": {{{}, {}, {}}}}}"#, scene("shore", "pallet", 8, 17, "[-1, 0]"), scene("road", "route1", 9, 30, "[0, -1]"), scene("indoors", "viridian_center", 7, 5, "[0, -1]"))).unwrap();
+    // (a cell of PALLET TOWN the game lets a rod be cast from, and the way to the water)
     let on = ground(None);
+    let pallet = on.world.map("pallet");
+    let (shore, way) = (0..40).flat_map(|y| (0..24).map(move |x| Cell(x, y))).filter(|c| pallet.terrain_walkable(*c) && !pallet.water(*c))
+        .find_map(|c| [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().find(|w| firered_native_prototype::fishing::can_fish_at(&on.world, "pallet", c, *w, 3, 3)).map(|w| (c, w)))
+        .expect("a shore of PALLET TOWN");
+    std::fs::write(&list, format!(r#"{{"scenes": {{{}, {}, {}}}}}"#, scene("shore", "pallet", shore.0, shore.1, &format!("[{}, {}]", way.0, way.1)), scene("road", "route1", 9, 30, "[0, -1]"), scene("indoors", "viridian_center", 7, 5, "[0, -1]"))).unwrap();
     let run = |name: &str, lines: &str| match walk(&format!("{}#{name}", list.display()), &bot_lines(lines).unwrap(), &on) {
         End::Ran(_) => "ran".to_owned(),
         End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => why,
@@ -1235,7 +1257,12 @@ fn an_arrival_stands_in_its_doorway() {
 /// A scene that starts nothing says where the player stood and what was ahead.
 #[test]
 fn nothing_started_says_where() {
-    let why = played("wall", "pallet: nothing at all", r#""place": {"map": "pallet", "cell": [12, 1], "facing": [0, -1]}"#);
+    // (a cell with a wall ahead: pallet 12,1, on the way north, is where OAK stops a new player)
+    let on = ground(None);
+    let pallet = on.world.map("pallet");
+    let at = (5..18).flat_map(|y| (0..24).map(move |x| Cell(x, y))).find(|c| pallet.terrain_walkable(*c) && !pallet.terrain_walkable(c.offset(Cell(0, -1)))
+        && !pallet.warps.iter().any(|w| w.at == *c)).expect("a cell of PALLET TOWN under a wall");
+    let why = played("wall", "pallet: nothing at all", &format!(r#""place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}"#, at.0, at.1));
     assert!(why.starts_with("nothing started (pallet "), "{why}");
 }
 
@@ -1249,31 +1276,35 @@ fn a_tower_floor_s_box_starts() {
         &format!(r#"{team}, "place": {{"map": "trainer_tower_1f", "cell": [8, 12], "facing": [1, 0]}}"#)), "ran");
 }
 
-/// FireRed's nine legendary starts (two SNORLAX, seven others), each to its battle: the species (FireRed's own number) and the level of
+/// FireRed's nine legendary starts (two SNORLAX, seven others), each to its battle: the species and the level of
 /// the script's `setwildbattle` or `seteventmon`.
 #[test]
 fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
     const STARTS: [(&str, &str, &str, [i32; 2], [i32; 2], &str); 9] = [
-        ("snorlax-route12", "route12", "Route12_EventScript_Snorlax (press A)", [14, 71], [0, -1], "143 30"),
-        ("snorlax-route16", "route16", "Route16_EventScript_Snorlax (press A)", [30, 13], [1, 0], "143 30"),
-        ("zapdos", "power_plant", "PowerPlant_EventScript_Zapdos (press A)", [5, 12], [0, -1], "145 50"),
-        ("articuno", "seafoam_islands_b4f", "SeafoamIslands_B4F_EventScript_Articuno (press A)", [9, 3], [0, -1], "144 50"),
-        ("moltres", "mt_ember_summit", "MtEmber_Summit_EventScript_Moltres (press A)", [9, 7], [0, -1], "146 50"),
-        ("mewtwo", "cerulean_cave_b1f", "CeruleanCave_B1F_EventScript_Mewtwo (press A)", [7, 13], [0, -1], "150 70"),
-        ("lugia", "navel_rock_base", "NavelRock_Base_EventScript_Lugia (press A)", [10, 16], [0, -1], "249 70"),
-        ("ho-oh", "navel_rock_summit", "NavelRock_Summit_EventScript_HoOh, walk into the line", [9, 13], [0, -1], "250 70"),
-        ("deoxys", "birth_island_exterior", "BirthIsland_Exterior_EventScript_Triangle (press A)", [15, 13], [0, -1], "410 30"),
+        ("snorlax-route12", "route12", "Route12_EventScript_Snorlax (press A)", [14, 71], [0, -1], "Snorlax 30"),
+        ("snorlax-route16", "route16", "Route16_EventScript_Snorlax (press A)", [30, 13], [1, 0], "Snorlax 30"),
+        ("zapdos", "power_plant", "PowerPlant_EventScript_Zapdos (press A)", [5, 12], [0, -1], "Zapdos 50"),
+        ("articuno", "seafoam_islands_b4f", "SeafoamIslands_B4F_EventScript_Articuno (press A)", [9, 3], [0, -1], "Articuno 50"),
+        ("moltres", "mt_ember_summit", "MtEmber_Summit_EventScript_Moltres (press A)", [9, 7], [0, -1], "Moltres 50"),
+        ("mewtwo", "cerulean_cave_b1f", "CeruleanCave_B1F_EventScript_Mewtwo (press A)", [7, 13], [0, -1], "Mewtwo 70"),
+        ("lugia", "navel_rock_base", "NavelRock_Base_EventScript_Lugia (press A)", [10, 16], [0, -1], "Lugia 70"),
+        ("ho-oh", "navel_rock_summit", "NavelRock_Summit_EventScript_HoOh, walk into the line", [9, 13], [0, -1], "Ho_Oh 70"),
+        // (ten touches wake DEOXYS and a scene is one A: its first touch is counted; its battle is field_screen.rs's own test)
+        ("deoxys", "birth_island_exterior", "BirthIsland_Exterior_EventScript_Triangle (press A)", [15, 13], [0, -1], ""),
     ];
     let mut wrong = Vec::new();
     for (id, map, script, cell, facing, battle) in STARTS {
         let about = format!("{map}: {script}");
         let flute = if id.starts_with("snorlax") { r#", ["ITEM_POKE_FLUTE", 1]"# } else { "" };
+        // (SNORLAX asks for the flag the flute is given with; the triangle wakes DEOXYS at the touch after the tenth right one)
+        let got = if id.starts_with("snorlax") { r#", ["FLAG_GOT_POKE_FLUTE", "0x23D"]"# } else { "" };
         let list = std::env::temp_dir().join(format!("fr3d-proof-legend-{id}-{}.json", std::process::id()));
         std::fs::write(&list, format!(r#"{{"scenes": {{"{id}": {{"about": "{about}", "starter": "CHARMANDER", "money": 50000,
             "party": [{{"species": "SPECIES_CHARIZARD", "level": 70}}, {{"species": "SPECIES_LAPRAS", "level": 60}}],
             "place": {{"map": "{map}", "cell": {cell:?}, "facing": {facing:?}}},
-            "steps": [{{"beat": "legend", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_POKEDEX_GET", "0x829"]], "items": [["ITEM_ULTRA_BALL", 40]{flute}]}}]}}}}}}"#)).unwrap();
+            "steps": [{{"beat": "legend", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_POKEDEX_GET", "0x829"]{got}], "items": [["ITEM_ULTRA_BALL", 40]{flute}]}}]}}}}}}"#)).unwrap();
         match play(&format!("{}#{id}", list.display()), &about, &[], &ground(None)) {
+            End::Ran(changes) if battle.is_empty() && changes.battles.is_empty() => {}
             End::Ran(changes) if changes.battles.first().is_some_and(|b| b == battle) => {}
             End::Ran(changes) => wrong.push(format!("{id}: battles {:?}, FireRed's {battle}", changes.battles)),
             End::Failed(why) | End::NotJudged(why) | End::Unlisted { why, .. } => wrong.push(format!("{id}: {why}")),
