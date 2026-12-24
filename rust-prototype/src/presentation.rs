@@ -6534,9 +6534,10 @@ fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
     u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
 }
 
-/// The boom while the way behind RED is `clear()` long: in the open air the camera keeps its `distance` (D-1561).
-pub(super) fn boom_kept(open_air: bool, _room: bool, distance: f32, clear: impl FnOnce() -> f32) -> f32 {
-    if open_air { distance } else { distance.min(clear().max(MIN_BOOM)) }
+/// The boom while the way behind RED is `clear()` long: in the open air (D-1561) and in a made room with its one angle (D-1569)
+/// the camera keeps its `distance`.
+pub(super) fn boom_kept(open_air: bool, room: bool, distance: f32, clear: impl FnOnce() -> f32) -> f32 {
+    if open_air || room { distance } else { distance.min(clear().max(MIN_BOOM)) }
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
