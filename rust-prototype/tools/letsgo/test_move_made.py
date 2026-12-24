@@ -653,6 +653,13 @@ def test_a_black_part_with_no_picture_holds_its_move():
     assert made.lacks(move, {}, {}) == []
 
 
+def test_the_users_run_holds_no_move():
+    # motion 8, read as the run: the player plays it for the user; asked of the target it is still not played
+    move = lambda who: {'unread': [], 'steps': [{'do': 'motion', 'at': 0, 'who': who, 'motion': 8}]}
+    assert made.lacks(move(0), {}, {}) == []
+    assert made.lacks(move(1), {}, {}) == ['step motion']
+
+
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
     # lost in the white light behind it. A plain effect model (a light table only) is not held.

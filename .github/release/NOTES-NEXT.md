@@ -34,6 +34,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 
 **Game**
 
+- TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 

@@ -37,7 +37,7 @@ A reader passes over keys and kinds it does not know.
 | `do` | keys | what |
 |---|---|---|
 | `attack_motion` | who, motion | the Pokemon's own attack clip; `motion` is the kind of attack (30 to 42), the same in both games |
-| `motion` | who, motion | any clip by number (16 hurt, 0 wait) |
+| `motion` | who, motion | any clip by number (16 hurt, 0 wait; 8 of the user is its run, a reading: until the last of its moves from there ends) |
 | `motion_speed` | who, speed | the clip's speed |
 | `move_to` | who, toward, node, offset, rate, ease | the body travels to a place measured from a Pokemon |
 | `move_pos` | who, pos, ease | the body travels to a spot |
