@@ -314,6 +314,8 @@ def make_kind(job):
         got = dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
         model_records.keep(models, 'lg-' + key, got, ['%s/%s.glb' % (key, key)] + (['%s/%s_shiny.glb' % (key, key)] if os.path.exists(sdst) else []))
         return got
+    except MemoryError:
+        raise
     except Exception as e:  # one bad pack must not stop the other 150
         return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=str(e)[:120] or type(e).__name__)
 
@@ -364,7 +366,9 @@ def main(romfs, only=None):
     os.makedirs(models, exist_ok=True)
     # A missing or unreadable file only leaves the sleep Z out; it never stops the Pokemon import.
     try:
-        made_z = sleep_z(romfs, models)
+        made_z = model_records.alone('sleep-z', sleep_z, romfs, models)
+    except MemoryError:
+        raise
     except Exception as e:
         print('pokemon: sleep Z failed (%s: %s)' % (type(e).__name__, e), flush=True)
         made_z = False

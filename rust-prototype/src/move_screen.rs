@@ -46,12 +46,44 @@ const BEHIND_GAP: f32 = 0.25;
 /// How far along the camera's forward the tint quad stands (metres). A tint of the whole screen (a flash, an invert, an overlay):
 /// `TINT_DISTANCE`, in front of everything. A tint of the backdrop alone (BUG-7b2dfc40: FireRed's blend of the background palette, which
 /// never tints the Pokemon): behind the farthest battler, by its own size, so every model stands in front of the quad and only what is
-/// behind them is tinted. `battlers`: each battler's depth along the camera's forward and its model's height.
-pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)]) -> f32 {
+/// behind them is tinted. `battlers`: each battler's depth along the camera's forward and its model's height. `room`: the free ground
+/// behind the foe; the veil stands in front of a wall there, never behind it.
+pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f32) -> f32 {
     if !on_backdrop {
         return TINT_DISTANCE;
     }
-    battlers.iter().map(|(depth, height)| depth + height * BEHIND_BY + BEHIND_GAP).fold(TINT_DISTANCE, f32::max)
+    let most = (room - 0.05).max(BEHIND_GAP);
+    battlers.iter().map(|(depth, height)| depth + (height * BEHIND_BY + BEHIND_GAP).min(most)).fold(TINT_DISTANCE, f32::max)
+}
+
+/// The veil of the backdrop that lies on the ground (with `TintQuad`, in the same material).
+#[derive(Component)]
+pub(super) struct TintFloor;
+
+/// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
+/// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
+/// line. It lies along the ground from the near battler's feet `near` to the far one's `far` (a sloped route), and ends exactly where
+/// it meets the standing veil, `at` metres along the camera's forward. The unit square's place; None when the camera looks straight up
+/// or down, or the line is behind it.
+pub(super) fn tint_floor(pos: Vec3, forward: Vec3, at: f32, near: Vec3, far: Vec3, width: f32) -> Option<Transform> {
+    let along = Vec3::new(forward.x, 0., forward.z);
+    let flat = along.length();
+    if flat < 0.05 {
+        return None;
+    }
+    let dir = along / flat;
+    let (s_near, s_far) = ((near - pos).dot(dir), (far - pos).dot(dir));
+    let slope = if (s_far - s_near).abs() > 0.5 { ((far.y - near.y) / (s_far - s_near)).clamp(-0.3, 0.3) } else { 0. };
+    // The ground's line under the camera, a finger over the feet.
+    let below = near.y - slope * s_near + 0.02;
+    let length = (at - forward.y * (below - pos.y)) / (flat + slope * forward.y);
+    if length <= 0. {
+        return None;
+    }
+    let tilt = slope.atan();
+    let yaw = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
+    let centre = Vec3::new(pos.x, below + slope * length * 0.5, pos.z) + dir * length * 0.5;
+    Some(Transform::from_translation(centre).with_rotation(yaw * Quat::from_rotation_x(tilt - std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(width, length / tilt.cos(), 1.)))
 }
 
 #[derive(Default)]
@@ -63,6 +95,26 @@ pub(super) struct Last {
     backdrop_key: Option<(move_tasks::Backdrop, Vec3, Quat)>,
     tint_key: Option<([f32; 4], Vec3, Quat, f32)>,
     ground_key: Option<[f32; 3]>,
+    /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
+    clips: [Option<usize>; 2],
+}
+
+/// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
+fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
+    std::array::from_fn(|b| shows && b == target)
+}
+
+/// Hands each clip the made move asks for (`Made::clips`: the user's, the target's) to its battler once, as its step comes; a look on
+/// the user alone has one Pokemon.
+fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, bool)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, bool); move_tasks::SIDES]) {
+    for (who, asked) in asked.into_iter().enumerate().take(if at_self { 1 } else { 2 }) {
+        let Some((step, hurt)) = asked else { continue };
+        if last[who] != Some(step) {
+            last[who] = Some(step);
+            let b = [side, target][who];
+            clip[b] = (clip[b].0.wrapping_add(1), hurt);
+        }
+    }
 }
 
 /// The metres one pixel of FireRed's screen is: on the stage's ground, and at the camera's distance.
@@ -85,6 +137,28 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
     move_tasks::Ctx { attacker: side, target, heights, toward: [toward(0), toward(1), toward(2), toward(3)], ground_px: m.ground_px, view_px: m.view_px }
 }
 
+/// A made move's stage (made_move.rs) as the screen's output; `sides` the user's and the target's battlers.
+fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides: [usize; 2], heights: [f32; move_tasks::SIDES], spots: &[Vec3; 4]) -> move_tasks::Out {
+    let stage = made.stage(frame, |who, node| {
+        let b = sides[who.min(1)];
+        super::made_play::anchor_at(spots[b], b, heights[b], node, None)
+    });
+    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, ..move_tasks::Out::REST };
+    if !stage.others {
+        out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
+    }
+    out.boxes_hidden = [!stage.other_boxes; move_tasks::SIDES];
+    // The user last: a look on itself is the user's.
+    for who in [1, 0] {
+        let visible = if stage.visible[who] { 1. } else { 0. };
+        let [_, yaw, roll] = stage.turn[who];
+        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
+        out.battler_tint[sides[who]] = stage.wash[who];
+        out.boxes_hidden[sides[who]] = !stage.boxes[who];
+    }
+    out
+}
+
 /// One frame of the screen tasks on the director's player: what the look shows now goes to the player's poses and screen fx (and the
 /// kinds it plays are counted when it begins); with no look everything is at rest again. A look that played to its end with its
 /// user hidden (a charge turn) holds the user gone until the engine says it is back. Returns what to put on the stage this frame.
@@ -95,6 +169,8 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let held = player.held_gone;
         let rest = held.map(|h| if h { move_tasks::Pose::GONE } else { move_tasks::Pose::REST });
         player.mon_pose = rest;
+        player.boxes_hidden = [false; move_tasks::SIDES];
+        player.made_hurt = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -109,6 +185,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         return rest_out(player);
     };
     let target_side = if look.at_self { look.side } else { look.target };
+    let m_spots = m.spots;
     let ctx = ctx_for(look.side, target_side, heights, m);
     let turn = move_tasks::turn_index(&look.move_id, look.turn);
     if last.serial != Some(look.serial) {
@@ -121,6 +198,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         last.side = look.side;
         last.charging = look.charging;
         last.ends_hidden = move_tasks::ends_hidden(&look.move_id, turn, &ctx);
+        last.clips = [None; 2];
     }
     // A charge turn begins with its user on the stage; every other look begins gone only for a user the engine says is away.
     let held = !look.charging && player.held_gone[look.side];
@@ -131,7 +209,15 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             out.pose[side] = move_tasks::Pose::GONE;
         }
     }
+    // A move played as its game made it does with the screen and the Pokemon what its own file says, none of FireRed's.
+    if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
+        let frame = m.frame(look.turn, look.t);
+        out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
+        player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
+        hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
+    }
     player.mon_pose = out.pose;
+    player.boxes_hidden = out.boxes_hidden;
     // A stat change's look is stripes over its Pokemon (FireRed's own: `move_looks::stat_stripe_of`), blended as FireRed blends them.
     let stripe = move_looks::stat_stripe_of(&look.move_id).map(|stripe| {
         let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);
@@ -150,7 +236,7 @@ pub(super) fn update(
     roots: Query<&models::Character>,
     camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     stage: Res<battle_stage::StageState>,
-    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
+    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility, Has<TintFloor>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
     backdrop: Query<(Entity, &Backdrop, &MeshMaterial3d<StandardMaterial>), Without<battle_stage::StagePart>>,
     mut backdrop_t: Query<&mut Transform, (With<Backdrop>, Without<battle_stage::StagePart>, Without<TintQuad>)>,
@@ -181,21 +267,30 @@ pub(super) fn update(
     let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
         let forward = rot * Vec3::NEG_Z;
         let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
-        tint_distance(out.tint_on_backdrop, &battlers)
+        tint_distance(out.tint_on_backdrop, &battlers, battle_strip::back_room())
     });
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, Mesh3d(quad.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, TintFloor, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
-    for (_, mut t, m, mut vis) in &mut tint {
-        match (want, cam_pose) {
+    // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
+    let size = 6. / TINT_DISTANCE * tint_at;
+    // Only a veil of the backdrop has a lower edge to close.
+    let floor = cam_pose.filter(|_| out.tint_on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
+    // Written only when the colour or the pose changed, both veils in that frame.
+    let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at));
+    let changed = key.is_some() && last.tint_key != key;
+    last.tint_key = key;
+    for (_, mut t, m, mut vis, on_ground) in &mut tint {
+        match (want.filter(|_| !on_ground || floor.is_some()), cam_pose) {
             (Some(w), Some((pos, rot))) => {
-                if last.tint_key != Some((w, pos, rot, tint_at)) {
-                    last.tint_key = Some((w, pos, rot, tint_at));
-                    // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
-                    let size = 6. / TINT_DISTANCE * tint_at;
-                    *t = Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.));
+                if changed {
+                    *t = match floor.filter(|_| on_ground) {
+                        Some(lying) => lying,
+                        None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
+                    };
                     if let Some(mat) = materials.get_mut(&m.0) {
                         mat.base_color = Color::srgba(w[0], w[1], w[2], w[3]);
                     }
@@ -205,7 +300,6 @@ pub(super) fn update(
                 }
             }
             _ => {
-                last.tint_key = None;
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
@@ -443,6 +537,55 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_made_moves_clips_go_to_its_two_battlers_and_in_a_double_battle_the_others_are_left_alone() {
+        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        // Side 0's move at battler 3: the user waits (step 0), the target is hurt (step 1).
+        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
+        assert_eq!(clip, [(1, false), (0, false), (0, false), (1, true)]);
+        // The same step is handed on once; the next hurt again.
+        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, true));
+        hand_clips(0, 3, false, [Some((0, false)), Some((4, true))], &mut last, &mut clip);
+        assert_eq!((clip[3], clip[1], clip[2]), ((2, true), (0, false), (0, false)));
+        // A look on the user alone has one Pokemon.
+        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        hand_clips(2, 2, true, [None, Some((3, true))], &mut last, &mut clip);
+        assert_eq!(clip, [(0, false); 4]);
+        // Only the target's battle hurt stands down: a second target of a spread move keeps the battle's own.
+        assert_eq!(hurt_stood_down(3, true), [false, false, false, true]);
+        assert_eq!(hurt_stood_down(3, false), [false; 4]);
+    }
+    #[test]
+    fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
+        let (pos, forward, at) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
+        // Flat ground, a foe standing higher, a foe standing lower.
+        for rise in [0., 0.6, -0.6] {
+            let (near, far) = (Vec3::new(0., 0., 1.6), Vec3::new(0., rise, -2.2));
+            let lying = tint_floor(pos, forward, at, near, far, 20.).unwrap();
+            for side in [-0.5, 0.5] {
+                let edge = lying.transform_point(Vec3::new(side, 0.5, 0.));
+                assert!(((edge - pos).dot(forward) - at).abs() < 1e-3, "rise {rise}: its far edge is on the standing veil: {edge}");
+            }
+            // It lies along the two Pokemon's feet, a finger over them.
+            for feet in [near, far] {
+                let normal = lying.rotation * Vec3::Z;
+                let over = (lying.translation - feet).dot(normal) / normal.y;
+                assert!((over - 0.02).abs() < 1e-3, "rise {rise}: {over} over the feet at {feet}");
+            }
+        }
+        assert!(tint_floor(pos, Vec3::NEG_Y, at, Vec3::ZERO, Vec3::NEG_Z, 20.).is_none());
+    }
+
+    #[test]
+    fn the_backdrops_veil_stands_in_front_of_a_wall_behind_the_foe() {
+        let battlers = [(3., 0.7), (7., 1.6)];
+        assert!((tint_distance(true, &battlers, f32::MAX) - 8.85).abs() < 1e-3);
+        assert!(tint_distance(true, &battlers, 1.0) < 8.0, "short of the wall 1 m behind the foe");
+        assert!(tint_distance(true, &battlers, 0.) >= 7.25, "never inside the foe");
+    }
+
     use battle_director::{Beat, Player};
     use firered_native_prototype::show::{AttackClass, ShowEvent};
 
@@ -462,9 +605,9 @@ mod tests {
         assert!(wash.tint_on_backdrop && !whole.tint_on_backdrop, "ABSORB's wash is on the backdrop, ENCORE's tint on the whole screen");
         // The player's battler near the camera, the foe farther, a big foe.
         let battlers = [(3., 0.7), (7., 1.6)];
-        let behind = tint_distance(wash.tint_on_backdrop, &battlers);
+        let behind = tint_distance(wash.tint_on_backdrop, &battlers, f32::MAX);
         assert!(battlers.iter().all(|(depth, height)| behind > depth + height), "behind both models: {behind}");
-        let front = tint_distance(whole.tint_on_backdrop, &battlers);
+        let front = tint_distance(whole.tint_on_backdrop, &battlers, f32::MAX);
         assert!(battlers.iter().all(|(depth, height)| front < depth - height), "in front of everything: {front}");
     }
 

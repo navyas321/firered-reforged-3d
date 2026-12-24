@@ -1,0 +1,35 @@
+"""The layers' files where the game's loader reads them, in one command (from tools/letsgo):
+
+    python layers/lay.py <the game's assets/letsgo/world> <the game's data folder (world.json, field.json)>
+
+Zones that are not there are read first (world.read, wave 0's six; Let's Go's folder from FIRERED_LETSGO_ROMFS). Writes <world>/layers/<zone>.json (FORM.md)."""
+import json
+import os
+import sys
+
+import alias
+import close
+import plan
+
+
+def lay(world, data, read, rows=alias.ROWS):
+    if not os.path.exists(os.path.join(world, "index.json")):
+        read(world)
+    with open(os.path.join(data, "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    with open(os.path.join(data, "field.json"), encoding="utf-8") as f:
+        field = json.load(f)
+    got = plan.run(world, maps, rows, field)
+    plan.write(got, world)
+    left = close.lay(world, maps, field)
+    return "\n".join([plan.report(got)] + left)
+
+
+def _read(world):
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from world import read
+    read.make(os.environ["FIRERED_LETSGO_ROMFS"], world)
+
+
+if __name__ == "__main__":
+    print(lay(sys.argv[1], sys.argv[2], _read))

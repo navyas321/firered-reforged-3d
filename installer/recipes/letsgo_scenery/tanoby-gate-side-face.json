@@ -1,0 +1,9 @@
+{
+  "id": "tanoby-gate-side-face",
+  "areas": [
+    "tanoby_ruins"
+  ],
+  "changes": "A cave's gate wider than its block is narrowed about its way in, so its side faces no longer stand on the walked cells beside the door",
+  "gains": "the path beside the cave gate in the Tanoby Ruins is clear to walk",
+  "at": "1.4.2"
+}

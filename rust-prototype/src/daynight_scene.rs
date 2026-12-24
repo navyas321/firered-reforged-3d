@@ -105,10 +105,12 @@ pub(super) fn gate(
 }
 
 /// TD-10: a room, a place under the ground and a cave (the same test as the sky's, letsgo_material::sky) keep the day's light.
-pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>) {
+pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>,
+    zones: Option<Res<super::zone_scene::ZoneScenes>>, mut seen: Local<(String, bool)>) {
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
-    let now = (map.closed_over() && !firered_native_prototype::rooms::under_sky(map)) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
+    let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
+    let now = (map.closed_over() && !firered_native_prototype::rooms::under_sky(map) && !open) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
     if indoors.0 != now {
         indoors.0 = now;
     }
@@ -172,16 +174,22 @@ pub(super) fn shine(
     dim: Res<LightDim>,
     mut ambient: ResMut<AmbientLight>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<presentation::SceneSun>>,
+    zone: Option<Res<super::zone_scene::ZoneSun>>,
 ) {
-    let l = &look.0;
+    // A made room is lit evenly (daynight::room_light).
+    let l = &if zone.as_ref().is_some_and(|z| z.1) { daynight::room_light(look.0) } else { look.0 };
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
-    let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * dim.0);
+    // A made zone's place may be dimmer than daylight (a cave): its sun and ambient light times the zone's level.
+    let level = zone.as_ref().and_then(|z| z.2).unwrap_or(1.) * dim.0;
+    let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * level);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;
         ambient.brightness = a_brightness;
     }
-    let (s_colour, s_lux) = (colour(l.light_colour), l.light_illuminance * dim.0);
-    let place = Transform::from_translation(Vec3::from(l.light_dir) * SUN_AT).looking_at(Vec3::ZERO, Vec3::Y);
+    let (s_colour, s_lux) = (colour(l.light_colour), l.light_illuminance * level);
+    // A made zone says which way its light travels; the colour and strength stay the hour's.
+    let from = zone.as_ref().and_then(|z| z.0).map_or(Vec3::from(l.light_dir), |toward| -toward.normalize_or(Vec3::NEG_Y));
+    let place = Transform::from_translation(from * SUN_AT).looking_at(Vec3::ZERO, Vec3::Y);
     for (mut sun, mut at) in &mut suns {
         if sun.color != s_colour || sun.illuminance != s_lux {
             sun.color = s_colour;

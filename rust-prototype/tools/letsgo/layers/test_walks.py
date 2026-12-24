@@ -1,0 +1,242 @@
+"""The walk ends on made-up script bytes and a made-up place."""
+import anchors
+import walks
+
+NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm", "checkflag", "checktrainerflag", "addvar", "copyvar", "setmaplayoutindex"]
+HANDLERS = ["ScrCmd_" + n for n in NAMES]
+UP, DOWN, LEFT, RIGHT = 0x11, 0x10, 0x12, 0x13
+
+
+def build(parts):
+    """{label: [command or movement]} -> (bytes, labels). A command is (name, (size, value)...), a value may name a label."""
+    labels, at = {}, 0
+    for label, lines in parts.items():
+        labels[label] = at
+        for line in lines:
+            at += 1 if isinstance(line, int) else 1 + sum(size for size, _ in line[1:])
+    out = bytearray()
+    for lines in parts.values():
+        for line in lines:
+            if isinstance(line, int):
+                out.append(line)
+            else:
+                out.append(NAMES.index(line[0]))
+                for size, value in line[1:]:
+                    out += (labels[value] if isinstance(value, str) else value).to_bytes(size, "little")
+    return {"bytes": list(out), "labels": labels, "handlers": HANDLERS}
+
+
+def move(who, label):
+    return ("applymovement", (2, who), (4, label))
+
+
+def place(**more):
+    base = {"id": "made_town", "source": "Made", "tiles": ["a" * 8] * 8, "cells": [0x3000] * 64, "behaviors": [0] * 64, "npcs": [], "signs": [], "coords": [], "warps": []}
+    base.update(more)
+    return base
+
+
+FIELD = build({
+    "Made_EventScript_Trigger": [("setvar", (2, 0x4001), (2, 1)), ("compare_var_to_value", (2, 0x4001), (2, 0)), ("call_if", (1, 1), (4, "Made_EventScript_Never")),
+                                 move(0xFF, "Made_Movement_Turn"), move(1, "Made_Movement_Still"), ("setobjectxy", (2, 1), (2, 6), (2, 6)),
+                                 move(1, "Made_Movement_Step"), ("setmetatile", (2, 5), (2, 0), (2, 0), (2, 0)), ("end",)],
+    "Made_EventScript_Never": [move(0xFF, "Made_Movement_Step"), ("return",)],
+    "Made_Movement_Turn": [UP, UP, UP, LEFT, 0xFE],
+    "Made_Movement_Still": [0x01, 0x62, 0xFE],
+    "Made_Movement_Step": [RIGHT, 0xFE],
+})
+
+
+def made_place():
+    return place(npcs=[{"local_id": 1, "at": [1, 1], "script": "0x0"}], coords=[{"at": [4, 5], "script": "Made_EventScript_Trigger"}], warps=[{"at": [3, 1], "map": "made_lab"}])
+
+
+def test_each_walk_list_is_classed_and_ends_where_its_steps_take_it_from_its_start():
+    found = walks.read(made_place(), FIELD)
+    got = {(w["actor"], w["kind"]): w["ends"] for w in found.walks}
+    assert got == {(0xFF, "turn"): [((4, 5), (3, 2))], (1, "still"): [], (1, "short"): [((6, 6), (7, 6))]}, "the branch a known value rules out is not walked"
+    assert found.named == [(5, 0), (6, 6)]
+
+
+def test_an_end_is_tied_to_the_nearest_anchor_and_laid_from_its_zone_cell():
+    fr = made_place()
+    zone = {"walked": {(x, y) for x in range(12) for y in range(12)}, "spots": []}
+    made = anchors.Anchored({"warp:3,1": (9, 2), "trigger:4,5": (10, 6), "npc:1": (2, 2)}, {}, [])
+    laid = walks.lay(walks.read(fr, FIELD), fr, zone, made)
+    turn = next(w for w in laid.walks if w["kind"] == "turn")
+    assert turn["ends"] == [{"from": [10, 6], "to": [9, 3]}], "FireRed's end is one south of the door: so is the zone's"
+    assert laid.faults == [] and laid.named == [[5, 0, 11, 1], [6, 6, 11, 7]]
+    zone["walked"] -= {(x, 4) for x in range(12)}
+    assert walks.lay(walks.read(fr, FIELD), fr, zone, made).faults == ["walk Made_Movement_Turn (255): (9, 3) cannot be reached from (10, 6)"]
+
+
+def test_an_end_near_no_anchor_is_left_for_a_hand_row():
+    fr = place(coords=[{"at": [7, 7], "script": "Made_EventScript_Trigger"}])
+    fr["coords"][0]["at"] = [7, 7]
+    zone = {"walked": {(x, y) for x in range(8) for y in range(8)}, "spots": []}
+    laid = walks.lay(walks.read(fr, FIELD), fr, zone, anchors.Anchored({}, {}, []))
+    assert "walk Made_Movement_Turn (255) ends near no anchor: a hand row" in laid.faults
+
+
+def test_a_walk_off_the_places_own_grid_is_a_start_it_is_never_played_from():
+    found = walks.read(place(coords=[{"at": [0, 1], "script": "Made_EventScript_Trigger"}]), FIELD)
+    assert next(w for w in found.walks if w["actor"] == 0xFF and w["kind"] == "turn")["ends"] == []
+
+
+def test_a_moving_walk_with_no_end_wants_a_row_and_a_row_gives_its_start():
+    fr = place(coords=[{"at": [0, 1], "script": "Made_EventScript_Trigger"}], warps=[{"at": [2, 6], "map": "made_lab"}])
+    fr["source"] = "Else"  # no script of its own: the trigger's walks only
+    zone = {"walked": {(x, z) for x in range(8) for z in range(8)}, "spots": []}
+    plan = anchors.Anchored({"warp:2,6": (2, 6), "trigger:0,1": (0, 1)}, {}, [])
+    found = walks.read(fr, FIELD)
+    wanted = "walk Made_Movement_Turn (255) has no start: a hand row"
+    assert wanted in walks.lay(found, fr, zone, plan).faults
+    laid = walks.lay(found, fr, zone, plan, rows=[{"walk": "Made_Movement_Turn", "actor": 255, "start": [2, 5]}])
+    assert wanted not in laid.faults
+    assert next(w for w in laid.walks if w["actor"] == 255 and w["kind"] == "turn")["ends"] == [{"from": [2, 5], "to": [1, 2]}]
+
+
+def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
+    """Wave 0's real lab, a room laid out another way: a two-step walk's two ends were tied to two anchors far apart, and ends lay on the table."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}, {"at": [6, 3], "map": "b"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1), "warp:6,3": (9, 9)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)} - {(9, 9)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "short", "steps": ["right", "right"], "ends": [((4, 3), (6, 3))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
+    assert laid.walks[0]["ends"] == [{"from": [2, 1], "to": [4, 1]}]
+    walk.update(kind="turn", steps=["right"] * 3, ends=[((3, 3), (6, 3))])
+    assert laid.faults == [] and walks.lay(walks.Found([walk], []), fr, zone, plan).walks[0]["ends"][0]["to"] != [9, 9]
+
+
+def test_the_cameras_walk_wants_no_start():
+    """Wave 2's real Sea Cottage: actor 127 is the camera, which pans from where it is."""
+    fr = place()
+    found = walks.Found([{"label": "Made_Movement_Pan", "actor": 127, "steps": ["right"], "kind": "short", "ends": []}], [])
+    assert walks.lay(found, fr, {"walked": {(0, 0)}, "spots": []}, anchors.Anchored({}, {}, [])).faults == []
+
+
+def test_a_start_whose_steps_cross_firereds_walls_is_not_one_the_script_plays_from():
+    """Wave 2's real Pewter: the guide's walks were laid from every trigger, also those they cannot be walked from."""
+    fr = place(cells=[0x3400 if i == 8 * 2 + 3 else 0x3000 for i in range(64)])
+    walk = {"label": "Made_Movement_Lead", "actor": 1, "steps": ["right", "right"], "kind": "straight",
+            "ends": [((2, 2), (4, 2)), ((2, 5), (4, 5))]}
+    z = {"walked": {(x, y) for x in range(8) for y in range(8)}, "spots": []}
+    plan = anchors.Anchored({"npc:9": (2, 5)}, {}, [])
+    fr["npcs"] = [{"local_id": 9, "at": [2, 5]}]
+    got = walks.lay(walks.Found([walk], []), fr, z, plan)
+    assert got.walks[0]["ends"] == [{"from": [2, 5], "to": [4, 5]}] and got.faults == []
+
+
+def test_a_straight_walk_that_ends_away_from_everything_keeps_its_steps():
+    """Wave 2's real Cerulean: the rival walks off down the street, past the last thing anchored."""
+    fr = place(cells=[0x3000] * 64, npcs=[{"local_id": 9, "at": [0, 0]}])
+    walk = {"label": "Made_Movement_Leave", "actor": 1, "steps": ["down"] * 7, "kind": "straight", "ends": [((0, 0), (0, 7))]}
+    z = {"walked": {(x, y) for x in range(12) for y in range(12)}, "spots": []}
+    got = walks.lay(walks.Found([walk], []), fr, z, anchors.Anchored({"npc:9": (3, 2)}, {}, []))
+    assert got.walks[0]["ends"] == [{"from": [3, 2], "to": [3, 9]}] and got.faults == []
+
+
+def test_a_guides_long_walk_ends_by_the_anchor_it_leads_to():
+    """Pewter: the guide leads ten cells past the last thing near him."""
+    fr = place(cells=[0x3000] * 400, behaviors=[0] * 400, tiles=["a" * 20] * 20, npcs=[{"local_id": 9, "at": [0, 0]}])
+    walk = {"label": "Made_Movement_Lead", "actor": 1, "steps": ["right"] * 12, "kind": "turn", "ends": [((0, 0), (12, 0))]}
+    z = {"walked": {(x, y) for x in range(20) for y in range(20)}, "spots": []}
+    got = walks.lay(walks.Found([walk], []), fr, z, anchors.Anchored({"npc:9": (0, 2)}, {}, []))
+    assert got.faults == [] and got.walks[0]["ends"] == [{"from": [0, 2], "to": [12, 2]}]
+
+
+def test_a_ride_on_a_current_is_walked_over_the_water():
+    behaviors = [0x53 if i % 8 == 3 and 1 <= i // 8 <= 4 else 0 for i in range(64)]
+    fr = place(warps=[{"at": [3, 0], "map": "a"}], behaviors=behaviors)
+    plan = anchors.Anchored({"warp:3,0": (3, 0)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(8) for z in (0, 6, 7)}, "water": {(3, z) for z in range(1, 6)}, "spots": []}
+    walk = {"actor": 255, "movement": 0, "label": "M", "kind": "turn", "steps": ["down"] * 6, "ends": [((3, 0), (3, 6))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
+    assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [3, 0], "to": [3, 6]}]
+
+
+def wide(**more):
+    """A made place 17 by 13, its script labels under `Made_`."""
+    return place(tiles=["a" * 17] * 13, cells=[0x3000] * 221, behaviors=[0] * 221, **more)
+
+
+def ends_of(place_, parts, who):
+    return {w["label"]: w["ends"] for w in walks.read(place_, build(parts)).walks if w["actor"] == who}
+
+
+def test_a_start_set_by_the_maps_transition_script_is_followed():
+    """One Island's Center: OnTransition puts BILL where the frame script walks him from."""
+    parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 6), (2, 6)), ("end",)],
+             "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [RIGHT, RIGHT, 0xFE]}
+    here = wide(npcs=[{"local_id": 1, "at": [15, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((6, 6), (8, 6))]}
+
+
+def test_a_start_by_ferry_is_followed():
+    """A Sevii harbor's first arrival: the ferry puts the player ashore on (8, 5), no warp tile of the map."""
+    parts = {"Made_EventScript_Arrive": [move(0xFF, "Made_Movement_Ashore"), ("end",)], "Made_Movement_Ashore": [UP, UP, UP, LEFT, LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
+    here = wide(id="one_island_harbor", warps=[{"at": [3, 1], "map": "one_island"}])
+    assert ends_of(here, parts, 255) == {"Made_Movement_Ashore": [((8, 5), (2, 2))]}
+
+
+def test_a_start_the_trainers_own_approach_left_him_at_is_followed():
+    """The Rocket Warehouse's ADMIN: he sees the player from afar, walks up to him, and his script's walk starts where that left him."""
+    parts = {"Made_EventScript_Beaten": [move(1, "Made_Movement_Two"), ("end",)], "Made_Movement_Two": [RIGHT, RIGHT, 0xFE]}
+    admin = {"local_id": 1, "at": [15, 6], "script": "Made_EventScript_Beaten", "trainer_sight": "3", "movement": "MOVEMENT_TYPE_FACE_LEFT"}
+    assert ends_of(wide(npcs=[admin]), parts, 1) == {"Made_Movement_Two": [((13, 6), (15, 6)), ((14, 6), (16, 6))]}, "seen two or three cells off, he stands one or two on"
+
+
+def test_a_walk_that_ends_at_the_players_side_says_so_for_wherever_on_the_line_he_stands():
+    """Oak: his approach ends next to the trigger cell. The line on the zone may be wider than FireRed's, so the layer says where he
+    stands from the player, not only one cell."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 2], "script": "0x0"}], coords=[{"at": [4, 6], "var": "OAK", "script": "Made_EventScript_Trigger"}, {"at": [5, 6], "var": "OAK", "script": "Made_EventScript_Trigger"},
+                                                               {"at": [5, 5], "var": "LADY", "script": "0x0"}])
+    made = anchors.Anchored({"npc:1": (4, 2), "trigger:4,6": (9, 9), "trigger:5,6": (10, 9), "trigger:5,5": (10, 8)}, {}, [])
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, made)
+    assert [(w["ends"], w.get("beside")) for w in laid.walks] == [([{"from": [4, 2], "to": [9, 8]}], [0, -1])]
+
+
+def test_every_cracking_ice_cell_is_named():
+    """Icefall's step callback cracks FireRed's cells: the game needs each one's zone cell."""
+    behaviors = [0] * 221
+    behaviors[2 * 17 + 3] = behaviors[4 * 17 + 5] = 0x26
+    fr = dict(wide(warps=[{"at": [0, 0], "map": "made_town"}]), behaviors=behaviors)
+    laid = walks.lay(walks.read(fr, build({})), fr, {"walked": {(x, y) for x in range(17) for y in range(13)}, "spots": []}, anchors.Anchored({"warp:0,0": (0, 0)}, {}, []))
+    assert [c[:2] for c in laid.named] == [[3, 2], [5, 4]]
+
+
+def test_an_actor_an_earlier_scene_leaves_somewhere_comes_to_the_player_from_there():
+    """The lab: the rival stands where he took his ball when he walks up to challenge, not where the map set him, and leaves from before the player."""
+    field = build({
+        "Made_EventScript_Talk": [move(1, "Made_Movement_ToTable"), ("end",)],
+        "Made_EventScript_Line": [move(1, "Made_Movement_Come"), move(1, "Made_Movement_Leave"), ("end",)],
+        "Made_Movement_ToTable": [RIGHT, RIGHT, 0xFE],
+        "Made_Movement_Come": [LEFT, LEFT, LEFT, LEFT, DOWN, DOWN, 0xFE],
+        "Made_Movement_Leave": [RIGHT, DOWN, DOWN, DOWN, 0xFE],
+    })
+    town = place(npcs=[{"local_id": 1, "at": [5, 1], "script": "Made_EventScript_Talk"}], coords=[{"at": [3, 4], "script": "Made_EventScript_Line"}])
+    ends = {w["label"]: w["ends"] for w in walks.read(town, field).walks}
+    assert ends["Made_Movement_Come"] == [((7, 1), (3, 3))]
+    assert ends["Made_Movement_Leave"] == [((3, 3), (4, 6))]
+
+
+def test_a_switch_on_a_variable_the_script_set_takes_its_one_case():
+    """The mansion's statue is one script for four floors: each floor's barriers were laid on every floor."""
+    case = lambda k, label: [("compare_var_to_value", (2, 0x8000), (2, k)), ("call_if", (1, 1), (4, label))]
+    field = build({
+        "Made_EventScript_Statue": [("setvar", (2, 0x8004), (2, 1)), ("copyvar", (2, 0x8000), (2, 0x8004))] + case(0, "Made_Ground") + case(1, "Made_Upper") + [("end",)],
+        "Made_Ground": [("setmetatile", (2, 1), (2, 1), (2, 0), (2, 1)), ("return",)],
+        "Made_Upper": [("setmetatile", (2, 2), (2, 2), (2, 0), (2, 1)), ("return",)],
+    })
+    town = place(signs=[{"at": [4, 4], "script": "Made_EventScript_Statue"}])
+    assert set(walks.read(town, field).tiles) <= {(2, 2)} and (1, 1) not in walks.read(town, field).named
+
+
+def test_cells_that_lie_together_in_firered_move_together():
+    """Rocket Hideout's barrier: the two cells under it were laid by another anchor, nine rows from the gate."""
+    named = [[20, 19, 7, 20], [20, 20, 7, 21], [20, 21, 7, 12], [21, 19, 8, 20], [21, 20, 8, 21], [21, 21, 8, 13], [3, 3, 9, 9]]
+    got = walks.together(named)
+    assert [n for n in got if n[1] == 21] == [[20, 21, 7, 22], [21, 21, 8, 22]] and got[-1] == [3, 3, 9, 9] and got[:2] == named[:2]
+    two = [[1, 1, 4, 4], [2, 1, 9, 9]]
+    assert walks.together(two) == two, "with no offset the most of them share, each keeps its own"

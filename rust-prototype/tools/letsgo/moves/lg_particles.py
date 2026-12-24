@@ -1,0 +1,311 @@
+"""A Let's Go particle file's emitters read into the move form's emitter record (FORM.md, "Particle files").
+
+An emitter's block has no field names. The offsets below were set against Brilliant Diamond's named particle systems of the same
+files and names (2,894 twin pairs); what did not follow its twin there is not read."""
+import math
+import struct
+
+import lg_particle
+
+BLOCK = 0xac0
+# (count word, table): keys of four floats, the last the time within a life (0 to 1)
+COLOUR, ALPHA, COLOUR_2, ALPHA_2, GROW = (0x60, 0x3c0), (0x64, 0x440), (0x68, 0x4c0), (0x6c, 0x540), (0x70, 0x600)
+
+
+def _f(b, at):
+    return round(struct.unpack_from('<f', b, at)[0], 4)
+
+
+def _i(b, at):
+    return struct.unpack_from('<i', b, at)[0]
+
+
+def _three(b, at):
+    return [_f(b, at + 4 * i) for i in range(3)]
+
+
+def _keys(b, where, wide):
+    """[[time, value x wide]] of a table, as many keys as its count word says."""
+    count, table = where
+    n = _i(b, count)
+    if not 0 < n <= 8:
+        return []
+    return [[_f(b, table + 16 * k + 12)] + [_f(b, table + 16 * k + 4 * i) for i in range(wide)] for k in range(n)]
+
+
+# how the picture is laid on what is behind it
+BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
+# the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder)
+SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line', 'line',
+          'rectangle', 'mesh')
+
+
+# How an emitter's cards stand, by the byte at 0x8aa: read against Brilliant Diamond's renderers of the same files and names (5 goes
+# with `stretched`, 656 of 690; 2 with `upright`, 13 of 17; 4 with `flat`, 53 of 84). The other numbers are not known and face the eye.
+STANDS = {2: 'upright', 4: 'flat', 5: 'stretched'}
+
+
+def _motion(block):
+    """Falling, drag, turning, laying on and the shape of birth: what an emitter says only where it is not the usual."""
+    e = {}
+    fall = [round(_f(block, 0xbc) * _f(block, 0xb0 + 4 * i), 4) + 0.0 for i in range(3)]
+    if any(fall):
+        e['fall'] = fall
+    if 0 < _f(block, 0xc0) < 1:
+        e['drag'] = _f(block, 0xc0)
+    spin, more = _f(block, 0x728), _f(block, 0x738)
+    if spin or more:
+        e['spin'], e['spin_random'] = spin, more
+        if 0 < _f(block, 0x72c) < 1:
+            e['spin_drag'] = _f(block, 0x72c)
+    size = _three(block, 0x9c0)
+    if block[0x8aa] in STANDS and (STANDS[block[0x8aa]] != 'stretched' or size[1] > size[0]):
+        # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
+        e['draw'] = STANDS[block[0x8aa]]
+    e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
+    if _f(block, 0x3b0) not in (0.0, 1.0):
+        e['bright'] = _f(block, 0x3b0)
+    e['shape'] = SHAPES[block[0x838]] if block[0x838] < len(SHAPES) else 'point'
+    if 0 < _f(block, 0x840) < 6.28:
+        e['arc'] = _f(block, 0x840)
+    return e
+
+
+def _slide(block):
+    """[[times across, times down, across a frame, down a frame]] of the first two pictures, from 0x2e0 and 0x50 on: how often a
+    picture lies over what wears it and how it slides (a reading: whole numbers and small steps in the game's files); none where
+    both lie once and stand. A picture that says no times lies once."""
+    out = []
+    for at in (0x2e0, 0x330):
+        times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
+        out.append(times + [_f(block, at + 0x30 + 4 * i) + 0.0 for i in range(2)])
+    return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
+
+
+def emitter(name, block):
+    e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
+         'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
+         'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
+         'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
+         'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
+    e.update(_motion(block))
+    slide = _slide(block)
+    if slide:
+        e['slide'] = slide
+    if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
+        e['through'] = True
+    # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
+    # of a bite: the upper one's picture turned over): the card's turn at birth.
+    x, y, z = _three(block, 0x700)
+    if not x and not y and abs(abs(z) - math.pi) < 0.01:
+        e['rotation'] = abs(z)
+    if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
+        e['turn_random'] = abs(_f(block, 0x718))
+    if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
+        e['travels'] = True
+        unit = _f(block, 0x824)                         # one particle each this far (read by its place after gravity: a reading)
+        if unit > 0:
+            e['per_unit'] = round(1 / unit, 6)
+            del e['count'], e['every']
+    for key, where, wide in (('colour', COLOUR, 3), ('alpha', ALPHA, 1), ('colour_2', COLOUR_2, 3), ('alpha_2', ALPHA_2, 1), ('grow', GROW, 3)):
+        keys = _keys(block, where, wide)
+        if keys:
+            e[key] = keys
+    # without keys a colour (and an alpha) is one for the whole life, written beside them
+    e.setdefault('colour', [[0.0] + _three(block, 0x9a0)])
+    e.setdefault('alpha', [[0.0, _f(block, 0x9ac)]])
+    second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
+    if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
+        e.setdefault('colour_2', [[0.0] + second])
+    return e
+
+
+# A child emitter (an `EMTR` under another): the share of its parent particle's life, in hundredths, at which it starts, and what
+# it takes over from that particle. Read against Brilliant Diamond's sub-emitters of the same files and names (135 pairs): the
+# start is 0 to 60 where Diamond's is born with its parent, 90 to 100 where it is born at the parent's death; the byte at 0x7da goes
+# with Diamond's "takes the rotation" (123 of 135) and 0x7de with "takes the colour" (120 of 135). Both are readings.
+CHILD_AT = 0x7f8
+TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
+
+
+# The plugin parts that are taken for trails, and where each says how many frames its trail holds (a reading of the parts'
+# values over the game's files)
+TRAILS = {'EP02': 0x14, 'EP03': 0x18}
+
+
+def trail(e, tag, body):
+    """Adds the trail a plugin part gives the particles (`trail`, moves/FORM.md): as long as the frames it says, a share of
+    their life; as wide as they are, of their own colour (readings)."""
+    at = TRAILS.get(tag)
+    frames = struct.unpack_from('<f', body, at)[0] if at is not None and len(body) >= at + 4 else 0
+    if frames:
+        e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
+                      'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+        e['trail_part'] = tag
+
+
+def child(e, block, parent, life):
+    """Adds to the record of a child emitter whose particles bear it (`born_of`, moves/FORM.md): `parent` the parent's place in the
+    file's list, `life` the frames that one's particles live, which is as long as the child goes on from each."""
+    e['born_of'] = {'emitter': parent, 'at': round(min(max(_i(block, CHILD_AT), 0), 100) / 100, 4),
+                    'inherit': [what for at, what in TAKES if block[at]]}
+    e['duration'] = life
+
+
+def path_of(held):
+    """[[frame, x, y, z]] of an emitter's own movement (its `EAET` part: three words, the second the number of keys, then a
+    position and its frame each, the frames from the emitter's start); empty where the bytes are not that."""
+    if len(held) < 12:
+        return []
+    n = struct.unpack_from('<I', held, 4)[0]
+    if len(held) != 12 + 16 * n:
+        return []
+    keys = [struct.unpack_from('<4f', held, 12 + 16 * k) for k in range(n)]
+    return [[round(t, 4), round(x, 4) + 0.0, round(y, 4) + 0.0, round(z, 4) + 0.0] for x, y, z, t in keys]
+
+
+# An emitter's primitive: the mesh each of its particles is drawn as, named by its number at 0x8c8 of its block. READ: on every
+# one of the game's particle files the numbers there are the ones the file's primitive table (`G3NT`) lists, or none.
+PRIMITIVE = 0x8c8
+_PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
+# A picture place's format, and what its number for a whole picture is: floats as they stand, else shares of a whole number.
+_PICTURE = {0x0517: ('<2f', 1), 0x0512: ('<2e', 1), 0x0109: ('<2B', 255), 0x0209: ('<2b', 127), 0x0112: ('<2H', 65535),
+            0x0212: ('<2h', 32767)}
+
+
+def _model_mesh(d, model, base):
+    """The first shape of the model at `model` of a FRES, or None where it is not one that is read."""
+    shape = struct.unpack_from('<Q', d, model + 0x30)[0]
+    if d[shape:shape + 4] != b'FSHP':
+        return None
+    vertices, mesh = struct.unpack_from('<QQ', d, shape + 0x18)
+    attributes = struct.unpack_from('<Q', d, vertices + 0x10)[0]
+    sizes, strides = struct.unpack_from('<QQ', d, vertices + 0x38)
+    start, wanted, buffers, _, count = struct.unpack_from('<IBBHI', d, vertices + 0x50)
+    at, held = base + start, []
+    for k in range(buffers):
+        held.append((at, struct.unpack_from('<I', d, strides + 16 * k)[0]))
+        at += (struct.unpack_from('<I', d, sizes + 16 * k)[0] + 7) // 8 * 8
+    found = {}
+    for k in range(wanted):
+        text = struct.unpack_from('<Q', d, attributes + 16 * k)[0]
+        name = d[text + 2:text + 2 + struct.unpack_from('<H', d, text)[0]]
+        form = struct.unpack_from('>H', d, attributes + 16 * k + 8)[0]
+        offset, buffer = struct.unpack_from('<HH', d, attributes + 16 * k + 12)
+        found[name] = form, held[buffer][0] + offset, held[buffer][1]
+    face, shapes, wide, indices = struct.unpack_from('<IIII', d, mesh + 0x20)
+    if shapes != 3 or wide not in (1, 2) or b'_p0' not in found or found[b'_p0'][0] not in _PLACE:
+        return None                                                     # triangles only
+    form, first, stride = found[b'_p0']
+    pos = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PLACE[form], d, first + stride * i)] for i in range(count)]
+    uv = [[0.0, 0.0] for _ in range(count)]
+    if b'_u0' in found and found[b'_u0'][0] in _PICTURE:
+        form, first, stride = found[b'_u0']
+        stored, full = _PICTURE[form]
+        uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
+    tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
+    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+
+
+def primitives(d):
+    """The meshes of a particle file's primitives (a FRES), a model each, in the order the file lists them; None for one that is
+    not read; [] where the bytes are no such file."""
+    try:
+        if d[:8] != b'FRES    ':
+            return []
+        relocation = struct.unpack_from('<I', d, 0x18)[0]
+        base = struct.unpack_from('<I', d, relocation + 0x10 + 24 + 8)[0]   # its second section holds the buffers
+        out, model = [], d.find(b'FMDL', struct.unpack_from('<Q', d, 0x28)[0])
+        while 0 <= model < relocation:
+            out.append(_model_mesh(d, model, base))
+            model = d.find(b'FMDL', model + 4)
+        return out
+    except (struct.error, IndexError):
+        return []
+
+
+def flattened(mesh, size):
+    """`mesh` for an emitter of `size`: the player makes a mesh `size[0]` times as large every way, so its depth takes the
+    emitter's own share of that here."""
+    k = size[2] / size[0] if size[0] else 1.0
+    return dict(mesh, pos=[[x, y, round(z * k, 4) + 0.0] for x, y, z in mesh['pos']])
+
+
+def _meshes(data, flat):
+    """{a primitive's number: its mesh} of a particle file."""
+    held = next((s for s in flat if s['tag'] == 'G3PR'), None)
+    table = next((s for s in flat if s['tag'] == 'G3NT'), None)
+    if held is None or table is None:
+        return {}
+    numbers, at = [], table['data']
+    while at + 12 <= len(data):
+        number, ahead = struct.unpack_from('<QI', data, at)
+        if not number:
+            break
+        numbers.append(number)
+        if not ahead:
+            break
+        at += ahead
+    return {n: m for n, m in zip(numbers, primitives(data[held['data']:])) if m}
+
+
+# The byte beside the emission's numbers that says an emitter fires once: set on most of the moves' own, clear on the torches, mists
+# and drips that stand in the world (a reading).
+ONCE = 0x7f0
+
+
+def kept_going(e, block):
+    """`e` as the world plays it: an emitter not marked to fire once fires every `every` frames with no end."""
+    if not block[ONCE]:
+        e['loop'] = True
+        if 'every' in e:
+            e['duration'] = e['every']
+    return e
+
+
+def half_turned(e):
+    """A half turn the player cannot give holds the move: it turns a mesh about the upright only."""
+    if 'rotation' in e and 'mesh' in e:
+        e['unread'] = ['starting half turn']
+    return e
+
+
+def cards_stand(e):
+    """Only a mesh is drawn sliding: a card's slide is left out."""
+    if 'mesh' not in e:
+        e.pop('slide', None)
+    return e
+
+
+def read(data, world=False):
+    """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
+    world, whose emitters go on (`kept_going`)."""
+    if data[:4] != b'VFXB':
+        raise lg_particle.ParticleError('not VFXB')
+    flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
+    out = []
+    meshes = _meshes(data, flat)
+    parents = {k['at']: e['at'] for e in flat if e['tag'] == 'EMTR' for k in e['kids'] if k['tag'] == 'EMTR'}
+    placed = {}                                             # an emitter's place in `out`, by its section's
+    for es in (s for s in flat if s['tag'] == 'ESET'):
+        for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
+            cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
+            block = data[e['data']:min(cuts + [e['at'] + e['size']])]
+            if len(block) != BLOCK:
+                raise lg_particle.ParticleError('an emitter block of %d bytes, not %d' % (len(block), BLOCK))
+            made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block)
+            for part in e['attrs']:
+                path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
+                if path:
+                    made['path'] = path
+                trail(made, part['tag'], data[part['data']:part['at'] + part['size']])
+            mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
+            if mesh:
+                made['mesh'] = flattened(mesh, made['size'])
+            if parents.get(e['at']) in placed:
+                child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'])
+            placed[e['at']] = len(out)
+            if world:
+                kept_going(made, block)
+            out.append(cards_stand(half_turned(made)))
+    return out

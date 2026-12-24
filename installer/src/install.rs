@@ -17,8 +17,8 @@ pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to 
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
 pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py", "import_sound.py", "import_item_icons.py"];
 /// What Let's Go's import makes, on the drive at once: the scenery and rooms (3,247 MiB) and the models (1,478 MiB) of a 1.3.3 install. An update
-/// holds the same in the work folder, as a copy of what the game has.
-const LETSGO_MADE: u64 = (3_247 + 1_478) << 20;
+/// holds the same in the work folder, as a copy of what the game has. The 180: the arenas made since (about 5 MiB each).
+const LETSGO_MADE: u64 = (3_247 + 1_478 + 180) << 20;
 /// Over the parts: what is made grows a little with a version, and Windows keeps writing beside Setup.
 const LETSGO_SPARE: u64 = 1 << 30;
 
@@ -507,7 +507,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .collect();
     let lg_read = sources_of(&mut cx, "Let's Go", &lg_paths);
     let lg_sources = lg_read.clone().unwrap_or_default();
-    let lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    let mut lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
     // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, and the Let's Go import carries the ones the game has over
     // either way (keep_bdsp_models, #823), so they are not made again because Let's Go's are (review of D-1291, proposal 8). Their size is Let's Go's
     // rule on their own height (bdsp_import make_variant, drawn_height) and their stride is Let's Go's measure (stride_speed): when Let's Go's Pokémon
@@ -521,6 +521,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .collect();
     let bd_read = sources_of(&mut cx, "Brilliant Diamond", &bd_paths);
     let bd_sources = bd_read.clone().unwrap_or_default();
+    let world_bd = plan.bdsp.as_ref().filter(|_| bd_read.is_ok());
+    if plan.letsgo.is_some() && lg_read.is_ok() {
+        lg_groups = with_undressed_world_of(&crate::notes::recipes(), &plan.dir, lg_groups, world_bd.is_some());
+    }
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
     let mut bd_row_refreshed = false;
@@ -531,7 +535,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         && !lg_groups.is_empty()
         && plan.bdsp.is_some()
         && !bd_groups.is_empty()
-        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import;
+        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import
+        && !moves_only(bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).kinds.as_deref());
     let mut bd_beside_run = BdBeside::Off;
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
     let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
@@ -560,12 +565,18 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         cx.part(index, State::Running, "");
         if bd_beside_wanted && tools.is_ok() {
             if let Some(bd) = &plan.bdsp {
-                bd_beside_run = bd_beside(bd, &work);
+                let kinds = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).kinds;
+                bd_begin_made(&plan.dir, &format!("{bd_sources:?}"));
+                bd_beside_run = bd_beside(bd, &plan.dir, &work, kinds.as_deref());
             }
         }
         let nothing = lg_groups.is_empty();
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
-        let result = if nothing { lg_read.clone().map(|_| String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
+        let result = if nothing {
+            lg_read.clone().map(|_| String::new())
+        } else {
+            models_clock(&mut cx, "Let's Go", |cx| tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, cx, &lg_groups, &mut bd_beside_run, world_bd)))
+        };
         if let Ok(added) = &result {
             let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
@@ -588,6 +599,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
         };
+        let ok = if world_bd.is_none() && lg_groups.iter().any(|g| g.group == "letsgo_world") {
+            format!("{ok} The places added to the world keep Let's Go's look, as no Brilliant Diamond files were given.")
+        } else {
+            ok
+        };
         let ok = if cx.stopped.is_empty() || result.is_err() {
             ok
         } else {
@@ -608,21 +624,35 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: {} is written on the models already made; no game file opened, no model made again", names(&bd_groups))
         } else if nothing {
             format!("Brilliant Diamond: {} changes nothing already made; noted, no model made again", names(&bd_groups))
+        } else if moves_only(kinds.as_deref()) {
+            format!("Brilliant Diamond: making {}: its moves alone, no Pokemon made again", names(&bd_groups))
         } else if let Some(k) = &kinds {
             format!("Brilliant Diamond: making {} for the kinds {}", names(&bd_groups), k.join(", "))
         } else {
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
-        bd_remade = !nothing;
-        if !nothing {
+        bd_remade = !nothing && !moves_only(kinds.as_deref());
+        if bd_remade {
             crate::goes_on::bd_begin(&plan.dir, &format!("{bd_sources:?}"));
+            if bd_made_dir(&plan.dir).is_dir() {
+                bd_begin_made(&plan.dir, &format!("{bd_sources:?}"));
+            }
         }
+        // What ran beside has said its own start and end.
+        let alone = !nothing && matches!(bd_beside_run, BdBeside::Off | BdBeside::Waiting { .. });
+        let began = alone.then(|| models_began(&mut cx, "Brilliant Diamond"));
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
+        if let Some(began) = began {
+            models_ended(&mut cx, "Brilliant Diamond", began);
+        }
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
-            crate::goes_on::bd_end(&plan.dir);
+            // (A run for the moves alone leaves a stopped models run's records where they are.)
+            if !moves_only(kinds.as_deref()) {
+                crate::goes_on::bd_end(&plan.dir);
+            }
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -679,6 +709,12 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
     }
 }
 
+/// The room the work folder is chosen by: the larger of the two imports' peaks, and Let's Go's with Brilliant Diamond's models made beside it.
+fn work_need(letsgo: Option<u64>, bdsp: Option<u64>) -> u64 {
+    let both = if bdsp.is_some() { BDSP_READ_IN_PLACE } else { 0 };
+    letsgo.map_or(1 << 30, |lg| lg + both).max(bdsp.unwrap_or(0))
+}
+
 /// Hands the stopped run's work to this one.
 fn take_up(dir: &Path, stamp: &str, assets: &Path, went_on: bool, copy_installed: &mut dyn FnMut() -> Result<(), String>) -> Result<bool, String> {
     let took = crate::goes_on::take(dir, stamp, assets);
@@ -705,7 +741,7 @@ fn clear_work(work: &Path) {
 /// Large temporary files go where there is room: the temp folder, else next to the install.
 fn work_dir(plan: &Plan) -> PathBuf {
     let temp = std::env::temp_dir().join(format!("{APP_NAME} setup"));
-    let need = plan.letsgo.as_ref().map_or(1 << 30, letsgo_space).max(plan.bdsp.as_ref().map_or(0, bdsp_space));
+    let need = work_need(plan.letsgo.as_ref().map(letsgo_space), plan.bdsp.as_ref().map(bdsp_space));
     if system::free_space(&temp).is_some_and(|free| free >= need) {
         temp
     } else {
@@ -778,9 +814,18 @@ pub struct BdStep {
 
 fn bd_step(areas: Option<Vec<String>>, no_group: bool) -> BdStep {
     let refresh = areas.as_ref().is_some_and(|a| a.iter().any(|x| x == crate::notes::REFRESH_AREAS));
-    let kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    let mut kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    // "moves" stands in the list only when nothing else is to be made: a run for kinds makes the moves too.
+    if let Some(k) = kinds.as_mut().filter(|k| k.len() > 1) {
+        k.retain(|x| x != crate::notes::MOVES_AREAS);
+    }
     let import = !no_group && !kinds.as_ref().is_some_and(|k| k.is_empty());
     BdStep { kinds, import, refresh }
+}
+
+/// Whether the kinds `bd_step` gives say the moves alone.
+fn moves_only(kinds: Option<&[String]>) -> bool {
+    kinds.is_some_and(|k| k.len() == 1 && k[0] == crate::notes::MOVES_AREAS)
 }
 
 /// `bdsp_import.py --refresh-numbers`: the drawn size and the stride of each Brilliant Diamond model measured again on its own file, with Let's Go's
@@ -823,15 +868,20 @@ fn bd_sources(cmd: &mut std::process::Command, bd: &Bdsp, bdwork: &Path) {
 }
 
 /// The reading to start beside the Let's Go importer: the same command the part itself would run first, the work folder made.
-fn bd_beside(bd: &Bdsp, work: &Path) -> BdBeside {
+fn bd_beside(bd: &Bdsp, dir: &Path, work: &Path, kinds: Option<&[String]>) -> BdBeside {
     let bdwork = work.join("bdsp");
-    if std::fs::create_dir_all(&bdwork).is_err() {
+    if std::fs::create_dir_all(&bdwork).is_err() || std::fs::write(letsgo_runs_file(work), "").is_err() {
         return BdBeside::Off;
     }
-    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
-    cmd.arg("--read-in-place");
-    bd_sources(&mut cmd, bd, &bdwork);
-    BdBeside::Waiting { cmd, room: BDSP_READ_IN_PLACE, work: work.to_path_buf() }
+    let mut read = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    read.arg("--read-in-place");
+    bd_sources(&mut read, bd, &bdwork);
+    let made = bd_made_dir(dir);
+    // The list of an earlier run's is not trusted: this run's is written from its own models and the records of the ones that stand.
+    let _ = std::fs::remove_file(bd_made_list(dir));
+    let mut build = bd_build_cmd(work, kinds, &made);
+    build.env("FR3D_IMPORT_CLAIMS", claims_dir(work)).env("FR3D_IMPORT_BESIDE", letsgo_runs_file(work));
+    BdBeside::Waiting { read, build, room: BDSP_READ_IN_PLACE, work: work.to_path_buf() }
 }
 
 /// `kinds`: the national numbers to make again (a row that names kinds); the other models and the balls are left as the game has them.
@@ -853,28 +903,45 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
 /// hactool); only then is the large share of free disk asked for. The keys are given by path to the importer, never logged or written.
 fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
-    let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
-    // What both ways of making the models take: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
-    let kinds_args = |cmd: &mut std::process::Command| {
-        cmd.env("FR3D_LETSGO_GOES_ON", "1");
-        if let Some(kinds) = kinds {
-            cmd.arg(format!("--kinds={}", kinds.join(",")));
-            cmd.arg("--no-balls");
+    let moves_alone = moves_only(kinds);
+    let sources = |cmd: &mut std::process::Command| {
+        bd_sources(cmd, bd, &bdwork);
+        if moves_alone {
+            cmd.arg("--moves");
         }
     };
-    if free.is_some_and(|free| free < BDSP_READ_IN_PLACE) {
-        return Err(bdsp_space_message(false, BDSP_READ_IN_PLACE));
-    }
     std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
-    // The first way.
+    // Made beside the Let's Go importer (BdBeside): its end is taken up here.
     cx.activity("Reading Brilliant Diamond's game files", Some(0.0));
-    // Read beside the Let's Go importer (BdBeside): its end is taken up here; none made, it reads now as it always did.
     let beside_end = match beside {
         Some(b) => b.finish(cx),
         None => None,
     };
+    if let Some((true, made)) = beside_end {
+        let _ = std::fs::remove_dir_all(&bdwork);
+        if made.as_ref().is_err_and(|e| e == CANCELLED) {
+            return Err(CANCELLED.into());
+        }
+        // What was made goes in, also when a kind failed; the failed run's own cause is kept for the part.
+        let stop = cx.stop.take();
+        cx.activity("Adding Brilliant Diamond's Pokémon to the game", None);
+        let taken = bd_take_made(dir, work, cx, run, made.is_err());
+        if made.is_err() {
+            cx.stop = stop;
+        }
+        return match taken.and(made) {
+            Err(e) if e == CANCELLED => Err(CANCELLED.into()),
+            Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
+            Ok(()) => Ok(()),
+        };
+    }
+    if beside_end.is_none() && free.is_some_and(|free| free < BDSP_READ_IN_PLACE) {
+        let _ = std::fs::remove_dir_all(&bdwork);
+        return Err(bdsp_space_message(false, BDSP_READ_IN_PLACE));
+    }
+    // The first way. A reading made beside is not made again; one that failed there takes the way back.
     let first = match beside_end {
-        Some(done) => done.map(|()| Vec::new()),
+        Some((_, done)) => done.map(|()| Vec::new()),
         None => {
             let mut read = python_cmd(work, "tools/letsgo/bdsp_import.py");
             read.arg("--read-in-place");
@@ -882,13 +949,14 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
             run(cx, &mut read)
         }
     };
+    // Models a stopped run left beside (D-1454) are gone on with where they are, then taken in.
+    let left = bd_made_dir(dir).is_dir();
+    let into = if left { bd_made_dir(dir) } else { dir.join("assets") };
+    let _ = std::fs::remove_file(bd_made_list(dir));      // this run's own list, or none
     let result = match first {
         Ok(_) => {
-            cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
-            let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
-            kinds_args(&mut cmd);
-            cmd.arg(bdwork.join("romfs")).arg(dir.join("assets"));
-            run(cx, &mut cmd)
+            cx.activity(if moves_alone { "Making Brilliant Diamond's moves" } else { "Building Brilliant Diamond's Pokémon" }, Some(0.25));
+            run(cx, &mut bd_build_cmd(work, kinds, &into))
         }
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(_) => {
@@ -904,17 +972,64 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
             let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
             sources(&mut cmd);
             arg_hactool(&mut cmd, work);
-            kinds_args(&mut cmd);
-            cmd.arg(dir.join("assets"));
+            bd_kinds_args(&mut cmd, kinds);
+            cmd.arg(&into);
             run(cx, &mut cmd)
         }
     };
     let _ = std::fs::remove_dir_all(&bdwork);
+    let result = match result {
+        Ok(_) if left => bd_take_made(dir, work, cx, run, false).map(|()| Vec::new()),
+        Err(e) if left && e != CANCELLED => {
+            // The failure's own cause is the one shown.
+            let stop = cx.stop.take();
+            let _ = bd_take_made(dir, work, cx, run, true);
+            cx.stop = stop;
+            Err(e)
+        }
+        other => other,
+    };
     match result {
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
         Ok(_) => Ok(()),
     }
+}
+
+/// What was made in `bd_made_dir` goes into the game (`bdsp_import.py --take-made`); the folder is gone once it has. `failed`: the models' run did not end
+/// well. With its list written (some kinds failed) what it names goes in, records and all, so the next run makes only the others; without one the run
+/// died, and everything stays where it is for the next to go on from (D-1454).
+fn bd_take_made(dir: &Path, work: &Path, cx: &mut Ctx, run: &mut BdRunner, failed: bool) -> Result<(), String> {
+    if failed && !bd_made_list(dir).is_file() {
+        return Ok(());
+    }
+    let mut take = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    take.arg("--take-made").arg(bd_made_dir(dir)).arg(dir.join("assets"));
+    if failed {
+        take.arg("--keep-records");
+    }
+    run(cx, &mut take)?;
+    let _ = std::fs::remove_dir_all(bd_made_root(dir));
+    Ok(())
+}
+
+/// What every way of making the models takes: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
+fn bd_kinds_args(cmd: &mut std::process::Command, kinds: Option<&[String]>) {
+    cmd.env("FR3D_LETSGO_GOES_ON", "1");
+    if moves_only(kinds) {
+        cmd.arg("--moves");
+    } else if let Some(kinds) = kinds {
+        cmd.arg(format!("--kinds={}", kinds.join(",")));
+        cmd.arg("--no-balls");
+    }
+}
+
+/// The models made from the files read into the work folder, written under the assets folder `into`.
+fn bd_build_cmd(work: &Path, kinds: Option<&[String]>, into: &Path) -> std::process::Command {
+    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    bd_kinds_args(&mut cmd, kinds);
+    cmd.arg(work.join("bdsp").join("romfs")).arg(into);
+    cmd
 }
 
 fn arg_hactool(cmd: &mut std::process::Command, work: &Path) {
@@ -929,15 +1044,40 @@ fn letsgo_space_message(kept: bool, need: u64) -> String {
     if kept {
         return format!("There isn't enough free disk space. Let's Go needs about {gb} GB while its models are made; free up some space and try again.");
     }
-    format!("There isn't enough free disk space. Unpacking Let's Go needs about {gb} GB while it unpacks; free up some space and try again.")
+    format!("There isn't enough free disk space. Let's Go needs about {gb} GB while it unpacks and is made; free up some space and try again.")
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
     letsgo_peak(letsgo_program(lg), false)
 }
 
-fn letsgo_program(lg: &LetsGo) -> u64 {
+pub(crate) fn letsgo_program(lg: &LetsGo) -> u64 {
     lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size)
+}
+
+/// What the models take, the made world among them where its stage is one of Setup's (2.01 GB; an update makes it again over the work copy of the
+/// game's own, which is that one folder).
+fn letsgo_made(scripts: &[&str]) -> u64 {
+    LETSGO_MADE + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
+}
+
+/// What the world stage asks of the PC before each step and each place (import_letsgo_world.py NEEDS): under it the stage stops.
+const WORLD_NEEDS: u64 = 3 << 30;
+
+/// What Setup says ahead of a run when the PC can give less memory (`free`, system::free_memory) than the world stage asks. None when
+/// it can, or does not say.
+pub(crate) fn world_memory_note(free: Option<u64>) -> Option<String> {
+    let free = free.filter(|free| *free < WORLD_NEEDS)?;
+    let gb = ((free * 10) >> 30) as f64 / 10.;      // (never rounded up to the figure it is short of)
+    Some(format!("Making the world needs about 3 GB of free memory, and this PC has {gb:.1} GB free now. Close other programs (a browser, a game) before you start, or Setup stops while it makes the world."))
+}
+
+/// What Setup says of Let's Go once its files are chosen, `program` their program files' size.
+pub(crate) fn letsgo_note(program: u64) -> String {
+    let gb = letsgo_peak(program, false).div_ceil(1 << 30);
+    // (what stays: the unpacked game, kept in the install, and what is made of it)
+    let kept = (program + letsgo_made(&LETSGO_SCRIPTS)).div_ceil(1 << 30);
+    format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks and is made. Afterwards it uses about {kept} GB.")
 }
 
 /// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
@@ -948,7 +1088,7 @@ fn letsgo_program(lg: &LetsGo) -> u64 {
 /// for its own room (`replace_dir_with`).
 fn letsgo_peak(program: u64, kept: bool) -> u64 {
     let (unpacking, unpacked) = if kept { (0, 0) } else { (2 * program, program) };
-    unpacking.max(unpacked + LETSGO_MADE) + LETSGO_SPARE
+    unpacking.max(unpacked + letsgo_made(&LETSGO_SCRIPTS)) + LETSGO_SPARE
 }
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
@@ -1280,9 +1420,9 @@ impl Drop for Tool {
     }
 }
 
-/// `run_tool_with` with a second helper beside it (Brilliant Diamond's reading, started and read by `BdBeside`): looked at on every round of the main
-/// helper's loop, by the same thread, so nothing waits on anything. A cancel ends both. The main helper's failure ends the second (it is read again by
-/// its own part). The second is left running when the main one ends well: its own part takes it up (`BdBeside::finish`).
+/// `run_tool_with` with a second helper beside it (Brilliant Diamond's import, started and read by `BdBeside`): looked at on every round of the main
+/// helper's loop, by the same thread, so nothing waits on anything. A cancel ends both. The second runs on whatever becomes of the main one: its own
+/// part takes it up (`BdBeside::finish`).
 fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str), beside: &mut BdBeside) -> Result<Vec<String>, String> {
     cx.stop = None;
     cx.stopped.clear();
@@ -1310,107 +1450,186 @@ fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bo
     match tool.end(cx, status) {
         Ok(lines) => Ok(lines),
         Err(failed) => {
-            beside.end();
+            // Brilliant Diamond's run goes on: its models go into the game whatever became of Let's Go.
             cx.stop = Some(failed.stop);
             Err(failed.message)
         }
     }
 }
 
-/// Brilliant Diamond's "reading the game files" (`bdsp_import.py --read-in-place`) beside the Let's Go importer. It reads only Brilliant Diamond's own
-/// files and writes only the work folder's `bdsp`; the Let's Go importer reads its own unpacked game and writes its own copy. One thread (Setup's) owns
-/// both helpers: it looks at this one on every round of the Let's Go helper's loop, and ends it when it stops or fails; the helper never waits for
-/// the other. It starts only once the importer has begun its first stage (import_all.py has shared the memory out by then, so its workers keep their
-/// share) and only with room on the disk for both. A failure here is kept for the Brilliant Diamond part: it reads again as it always did, and says its
-/// own words.
+/// Brilliant Diamond's whole import beside the Let's Go importer (bd-models-beside): the reading of its game files (`bdsp_import.py --read-in-place`)
+/// and then every model, into `.setup-cache/bdsp-made` in the install (`bd_made_dir`), never into the game's assets or a folder Let's Go replaces. Its part takes it up when
+/// Let's Go's has ended: what was made is moved into the game (`--take-made`). One thread (Setup's) owns both helpers: it looks at this one on every
+/// round of the Let's Go helper's loop and ends it on a stop; neither helper waits for the other, and a Let's Go import that fails leaves this one
+/// running. It starts only once the importer has begun its first stage and only with room on the disk for both. The two share their memory claims
+/// (`work/claims`, par.py), and while Let's Go runs (`work/letsgo-runs`) few of Brilliant Diamond's models are made at once.
 enum BdBeside {
-    /// No reading beside: Brilliant Diamond's part reads as it always did.
+    /// Nothing beside: Brilliant Diamond's part does it all as it does without Let's Go.
     Off,
     /// To start when the importer has begun, if `room` bytes are free by then.
-    Waiting { cmd: std::process::Command, room: u64, work: PathBuf },
-    Running(Tool),
-    /// Ended: Ok, or the failure with what the helper printed last.
-    Done(Result<(), ToolFailed>),
+    Waiting { read: std::process::Command, build: std::process::Command, room: u64, work: PathBuf },
+    Reading { tool: Tool, build: std::process::Command, work: PathBuf, began: std::time::Instant },
+    Building { tool: Tool, work: PathBuf, began: std::time::Instant },
+    /// Ended: Ok, or the failure with what the helper printed last; `built` is false when it was the reading that failed.
+    Done { built: bool, end: Result<(), ToolFailed>, work: PathBuf },
+}
+
+/// The setup log's lines for one side's models, its start and its end in minutes (D-1466).
+fn models_began(cx: &mut Ctx, who: &str) -> std::time::Instant {
+    cx.mark(&format!("models clock: {who} began"));
+    std::time::Instant::now()
+}
+
+fn models_ended(cx: &mut Ctx, who: &str, began: std::time::Instant) {
+    cx.mark(&format!("models clock: {who} ended, {:.1} min", began.elapsed().as_secs_f32() / 60.0));
+}
+
+fn models_clock<T>(cx: &mut Ctx, who: &str, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    let began = models_began(cx, who);
+    let out = f(cx);
+    models_ended(cx, who, began);
+    out
+}
+
+/// The file that says Let's Go's import is running, and the folder of the two importers' memory claims (par.py BESIDE_ENV, CLAIMS_ENV).
+fn letsgo_runs_file(work: &Path) -> PathBuf {
+    work.join("letsgo-runs")
+}
+
+fn claims_dir(work: &Path) -> PathBuf {
+    work.join("claims")
+}
+
+/// Where the models made beside Let's Go wait for its end: an assets folder of its own, in the install so that a stopped Setup leaves it to the
+/// next one, records and all (D-1454). Gone once they are in the game.
+fn bd_made_dir(install: &Path) -> PathBuf {
+    bd_made_root(install).join("assets")
+}
+
+/// `bd_made_dir`'s folder: laid out as an install, so that the records in it are cleared by the same rule as the game's (`goes_on::bd_begin`: other game
+/// files, or the kinds a row added since names).
+fn bd_made_root(install: &Path) -> PathBuf {
+    install.join(crate::romfs_cache::FOLDER).join("bdsp-made")
+}
+
+fn bd_begin_made(install: &Path, files: &str) {
+    crate::goes_on::bd_begin(&bd_made_root(install), files);
+}
+
+/// The list the models' run writes into `bd_made_dir` as it ends.
+fn bd_made_list(install: &Path) -> PathBuf {
+    bd_made_dir(install).join("models").join("slice-models.json")
 }
 
 impl BdBeside {
-    /// The importer's output `seen` says whether it has begun ("== <script>"): then the reading starts.
+    /// Whether Brilliant Diamond's import runs, or will, beside the importer.
+    fn live(&self) -> bool {
+        matches!(self, BdBeside::Waiting { .. } | BdBeside::Reading { .. } | BdBeside::Building { .. })
+    }
+
+    /// The importer's output `seen` says whether it has begun ("== <script>"): then the reading starts, and after it the models.
     fn look(&mut self, cx: &mut Ctx, seen: &str) {
-        if let BdBeside::Waiting { cmd, room, work } = self {
-            if !seen.lines().any(|l| l.starts_with("== ")) {
-                return;
-            }
-            if system::free_space(work).is_some_and(|free| free < *room) {
-                cx.log("Brilliant Diamond: not enough room to read its files beside Let's Go's import; it reads them after");
-                *self = BdBeside::Off;
-                return;
-            }
-            let mut cmd = std::mem::replace(cmd, std::process::Command::new(""));
-            cx.mark("Brilliant Diamond: reading its game files, beside Let's Go's import");
-            *self = match Tool::start(&mut cmd, cx, true) {
-                Ok(tool) => BdBeside::Running(tool),
-                Err(_) => BdBeside::Off,
-            };
-        } else if let BdBeside::Running(tool) = self {
-            if let Ok(Some(status)) = tool.look(cx) {
-                if let BdBeside::Running(tool) = std::mem::replace(self, BdBeside::Off) {
-                    *self = BdBeside::Done(tool.end(cx, status).map(|_| ()));
-                }
-            }
+        if !matches!(self, BdBeside::Waiting { .. }) {
+            // A helper that cannot be looked at is left to the part, which looks again.
+            let _ = self.step(cx);
+            return;
+        }
+        if !seen.lines().any(|l| l.starts_with("== ")) {
+            return;
+        }
+        let BdBeside::Waiting { mut read, build, room, work } = std::mem::replace(self, BdBeside::Off) else { return };
+        if system::free_space(&work).is_some_and(|free| free < room) {
+            cx.log("Brilliant Diamond: not enough room to make its models beside Let's Go's import; they are made after");
+            return;
+        }
+        cx.mark("Brilliant Diamond: reading its game files and making its models, beside Let's Go's import");
+        if let Ok(tool) = Tool::start(&mut read, cx, true) {
+            let began = models_began(cx, "Brilliant Diamond");
+            *self = BdBeside::Reading { tool, build, work, began };
         }
     }
 
-    /// Stops the reading (Setup was cancelled, or the Let's Go helper failed): the helper and its tree end here.
+    /// One look at the helper that runs: its progress is logged, a reading that ended well hands over to the models, an end is kept.
+    fn step(&mut self, cx: &mut Ctx) -> Result<(), String> {
+        let status = match self {
+            BdBeside::Reading { tool, .. } | BdBeside::Building { tool, .. } => {
+                log_progress(cx, &tool.out);
+                tool.look(cx)?
+            }
+            _ => return Ok(()),
+        };
+        let Some(status) = status else { return Ok(()) };
+        match std::mem::replace(self, BdBeside::Off) {
+            BdBeside::Reading { tool, mut build, work, began } => match tool.end(cx, status) {
+                // A models' run that cannot start leaves it all to the part.
+                Ok(_) => {
+                    if let Ok(tool) = Tool::start(&mut build, cx, true) {
+                        *self = BdBeside::Building { tool, work, began };
+                    }
+                }
+                Err(failed) => {
+                    models_ended(cx, "Brilliant Diamond", began);
+                    *self = BdBeside::Done { built: false, end: Err(failed), work };
+                }
+            },
+            BdBeside::Building { tool, work, began } => {
+                let end = tool.end(cx, status).map(|_| ());
+                models_ended(cx, "Brilliant Diamond", began);
+                *self = BdBeside::Done { built: true, end, work };
+            }
+            other => *self = other,
+        }
+        Ok(())
+    }
+
+    /// Stops it (Setup was stopped, or there is no room for both): the helper and its tree end here.
     fn end(&mut self) {
-        if let BdBeside::Running(tool) = self {
+        if let BdBeside::Reading { tool, .. } | BdBeside::Building { tool, .. } = self {
             tool.kill();
         }
-        if matches!(self, BdBeside::Running(_) | BdBeside::Waiting { .. }) {
+        if self.live() {
             *self = BdBeside::Off;
         }
     }
 
-    /// The Brilliant Diamond part takes the reading up: None when none was made beside (it reads itself), else its end, waited for in rounds of 200 ms that
-    /// look at the cancel. A reading that failed leaves its stop in `cx.stop` and its error, as the part's own read would have.
-    fn finish(&mut self, cx: &mut Ctx) -> Option<Result<(), String>> {
+    /// The Brilliant Diamond part takes it up, Let's Go's import having ended: None when nothing ran beside, else whether the models' run was made and
+    /// how it ended, waited for in rounds of 200 ms that look at the stop and show how far it is. A failure leaves its stop in `cx.stop`.
+    fn finish(&mut self, cx: &mut Ctx) -> Option<(bool, Result<(), String>)> {
+        if let BdBeside::Reading { work, .. } | BdBeside::Building { work, .. } | BdBeside::Done { work, .. } = self {
+            // Let's Go's import is over: the models are made as fast as the memory allows from here.
+            let _ = std::fs::remove_file(letsgo_runs_file(work));
+        }
         loop {
             match self {
                 BdBeside::Off | BdBeside::Waiting { .. } => return None,
-                BdBeside::Done(_) => break,
-                BdBeside::Running(tool) => {
+                BdBeside::Done { .. } => break,
+                BdBeside::Reading { .. } | BdBeside::Building { .. } => {
+                    let built = matches!(self, BdBeside::Building { .. });
                     if cx.cancelled() {
-                        tool.kill();
-                        *self = BdBeside::Off;
-                        return Some(Err(CANCELLED.into()));
+                        self.end();
+                        return Some((built, Err(CANCELLED.into())));
                     }
-                    match tool.look(cx) {
-                        Ok(Some(status)) => {
-                            if let BdBeside::Running(tool) = std::mem::replace(self, BdBeside::Off) {
-                                *self = BdBeside::Done(tool.end(cx, status).map(|_| ()));
-                            }
+                    if let Err(e) = self.step(cx) {
+                        self.end();
+                        return Some((built, Err(e)));
+                    }
+                    if let BdBeside::Building { tool, .. } = self {
+                        let seen = tool.out.lock().unwrap().progress_text();
+                        if let Some((text, fraction)) = bdsp_bar(&seen) {
+                            cx.activity(&text, Some(fraction));
                         }
-                        Ok(None) => {
-                            if let BdBeside::Running(t) = self {
-                                log_progress(cx, &t.out);
-                            }
-                            std::thread::sleep(Duration::from_millis(200));
-                        }
-                        Err(e) => {
-                            *self = BdBeside::Off;
-                            return Some(Err(e));
-                        }
+                    }
+                    if !matches!(self, BdBeside::Done { .. }) {
+                        std::thread::sleep(Duration::from_millis(200));
                     }
                 }
             }
         }
-        match std::mem::replace(self, BdBeside::Off) {
-            BdBeside::Done(Ok(())) => Some(Ok(())),
-            BdBeside::Done(Err(failed)) => {
-                cx.stop = Some(failed.stop);
-                Some(Err(failed.message))
-            }
-            _ => None,
-        }
+        let BdBeside::Done { built, end, .. } = std::mem::replace(self, BdBeside::Off) else { return None };
+        Some((built, end.map_err(|failed| {
+            cx.stop = Some(failed.stop);
+            failed.message
+        })))
     }
 }
 
@@ -1458,6 +1677,7 @@ fn stop_cause(lines: &[String]) -> Option<String> {
             || t.starts_with("== ")
             || t.starts_with("field: ")
             || t.starts_with("field memory: ")
+            || is_world_progress(t)
             || (t.starts_with("pokemon ") && t.contains('/'))
             || is_count(t)
     };
@@ -1523,6 +1743,9 @@ fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
     // A stop for memory or a full disk is no fault of the player's files: it says what it was and what to do.
     let cause = stop.and_then(|s| s.cause.as_deref()).unwrap_or_default();
     let building = area.unwrap_or("Let's Go");
+    if stop.and_then(|s| s.script.as_deref()) == Some(WORLD_SCRIPT) && cause.starts_with("FileNotFoundError") {
+        return "A file the world is made from is missing from your Let's Go game. Check that the game and its update are complete, then run Setup again.".to_string();
+    }
     if cause.starts_with("MemoryError") || cause.contains("ran out of memory") {
         return format!("Setup ran out of memory while building the {building}. Close other programs and run Setup again.").replace("the Let's Go.", "Let's Go.");
     }
@@ -1530,7 +1753,7 @@ fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
         return format!("The disk filled up while Setup was building the {building}. Free some space and run Setup again.").replace("the Let's Go.", "Let's Go.");
     }
     match area {
-        Some(area) => format!("{base} It stopped while building the {area}."),
+        Some(area) => format!("{base} It stopped while building the {area}.").replace("the the ", "the "),
         None => base.to_string(),
     }
 }
@@ -1570,7 +1793,8 @@ const EXIT_STOPPED: i32 = 3;
 
 /// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
 fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
-    stopped.iter().filter(|(_, step)| (step == "rooms") == (group == "letsgo_rooms")).filter(|_| group == "letsgo_rooms" || group == "letsgo_scenery").map(|(name, _)| name.clone()).collect()
+    let of = |step: &str| if step == "rooms" { "letsgo_rooms" } else if step == "world" || step.starts_with("world ") { "letsgo_world" } else { "letsgo_scenery" };
+    stopped.iter().filter(|(_, step)| of(step) == group).map(|(name, _)| name.clone()).collect()
 }
 
 /// The (map, step) a "STOPPED MAP <map>: step <step>: <error>" line names.
@@ -1604,6 +1828,14 @@ struct ToolOutput {
     bdsp: String,
     /// The last line saying where the Brilliant Diamond importer is outside its variants: its game files opened, the balls.
     bdsp_phase: String,
+    /// The world stage's last "world: step <k> of <n>: <words>" line, and its last "world: place <n> of <N>" one.
+    world_step: String,
+    world_place: String,
+}
+
+/// Whether a line says where the world stage is.
+fn is_world_progress(line: &str) -> bool {
+    line.starts_with("world: step ") || line.starts_with("world: place ")
 }
 
 /// Whether a line is one of the Brilliant Diamond importer's progress lines.
@@ -1614,7 +1846,7 @@ fn is_bdsp_progress(line: &str) -> bool {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_time_line(&line) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_world_progress(&line) || is_time_line(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -1639,6 +1871,11 @@ impl ToolOutput {
         if line.starts_with("pokemon ") && line.contains('/') {
             self.pokemon = line.clone();
         }
+        if line.starts_with("world: step ") {
+            self.world_step = line.clone();
+        } else if line.starts_with("world: place ") {
+            self.world_place = line.clone();
+        }
         if line.starts_with("bdsp: variant ") {
             self.bdsp = line.clone();
         } else if is_bdsp_progress(&line) {
@@ -1659,7 +1896,7 @@ impl ToolOutput {
             text += "\n";
             text += &self.pokemon;
         }
-        for line in [&self.bdsp_phase, &self.bdsp] {
+        for line in [&self.world_step, &self.world_place, &self.bdsp_phase, &self.bdsp] {
             if !line.is_empty() {
                 text += "\n";
                 text += line;
@@ -1853,7 +2090,9 @@ fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     cmd.args(["-u", "-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
         .current_dir(repo(work).join("rust-prototype"))
         .env("PYTHONUTF8", "1")
-        .env("PYTHONDONTWRITEBYTECODE", "1");
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        // The moves' own sounds (tools/letsgo/moves/wwise.py): made only where the decoder lies.
+        .env("FR3D_VGMSTREAM", work.join("importer/vgmstream/vgmstream-cli.exe"));
     cmd
 }
 
@@ -2081,7 +2320,7 @@ fn hex(bytes: &[u8]) -> String {
 /// makes the same files either way: the scenery scripts read only the game's files and their own unpacked textures,
 /// the rooms read only the room models, the people list the trees and props already there, and the Pokémon read
 /// only their own packs.
-fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside) -> Result<String, String> {
+fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside, bd: Option<&Bdsp>) -> Result<String, String> {
     let mut added = String::new();
     let plan = letsgo_plan(groups);
     let scripts = &plan.scripts;
@@ -2089,7 +2328,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     let made = |group: &str| groups.iter().any(|g| g.group == group);
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
     // Pokémon into models.
-    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms"), made("letsgo_people") || made("letsgo_pokemon"));
+    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms") || made("letsgo_world"), made("letsgo_people") || made("letsgo_pokemon"));
     // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
     let cache = crate::romfs_cache::Cache::new(dir);
     let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
@@ -2239,6 +2478,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
+        if beside.live() {
+            cmd.env("FR3D_IMPORT_CLAIMS", claims_dir(work));
+        } else {
+            cmd.env_remove("FR3D_IMPORT_CLAIMS");
+        }
+        cmd.env_remove("FR3D_IMPORT_BESIDE");
+        world_areas(&mut cmd, groups);
+        bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
         // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
         let mut high = 0.0f32;
@@ -2246,13 +2493,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             if let Some((i, name)) = letsgo_stage(seen, scripts) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind. The scenery stage
                 // prints "field: <area> (n of N)" per map, then the same for its water and walls passes.
+                let world = world_progress(seen).filter(|_| name == WORLD_STAGE);
                 let (text, fraction) = match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), scenery_progress(seen).filter(|_| name == FIELD_STAGE)) {
                     (Some((n, of)), _) => (
                         format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"),
                         (i as f32 - 1.0 + n as f32 / of as f32) / total as f32,
                     ),
                     (None, Some(p)) => (format!("Building Let's Go models: {} ({i} of {total})", p.words()), (i as f32 - 1.0 + p.fraction()) / total as f32),
-                    (None, None) => (format!("Building Let's Go models: {name} ({i} of {total})"), (i - 1) as f32 / total as f32),
+                    (None, None) => match world {
+                        Some((done, words)) => (format!("Building Let's Go models: {name}, {words} ({i} of {total})"), (i as f32 - 1.0 + done) / total as f32),
+                        None => (format!("Building Let's Go models: {name} ({i} of {total})"), (i - 1) as f32 / total as f32),
+                    },
                 };
                 high = high.max(fraction);
                 cx.activity(&text, Some(high));
@@ -2278,6 +2529,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         // The move effects' pictures and models: their own folder, read from the RomFS alone.
         if made("letsgo_effects") {
+            // Brilliant Diamond's moves live in the same folder and no Let's Go script makes them.
+            keep_bdsp_moves(&dir.join("assets/letsgo_effects"), &assets.join("letsgo_effects")).map_err(|e| cx_err("reading what the game already has", &e))?;
             replace_dir(&assets.join("letsgo_effects"), &dir.join("assets/letsgo_effects"))?;
         }
         // The item pictures (D-592): their own folder, read from the RomFS alone (with the view the game draws the balls in).
@@ -2298,9 +2551,10 @@ fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &
     scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
-/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
+/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else but `world`,
+/// which its own stage makes again (and takes up from its records).
 fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
-    if name == "rooms" { rooms } else { scenery }
+    if name == "world" { false } else if name == "rooms" { rooms } else { scenery }
 }
 
 /// The people alone are made (no scenery, no rooms): their script reads the kit's pieces from `assets/letsgo` and nothing else there, and nothing of
@@ -2338,8 +2592,7 @@ fn copy_what_stays(from: &Path, to: &Path, scenery: bool, rooms: bool) -> std::i
 fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
     let Ok(entries) = std::fs::read_dir(letsgo) else { return Ok(()) };
     for entry in entries.flatten() {
-        let is_rooms = entry.file_name() == "rooms";
-        if (is_rooms && rooms) || (!is_rooms && scenery) {
+        if made_anew(&entry.file_name(), scenery, rooms) {
             let path = entry.path();
             if path.is_dir() { std::fs::remove_dir_all(&path)? } else { std::fs::remove_file(&path)? }
         }
@@ -2380,6 +2633,32 @@ fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
     let kept = bd.len();
     list.extend(bd);
     std::fs::create_dir_all(work).and_then(|()| std::fs::write(&path, serde_json::to_string_pretty(&list).unwrap_or_default())).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(kept)
+}
+
+/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures, models and sounds) from the game's effects folder
+/// `old` into the work copy `new` that replaces it. Returns how many moves were kept.
+fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
+    let copy = |from: &Path, rel: &Path| -> Result<(), String> {
+        let to = new.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap_or(new)).and_then(|()| std::fs::copy(from, &to)).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()))
+    };
+    let entries = |folder: &str| std::fs::read_dir(old.join(folder)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect::<Vec<_>>();
+    let mut kept = 0;
+    for path in entries("made") {
+        let Some(name) = path.file_name() else { continue };
+        let by_bd = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v["move"]["game"] == "bdsp");
+        if by_bd && !new.join("made").join(name).exists() {
+            copy(&path, &Path::new("made").join(name))?;
+            kept += 1;
+        }
+    }
+    for folder in ["made/pictures", "made/models", "made/sounds"] {
+        for path in entries(folder) {
+            let Some(name) = path.file_name().filter(|n| n.to_string_lossy().starts_with("bd-")) else { continue };
+            copy(&path, &Path::new(folder).join(name))?;
+        }
+    }
     Ok(kept)
 }
 
@@ -2435,6 +2714,21 @@ fn bdsp_bar(output: &str) -> Option<(String, f32)> {
     }
 }
 
+/// How far the world stage is, of its own part of the bar, and the words for it: the making of the places (step 4, by far the longest) counted
+/// by place, every other step by its name. Making is nearly the whole stage, so it fills the bar to 95% and the dressing the rest.
+fn world_progress(output: &str) -> Option<(f32, String)> {
+    let step = output.lines().rev().find_map(|l| l.strip_prefix("world: step "))?;
+    let (number, words) = step.split_once(": ")?;
+    let k: u32 = number.split(' ').next()?.parse().ok()?;
+    let place = output.lines().rev().find_map(|l| l.strip_prefix("world: place ")).and_then(|l| l.split_once(" of "));
+    let counts = place.and_then(|(n, of)| Some((n.parse::<u32>().ok()?, of.trim().parse::<u32>().ok()?))).filter(|(_, of)| *of > 0);
+    Some(match (k, counts) {
+        (4, Some((n, of))) => (0.95 * n as f32 / of as f32, format!("place {n} of {of}")),
+        (5.., _) => (0.95, words.to_string()),
+        _ => (0.0, words.to_string()),
+    })
+}
+
 /// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
 fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
     let last = output.lines().rev().find(|l| l.starts_with("pokemon ") && l.contains('/'))?;
@@ -2445,7 +2739,7 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 9] = [
+const STAGES: [(&str, &str); 10] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
@@ -2453,9 +2747,48 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_spawns.py", "wild Pokémon spawn numbers"),
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
-    ("import_letsgo_effects.py", "move effects"),
+    ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
+    ("import_letsgo_world.py", "the world"),
 ];
+
+const WORLD_SCRIPT: &str = "import_letsgo_world.py";
+
+/// Brilliant Diamond's game file, its update and the keys file, as the player gave them.
+type BdFiles<'a> = (&'a Path, Option<&'a Path>, &'a Path);
+
+/// The world stage dresses the added places from the player's Brilliant Diamond: it is handed the files by name in the environment and reads them
+/// where they are (only the rooms it asks for), since Setup's Brilliant Diamond part runs after and keeps nothing unpacked. A variable of the
+/// player's own environment hands it nothing.
+fn bd_for_world(cmd: &mut std::process::Command, bd: Option<BdFiles>, scripts: &[&str]) {
+    for name in ["FR3D_BD_GAME", "FR3D_BD_UPDATE", "FR3D_BD_KEYS"] {
+        cmd.env_remove(name);
+    }
+    let Some((game, update, keys)) = bd.filter(|_| scripts.contains(&WORLD_SCRIPT)) else { return };
+    cmd.env("FR3D_BD_GAME", game).env("FR3D_BD_KEYS", keys);
+    if let Some(update) = update {
+        cmd.env("FR3D_BD_UPDATE", update);
+    }
+}
+
+/// The places an update's world rows name (`areas`, zone names): the stage forgets their records and makes them again. A row that says "all" names
+/// none: the stage then makes what differs from what it made before.
+fn world_areas(cmd: &mut std::process::Command, groups: &[crate::notes::Recipe]) {
+    cmd.env_remove("FR3D_LETSGO_WORLD_AREAS");
+    if let Some(areas) = groups.iter().find(|g| g.group == "letsgo_world").and_then(|g| g.areas.as_ref()).filter(|a| !a.is_empty()) {
+        cmd.env("FR3D_LETSGO_WORLD_AREAS", areas.join(","));
+    }
+}
+
+/// A whole world made without Brilliant Diamond's files (no `dressed` mark) is made again once the player has added them: its records leave
+/// every place that did not change.
+fn with_undressed_world_of(table: &[crate::notes::Recipe], dir: &Path, mut groups: Vec<crate::notes::Recipe>, has_bd: bool) -> Vec<crate::notes::Recipe> {
+    let world = dir.join("assets/letsgo/world");
+    if has_bd && world.join("whole").is_file() && !world.join("dressed").is_file() && !groups.iter().any(|g| g.group == "letsgo_world") {
+        groups.extend(table.iter().find(|r| r.group == "letsgo_world").cloned());
+    }
+    groups
+}
 
 /// The command that runs the importer's scripts over the unpacked game.
 fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, plan: &LetsGoPlan) -> std::process::Command {
@@ -2521,9 +2854,10 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
+pub const LETSGO_SCRIPTS: [&str; 10] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0, STAGES[9].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
+const WORLD_STAGE: &str = "the world";
 
 /// The Let's Go import stage the output has reached among the scripts this run makes (`running`, in their order):
 /// (1-based index among them, plain name). The stages that need nothing of each other run at once (0.17.2): import_all.py prints
@@ -2742,6 +3076,33 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lets_gos_effects_made_again_keep_brilliant_diamonds_made_moves() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bdmoves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        let put = |root: &std::path::Path, name: &str, text: &str| {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), text).unwrap();
+        };
+        put(&old, "made/172.json", r#"{"move":{"game":"bdsp"}}"#);
+        put(&old, "made/26.json", r#"{"move":{"game":"lgpe"}}"#);
+        put(&old, "made/pictures/bd-flame.png", "p");
+        put(&old, "made/pictures/smoke.png", "old");
+        put(&old, "made/models/bd-wheel.glb", "m");
+        put(&old, "made/sounds/bd-7.wav", "s");
+        put(&old, "made/sounds/lg-7.wav", "old");
+        put(&new, "made/53.json", "new");
+        assert_eq!(super::keep_bdsp_moves(&old, &new), Ok(1));
+        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/sounds/bd-7.wav", "made/53.json"] {
+            assert!(new.join(kept).is_file(), "{kept}");
+        }
+        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists() && !new.join("made/sounds/lg-7.wav").exists(), "what Let's Go made is made again, not carried");
+        // No folder yet (the first effects import): nothing to keep.
+        assert_eq!(super::keep_bdsp_moves(&dir.join("none"), &new), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 0.4.0 release review, finding 8: the importer prints its count as its very last line and
     /// exits; the count must still reach the result and the import note. A real helper process prints
     /// a stage line, then the count, then ends at once.
@@ -2806,16 +3167,39 @@ mod tests {
     /// The figure is the sum of the parts on the drive at the worst moment, for the real files' 4,294 MiB of program: a first install, a run that
     /// reuses the kept unpacked game, and files so large that the unpack itself is the worst moment.
     #[test]
+    fn a_pc_short_of_memory_is_told_before_the_run() {
+        let note = super::world_memory_note(Some((3 << 30) - 1)).unwrap();
+        assert!(note.contains("needs about 3 GB of free memory") && note.contains("this PC has 2.9 GB free now"), "{note}");
+        assert!(super::world_memory_note(Some(3 << 30)).is_none());
+        assert!(super::world_memory_note(None).is_none(), "a PC that does not say is not warned");
+    }
+
+    #[test]
     fn lets_gos_disk_figure_is_counted_from_the_parts() {
         let program = 4_294u64 << 20;
         // Nothing kept: the unpacked game and what is made are more than the two copies at the unpack.
-        assert_eq!(letsgo_peak(program, false), program + LETSGO_MADE + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 10);
+        // (2.0.0: the made world is one of the parts Setup makes, so a whole import counts it beside the rest: 10 and 6 GB before.)
+        let made = letsgo_made(&LETSGO_SCRIPTS);
+        assert!(made > LETSGO_MADE);
+        assert_eq!(letsgo_peak(program, false), program + made + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 12);
         // The unpacked game is kept: only what is made.
-        assert_eq!(letsgo_peak(program, true), LETSGO_MADE + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 6);
+        assert_eq!(letsgo_peak(program, true), made + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 8);
         // Larger program files: the unpack is the peak.
         assert_eq!(letsgo_peak(8 << 30, false), (16 << 30) + LETSGO_SPARE);
+    }
+
+    /// What Setup says beside the chosen files, and its refusal, with the made world among what is made: the figures are the
+    /// check's own, and the peak is no longer said to be the unpack's.
+    #[test]
+    fn what_setup_says_of_lets_gos_disk_counts_the_made_world() {
+        let program = 4_294u64 << 20;
+        let note = letsgo_note(program);
+        assert!(note.contains("needs about 12 GB of free space while it unpacks and is made"), "{note}");
+        assert!(note.contains("Afterwards it uses about 11 GB"), "{note}");
+        let fresh = letsgo_space_message(false, 12 << 30);
+        assert!(fresh.contains("needs about 12 GB while it unpacks and is made"), "{fresh}");
     }
 
     /// The free-disk check asks for what the stage holds at its peak: the copies of the program files and the unpacked game beside them
@@ -2885,6 +3269,22 @@ mod tests {
         (commands, result, log)
     }
 
+    /// A row that names "moves" runs the stage for the moves alone: every helper is told so, and none is given a kind.
+    #[test]
+    fn a_moves_only_run_tells_the_reader_and_the_importer() {
+        let (commands, result, _) = run_bd_stage("moves-only", Some(40 << 30), Some(vec!["moves".into()]), |_, _, _| Ok(vec![]));
+        assert!(result.is_ok() && commands.len() == 2, "{commands:?}");
+        assert!(commands.iter().all(|c| c.split(' ').any(|a| a == "--moves") && !c.contains("--kinds")), "{commands:?}");
+    }
+
+    /// The moves' own sounds: every helper is told where Setup's decoder lies (a helper that finds none there makes no sounds).
+    #[test]
+    fn every_helper_is_told_where_the_sound_decoder_lies() {
+        let cmd = super::python_cmd(Path::new("made-up"), "tools/letsgo/bdsp_import.py");
+        let told = cmd.get_envs().find(|(k, _)| *k == "FR3D_VGMSTREAM").and_then(|(_, v)| v);
+        assert_eq!(told.map(PathBuf::from), Some(Path::new("made-up").join("importer/vgmstream/vgmstream-cli.exe")));
+    }
+
     /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
     #[test]
     fn the_models_runs_are_told_to_go_on_from_a_stop() {
@@ -2906,6 +3306,79 @@ mod tests {
             assert_eq!(result, Ok(()));
             assert_eq!(told, [false, true], "the models' run, after the reading or instead of it");
         }
+    }
+
+    /// What a stopped Setup made beside Let's Go and had not taken in is in the install: a run with nothing beside goes on in that folder, takes it in
+    /// and removes it.
+    #[test]
+    fn models_a_stopped_run_left_beside_are_gone_on_with_and_taken_in() {
+        let dir = crate::testdir::TestDir::new("beside-left");
+        let keys = dir.path().join("prod.keys");
+        std::fs::write(&keys, "header_key = 00\n").unwrap();
+        let bd = bd_for_test(&keys);
+        let game = dir.path().join("game");
+        let made = bd_made_dir(&game);
+        std::fs::create_dir_all(made.join("models")).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut commands: Vec<String> = Vec::new();
+        let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+            commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+            Ok(vec![])
+        };
+        let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &game, &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, None));
+        assert_eq!(result, Ok(()));
+        assert!(commands[1].ends_with(&*made.to_string_lossy()), "{commands:?}");
+        assert!(commands[2].contains("--take-made"), "{commands:?}");
+        assert!(!made.exists());
+    }
+
+    /// Beside Let's Go: a models' run that died (no list written) leaves what it made and its records for the next run; one that only failed some kinds
+    /// hands over what it made with the records.
+    #[test]
+    fn a_models_run_that_failed_beside_keeps_what_it_made() {
+        for listed in [false, true] {
+            let dir = crate::testdir::TestDir::new(&format!("beside-died-{listed}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let game = dir.path().join("game");
+            std::fs::create_dir_all(bd_made_dir(&game).join("models")).unwrap();
+            if listed {
+                std::fs::write(bd_made_list(&game), "[]").unwrap();
+            }
+            let stop = Stop { cause: Some("bdsp: no".into()), script: None, stages: String::new() };
+            let mut beside = BdBeside::Done { built: true, end: Err(ToolFailed { message: "helper exit code 1".into(), stop }), work: dir.path().join("work") };
+            let cancel = AtomicBool::new(false);
+            let mut commands: Vec<String> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &game, &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, Some(&mut beside)));
+            assert!(result.is_err());
+            if listed {
+                assert!(commands[0].contains("--take-made") && commands[0].ends_with("--keep-records"), "{commands:?}");
+                assert!(!bd_made_dir(&game).exists());
+            } else {
+                assert!(commands.is_empty(), "{commands:?}");
+                assert!(bd_made_dir(&game).is_dir());
+            }
+        }
+    }
+
+    /// What waits beside is cleared by the game's own rule: records made from other game files go, the same files keep them.
+    #[test]
+    fn records_waiting_beside_made_from_other_files_are_removed() {
+        let dir = crate::testdir::TestDir::new("beside-stale");
+        let game = dir.path().join("game");
+        bd_begin_made(&game, "these files");
+        let records = bd_made_dir(&game).join("models").join(".made");
+        let record = records.join("bd-bd0152.json");
+        std::fs::write(&record, "{}").unwrap();
+        bd_begin_made(&game, "these files");
+        assert!(record.is_file(), "the same run goes on");
+        bd_begin_made(&game, "other files");
+        assert!(!record.exists());
     }
 
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
@@ -3448,6 +3921,11 @@ mod tests {
         assert!(s.refresh && !s.import && s.kinds == Some(vec![]), "the refresh alone: no kind made again, the importer never runs");
         let s = super::bd_step(w(&["282", "351", "numbers"]), false);
         assert!(s.refresh && s.import && s.kinds == w(&["282", "351"]), "kinds beside it are made, then the refresh");
+        // Moves alone: the importer runs for them and no kind; with kinds or numbers beside them the kinds' run makes the moves anyway.
+        let s = super::bd_step(w(&["moves"]), false);
+        assert_eq!((s.kinds, s.import, s.refresh), (w(&["moves"]), true, false));
+        let s = super::bd_step(w(&["282", "moves"]), false);
+        assert_eq!(s.kinds, w(&["282"]));
         let s = super::bd_step(w(&["282"]), false);
         assert!(!s.refresh && s.import);
         let s = super::bd_step(Some(vec![]), false);
@@ -3611,7 +4089,7 @@ mod tests {
         assert_eq!(letsgo_stage(&after, all), Some((6, "people")), "the scenery has ended: of the people and the move effects, still running, the people come first");
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((7, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
-        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects")));
+        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects and sounds")));
         // The last stage's own "took" line is still that stage.
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((7, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.
@@ -4038,77 +4516,115 @@ mod tests {
         f(&mut cx)
     }
 
-    /// The main helper prints its first stage line after a moment and runs on; the reading must start only then, run while the main runs, and be
-    /// taken up whole by the part afterwards.
+    fn waiting(dir: &crate::testdir::TestDir, read: &str, build: &str, room: u64) -> BdBeside {
+        std::fs::write(letsgo_runs_file(dir.path()), "").unwrap();
+        BdBeside::Waiting { read: ps(read), build: ps(build), room, work: dir.path().to_path_buf() }
+    }
+
+    fn here(dir: &crate::testdir::TestDir) -> String {
+        dir.path().to_string_lossy().replace('\'', "''")
+    }
+
+    /// The setup log says when each side's models began and ended, in minutes: what a real run is judged by (D-1466).
     #[test]
-    fn the_reading_starts_when_the_importer_has_begun_and_the_part_takes_it_up() {
+    fn the_log_says_when_each_sides_models_began_and_ended() {
+        let dir = crate::testdir::TestDir::new("beside-clock");
+        let log = dir.path().join("setup-log.txt");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 2";
+        let cancel = AtomicBool::new(false);
+        let st: Shared = Default::default();
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let mut beside = waiting(&dir, "exit 0", "exit 0", 0);
+        let made = models_clock(&mut cx, "Let's Go", |cx| run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside));
+        assert!(made.is_ok(), "{made:?}");
+        assert_eq!(beside.finish(&mut cx), Some((true, Ok(()))));
+        drop(cx);
+        let log = std::fs::read_to_string(&log).unwrap();
+        // (minutes to one place only: the stand-ins start real processes, which on a loaded PC pass 0.05 min)
+        for line in ["models clock: Let's Go began", "models clock: Let's Go ended, 0.", "models clock: Brilliant Diamond began", "models clock: Brilliant Diamond ended, 0."] {
+            assert_eq!(log.matches(line).count(), 1, "{line}: {log}");
+        }
+    }
+
+    /// The models' run has begun while the importer still runs (the importer ends only once it has), and the part takes it up.
+    #[test]
+    fn the_models_are_made_while_the_importer_still_runs() {
         let dir = crate::testdir::TestDir::new("beside-order");
-        let d = dir.path().to_string_lossy().replace('\'', "''");
-        // The importer ends only once the reading has written its first file: the two ran beside each other, whatever a busy PC made each start cost.
-        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; Set-Content '{d}\\main-ended' x", awaits(&format!("{d}\\side-started")));
-        let side = format!("Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
+        let d = here(&dir);
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; Set-Content '{d}\\main-ended' x", awaits(&format!("{d}\\build-started")));
+        let read = format!("Set-Content '{d}\\read-ended' x");
+        let build = format!("if (-not (Test-Path '{d}\\read-ended') -or (Test-Path '{d}\\main-ended')) {{ exit 9 }}; Set-Content '{d}\\build-started' x; {}; Set-Content '{d}\\build-ended' x", awaits(&format!("{d}\\main-ended")));
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
-            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
-            assert!(!dir.path().join("side-started").exists());
+            let mut beside = waiting(&dir, &read, &build, 0);
+            assert!(!dir.path().join("read-ended").exists(), "nothing before the importer has begun");
             let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
             assert!(out.is_ok(), "{out:?}");
-            // The reading was handed to the system while the importer ran (it is running or ended, never still waiting); when it writes its first file is
-            // PowerShell's start-up, so the test waits for that event itself, not for the end of the main run.
-            assert!(matches!(beside, BdBeside::Done(Ok(()))) || matches!(beside, BdBeside::Running(_)), "the reading is neither running nor ended");
-            wait_for(&dir.path().join("side-started"));
-            assert!(dir.path().join("main-ended").exists());
-            assert_eq!(beside.finish(cx), Some(Ok(())));
-            assert!(dir.path().join("side-ended").exists());
-            assert_eq!(beside.finish(cx), None, "a reading is taken up once");
+            assert!(letsgo_runs_file(dir.path()).exists());
+            assert_eq!(beside.finish(cx), Some((true, Ok(()))));
+            assert!(dir.path().join("build-ended").exists());
+            assert!(!letsgo_runs_file(dir.path()).exists(), "few models at once only while Let's Go runs");
+            assert_eq!(beside.finish(cx), None, "taken up once");
         });
     }
 
-    /// The reading fails, the importer goes on and ends well; the failure comes out of `finish` as the Brilliant Diamond part's own, with its cause.
+    /// The reading fails: no models' run, the importer goes on, the cause is Brilliant Diamond's own.
     #[test]
-    fn a_reading_that_fails_is_the_brilliant_diamond_parts_own_error() {
-        let dir = crate::testdir::TestDir::new("beside-fails");
+    fn a_reading_that_fails_beside_makes_no_models() {
+        let dir = crate::testdir::TestDir::new("beside-read-fails");
+        let d = here(&dir);
         let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 3";
-        let side = "[Console]::Out.WriteLine('bdsp: the keys file does not fit this game'); exit 2";
+        let read = "[Console]::Out.WriteLine('bdsp: the keys file does not fit this game'); exit 2";
+        let build = format!("Set-Content '{d}\\build-started' x");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
-            let mut beside = BdBeside::Waiting { cmd: ps(side), room: 0, work: dir.path().to_path_buf() };
-            let out = run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside);
-            assert!(out.is_ok(), "the importer is not failed by the reading: {out:?}");
+            let mut beside = waiting(&dir, read, &build, 0);
+            assert!(run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside).is_ok());
             assert!(cx.stop.is_none(), "the importer's own stop is empty");
-            let got = beside.finish(cx);
-            assert!(matches!(got, Some(Err(_))), "{got:?}");
+            assert!(matches!(beside.finish(cx), Some((false, Err(_)))));
             assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("bdsp: the keys file does not fit this game"));
+            assert!(!dir.path().join("build-started").exists());
         });
     }
 
-    /// The importer fails while the reading runs: the reading is ended by the thread that started it, and the importer's cause is the one shown.
     #[test]
-    fn an_importer_that_fails_ends_the_reading_and_shows_its_own_cause() {
-        let dir = crate::testdir::TestDir::new("beside-main-fails");
-        let d = dir.path().to_string_lossy().replace('\'', "''");
-        // The importer fails only once the reading has said its process id (on a busy PC it had been ended before it could).
-        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; [Console]::Out.WriteLine('the field importer broke'); exit 3", awaits(&format!("{d}\\side.pid")));
-        let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
+    fn a_models_run_that_fails_is_brilliant_diamonds_own_error() {
+        let dir = crate::testdir::TestDir::new("beside-build-fails");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 3";
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
-            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
-            let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
-            assert!(out.is_err());
-            assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("the field importer broke"));
-            wait_for(&dir.path().join("side.pid"));
-            assert!(!alive(&dir.path().join("side.pid")), "the reading was left running");
-            assert_eq!(beside.finish(cx), None, "the part reads for itself after");
+            let mut beside = waiting(&dir, "exit 0", "[Console]::Out.WriteLine('bdsp: 1 kind failed'); exit 1", 0);
+            assert!(run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside).is_ok());
+            assert!(matches!(beside.finish(cx), Some((true, Err(_)))));
+            assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("bdsp: 1 kind failed"));
         });
     }
 
-    /// Stop (or Repair) while both run: both are ended at once, the answer is the cancel, and nothing is left running.
+    /// The importer fails: its cause is shown and Brilliant Diamond's run goes on to its end.
+    #[test]
+    fn an_importer_that_fails_leaves_the_models_being_made() {
+        let dir = crate::testdir::TestDir::new("beside-main-fails");
+        let d = here(&dir);
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; [Console]::Out.WriteLine('the field importer broke'); exit 3", awaits(&format!("{d}\\build-started")));
+        let build = format!("Set-Content '{d}\\build-started' x; Start-Sleep -Seconds 2; Set-Content '{d}\\build-ended' x");
+        let cancel = AtomicBool::new(false);
+        with_cx(&cancel, |cx| {
+            let mut beside = waiting(&dir, "exit 0", &build, 0);
+            assert!(run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside).is_err());
+            assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("the field importer broke"));
+            assert_eq!(beside.finish(cx), Some((true, Ok(()))));
+            assert!(dir.path().join("build-ended").exists());
+        });
+    }
+
+    /// Stop (or Repair) while both run: both are ended at once and nothing is left running.
     #[test]
     fn a_stop_while_both_run_ends_both() {
         let dir = crate::testdir::TestDir::new("beside-cancel");
-        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let d = here(&dir);
         let main = format!("Set-Content '{d}\\main.pid' $PID; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 100");
-        let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
+        let build = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
         let cancel = Arc::new(AtomicBool::new(false));
         let (flag, side_pid) = (cancel.clone(), dir.path().join("side.pid"));
         let stopper = std::thread::spawn(move || {
@@ -4116,7 +4632,7 @@ mod tests {
             flag.store(true, Ordering::SeqCst);
         });
         with_cx(&cancel, |cx| {
-            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
+            let mut beside = waiting(&dir, "exit 0", &build, 0);
             let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
             assert_eq!(out, Err(CANCELLED.to_string()));
             assert!(!alive(&dir.path().join("main.pid")) && !alive(&dir.path().join("side.pid")), "a helper was left running");
@@ -4125,66 +4641,103 @@ mod tests {
         stopper.join().unwrap();
     }
 
-    /// Stop while the importer has ended and the part waits for the reading: the reading is ended and the part answers with the cancel.
+    /// Stop while the importer has ended and the part waits for the models: their run is ended and the part answers with the cancel.
     #[test]
-    fn a_stop_while_the_part_waits_for_the_reading_ends_it() {
+    fn a_stop_while_the_part_waits_for_the_models_ends_them() {
         let dir = crate::testdir::TestDir::new("beside-cancel-late");
-        let d = dir.path().to_string_lossy().replace('\'', "''");
-        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 2";
-        let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
+        let d = here(&dir);
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}", awaits(&format!("{d}\\side.pid")));
+        let build = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
         let cancel = Arc::new(AtomicBool::new(false));
         with_cx(&cancel, |cx| {
-            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
-            assert!(run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside).is_ok());
-            wait_for(&dir.path().join("side.pid"));
+            let mut beside = waiting(&dir, "exit 0", &build, 0);
+            assert!(run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside).is_ok());
             cancel.store(true, Ordering::SeqCst);
-            assert_eq!(beside.finish(cx), Some(Err(CANCELLED.to_string())));
-            assert!(!alive(&dir.path().join("side.pid")), "the reading was left running");
+            assert_eq!(beside.finish(cx), Some((true, Err(CANCELLED.to_string()))));
+            assert!(!alive(&dir.path().join("side.pid")), "the models' run was left running");
         });
     }
 
-    /// No room for both (the disk check asked at the start): the reading never starts, no refusal comes of it, and the part reads for itself.
+    /// No room for both: nothing starts beside, no refusal comes of it, and the part does it all itself.
     #[test]
-    fn without_room_for_both_the_reading_is_not_started() {
+    fn without_room_for_both_nothing_is_started_beside() {
         let dir = crate::testdir::TestDir::new("beside-room");
-        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let d = here(&dir);
         let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 2";
-        let side = format!("Set-Content '{d}\\side-started' x");
+        let read = format!("Set-Content '{d}\\read-started' x");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
-            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: u64::MAX, work: dir.path().to_path_buf() };
+            let mut beside = waiting(&dir, &read, "exit 0", u64::MAX);
             assert!(run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside).is_ok());
-            assert!(!dir.path().join("side-started").exists());
+            assert!(!dir.path().join("read-started").exists());
             assert_eq!(beside.finish(cx), None);
         });
     }
 
-    /// The part after a reading beside: a reading that ended well means no second reading (the importer runs on the folder it wrote); one that failed
-    /// leaves the way back as today (the unpack); none made reads as before (the existing tests).
+    /// The part after a run beside: models made = only taken into the game (also when a kind failed, and then the part says so); a reading that
+    /// failed = the way back (the unpack).
     #[test]
-    fn the_part_after_a_reading_beside_skips_it_or_takes_the_way_back() {
-        for (name, failed) in [("ok", false), ("failed", true)] {
+    fn the_part_after_a_run_beside_takes_what_was_made_or_the_way_back() {
+        for (name, built, failed) in [("made", true, false), ("a-kind-failed", true, true), ("read-failed", false, true)] {
             let dir = crate::testdir::TestDir::new(&format!("beside-part-{name}"));
             let keys = dir.path().join("prod.keys");
             std::fs::write(&keys, "header_key = 00\n").unwrap();
             let bd = bd_for_test(&keys);
             let stop = Stop { cause: Some("bdsp: no".into()), script: None, stages: String::new() };
-            let mut beside = BdBeside::Done(if failed { Err(ToolFailed { message: "helper exit code 2".into(), stop }) } else { Ok(()) });
+            let work = dir.path().join("work");
+            let end = if failed { Err(ToolFailed { message: "helper exit code 1".into(), stop }) } else { Ok(()) };
+            // A run that failed only some kinds wrote its list: what it names is taken in (without a list the run died and nothing is).
+            if built && failed {
+                let list = bd_made_list(&dir.path().join("game"));
+                std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+                std::fs::write(list, "{}").unwrap();
+            }
+            let mut beside = BdBeside::Done { built, end, work: work.clone() };
             let cancel = AtomicBool::new(false);
             let mut commands: Vec<String> = Vec::new();
             let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
                 commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
                 Ok(vec![])
             };
-            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &dir.path().join("game"), &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, Some(&mut beside)));
-            assert_eq!(result, Ok(()));
-            assert_eq!(commands.len(), 1, "{commands:?}");
-            if failed {
-                assert!(commands[0].contains("hactool"), "the way back unpacks: {commands:?}");
+            let result = with_cx(&cancel, |cx| {
+                let result = import_bdsp_with(&bd, &dir.path().join("game"), &work, cx, None, Some(40 << 30), &mut run, Some(&mut beside));
+                if built && failed {
+                    assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("bdsp: no"));
+                }
+                result
+            });
+            assert_eq!(commands.len(), 1, "{name}: {commands:?}");
+            if built {
+                assert!(commands[0].contains("--take-made") && commands[0].contains("bdsp-made"), "{name}: {commands:?}");
+                assert_eq!(result.is_err(), failed, "{name}");
             } else {
-                assert!(!commands[0].contains("--read-in-place") && commands[0].contains("romfs"), "the importer alone runs: {commands:?}");
+                assert!(commands[0].contains("hactool"), "the way back unpacks: {commands:?}");
+                assert_eq!(result, Ok(()));
             }
         }
+    }
+
+    /// The models' run beside writes into the work folder, never the game, and shares its memory claims.
+    #[test]
+    fn the_run_beside_writes_into_its_own_folder() {
+        let dir = crate::testdir::TestDir::new("beside-own-folder");
+        let keys = dir.path().join("prod.keys");
+        std::fs::write(&keys, "header_key = 00\n").unwrap();
+        let kinds = vec!["152".to_string()];
+        let BdBeside::Waiting { build, .. } = bd_beside(&bd_for_test(&keys), dir.path(), dir.path(), Some(&kinds)) else { panic!("not waiting") };
+        let args: Vec<_> = build.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args.last().map(String::as_str), Some(&*bd_made_dir(dir.path()).to_string_lossy()));
+        assert!(args.iter().any(|a| a == "--kinds=152") && args.iter().any(|a| a == "--no-balls"), "{args:?}");
+        let envs: Vec<_> = build.get_envs().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        assert!(envs.iter().any(|k| k == "FR3D_IMPORT_CLAIMS") && envs.iter().any(|k| k == "FR3D_IMPORT_BESIDE"), "{envs:?}");
+    }
+
+    #[test]
+    fn the_work_folder_is_sized_for_both_at_once() {
+        assert_eq!(work_need(Some(20 << 30), Some(14 << 30)), (20 << 30) + BDSP_READ_IN_PLACE);
+        assert_eq!(work_need(Some(8 << 30), Some(14 << 30)), 14 << 30);
+        assert_eq!(work_need(Some(8 << 30), None), 8 << 30);
+        assert_eq!(work_need(None, None), 1 << 30);
     }
 
     /// A helper that ends and leaves a program behind that still holds its pipes (a stand-in: cmd starts a ping in the background and ends): the lines
@@ -4341,6 +4894,122 @@ mod tests {
         assert!(unwound.is_err());
         assert!(!work.exists(), "the work folder was left behind");
         assert!(!note.exists(), "its note was left behind");
+    }
+
+    #[test]
+    fn every_arena_counts_on_the_drive() {
+        // 35 arenas more than the four the 3,247 + 1,478 MB were measured with, about 5 MB each (measured on those four)
+        assert_eq!(LETSGO_MADE, (3_247 + 1_478 + 180) << 20);
+    }
+
+    #[test]
+    fn the_worlds_stage_counts_on_the_drive_with_what_the_rest_makes() {
+        let without = ["import_letsgo_field.py"];
+        let with = ["import_letsgo_field.py", "import_letsgo_world.py"];
+        assert_eq!(super::letsgo_made(&with), super::letsgo_made(&without) + (2_060 << 20));
+    }
+
+    #[test]
+    fn the_made_world_stays_when_scenery_and_rooms_are_made_again() {
+        let dir = crate::testdir::TestDir::new("world-setup");
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        for file in ["world/whole", "scenery.json", "rooms/rooms.json"] {
+            std::fs::create_dir_all(from.join(file).parent().unwrap()).unwrap();
+            std::fs::write(from.join(file), "x").unwrap();
+        }
+        super::copy_what_stays(&from, &to, true, true).unwrap();
+        assert!(to.join("world/whole").is_file() && !to.join("scenery.json").exists() && !to.join("rooms").exists());
+        super::clear_made(&from, true, true).unwrap();
+        assert!(from.join("world/whole").is_file() && !from.join("scenery.json").exists() && !from.join("rooms").exists());
+    }
+
+    #[test]
+    fn the_world_stage_alone_is_handed_the_brilliant_diamond_files() {
+        let bd = (std::path::Path::new("bd.nsp"), None, std::path::Path::new("prod.keys"));
+        let handed = |bd: Option<BdFiles>, scripts: &[&str]| {
+            let mut cmd = std::process::Command::new("x");
+            super::bd_for_world(&mut cmd, bd, scripts);
+            cmd.get_envs().filter_map(|(k, v)| v.map(|v| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))).collect::<Vec<_>>()
+        };
+        let world = ["import_letsgo_world.py"];
+        assert_eq!(handed(Some(bd), &world), ["FR3D_BD_GAME=bd.nsp", "FR3D_BD_KEYS=prod.keys"]);
+        assert!(handed(Some(bd), &["import_letsgo_field.py"]).is_empty());
+        assert!(handed(None, &world).is_empty());
+    }
+
+    #[test]
+    fn an_updates_world_row_hands_the_stage_its_places_alone() {
+        let row = |group: &str, areas: Option<Vec<&str>>| {
+            let mut r = crate::notes::recipes().remove(0);
+            r.group = group.into();
+            r.areas = areas.map(|a| a.into_iter().map(String::from).collect());
+            r
+        };
+        let handed = |groups: &[crate::notes::Recipe]| {
+            let mut cmd = std::process::Command::new("x");
+            super::world_areas(&mut cmd, groups);
+            cmd.get_envs().filter_map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())).collect::<Vec<_>>()
+        };
+        assert_eq!(handed(&[row("letsgo_world", Some(vec!["road001", "town001"]))]), ["road001,town001"]);
+        assert!(handed(&[row("letsgo_world", None)]).is_empty());
+        assert!(handed(&[row("letsgo_rooms", Some(vec!["road001"]))]).is_empty());
+    }
+
+    #[test]
+    fn a_refused_place_of_the_world_is_noted_for_the_world_and_not_for_the_scenery() {
+        let stopped: Vec<(String, String)> = vec![("town001".into(), "world".into()), ("villa".into(), "world dress".into()), ("pewter".into(), "borders".into())];
+        assert_eq!(super::stopped_of("letsgo_world", &stopped), ["town001", "villa"]);
+        assert_eq!(super::stopped_of("letsgo_scenery", &stopped), ["pewter"]);
+        assert!(super::stopped_of("letsgo_rooms", &stopped).is_empty());
+    }
+
+    #[test]
+    fn a_missing_game_file_stops_the_world_in_the_players_words() {
+        let stop = Stop { script: Some("import_letsgo_world.py".into()), cause: Some("FileNotFoundError: [Errno 2] No such file".into()), ..Default::default() };
+        let said = letsgo_stop_message(Some(&stop), &["import_letsgo_world.py"]);
+        assert_eq!(said, "A file the world is made from is missing from your Let's Go game. Check that the game and its update are complete, then run Setup again.");
+    }
+
+    #[test]
+    fn a_world_made_without_brilliant_diamond_is_made_again_once_it_is_added() {
+        let dir = crate::testdir::TestDir::new("world-undressed");
+        let world = dir.path().join("assets/letsgo/world");
+        std::fs::create_dir_all(&world).unwrap();
+        let mut row = crate::notes::recipes().remove(0);
+        row.group = "letsgo_world".into();
+        let names = |has_bd: bool, groups: &[crate::notes::Recipe]| {
+            super::with_undressed_world_of(std::slice::from_ref(&row), dir.path(), groups.to_vec(), has_bd).into_iter().map(|g| g.group).collect::<Vec<_>>()
+        };
+        assert!(names(true, &[]).is_empty(), "no whole world: nothing to dress");
+        std::fs::write(world.join("whole"), "").unwrap();
+        assert_eq!(names(true, &[]), ["letsgo_world"]);
+        assert!(names(false, &[]).is_empty());
+        assert_eq!(names(true, std::slice::from_ref(&row)), ["letsgo_world"]);
+        std::fs::write(world.join("dressed"), "").unwrap();
+        assert!(names(true, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_world_stage_says_its_step_and_its_places_and_neither_is_taken_for_a_stop() {
+        let mut out = ToolOutput::default();
+        out.push("== import_letsgo_world.py".to_string());
+        assert_eq!(world_progress(&out.progress_text()), None);
+        out.push("world: step 1 of 5: Reading the world from your Let's Go".to_string());
+        assert_eq!(world_progress(&out.progress_text()), Some((0.0, "Reading the world from your Let's Go".to_string())));
+        out.push("world: step 4 of 5: Making the models and pictures of every place".to_string());
+        out.push("world: place 83 of 415".to_string());
+        out.push("world: town001 made (3 files, 2 objects placed)".to_string());
+        let (fraction, words) = world_progress(&out.progress_text()).unwrap();
+        assert_eq!(words, "place 83 of 415");
+        assert!((fraction - 0.95 * 83.0 / 415.0).abs() < 1e-6, "{fraction}");
+        out.push("world: step 5 of 5: Dressing the added places from your Brilliant Diamond".to_string());
+        assert_eq!(world_progress(&out.progress_text()), Some((0.95, "Dressing the added places from your Brilliant Diamond".to_string())));
+        let lines: Vec<String> = ["== import_letsgo_world.py", "world: the PC ran out of memory to go on (about 1.0 GB can still be given, 3 GB is needed)", "world: place 2 of 415", "world: step 4 of 5: x"]
+            .iter().map(|l| l.to_string()).collect();
+        let cause = stop_cause(&lines).unwrap();
+        assert!(cause.contains("ran out of memory"), "{cause}");
+        let stop = Stop { cause: Some("world: no".into()), script: Some("import_letsgo_world.py".into()), stages: "== import_letsgo_world.py".into() };
+        assert!(!letsgo_stop_message(Some(&stop), &LETSGO_SCRIPTS).contains("the the"));
     }
 
     #[test]

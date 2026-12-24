@@ -214,6 +214,9 @@ pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
 pub mod battle_camera;
+pub mod camera_measure;
+pub mod battle_waiting;
+pub mod made_move;
 pub mod big_moments;
 pub mod surface_guard;
 pub mod move_looks;
@@ -234,6 +237,8 @@ pub mod visitors;
 pub mod vs_seeker;
 pub mod riding;
 pub mod route;
+#[cfg(test)]
+mod story_walk_made;
 pub mod show;
 pub mod sound;
 pub mod sound_hooks;
@@ -255,8 +260,12 @@ pub mod safari;
 mod water_rule;
 pub mod starter;
 pub mod metatile_scripts;
+pub mod made_grids;
+pub mod world_layer;
+pub mod world_effects;
+pub mod world_zone;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Cell(pub i32, pub i32);
 impl Cell {
     pub fn offset(self, d: Cell) -> Self {
@@ -575,6 +584,22 @@ pub struct AltLayout {
     pub terrains: Vec<u8>,
     pub encounter_types: Vec<u8>,
 }
+/// A made place's arenas, Let's Go's by the ground: by cell (an index into `names`, whose first is no arena), on its water, and the
+/// place's own for a ground that names none. Empty for a place of world.json.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Arenas {
+    pub names: Vec<String>,
+    pub cells: Vec<u8>,
+    pub water: Option<String>,
+    pub other: Option<String>,
+}
+impl Arenas {
+    /// The arena of a battle at the cell of this index, by one who surfs or not.
+    pub fn at(&self, cell: usize, surfing: bool) -> Option<&str> {
+        let ground = if surfing { self.water.as_deref() } else { self.cells.get(cell).and_then(|i| self.names.get(usize::from(*i))).map(String::as_str).filter(|n| !n.is_empty()) };
+        ground.or(self.other.as_deref())
+    }
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -644,7 +669,23 @@ pub struct Map {
     /// before them has none.
     #[serde(default)]
     pub dynamic_warps: Vec<Cell>,
+    /// A laid zone's cells whose way out is one of FireRed's doors (MB_WARP_DOOR): the zone's door cell keeps its arrow, and the way
+    /// taken sounds as a door (world_layer.rs).
+    #[serde(skip)]
+    pub warp_doors: Vec<Cell>,
     pub source: String,
+    /// One height a cell, row by row, in tiles: a zone of the world (world_zone.rs). Empty for a place of world.json.
+    #[serde(default)]
+    pub heights: Vec<f32>,
+    #[serde(skip)]
+    pub arenas: Arenas,
+    /// A zone's doors say the way one faces on arriving, by the warp's place in `warps`. Empty for a place of world.json.
+    #[serde(default)]
+    pub door_faces: Vec<Cell>,
+    /// A zone's neighbours, each with where it lies: cell `c` here is cell `c - offset` there. A cell written blank is not this zone's.
+    /// Empty for a place of world.json, which crosses by `connections`.
+    #[serde(default)]
+    pub joined: Vec<(String, Cell)>,
     /// FireRed's border pattern, 2x2 metatiles in row order, drawn outside the map (S2, SW-5). Empty for an
     /// import from before 0.7.1.
     #[serde(default)]
@@ -672,6 +713,9 @@ pub struct Map {
     /// The name of the second layout showing now (`set_layout_named`); None while the first one shows.
     #[serde(skip)]
     pub on_layout: Option<String>,
+    /// A made zone's gate cells no script names, each with the named cell of the gate it shuts and opens with (world_layer.rs).
+    #[serde(skip)]
+    pub followers: Vec<(Cell, Cell)>,
     /// The first layout, kept while a second one shows so it can come back (the Trainer Tower's floors change with each run).
     #[serde(skip)]
     pub first_layout: Option<Box<AltLayout>>,
@@ -691,6 +735,9 @@ pub struct World {
     /// import from before it kept them.
     #[serde(default)]
     pub metatile_attributes: HashMap<String, Vec<u32>>,
+    /// 2.0.0: what is laid on the made world's zones (world_layer.rs); None without a layer.
+    #[serde(skip)]
+    pub laid: Option<std::sync::Arc<world_layer::Laid>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Respawn {
@@ -705,6 +752,18 @@ pub struct Respawn {
     #[serde(default)]
     pub fly_y: i32,
 }
+thread_local! {
+    static PLACE_READS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The one opening of a file that holds places (their grid, doors and joins): every one is noted, so a test can hold that none was opened.
+pub fn read_place_file(path: &std::path::Path) -> std::io::Result<String> {
+    PLACE_READS.with(|r| r.borrow_mut().push(path.to_owned()));
+    std::fs::read_to_string(path)
+}
+/// The place files this thread has opened, in order.
+pub fn place_reads() -> Vec<std::path::PathBuf> {
+    PLACE_READS.with(|r| r.borrow().clone())
+}
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         Self::load_keeping(path, &|_, n| n.always_there())
@@ -712,7 +771,7 @@ impl World {
     /// `load`, keeping on each map (its id first) the people `keep` says are there.
     pub fn load_keeping(path: &std::path::Path, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<Self, String> {
         let mut w: Self =
-            serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+            serde_json::from_str(&read_place_file(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         // Free play's rule for who is there (SO-7, D-273): with no story flags, an object FireRed hides behind a
         // flag is not placed, as before the import kept them. A Story game's people are the actors (actors.rs), the
@@ -720,6 +779,10 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(|n| keep(&m.id, n));
             for n in &mut m.npcs {
+                // A person drawn by a variable has no name of his own (the import named him after it): no speaker's tag.
+                if n.graphics.starts_with("OBJ_EVENT_GFX_VAR_") {
+                    n.name.clear();
+                }
                 n.graphics = people_models::table().on_map(&m.id, &n.graphics);
             }
         }
@@ -852,6 +915,19 @@ impl World {
     }
     pub fn destination(&self, id: &str, p: Cell) -> Option<(String, Cell)> {
         let m = self.map(id);
+        if !m.joined.is_empty() {
+            // A zone: off its grid, or on a cell that is not its own, lies the neighbour that holds that cell.
+            if !m.holds(p) {
+                // (a place stood apart in two halves: each half's neighbours may lie over the other's rows)
+                let laid = self.laid.as_deref();
+                let there = m.joined.iter().filter(|(to, _)| laid.is_none_or(|l| l.leaves_toward(id, to, p))).map(|(to, offset)| (to, Cell(p.0 - offset.0, p.1 - offset.1)))
+                    .find(|(to, q)| self.map(to).holds(*q) && laid.is_none_or(|l| l.entered_from(to, id, *q)));
+                if let Some((to, q)) = there {
+                    return Some((to.clone(), q));
+                }
+            }
+            return m.in_bounds(p).then(|| (id.into(), p));
+        }
         if m.in_bounds(p) {
             return Some((id.into(), p));
         }
@@ -936,6 +1012,55 @@ pub const OPEN_SKY_TILESETS: [&str; 5] = [
 ];
 
 impl Map {
+    /// A place with nothing on it: the grid `tiles` with every cell open, no doors, joins or people.
+    pub fn empty(id: &str, tiles: Vec<String>, spawn: Cell) -> Self {
+        let count = tiles.iter().map(String::len).sum();
+        Map {
+            id: id.into(),
+            name: id.into(),
+            spawn,
+            tiles,
+            cells: vec![0; count],
+            behaviors: vec![0; count],
+            terrains: Vec::new(),
+            encounter_types: vec![0; count],
+            indoor: false,
+            map_type: String::new(),
+            weather: String::new(),
+            allow_running: true,
+            allow_escaping: false,
+            allow_cycling: false,
+            requires_flash: false,
+            region_section: String::new(),
+            floor_number: 0,
+            music: 0,
+            props: Vec::new(),
+            npcs: Vec::new(),
+            signs: Vec::new(),
+            hidden: Vec::new(),
+            warps: Vec::new(),
+            connections: Vec::new(),
+            shipped: Default::default(),
+            metatile_attributes: None,
+            dynamic_warps: Vec::new(),
+            warp_doors: Vec::new(),
+            source: String::new(),
+            heights: Vec::new(),
+            arenas: Arenas::default(),
+            door_faces: Vec::new(),
+            joined: Vec::new(),
+            border: Vec::new(),
+            tilesets: Vec::new(),
+            tree_metatiles: None,
+            bush_metatiles: Vec::new(),
+            fence_metatiles: Vec::new(),
+            stone_metatiles: Vec::new(),
+            alt_layouts: Vec::new(),
+            followers: Vec::new(),
+            on_layout: None,
+            first_layout: None,
+        }
+    }
     /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
     /// types reads its indoor flag.
     pub fn outdoors(&self) -> bool {
@@ -955,6 +1080,10 @@ impl Map {
     /// doorway keeps a tall Pokemon out).
     pub fn inside_building(&self) -> bool {
         !self.outdoors() && self.map_type != "MAP_TYPE_UNDERGROUND"
+    }
+    /// A made zone's door that lies on water (D-1543): its behaviour is a door's, its height still the water's, so one on it surfs on.
+    pub fn water_door(&self, p: Cell) -> bool {
+        !self.heights.is_empty() && self.in_bounds(p) && warp_tile(self.behavior(p)) && self.elevation(p) == 1
     }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
@@ -1096,8 +1225,15 @@ impl Map {
         self.shipped.entry(i).or_insert((self.cells[i], self.behaviors.get(i).copied().unwrap_or(0)));
         let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
         self.cells[i] = word;
+        // A gate's cells no script names shut and open with the gate's own.
+        let followers: Vec<usize> = self.followers.iter().filter(|f| f.0 == p).map(|f| self.index(f.1)).collect();
+        for j in followers {
+            self.shipped.entry(j).or_insert((self.cells[j], self.behaviors.get(j).copied().unwrap_or(0)));
+            self.cells[j] = (self.cells[j] & !0x0c00) | (word & 0x0c00);
+        }
         // decode_layout's fields of the attribute word (tools/import_world.py): behaviour bits 0-8, terrain 9-13, encounter type 24-26.
-        if let Some(a) = self.metatile_attribute(metatile) {
+        // A made zone (it has heights of its own) takes only the arrows from FireRed's tiles: the rest of what a tile does is the zone's own.
+        if let Some(a) = self.metatile_attribute(metatile).filter(|a| self.heights.is_empty() || (u32::from(MB_SPIN_RIGHT)..=u32::from(MB_STOP_SPINNING)).contains(&(a & 0x1ff))) {
             if let Some(b) = self.behaviors.get_mut(i) {
                 *b = (a & 0x1ff) as u16;
             }
@@ -1250,6 +1386,10 @@ impl Map {
         };
         w.source_index == LANE || warp_tile(behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
     }
+    /// Whether the cell is one of this place's own: on its grid and not written blank.
+    pub fn holds(&self, p: Cell) -> bool {
+        self.in_bounds(p) && self.tiles[p.1 as usize].as_bytes()[p.0 as usize] != b' '
+    }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
     }
@@ -1290,6 +1430,10 @@ impl Map {
             warps: vec![],
             connections: vec![],
             source: String::new(),
+            heights: vec![],
+            arenas: Default::default(),
+            door_faces: vec![],
+            joined: vec![],
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
@@ -1297,9 +1441,11 @@ impl Map {
             fence_metatiles: Vec::new(),
             stone_metatiles: Vec::new(),
             alt_layouts: vec![],
+            followers: Vec::new(),
             on_layout: None,
             first_layout: None,
             dynamic_warps: Vec::new(),
+            warp_doors: Vec::new(),
         }
     }
 }
@@ -1787,6 +1933,29 @@ impl Game {
     }
     /// TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a record and a warp opens the door first (Task_DoorWarp
     /// begins, its case 0 in this frame); false where the cell ahead is no such door. The grid's step and the free body's both ask it.
+    /// Where the door sequence under way has the door that covers a cell of `has`: FireRed moves a door only as he walks in
+    /// (Task_DoorWarp) or out (Task_ExitDoor); one he merely stands by is shut.
+    pub fn door_moving(&self, has: &dyn Fn(Cell) -> bool) -> door_anim::Door {
+        // A laid zone names its door by the cell before it (the arrow warp), FireRed by the door's own tile.
+        let has = |c: Cell| has(c) || has(c.offset(SOUTH));
+        match (&self.door_warp, &self.door_exit) {
+            (Some(w), _) if has(w.cell) => w.entering.door,
+            (_, Some(x)) if x.map == self.map && has(x.cell) => x.exiting.door,
+            _ => door_anim::Door::Closed,
+        }
+    }
+    /// Task_DoorWarp on a laid zone's door: its arrow warp stands on the cell before the door (`Map::warp_doors`), so north from
+    /// there opens the door tile ahead and walks him into it, as FireRed does from the same cell.
+    fn try_laid_door(&mut self, world: &World) -> bool {
+        let m = world.map(&self.map);
+        let tile = self.position.offset(NORTH);
+        if !m.in_bounds(tile) || !m.warp_doors.contains(&self.position) || m.stair_warp(self.position, NORTH).is_none() {
+            return false;
+        }
+        self.door_warp = Some(DoorWarp { cell: tile, entering: door_anim::Entering::new(door_anim::DoorSound::Normal), walked: false });
+        self.door_frame(world);
+        true
+    }
     pub(crate) fn try_door_warp(&mut self, world: &World) -> bool {
         let ahead = self.position.offset(NORTH);
         let m = world.map(&self.map);
@@ -1813,6 +1982,10 @@ impl Game {
             Some(door_anim::Event::Hide) => self.door_hidden = true,
             Some(door_anim::Event::FadeOutAndWarp) => {
                 self.door_hidden = false;
+                // A laid zone's warp is on the cell before the door he walked into.
+                if world.map(&self.map).warp_doors.contains(&dw.cell.offset(SOUTH)) {
+                    self.position = dw.cell.offset(SOUTH);
+                }
                 self.arrive_at(world, true);
                 return;
             }
@@ -1909,6 +2082,9 @@ impl Game {
             if !diagonal {
                 self.sky_step(world, d);
             }
+            return;
+        }
+        if d == NORTH && self.try_laid_door(world) {
             return;
         }
         // TryArrowWarp (field_control_avatar.c 825-850, BUG-d65a974e, BUG-04b7f29b): standing on a directional stairs or an arrow warp, the
@@ -2067,7 +2243,9 @@ impl Game {
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
         // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken; where a hole drops him is not a way back. A directional
         // stairs only the way it leads (BUG-d65a974e, `Map::warp_taken_by`: the way he steps, which is the way he faces).
-        let ordinary = here.warp_taken_by(self.position, self.facing).map(|w| (w.map.clone(), w.to));
+        let taken = here.warp_taken_by(self.position, self.facing);
+        let door_face = taken.and_then(|w| here.door_faces.get(w.source_index).copied());
+        let ordinary = taken.map(|w| (w.map.clone(), w.to));
         if let Some((to_map, to)) = dynamic.or(ordinary) {
             // SetupWarp (field_control_avatar.c 982-983): a warp into a lift's door remembers the cell it was taken from, on the
             // map it was taken from, as the lift's dynamic warp: the way out of the lift goes back to the floor it came from.
@@ -2078,7 +2256,12 @@ impl Game {
             self.fell = here.behavior(self.position) == MB_FALL_WARP;
             self.escalator = matches!(here.behavior(self.position), 0x6A | 0x6B);      // MB_UP_ESCALATOR, MB_DOWN_ESCALATOR
             // DoWarp's PlaySE(SE_EXIT): a mat, a cave's mouth, a ladder, a stairs.
-            if warp_plays_exit(here.behavior(self.position)) {
+            if here.warp_doors.contains(&self.position) {
+                // Through the sequence the door has had its sound as it opened.
+                if !(by_door && here.in_bounds(self.position.offset(NORTH))) {
+                    self.step_sounds.push("door");
+                }
+            } else if warp_plays_exit(here.behavior(self.position)) {
                 self.step_sounds.push("exit");
             }
             // A warp to a tile of the same map is a pad (the Saffron Gym's, Silph Co.'s): FireRed sets him on the tile (SetUpWarpExitTask moves him only
@@ -2098,6 +2281,18 @@ impl Game {
             } else {
                 None
             };
+            // A laid zone's door: he comes out of the tile north of the arrival cell and walks to it (Task_ExitDoor's own geometry).
+            let arrived = world.map(&self.map);
+            let laid = by_door && !pad && arrived.warp_doors.contains(&self.position) && arrived.in_bounds(self.position.offset(NORTH));
+            if laid {
+                let out = self.position;
+                self.position = out.offset(NORTH);
+                self.door_exit = Some(DoorExit { map: self.map.clone(), cell: self.position, out, exiting: door_anim::Exiting::new(door_anim::DoorSound::Normal) });
+                self.door_hidden = true;
+                self.screen_held = true;
+                self.facing = SOUTH;
+                return;
+            }
             if let Some(sound) = record {
                 // He stays on the door's cell, hidden, until the door opens (Task_ExitDoor case 5 hides him as the task begins).
                 self.door_exit = Some(DoorExit { map: self.map.clone(), cell: self.position, out: cell, exiting: door_anim::Exiting::new(sound) });
@@ -2106,7 +2301,7 @@ impl Game {
             } else {
                 self.position = cell;
             }
-            if let Some(d) = facing {
+            if let Some(d) = door_face.or(facing) {
                 self.facing = d;
             }
             self.update_elevation(world);
@@ -2348,6 +2543,8 @@ impl Game {
             // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
             self.pending_script = Some((BED_SCRIPT.into(), String::new()));
             self.script_locked = true;
+        } else if m.behavior(q) == MB_PC && world.laid.as_ref().and_then(|l| l.pc_from(&self.map, q)).is_some_and(|from| from != self.position) {
+            // A made PC's sides are open floor where FireRed's are walls: it answers from its front only (FORM.md `pc`).
         } else if m.behavior(q) == MB_PC && !self.field_scripts {
             // With the story's scripts off the boxes open as before (BL-3011).
             self.pending_pc = true;
@@ -5198,8 +5395,20 @@ mod tests {
     /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
     #[test]
     fn the_stores_lift_and_the_hideouts_lift_ride_the_one_mechanism() {
+        lifts_ride(world());
+    }
+
+    #[test]
+    fn the_lifts_ride_from_and_to_floors_laid_on_made_zones() {
+        let floors = ["celadon_dept_store_1f", "celadon_dept_store_4f", "celadon_dept_store_5f", "rocket_hideout_b2f", "rocket_hideout_b4f",
+            // The cars too: the made world lays each as a place of FireRed's grid (layers/added), and its doors must still lead out.
+            "celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator"];
+        lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)));
+    }
+
+    /// The scripts' own floor cells are FireRed's: on a laid floor they are moved as the field moves them (`World::zone_cell`).
+    fn lifts_ride(world: World) {
         use crate::field::{Data as FieldData, Host, Step, Vm};
-        let world = world();
         let (field, core, actors) = (FieldData::source(), crate::core::Data::source(), crate::actors::Data::source());
         let mut state = crate::core::State::new(&core, 1, 2);
         // A script as the field runs it: the lift's specials and `setdynamicwarp` as the field answers them, the list answered by `row`.
@@ -5216,7 +5425,9 @@ mod tests {
                         state.events.var_set(crate::choice_list::VAR_RESULT, row).unwrap();
                     }
                     Step::Host(Host::DynamicWarp { map, x, y }) => {
-                        game.dynamic_warp = Some((actors.map_id(map).unwrap().to_string(), Cell(i32::from(x), i32::from(y))));
+                        let floor = actors.map_id(map).unwrap().to_string();
+                        let cell = world.zone_cell(&floor, Cell(i32::from(x), i32::from(y)));
+                        game.dynamic_warp = Some((floor, cell));
                     }
                     Step::Host(Host::Special { name, destination }) => {
                         let map = game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());
@@ -5601,3 +5812,91 @@ mod data_file_tests {
 mod puzzle_tests;
 #[cfg(test)]
 mod rules_parity;
+
+#[cfg(test)]
+mod door_moving_tests {
+    use super::*;
+
+    #[test]
+    fn a_door_moves_only_while_he_walks_in_or_out() {
+        let world = World::load(&game_data("world.json")).unwrap();
+        let mut g = Game::new(&world, "pallet");
+        let door = Cell(3, 4);
+        let has = |c: Cell| c == door;
+        assert_eq!(g.door_moving(&has), door_anim::Door::Closed, "nothing under way");
+        let mut entering = door_anim::Entering::new(door_anim::DoorSound::Normal);
+        entering.door = door_anim::Door::Open;
+        g.door_warp = Some(DoorWarp { cell: door, entering, walked: false });
+        assert_eq!(g.door_moving(&has), door_anim::Door::Open, "walking in");
+        assert_eq!(g.door_moving(&|_| false), door_anim::Door::Closed, "another door");
+        g.door_warp = None;
+        let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
+        exiting.door = door_anim::Door::Opening(3);
+        g.door_exit = Some(DoorExit { map: g.map.clone(), cell: door, out: Cell(3, 5), exiting });
+        assert_eq!(g.door_moving(&has), door_anim::Door::Opening(3), "walking out");
+    }
+
+    /// A laid zone has its door as an arrow warp on the cell before it: the same two sequences run there, the door tile north of him.
+    #[test]
+    fn a_door_moves_only_as_he_walks_a_laid_door_in_and_out() {
+        let mut world = World::load(&game_data("world.json")).unwrap();
+        let tile = Cell(6, 7);
+        let step = tile.offset(SOUTH);
+        let way = world.map("pallet").warps.iter().find(|w| w.at == tile).unwrap().clone();
+        let town = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        let i = step.1 as usize * town.width() + step.0 as usize;
+        town.behaviors[i] = 0x64;
+        town.warps.push(Warp { at: step, map: way.map.clone(), to: way.to, source_index: town.warps.len(), to_indoor: None });
+        town.door_faces.push(SOUTH);
+        town.warp_doors.push(step);
+        let house = world.maps.iter_mut().find(|m| m.id == way.map).unwrap();
+        // The house's exit arrow is the cell the way in lands on; its other warps are the mat's side cells.
+        let mat = way.to;
+        for w in house.warps.iter_mut().filter(|w| w.map == "pallet") {
+            w.to = step;
+        }
+        let has = |c: Cell| c == step;
+        let mut g = Game::new(&world, "pallet");
+        (g.position, g.facing) = (step, NORTH);
+        let (mut shown, mut into, mut ticks) = (Vec::new(), false, 0);
+        while g.map == "pallet" && ticks < 200 {
+            g.tick(&world, Input { direction: Some(NORTH), run: false, interact: false });
+            shown.push(g.door_moving(&has));
+            into |= g.map == "pallet" && g.position == tile;
+            ticks += 1;
+        }
+        assert_eq!(g.map, way.map, "the way was taken");
+        assert!(into && shown.contains(&door_anim::Door::Open), "it opens and he walks into it: {into} {shown:?}");
+        assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
+        (g.position, g.facing, g.motion, g.door_sounds) = (mat, SOUTH, None, Vec::new());
+        let (mut shown, mut ticks) = (Vec::new(), 0);
+        while (g.map != "pallet" || g.door_exit.is_some() || g.motion.is_some()) && ticks < 200 {
+            g.screen_held = false;
+            g.tick(&world, Input { direction: (g.map != "pallet").then_some(SOUTH), run: false, interact: false });
+            shown.push(g.door_moving(&has));
+            ticks += 1;
+        }
+        assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.facing), ("pallet", step, false, SOUTH), "out, before the door");
+        assert!(shown.contains(&door_anim::Door::Open), "the door opens to let him out: {shown:?}");
+        assert_eq!(g.door_sounds.len(), 1, "one door sound coming out");
+    }
+}
+
+#[cfg(test)]
+mod speaker_tag_tests {
+    use super::*;
+
+    /// A person drawn by a variable (FireRed's `OBJ_EVENT_GFX_VAR_0` and on) has no name of his own: the speaker's tag over the old
+    /// man's lines in Viridian read the variable's name.
+    #[test]
+    fn a_person_drawn_by_a_variable_gives_no_speaker_s_tag() {
+        let world = World::load(&game_data("world.json")).unwrap();
+        let named: Vec<&str> = world.maps.iter().flat_map(|m| &m.npcs).map(|n| n.name.as_str()).filter(|n| n.starts_with("Var ")).collect();
+        assert!(named.is_empty(), "{named:?}");
+        let old = world.map("viridian").npcs.iter().find(|n| n.script == "ViridianCity_EventScript_TutorialOldMan").expect("the old man").clone();
+        let mut game = Game::new(&world, "viridian");
+        game.field_scripts = true;
+        game.interact_at(&world, old.at);
+        assert_eq!(game.pending_script, Some((old.script.clone(), String::new())), "no tag, not the variable's name");
+    }
+}

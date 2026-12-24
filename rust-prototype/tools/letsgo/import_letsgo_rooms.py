@@ -4361,7 +4361,7 @@ def tone(colour, default, k=1.0):
     part of the piece; with no tile colour (None) the maker's own default."""
     if colour is None:
         return default
-    return tuple(min(1.0, c * k) for c in colour) + (1.0,)
+    return tuple(min(1.0, c * k) for c in colour[:3]) + (1.0,)      # red, green, blue of a colour that may carry its alpha already
 
 
 def cell_tone(proto, fr, cells):
@@ -6522,6 +6522,9 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         if how == "made":
             return None
         window = tuple((a * UNIT, b * UNIT) for a, b in what) if how == "window" else None
+        # (the window is laid by the part's raw faces; the piece as made leaves some out, and a window that holds none of the rest is no cut)
+        if window and not clip_to_window(made(mdl, [t["bone"]] + carried.get(t["bone"], []), False)[0], window)[0]:
+            return None
         # (what is drawn of a windowed thing is its cells; the cut is a small loss beside a thing that stands whole)
         return q, window, (0.25 if window else size_cost(e, q, r["size"])) - 0.001 * len(carried.get(t["bone"], []))      # on a tie, the thing that carries the more
     stood = {}

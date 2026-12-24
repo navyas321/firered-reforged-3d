@@ -5,6 +5,10 @@ use crate::quest_log::ev;
 use crate::quest_log_events::used_item;
 
 pub const ITEM_ESCAPE_ROPE: u16 = 85;
+const ITEM_TOWN_MAP: u16 = 361;
+/// item.c AddBagItem's list: the Parcel, POKe FLUTE, SECRET KEY, BIKE VOUCHER, GOLD TEETH, OLD AMBER, CARD KEY, LIFT KEY, both FOSSILS, SILPH SCOPE, BICYCLE, TOWN MAP,
+/// VS SEEKER, TEACHY TV, RAINBOW PASS, TEA, POWDER JAR, RUBY, SAPPHIRE.
+const STORY_ITEMS: [u16; 20] = [349, 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 360, ITEM_TOWN_MAP, 362, 366, 368, 369, 372, 373, 374];
 const BAG_USES: [u16; 11] = [
     260, // coin case
     372, // powder jar
@@ -34,6 +38,60 @@ pub fn queue_bag_use(events: &mut Vec<(u16, Vec<u16>)>, item: u16, section: u8) 
     if let Some((id, words)) = bag_use(item, section) {
         events.push((id, words.to_vec()));
     }
+}
+
+/// The party's order was switched from its card (party_menu.c SetSwitchedPartyOrderQuestLogEvent).
+pub fn party_order(first: u16, second: u16) -> (u16, Vec<u16>) {
+    (ev::SWITCHED_PARTY_ORDER, vec![first, second])
+}
+
+/// A Pokemon put somewhere in the PC (pokemon_storage_system_tasks.c, SetPCUsedQuestLogEvent's table). A place is a box's number, or None for the party; `moved` is the
+/// species in hand, `there` the one it changes places with. None where FireRed tells nothing: a change of places inside the party.
+pub fn box_event(from: Option<u8>, to: Option<u8>, moved: u16, there: Option<u16>) -> Option<(u16, Vec<u16>)> {
+    if moved == 0 {
+        return None;
+    }
+    let two = |a: u8, b: u8| u16::from(a) | (u16::from(b) << 8);
+    Some(match (from, to, there) {
+        (None, None, _) => return None,
+        (None, Some(b), None) => (ev::DEPOSITED_MON_PC, vec![moved, u16::from(b)]),
+        (Some(b), None, None) => (ev::WITHDREW_MON_PC, vec![moved, u16::from(b)]),
+        (Some(a), Some(b), None) if a == b => (ev::MOVED_MON_WITHIN_BOX, vec![moved, u16::from(a)]),
+        (Some(a), Some(b), None) => (ev::MOVED_MON_BETWEEN_BOXES, vec![moved, two(a, b)]),
+        (Some(a), Some(b), Some(other)) if a == b => (ev::SWITCHED_MONS_WITHIN_BOX, vec![other, moved, u16::from(a)]),
+        (Some(a), Some(b), Some(other)) => (ev::SWITCHED_MONS_BETWEEN_BOXES, vec![moved, other, two(a, b)]),
+        (Some(b), None, Some(other)) => (ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![moved, other, u16::from(b)]),
+        (None, Some(b), Some(other)) => (ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![other, moved, u16::from(b)]),
+    })
+}
+
+/// The key item FireRed tells when it first comes to hand (item.c AddBagItem); the map section is filled where it is told (`with_section`).
+pub fn story_item(item: u16) -> Option<(u16, Vec<u16>)> {
+    STORY_ITEMS.contains(&item).then(|| (ev::OBTAINED_STORY_ITEM, vec![item, 0]))
+}
+
+/// A field move used from the card (party_menu.c SetUsedFieldMoveQuestLogEvent): `k` is its number in `field_move::FIELD_MOVES`, `section` the map section it goes to
+/// (FLY's and TELEPORT's; DIG's is filled where it is told).
+pub fn field_move(species: u16, k: usize, section: Option<u8>) -> (u16, Vec<u16>) {
+    (ev::USED_FIELD_MOVE, vec![species, k as u16 | (u16::from(section.unwrap_or(0xFF)) << 8)])
+}
+
+/// The words of a queued event, with the map section of where the player stands for those that carry it. None: not told here (the TOWN MAP outside the rival's house).
+pub fn with_section(id: u16, words: &[u16], map: &str, section: u8) -> Option<Vec<u16>> {
+    let mut words = words.to_vec();
+    if id == ev::OBTAINED_STORY_ITEM {
+        if words.first() == Some(&ITEM_TOWN_MAP) && map != "rival_home" {
+            return None;
+        }
+        words.resize(2, 0);
+        words[1] = u16::from(section);
+    } else if id == ev::USED_FIELD_MOVE && words.get(1).is_some_and(|w| usize::from(w & 0xFF) == crate::field_move::DIG) {
+        words[1] = (words[1] & 0xFF) | (u16::from(section) << 8);
+    } else if id == ev::ARRIVED {
+        words.resize(1, 0);
+        words[0] = u16::from(section);
+    }
+    Some(words)
 }
 
 /// A held item moved between the bag, the party and the PC.
@@ -229,6 +287,43 @@ mod tests {
 
     fn sec(map: &str) -> u8 {
         u8::try_from(map.len()).unwrap() // a stand-in section that differs per map
+    }
+
+    #[test]
+    fn a_switch_of_the_partys_order_and_what_the_pc_does_with_a_pokemon_are_told_as_fire_red_words_them() {
+        assert_eq!(party_order(1, 4), (ev::SWITCHED_PARTY_ORDER, vec![1, 4]));
+        // deposited, withdrawn, moved within a box and to another
+        assert_eq!(box_event(None, Some(2), 1, None), Some((ev::DEPOSITED_MON_PC, vec![1, 2])));
+        assert_eq!(box_event(Some(3), None, 1, None), Some((ev::WITHDREW_MON_PC, vec![1, 3])));
+        assert_eq!(box_event(Some(1), Some(1), 16, None), Some((ev::MOVED_MON_WITHIN_BOX, vec![16, 1])));
+        assert_eq!(box_event(Some(1), Some(2), 16, None), Some((ev::MOVED_MON_BETWEEN_BOXES, vec![16, 1 | (2 << 8)])));
+        // changes of places: the one in the box is named first
+        assert_eq!(box_event(Some(1), Some(1), 1, Some(4)), Some((ev::SWITCHED_MONS_WITHIN_BOX, vec![4, 1, 1])));
+        assert_eq!(box_event(Some(1), Some(2), 1, Some(4)), Some((ev::SWITCHED_MONS_BETWEEN_BOXES, vec![1, 4, 1 | (2 << 8)])));
+        assert_eq!(box_event(Some(6), None, 1, Some(4)), Some((ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![1, 4, 6])));
+        assert_eq!(box_event(None, Some(6), 1, Some(4)), Some((ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![4, 1, 6])));
+        assert_eq!(box_event(None, None, 1, Some(4)), None);
+        assert_eq!(box_event(Some(1), Some(1), 0, None), None, "nothing in hand");
+    }
+
+    #[test]
+    fn a_field_move_is_told_with_the_pokemon_the_move_and_where_it_leads() {
+        assert_eq!(field_move(25, 1, None), (ev::USED_FIELD_MOVE, vec![25, 0xFF01]));
+        assert_eq!(field_move(16, 7, Some(3)), (ev::USED_FIELD_MOVE, vec![16, 0x0307]));
+        // DIG leads out of where he stands
+        assert_eq!(with_section(ev::USED_FIELD_MOVE, &[50, 0xFF08], "diglett_cave", 9), Some(vec![50, 0x0908]));
+        assert_eq!(with_section(ev::USED_FIELD_MOVE, &[50, 0xFF01], "viridian", 1), Some(vec![50, 0xFF01]));
+    }
+
+    #[test]
+    fn a_story_item_and_a_first_arrival_carry_the_map_section_of_where_they_happen() {
+        assert_eq!(story_item(360), Some((ev::OBTAINED_STORY_ITEM, vec![360, 0])));
+        assert_eq!(story_item(13), None, "a POTION is no story");
+        assert_eq!(with_section(ev::OBTAINED_STORY_ITEM, &[360, 0], "cerulean_bike_shop", 3), Some(vec![360, 3]));
+        assert_eq!(with_section(ev::OBTAINED_STORY_ITEM, &[361, 0], "rival_home", 0), Some(vec![361, 0]));
+        assert_eq!(with_section(ev::OBTAINED_STORY_ITEM, &[361, 0], "viridian", 1), None, "the TOWN MAP is told only where DAISY gives it");
+        assert_eq!(with_section(ev::ARRIVED, &[0], "viridian", 1), Some(vec![1]));
+        assert_eq!(with_section(ev::USED_ITEM, &[13, 4, 0xFFFF], "viridian", 1), Some(vec![13, 4, 0xFFFF]));
     }
 
     #[test]

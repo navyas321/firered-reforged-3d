@@ -4,6 +4,8 @@
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
+mod zone_effects;
+mod zone_scene;
 mod bag_draw;
 mod item_balls;
 mod boxes_screen;
@@ -43,11 +45,15 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_light;
+mod made_material;
+mod made_play;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+mod world_material;
 mod material_moves;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
@@ -125,6 +131,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod feedback;
 mod darkness;
 mod battle_start;
 mod versus_backdrop;
@@ -179,6 +186,7 @@ use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
+mod scene_chain;
 mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;
@@ -329,6 +337,19 @@ fn play_the_story(p: &mut Preferences) {
     (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
 }
 
+/// A session just made takes the game's place (a load, a new game, the next scene): the field, the battle and the walk begin again.
+fn swap_in(p: &mut Preferences, s: &mut Simulation, field: &mut field_screen::Field, battle: &mut battle_screen::Screen, session: &mut persistence::Session) {
+    play_the_story(p);
+    field.reset_world(s);
+    *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
+    battle.active = false;
+    s.free = firered_native_prototype::free::Controller::new(&s.game);
+    s.free_vector = [0., 0.];
+    let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+    s.place(&map, cell, Some(facing));
+    s.dirty = true;
+}
+
 /// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
 /// waits for an effect has none up (FireRed's closemessage and the message box exist only while a message is printed).
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, _field: &field_screen::Field) -> bool {
@@ -343,7 +364,7 @@ fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Sessi
 /// loading belong to a free field; a script that walks the player, plays an effect or waits has none of them, and no
 /// empty box either (FireRed shows neither during a scene).
 fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
-    !field.active() && !text_box_needed(p, s, session, field)
+    !field.active() && !session.recap.active() && !text_box_needed(p, s, session, field)
 }
 
 /// The height the player is drawn at: what he stands on at his place (`Scenery::stand`: the ground the map draws, or on a water cell the
@@ -525,6 +546,11 @@ fn main() {
     }
     // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
     smoke_report::clear(&base, &args);
+    let asset_root = if base.join("assets").is_dir() {
+        base.join("assets")
+    } else {
+        PathBuf::from("assets")
+    };
     let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
     // A shot run plays no story, yet its pictures show the people a new game's story shows (Data::new_game_people).
@@ -532,7 +558,9 @@ fn main() {
         use firered_native_prototype::{actors, core, field};
         actors::Data::source().new_game_people(&core::Data::source(), &field::Data::source()).expect("a new game's people")
     });
-    let world = match World::load_keeping(&path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
+    // 2.0.0: the made world Setup makes is read where it stands (world_zone::folder); FR3D_WORLD_ZONES names another folder, "0" none.
+    let zones = firered_native_prototype::world_zone::folder(std::env::var_os(firered_native_prototype::world_zone::SETTING), &asset_root);
+    let world = match firered_native_prototype::world_zone::places(zones.as_deref(), &path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("World data error: {e}");
@@ -579,11 +607,8 @@ fn main() {
     if let Some(code) = state_maker::run(&args, &world, &intro) {
         firered_native_prototype::log_out::exit(code);
     }
-    let asset_root = if base.join("assets").is_dir() {
-        base.join("assets")
-    } else {
-        PathBuf::from("assets")
-    };
+    // D-1522: the moves Setup made as their own games made them (letsgo_effects/made).
+    firered_native_prototype::made_move::install(&asset_root);
     // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
     // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
     if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
@@ -728,10 +753,18 @@ fn main() {
     let bot = story_bot::Bot::from_args();
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
+    // With the zones on, a game that names no map starts where the made world says (its index).
+    // Where the old places stand instead of the made world (no zone has heights), it starts nowhere of its own.
+    let zone_start = zones.as_deref().filter(|_| world.maps.iter().any(|m| !m.heights.is_empty())).and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
+        let (zone, cell) = made.start;
+        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_at(&zone, cell).to_owned()), cell)
+    });
     let mut game = Game::new(
         &world,
         if let Some(m) = start_map.as_deref() {
             m
+        } else if let Some((zone, _)) = &zone_start {
+            zone
         } else if interior {
             "home"
         } else if route {
@@ -745,6 +778,9 @@ fn main() {
     // computed spawn is exactly them; Route 1's start stays at the Pallet end, where it has always been.
     if start_map.is_none() && !interior && route {
         game.position = ROUTE1_START;
+    }
+    if let (None, Some((_, cell))) = (&start_map, &zone_start) {
+        game.position = *cell;
     }
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
@@ -779,12 +815,23 @@ fn main() {
     // A door opens before the step into it (door_anim.rs) where the install has a panel for it: the importer's per-door records say which
     // (a map with none keeps its doors as they were); a game with Let's Go's scenery off draws no panel, so none opens.
     if prefs.letsgo_scenery {
-        game.door_cells = models::door_cells_of_install();
+        game.door_cells = models::door_cells_of_install(&world);
     }
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
     }
-    if scene_smoke || args.iter().any(|a| a == "--actor-scenes") {
+    // `--scene <list>#<id>`: the game at a story scene's start, its scripts and scenes on as a player has them.
+    let scene_start = args.iter().position(|a| a == "--scene").and_then(|i| args.get(i + 1)).cloned();
+    // A comma list (or a file of ids) plays in this one start (scene_chain.rs): the game starts on the first.
+    let (scenes, scene_start) = match scene_start.as_deref().map(scene_chain::Scenes::new) {
+        Some(Ok((scenes, first))) => (Some(scenes), Some(first)),
+        Some(Err(e)) => {
+            eprintln!("[scene] refused: {e}");
+            firered_native_prototype::log_out::exit(1)
+        }
+        None => (None, None),
+    };
+    if scene_smoke || scene_start.is_some() || args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = true;
         prefs.field_scripts = true;
     }
@@ -797,12 +844,13 @@ fn main() {
         && !field_smoke
         && !field_dialogue
         && !scene_smoke
+        && scene_start.is_none()
         && !args.iter().any(|a| a == "--field-scripts")
         && !args.iter().any(|a| a == "--actor-scenes")
     {
         prefs.field_scripts = false;
     }
-    if qa && !scene_smoke && !args.iter().any(|a| a == "--actor-scenes") {
+    if qa && !scene_smoke && scene_start.is_none() && !args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = false;
     }
     if args.iter().any(|a| a == "--story-smoke") {
@@ -836,6 +884,12 @@ fn main() {
     } else {
         persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke || report_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
+    if let Some(spec) = &scene_start {
+        persistence = state_maker::scene(spec, &mut game, &world, &intro).unwrap_or_else(|e| {
+            eprintln!("[scene] refused: {e}");
+            firered_native_prototype::log_out::exit(1)
+        });
+    }
     // E-2b (D-360): a test run on FireRed original's rules (a new game starts on Modern), so a smoke such as
     // --battle-flow-smoke runs once under each preset. Test runs only; a player's save keeps its own rules.
     if test_run(&args) && args.iter().any(|a| a == "--rules-firered") {
@@ -1192,7 +1246,7 @@ fn main() {
         }
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
-    let field = field_screen::Field::new(persistence.state.rng.next16());
+    let field = field_screen::Field::new(persistence.state.rng.next16()).on(&world);
     // A player's start: not a test run, not asked to be fullscreen. Test runs keep the window hidden so they never flash up or take
     // focus on a PC someone is using (the controller smoke feeds synthetic input and needs no focus); a test run asked to be
     // fullscreen has to be shown. Every run that TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
@@ -1404,6 +1458,14 @@ fn main() {
         .add_systems(Update, presentation::animate_water)
         .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
+        .add_systems(Update, models::dress_player.before(models::update))
+        .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
+        .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, zone_scene::hold_plain_neighbours.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::show_things.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::show_appearing.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::open_doors.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)
@@ -1411,6 +1473,15 @@ fn main() {
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .add_plugins(material_moves::MaterialMovesPlugin)
         .add_systems(Startup, letsgo_material::lowered_shader)
+        // A made move's two-colour particles.
+        .add_plugins(made_material::plugin())
+        .add_plugins(made_material::glow_plugin())
+        .add_plugins(made_material::bend_plugin())
+        .add_plugins(made_light::plugin())
+        .add_systems(Startup, made_light::setup)
+        .add_systems(Update, made_light::apply.after(made_play::draw))
+        .add_systems(Update, made_light::shadows.after(made_play::draw))
+        .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
         .add_systems(Startup, mosaic::setup)
@@ -1585,6 +1656,15 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
+        .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
+        .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
+        .init_resource::<zone_scene::ZoneSolid>()
+        .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
+        .init_resource::<zone_scene::ZoneFog>()
+        .add_systems(Update, zone_scene::zone_fog.after(zone_scene::zone_sun).after(daynight_scene::haze).after(presentation::effects))
+        .init_resource::<zone_scene::ZoneSun>()
+        .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
+        .add_systems(Update, zone_scene::zone_sounds.after(field_screen::update))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
@@ -1602,7 +1682,7 @@ fn main() {
         .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::widen_grey_pictures)
-        .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
+        .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
@@ -1610,6 +1690,17 @@ fn main() {
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
+        .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .add_systems(Update, made_play::pose.after(made_play::draw))
+        .add_systems(Update, made_play::glow.before(letsgo_material::swap))
+        // The screen's feedback of a made move (feedback.rs).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
+        .add_systems(Startup, feedback::setup)
+        .add_systems(Update, feedback::update.after(made_play::draw))
+        .add_systems(Update, made_play::glare)
+        .add_systems(Update, zone_effects::draw.after(made_play::draw))
+        .init_resource::<feedback::Kept>()
+        .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1621,6 +1712,8 @@ fn main() {
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
         .insert_resource(walk_check::Walk::from_args(&args))
+        .insert_resource(scene_chain::Running(scenes))
+        .add_systems(Update, scene_chain::drive)
         .insert_resource(long_run::LongRun::from_args(&args))
         .add_systems(PreUpdate, long_run::drive.after(gamepad::translate))
         .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
@@ -1754,7 +1847,9 @@ fn main() {
         .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
-        .add_systems(Update, recap::keys)
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<recap::GrayMaterial>::default())
+        .add_systems(Startup, recap::setup)
+        .add_systems(Update, (recap::keys, recap::draw))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
@@ -1773,6 +1868,7 @@ fn main() {
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
         .add_systems(Update, legend_look::update.after(presentation::animate))
+        .add_systems(Update, letsgo_material::stand_in_for_lost_pictures)
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
@@ -1793,6 +1889,7 @@ fn main() {
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
+        .add_systems(Update, world_material::shadows)
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(
             Update,
@@ -1800,7 +1897,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                ((help_screen::input, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, (bag_screen::controls, bag_screen::demo_sync).chain(), (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                ((help_screen::input, help_screen::over_screens, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, (bag_screen::controls, bag_screen::demo_sync).chain(), (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, teachy_tv_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
@@ -1847,6 +1944,9 @@ fn input(
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
+    // Seconds since the player last turned the camera; none while he never has (a picture run's own angle stands).
+    // (the catalog is optional: the screens' own tests run this system with none)
+    (mut rested, catalog): (Local<Option<f32>>, Option<Res<models::Catalog>>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1891,21 +1991,13 @@ fn input(
                 // V-8 (0.9.0 C-2): every new game, Story or Free play, begins where FireRed's does, in the player's
                 // room upstairs, as the intro import says (Session::begin).
                 *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, welcome.intro());
-                // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
-                // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
-                welcome.open(false, session.state.rng.next16());
+                // S-3: a Story game begins with Oak's welcome, which names the player and the rival; BOY or GIRL is asked where both
+                // models are installed (Y-7). Its draw is FireRed's Random() for an empty player name.
+                welcome.open(welcome_screen::two_models(|key| catalog.as_ref().is_some_and(|c| c.has(key))), session.state.rng.next16());
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
-            play_the_story(&mut p);
-            field.reset_world(&mut s);
-            *field = field_screen::Field::new(session.state.rng.next16());
-            battle.active = false;
-            s.free = firered_native_prototype::free::Controller::new(&s.game);
-            s.free_vector = [0., 0.];
-            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
-            s.place(&map, cell, Some(facing));
-            s.dirty = true;
+            swap_in(&mut p, &mut s, &mut field, &mut battle, &mut session);
             // An old save turned into a story save says so, in the field's text box, waiting for A.
             if let Some(pages) = session.converted_card() {
                 s.game.dialogue = Some((String::new(), pages, 0));
@@ -2011,7 +2103,9 @@ fn input(
     } else {
         CursorGrabMode::None
     };
+    let mut turning = false;
     if grab && p.orbit {
+        turning = mouse.delta.x != 0.;
         p.angle -= mouse.delta.x * 0.003;
         p.pitch = (p.pitch + mouse.delta.y * 0.003).clamp(0.05, 1.2);
     }
@@ -2292,7 +2386,7 @@ fn input(
         if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
             // The doors that open are the ones the scenery draws a panel for: the list follows the setting (door_anim.rs).
-            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install() } else { Default::default() };
+            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install(&s.world) } else { Default::default() };
             s.dirty = true;
             p.save();
         }
@@ -2350,6 +2444,7 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
+        turning |= turn != 0. || (p.third_person && pad.look.x != 0.);
         // Right stick looks around like the mouse (same signs), no cursor capture needed.
         if p.third_person && pad.look != Vec2::ZERO {
             p.angle -= pad.look.x * time.delta_secs() * 2.4;
@@ -2357,7 +2452,18 @@ fn input(
         }
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
-            p.pitch = 0.42;
+            p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
+        }
+    }
+    if turning {
+        *rested = Some(0.);
+    } else if let Some(rest) = rested.as_mut() {
+        *rest += time.delta_secs();
+    }
+    // A made zone holds the turn to an arc about Let's Go's direction (riding::made_turn).
+    if let Some(rest) = *rested {
+        if p.third_person && !s.world.map(&s.game.map).heights.is_empty() {
+            p.angle = firered_native_prototype::riding::made_turn(p.angle, rest, time.delta_secs().min(0.1));
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
@@ -3110,7 +3216,7 @@ mod font_safe_tests {
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the
 /// 3D scene shows. The scene itself is a full-window UI image, so that one root stays visible.
 /// Only for that one run; normal play always shows the text box.
-fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>)>) {
+fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<feedback::FeedbackPass>)>) {
     for (mut visibility, is_scene) in &mut roots {
         let want = if is_scene { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {

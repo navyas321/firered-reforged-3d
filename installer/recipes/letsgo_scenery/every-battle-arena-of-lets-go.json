@@ -1,0 +1,9 @@
+{
+  "id": "every-battle-arena-of-lets-go",
+  "areas": [
+    "battle"
+  ],
+  "changes": "Only four of Let's Go's battle arenas and its sky were made. Every arena Let's Go's ground names is made now: caves, water, sand, rooms, the gyms, the League's rooms and the rest.",
+  "gains": "Let's Go's own battle arena for every kind of place",
+  "at": "2.0.0"
+}

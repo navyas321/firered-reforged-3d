@@ -103,6 +103,11 @@ impl Hook {
 
     /// An event the game tells the quest log (SetQuestLogEvent, after its gates: `quest_log_events::is_told`): a scene begins here if none records (a departure
     /// begins it by warp, any other event standing), and the event goes into it. Returns whether it was recorded.
+    /// A scene is being recorded (FireRed's playback state is not stopped): what decides which gates an event passes.
+    pub fn recording(&self) -> bool {
+        self.tap.recording()
+    }
+
     pub fn tell(&mut self, book: &mut QuestLogBook, id: u16, payload: &[u16], o: &Observed) -> bool {
         if !self.tap.recording() {
             self.tap.begin(facing_of(o.facing), Start { start_type: start_type_for(id), place: (0, 0, 0xFF, o.x as i16, o.y as i16) });

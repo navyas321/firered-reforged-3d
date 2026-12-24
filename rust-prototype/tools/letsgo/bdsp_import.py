@@ -22,6 +22,7 @@ in the report and the run goes on with the rest (BD-10); the run then exits 1.
 import inspect
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -90,6 +91,8 @@ def make_variant(unit):
                     raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
                 data, report = br.write_model(sk, meshes, materials, chosen, tracks_of=tracks_of)
                 br.parse_glb(data)
+            except MemoryError:
+                raise      # BUG-aa84dea0: not a look that cannot be read: the variant is made again alone
             except Exception as ex:
                 raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
             made[look] = data
@@ -122,6 +125,8 @@ def make_variant(unit):
         st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
         e['missing_roles'] = missing
         entry = e
+    except MemoryError:
+        raise
     except Exception as ex:      # BD-10: one bad kind is listed, never fatal
         error = '%s: %s' % (type(ex).__name__, ex)
         traceback.print_exc(limit=2)
@@ -156,7 +161,8 @@ def refresh_numbers(assets):
     manifest = json.load(open(path, encoding='utf-8'))
     todo = [e for e in manifest if e.get('source') == 'bdsp' and e.get('bd_key') and e.get('file') and e.get('clip_speed')]
     units = [(os.path.join(assets, *e['file'].split('/')), list(e['clip_speed'])) for e in todo]
-    for e, made in zip(todo, par.run_ordered(numbers_of, units, memory=True)):
+    for e, made in zip(todo, par.run_ordered(numbers_of, units, memory=True, again_alone=True,
+                                             again_name=lambda u: 'Brilliant Diamond %s' % os.path.basename(u[0]))):
         if not (made['own'] > 0 and made['drawn'] and made['drawn'] > 0):
             raise ValueError('%s: a height of %r drawn at %r is no size' % (e['bd_key'], made['own'], made['drawn']))
         e['height'] = made['drawn']
@@ -169,6 +175,47 @@ def refresh_numbers(assets):
     os.replace(path + '.tmp', path)
     print('bdsp: %d sizes and strides written again from the models already made' % len(todo), flush=True)
     return len(todo)
+
+
+def take_made(made, assets, keep_records=False):
+    """The second half of an import made beside Let's Go's (bd-models-beside): what finish() wrote into the folder `made` is moved into the game's
+    `assets`, each model's folder whole, and its entries merged into the game's list (bdsp_stages.merge_manifest). No game file is opened and no
+    model is made. `keep_records` (the run that made them failed some kinds): the records of the folders moved go along, so the next run, which makes
+    into the game's assets, takes them as made. Sizes and strides are the models' own (Let's Go's rules, read from their own files), so nothing is measured again."""
+    source = os.path.join(made, 'models')
+    listed = os.path.join(source, 'slice-models.json')
+    if not os.path.exists(listed):
+        print('bdsp: nothing was made to take in')
+        return 0
+    entries = json.load(open(listed, encoding='utf-8'))
+    models = os.path.join(assets, 'models')
+    os.makedirs(models, exist_ok=True)
+    for name in sorted({e['file'].split('/')[1] for e in entries}):
+        src, dst = os.path.join(source, name), os.path.join(models, name)
+        st.restore_folder(dst)
+        if not os.path.isdir(src):
+            continue
+        new, old = dst + '.new', dst + '.old'
+        for stale in (new, old):
+            if os.path.isdir(stale):
+                shutil.rmtree(stale)
+        shutil.move(src, new)      # a rename on one drive; copied whole to another, and only then swapped in
+        if os.path.isdir(dst):
+            os.replace(dst, old)
+        os.replace(new, dst)
+        if os.path.isdir(old):
+            shutil.rmtree(old)
+        record = os.path.join(source, st.goes_on.RECORDS, 'bd-' + name + '.json')
+        if keep_records and os.path.exists(record):
+            os.makedirs(os.path.join(models, st.goes_on.RECORDS), exist_ok=True)
+            shutil.move(record, os.path.join(models, st.goes_on.RECORDS, 'bd-' + name + '.json'))
+    path = os.path.join(models, 'slice-models.json')
+    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(st.dumps(st.merge_manifest(manifest, entries)))
+    os.replace(path + '.tmp', path)
+    print('bdsp: %d models taken into the game' % len(entries), flush=True)
+    return len(entries)
 
 
 def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=False):
@@ -215,7 +262,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     print('bdsp: %d variants to make' % len(units), flush=True)
     if done[0]:
         print('bdsp: %d of them made whole by the run that stopped' % done[0], flush=True)
-    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress,
+    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress, again_alone=True,
+                               again_name=lambda u: 'Brilliant Diamond %s' % u['v']['key'],
                                peak_line=lambda u: 'bdsp:%s_%s_%s' % (u['v']['kind'], u['v']['form'], u['v']['normal']['Sex'])))
     for u in units:      # in the variants' own order, made now or before
         made = stood[u['v']['key']] or next(new)
@@ -247,7 +295,7 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     if report:      # a 2 MB file nothing reads: written only when asked for (--report); the failures are in the log lines above and in the last line
         with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
             json.dump(summary, f, indent=1)
-    if not failed:
+    if not failed and not os.environ.get(par.BESIDE_ENV):      # made beside Let's Go: not in the game yet, a stopped Setup still needs them
         st.forget(models)
     print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
@@ -270,6 +318,8 @@ def needed_paths(game):
         if t not in game.files:
             raise InPlaceError('the game holds no file ' + t.rsplit('/', 1)[1])
     want.update(tables)
+    from moves import made                            # the moves played as this game made them
+    want.update(made.needed_bd(game))
     import bdsp_people
     want.update(bdsp_people.needed_paths(game))      # bd-trainer-classes: the people of the trainer classes Let's Go has no person of
     want.update(p for s in bb.SEQUENCES for p in game.list(_ASSISTANT + 'Battle/btlv/waza/sequence/' + s) if p.endswith(s))
@@ -278,7 +328,7 @@ def needed_paths(game):
     return sorted(want)
 
 
-def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None):
+def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None, moves_only=False):
     """Opens the player's game file (and update) in place with bdsp_nsp and writes just the files the stages read into <work>/romfs; returns that
     folder. Nothing is copied or unpacked; the keys stay in memory. Raises InPlaceError."""
     if opener is None or error is None:
@@ -287,8 +337,17 @@ def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, erro
     dest = os.path.join(work, 'romfs')
     try:
         game = opener(nsp_path, keys_path, update_nsp=update_path)
-        paths = needed_paths(game)
+        if moves_only:
+            from moves import made
+            paths = made.needed_bd(game)
+        else:
+            paths = needed_paths(game)
         written = game.materialize(paths, dest)
+        from moves import made                        # what the moves just read say they need more: other effects, their waves
+        waves = made.needed_bd_worn(game, dest) + made.needed_bd_waves(game, dest)
+        if waves:
+            written += game.materialize(waves, dest)
+            paths = list(paths) + waves
     except InPlaceError:
         raise
     except error as e:
@@ -321,6 +380,12 @@ def main(argv):
             return 2
         refresh_numbers(args[0])
         return 0
+    if '--take-made' in flags:      # python bdsp_import.py --take-made <made assets> <the game's assets>: what was made beside Let's Go goes in
+        if len(args) != 2:
+            print(__doc__)
+            return 2
+        take_made(*args, keep_records='--keep-records' in flags)
+        return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
     if '--read-in-place' in flags or opt('--nsp'):      # before any game file is opened or unpacked: the reader must load
@@ -333,7 +398,7 @@ def main(argv):
             print(__doc__)
             return 2
         try:
-            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'))
+            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), moves_only='--moves' in flags)
         except InPlaceError as e:
             print('bdsp: ' + str(e))
             return 1
@@ -356,6 +421,10 @@ def main(argv):
         print(__doc__)
         return 2
     romfs, out = args
+    if '--moves' in flags:       # only the moves played as this game made them: no Pokemon is read or made
+        from moves import made
+        print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
+        return 0
     kinds = parse_kinds(kinds_text)
     import bdsp_unity as bu
     catalog = bu.read_catalog(romfs)
@@ -368,7 +437,10 @@ def main(argv):
         return 0
     if '--plain' not in flags:
         import bdsp_balls
-        return finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        result = finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
+        from moves import made
+        print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
+        return result
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

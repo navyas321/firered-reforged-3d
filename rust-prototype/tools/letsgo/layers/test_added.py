@@ -1,0 +1,290 @@
+"""The maker of added zones, first piece: a place Let's Go lacks, made of FireRed's own cells in the form of any zone."""
+import json
+
+import anchors
+import zone_form
+from added import make
+from test_walks import build
+
+W, H = 6, 5
+CELLS = [0x3400 if y == 0 or x == 0 else 0x3000 for y in range(H) for x in range(W)]
+BEHAVIORS = [0] * (W * H)
+BEHAVIORS[4 * W + 2] = 0x65  # the mat: an arrow warp, south
+BEHAVIORS[2 * W + 4] = 0x3B  # a ledge jumped south
+TERRAINS = [0] * (W * H)
+TERRAINS[2 * W + 1] = 2  # water
+PLACE = {"id": "made_house", "indoor": True, "map_type": "MAP_TYPE_INDOOR", "tiles": ["a" * W] * H, "cells": CELLS, "behaviors": BEHAVIORS,
+         "terrains": TERRAINS, "encounter_types": [0] * (W * H), "connections": [],
+         "npcs": [{"local_id": 1, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_BOY", "movement": "MOVEMENT_TYPE_FACE_LEFT"}],
+         "signs": [{"at": [3, 0]}], "hidden_items": [], "coords": [{"at": [3, 3], "type": "trigger"}], "warps": [{"at": [2, 4], "map": "made_town", "to": [7, 8]}]}
+
+
+def test_the_zone_holds_firereds_grid_cell_for_cell():
+    z = make.zone(PLACE, {"floor": "woodenfloor", "light": "room"})
+    assert (z["zone"], z["kind"], z["width"], z["height"], z["origin"]) == ("made_house", "room", W, H, [0, 0])
+    assert z["cells"] == ["######", "#.....", "#~..v.", "#.....", "#....."]
+    assert z["floor"][1] == " fffff" and z["floor_kinds"] == {"f": "woodenfloor"} and z["heights"] == [[0] * W] * H and z["grass"] == []
+
+
+def test_its_doors_and_spots_are_firereds_on_their_own_cells():
+    z = make.zone(PLACE, {"floor": "woodenfloor", "light": "room"})
+    assert z["doors"] == [{"id": "made_house:door:0", "cells": [[2, 4]], "dir": "south", "to": "made_town", "arrive": [7, 8], "face": "south"}]
+    got = {(s["id"], s["kind"], tuple(s["cell"])) for s in z["spots"]}
+    assert got == {("made_house:person:0", "person", (2, 1)), ("made_house:a:0", "a", (3, 0)), ("made_house:step:0", "step", (3, 3))}
+    assert z["spots"][0]["facing"] == "west" and z["spots"][0]["at"] == [2.5, 0.0, 1.5]
+
+
+def test_the_layer_puts_every_event_on_the_cell_it_has_in_firered():
+    layer = make.layer(PLACE, make.zone(PLACE, {"floor": "woodenfloor", "light": "room"}))
+    assert layer["cells"] == {"npc:1": [2, 1], "sign:3,0": [3, 0], "trigger:3,3": [3, 3], "warp:2,4": [2, 4]}
+    assert layer["spots"]["npc:1"] == "made_house:person:0" and layer["unplaced"] == [] and layer["firered"] == "made_house"
+    assert zone_form.zone(make.zone(PLACE, {"floor": "f", "light": "l"}))["walked"] <= zone_form.fr_grid(PLACE)[0]
+
+
+def test_a_connection_is_a_join_at_firereds_offset():
+    """The other's origin less this one's: below is this height down, above the other's height up, and so for the sides."""
+    sizes = {"low": (6, 7), "high": (9, 3), "east": (4, 4), "west": (10, 2)}
+    place = dict(PLACE, connections=[{"direction": "down", "offset": 1, "map": "low"}, {"direction": "up", "offset": -2, "map": "high"},
+                                     {"direction": "right", "offset": -3, "map": "east"}, {"direction": "left", "offset": 2, "map": "west"}])
+    joins = make.zone(place, {"floor": "f", "light": "l"}, sizes)["joins"]
+    assert joins == [{"to": "low", "side": "south", "offset": [1, H]}, {"to": "high", "side": "north", "offset": [-2, -3]},
+                     {"to": "east", "side": "east", "offset": [W, -3]}, {"to": "west", "side": "west", "offset": [-10, 2]}]
+
+
+def test_arrows_currents_and_tall_grass_are_the_zones_movers_and_grass():
+    behaviors = list(BEHAVIORS)
+    behaviors[1 * W + 1], behaviors[1 * W + 2], behaviors[1 * W + 3], behaviors[1 * W + 4] = 0x54, 0x58, 0x53, 0x02
+    encounters = [1] * (W * H)
+    z = make.zone(dict(PLACE, behaviors=behaviors, encounter_types=encounters), {"floor": "f", "light": "l"})
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 3, 0), ([2, 1], 4, 0), ([3, 1], 1, 1)]
+    assert z["grass"] == [[4, 1]], "tall grass only: a cave's floor rolls encounters and is no grass"
+    assert zone_form.zone(z)["ledges"].movers == {(1, 1): ((1, 0), "arrow"), (2, 1): (None, "arrow"), (3, 1): ((0, 1), "current")}
+
+
+def test_a_scripted_walk_is_laid_on_firereds_own_cells():
+    from test_walks import FIELD, made_place
+    place = dict(made_place(), map_type="MAP_TYPE_TOWN", terrains=[0] * 64, encounter_types=[0] * 64, connections=[], hidden_items=[])
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}), FIELD)
+    ends = {(w["actor"], w["kind"]): w["ends"] for w in layer["walks"]}
+    assert ends[(0xFF, "turn")] == [{"from": [4, 5], "to": [3, 2]}] and [5, 0, 5, 0] in layer["named"]
+
+
+def test_writing_a_place_adds_it_to_the_index_once(tmp_path):
+    import json
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "index.json").write_text(json.dumps({"format": 1, "zones": ["town001"], "areas": {"town": ["town001"]}, "start": {"zone": "town001", "cell": [1, 1]}}))
+    for _ in range(2):
+        faults = make.write(str(tmp_path), [PLACE], {"floor": "f", "light": "l"}, FIELD_OF_NOTHING)
+    index = json.loads((tmp_path / "index.json").read_text())
+    assert index["zones"] == ["town001", "made_house"] and index["areas"] == {"town": ["town001"], "made_house": ["made_house"]}
+    assert index["start"] == {"zone": "town001", "cell": [1, 1]} and faults == {}
+    assert json.loads((tmp_path / "zones" / "made_house.json").read_text())["zone"] == "made_house"
+    assert json.loads((tmp_path / "layers" / "made_house.json").read_text())["firered"] == "made_house"
+
+
+FIELD_OF_NOTHING = {"bytes": [], "labels": {}, "handlers": []}
+
+
+def test_what_firereds_own_grid_cannot_reach_either_is_no_fault_of_the_makers():
+    """Dunsparce's tunnel: a part FireRed opens by the story. An elevator: no warp of its own, its way in is the game's."""
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    shut = dict(PLACE, cells=cells, npcs=[{"local_id": 1, "at": [5, 3]}], signs=[], coords=[])
+    assert make.faults(shut, make.zone(shut, {"floor": "f", "light": "l"})) == []
+    lift = dict(PLACE, warps=[])
+    assert make.faults(lift, make.zone(lift, {"floor": "f", "light": "l"})) == []
+
+
+def test_a_door_into_a_copied_room_arrives_where_the_room_says():
+    z = make.zone(PLACE, {"floor": "f", "light": "l"}, inside={"made_town": ([4, 4], "east")})
+    assert (z["doors"][0]["arrive"], z["doors"][0]["face"]) == ([4, 4], "east")
+
+
+def test_ice_is_a_mover_of_its_own_type():
+    behaviors = list(BEHAVIORS)
+    behaviors[1 * W + 1] = 0x23
+    z = make.zone(dict(PLACE, behaviors=behaviors), {"floor": "f", "light": "l"})
+    assert [(s["cell"], s["way"], s["type"]) for s in z["spots"] if s["kind"] == "mover"] == [([1, 1], 0, 2)]
+    assert zone_form.zone(z)["ledges"].movers == {(1, 1): (None, "ice")}
+
+
+def test_a_walk_no_path_leads_along_plays_as_the_script_has_it():
+    """The Game Corner's way behind its counter, DEOXYS coming down: the grid is FireRed's, so the steps are right as they stand."""
+    from test_walks import build, move, RIGHT
+    field = build({"Made_EventScript_Trigger": [move(1, "Made_Movement_Through"), ("end",)], "Made_Movement_Through": [RIGHT, RIGHT, 0xFE]})
+    cells = list(CELLS)
+    cells[1 * W + 3] = 0x3400
+    cells[2 * W + 3] = cells[3 * W + 3] = cells[4 * W + 3] = 0x3400
+    place = dict(PLACE, source="Made", cells=cells, npcs=[{"local_id": 1, "at": [2, 1], "script": "0x0"}], signs=[], coords=[{"at": [1, 2], "type": "trigger", "script": "Made_EventScript_Trigger"}])
+    layer = make.layer(place, make.zone(place, {"floor": "f", "light": "l"}), field)
+    assert [(w["kind"], w["ends"]) for w in layer["walks"]] == [("still", [{"from": [2, 1], "to": [4, 1]}])]
+
+
+def test_what_a_later_layout_opens_counts_as_ground_for_the_checks():
+    """Dunsparce's tunnel: the story swaps the place's layout and the far part is walked to."""
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    shut = dict(PLACE, cells=cells, npcs=[{"local_id": 1, "at": [4, 3], "script": "S"}], signs=[], coords=[])
+    assert make.walked_ever(shut) == zone_form.fr_grid(shut)[0]
+    opened = dict(shut, alt_layouts=[{"tiles": PLACE["tiles"], "cells": CELLS, "behaviors": BEHAVIORS}])
+    assert (3, 3) in make.walked_ever(opened)
+
+
+def test_a_floor_fallen_to_is_come_into_where_the_ice_above_breaks():
+    above = dict(PLACE, behaviors=[0x26 if i == 3 * W + 4 else 0 for i in range(W * H)])
+    cells = list(CELLS)
+    for y in range(H):
+        cells[y * W + 3] = 0x3400
+    below = dict(PLACE, id="made_b1f", cells=cells, npcs=[{"local_id": 1, "at": [5, 3], "script": "S"}], signs=[], coords=[])
+    made = make.zone(below, {"floor": "f", "light": "l"})
+    assert make.landings(above) == [(4, 3)]
+    assert make.faults(below, made) == [] and make.faults(below, made, above=above) == []
+
+
+def test_a_place_the_story_gives_other_layouts_carries_each_form_s_cells():
+    """A tower floor made by rule for another kind of challenge: the same size, other walls."""
+    walls = list(CELLS)
+    walls[1 * W + 3] = 0x3400
+    z = make.zone(dict(PLACE, alt_layouts=[{"name": "knockout", "cells": walls, "behaviors": BEHAVIORS, "terrains": TERRAINS}]), {"floor": "f", "light": "l"})
+    assert z["forms"] == {"knockout": {"cells": ["######", "#..#..", "#~..v.", "#.....", "#....."]}}
+    assert "forms" not in make.zone(PLACE, {"floor": "f", "light": "l"})
+
+
+def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
+    from test_walks import build
+    field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("end",)]})
+    fr = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/cave"])
+    layer = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}), field)
+    # "shut" since the gate rule of 12-23: a gate says whether it stands at a new game, an added place's too
+    assert layer["gates"] == [{"cells": [[3, 2]], "model": None, "make": "rock_barrier", "shut": False}]
+    assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
+
+
+def test_a_way_a_script_opens_later_has_its_door_shut_by_a_gate():
+    """The Dotted Hole, Mt. Ember's Ruby Path: the cell is rock until a script sets the door's tile."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 0)), ("end",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_hole", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert z["cells"][2][3] == "." and [d["to"] for d in z["doors"]] == ["made_town", "made_hole"]
+    assert [g["cells"] for g in make.layer(fr, z, field)["gates"]] == [[[3, 2]]]
+
+
+def test_a_door_a_script_sets_on_a_way_is_there_and_shut_until_the_flag():
+    """Five Isle's Rocket Warehouse: a wall until the passwords, then a door; the made place had neither."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("checkflag", (2, 77)), ("call_if", (1, 1), (4, "open")), ("end",)],
+                   "open": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("return",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_store", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert [d["to"] for d in z["doors"]] == ["made_town", "made_store"]
+    [gate] = make.layer(fr, z, field)["gates"]
+    assert gate["cells"] == [[3, 2]] and gate["shut"] and gate["opens"] == [{"flag": 77, "set": True}]
+
+
+def test_a_made_place_s_furniture_answers_on_its_own_cells():
+    behaviors = list(BEHAVIORS)
+    behaviors[3] = 0x81
+    fr = dict(PLACE, behaviors=behaviors)
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81}]
+
+
+def test_a_place_one_wakes_in_has_a_heal_spot_where_firered_wakes(tmp_path):
+    (tmp_path / "index.json").write_text('{"format": 1, "zones": [], "areas": {}}', encoding="utf-8")
+    make.write(str(tmp_path), [PLACE], {"floor": "f", "light": "l"}, heals={"made_house": (2, 3)})
+    zone = json.loads((tmp_path / "zones" / "made_house.json").read_text(encoding="utf-8"))
+    (spot,) = [s for s in zone["spots"] if s["kind"] == "heal"]
+    assert spot == {"id": "made_house:heal:0", "kind": "heal", "cell": [2, 3], "at": [2.5, 0.0, 3.5], "facing": "north"}
+    assert not [s for s in make.zone(PLACE, {"floor": "f", "light": "l"})["spots"] if s["kind"] == "heal"]
+
+
+def test_a_made_place_s_trainer_who_looks_at_a_wall_is_turned():
+    fr = dict(PLACE, npcs=[{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY", "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "3"}])
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["faces"]["npc:1"] in ("east", "south")
+
+
+def test_a_made_place_s_gate_stands_on_firereds_own_cell_wall_or_not():
+    """Two Island's game corner: the counter a script opens was moved to the floor beside it and the Daddy shut in for good."""
+    field = build({"Made_OnLoad": [("setmetatile", (2, 0), (2, 2), (2, 0), (2, 0)), ("end",)]})
+    place = dict(PLACE, source="Made")
+    assert make.layer(place, make.zone(place, {"floor": "f", "light": "room"}), field)["gates"][0]["cells"] == [[0, 2]]
+
+
+def test_an_added_zone_says_fire_red_s_second_tileset_for_the_maker_s_wall():
+    place = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/pokemon_center"])
+    assert make.zone(place, {"floor": "ground", "light": "room"})["tileset"] == "pokemon_center"
+    assert "tileset" not in make.zone(dict(place, tilesets=[]), {"floor": "ground", "light": "room"})
+
+
+def test_a_town_s_and_a_route_s_path_tiles_are_path_floor():
+    """FireRed's sand and dirt path tiles (looked at, by tileset and number) on walked ground of an open-air place."""
+    cells = list(CELLS)
+    cells[1 * W + 1] = 0x3000 | 0x0DC      # sand path, the general tileset
+    cells[1 * W + 2] = 0x3000 | 0x0D9      # dirt path
+    cells[1 * W + 3] = 0x3000 | (640 + 0x11A)      # the Sevii tileset's own
+    cells[1 * W + 4] = 0x3000 | 0x008      # grass
+    cells[0] = 0x3400 | 0x0DC      # blocked: no floor at all
+    place = dict(PLACE, map_type="MAP_TYPE_ROUTE", cells=cells, tilesets=["primary/general", "secondary/sevii_islands_123"])
+    z = make.zone(place, {"floor": "a_grass", "light": "day"})
+    assert z["floor"][1] == " pppff" and z["floor"][0] == " " * W and z["floor_kinds"] == {"f": "a_grass", "p": "path"}
+    # indoors the same numbers are a room's tiles
+    room = make.zone(dict(PLACE, cells=cells, tilesets=["primary/general", "secondary/sevii_islands_123"]), {"floor": "woodenfloor", "light": "room"})
+    assert room["floor_kinds"] == {"f": "woodenfloor"} and "p" not in "".join(room["floor"])
+
+
+def test_a_made_place_keeps_fire_red_s_boulder_switches_and_holes():
+    """Tanoby Key: seven switches and not one on the made floor's layer, so no boulder ever stayed."""
+    behaviors = list(BEHAVIORS)
+    behaviors[3], behaviors[4] = 0x20, 0x66
+    fr = dict(PLACE, behaviors=behaviors)
+    got = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"]
+    assert [a["behavior"] for a in got] == [0x20, 0x66], got
+
+
+def test_a_door_s_cell_is_walked_though_fire_red_s_door_metatile_is_blocked():
+    """The game refuses a zone with a door on a blocked cell: seventeen places stood as their old maps and no one walked between the two."""
+    cells = list(PLACE["cells"])
+    width = len(PLACE["tiles"][0])
+    fr = dict(PLACE, cells=cells)
+    for warp in fr["warps"]:
+        cells[warp["at"][1] * width + warp["at"][0]] |= 0x400
+    got = make.zone(fr, {"floor": "f", "light": "l"})
+    assert got["doors"] and all(got["cells"][y][x] == "." and got["floor"][y][x] != " " for d in got["doors"] for x, y in d["cells"])
+
+
+def test_every_warp_s_cell_is_walked_one_only_arrived_on_too():
+    """Three doors of the made world landed one in a wall."""
+    width = len(PLACE["tiles"][0])
+    fr = dict(PLACE, cells=[c | 0x400 for c in PLACE["cells"]])
+    got = make.zone(fr, {"floor": "f", "light": "l"})
+    assert all(got["cells"][w["at"][1]][w["at"][0]] in ".~" for w in fr["warps"]), width
+
+
+def test_a_door_to_a_place_let_s_go_has_leads_to_its_zone(tmp_path):
+    """Celadon's prize room: its door named FireRed's `celadon`, no zone, and the game dropped it: who walked in stayed."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    door = {"id": "r:door:0", "cells": [[4, 8]], "dir": "south", "to": "celadon", "arrive": [39, 20], "face": "south"}
+    files = {"zones/town007": {"zone": "town007", "cells": ["...", ".#.", "..."], "doors": []},
+             "zones/r": {"zone": "r", "cells": ["..."], "doors": [door]},
+             "layers/town007": {"zone": "town007", "firered": "celadon", "cells": {"warp:39,20": [1, 0]}}}
+    for name, data in files.items():
+        (tmp_path / (name + ".json")).write_text(json.dumps(data))
+    make.retarget(str(tmp_path), ["r"])
+    got = json.loads((tmp_path / "zones" / "r.json").read_text())["doors"][0]
+    assert (got["to"], got["arrive"]) == ("town007", [1, 0])
+
+
+def test_thin_ice_on_an_added_place_is_named_to_the_game():
+    """Icefall Cave 1F: a made cell has no behaviour, so its thin ice never gave way and no fall led to the pocket with HM07."""
+    behaviors = list(BEHAVIORS)
+    behaviors[2 * W + 3], behaviors[3 * W + 3] = 0x26, 0x27  # thin ice, cracked ice
+    place = dict(PLACE, behaviors=behaviors)
+    layer = make.layer(place, make.zone(place, {"floor": "woodenfloor", "light": "room"}))
+    assert layer["acts"] == [{"cell": [3, 2], "behavior": 0x26}, {"cell": [3, 3], "behavior": 0x27}]

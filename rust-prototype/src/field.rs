@@ -1010,6 +1010,10 @@ impl Vm {
                     "checkitem" => state.bag.has(core, item, quantity),
                     _ => state.bag.has_space(core, item, quantity),
                 };
+                // the quest log: a key item of the story coming to hand (item.c AddBagItem)
+                if name == "additem" && result {
+                    state.quest_events.extend(crate::quest_log_uses::story_item(item));
+                }
                 Self::result(state, u16::from(result))?;
             }
             "checkitemtype" => {
@@ -1174,6 +1178,10 @@ impl Vm {
             }
             "setworldmapflag" => {
                 let id = self.half(data)?;
+                // the quest log: a town or a landmark come to for the first time (QuestLog_CheckNewlyEnteredMap)
+                if !state.events.flag_get(id) {
+                    state.quest_events.push((crate::quest_log::ev::ARRIVED, vec![0]));
+                }
                 state.events.flag_set(id);
             }
             "setrespawn" => {

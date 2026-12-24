@@ -1,0 +1,5 @@
+{"zone": "road016_2", "firered": "route16", "cut": true, "rows": [
+  {"event": "warp:27,6", "cell": [3, 15], "why": "the upper road's gate is Let's Go's upper house: one with the lower hall it walked round the Snorlax"},
+  {"event": "npc:8", "cell": [10, 13], "why": "behind the tree in FireRed"},
+  {"event": "npc:9", "cell": [11, 13], "why": "behind the tree in FireRed"}
+]}

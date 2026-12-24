@@ -1,0 +1,4 @@
+{"zone": "t011r0411", "firered": "silph_co_11f", "rows": [
+  {"event": "npc:3", "cell": [9, 7], "why": "Giovanni speaks from just past the step line, in view of whoever crosses it, not from a spot streets away"},
+  {"event": "npc:6", "cell": [17, 20], "why": "Let's Go's and FireRed's facing both meet a wall where the trainer was laid; no rule moves a trainer off his spot: this cell's sight is walked"}
+]}

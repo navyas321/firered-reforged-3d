@@ -1,0 +1,730 @@
+"""A Brilliant Diamond particle system read into the move form's emitter record (FORM.md, "Particle files"): Unity's ParticleSystem,
+every field named. Times in frames at 30 a second, lengths in the game's units (100 to a Unity unit, as Let's Go's)."""
+import math
+
+RATE = 30
+UNIT = 100
+FOREVER = 1e5
+FALL = 981.0 / RATE / RATE                              # units a frame a frame of a gravityModifier of 1
+
+
+def _n(v):
+    return round(v, 4)
+
+
+def _ends(curve):
+    """(the larger end, the share it may fall short by) of a MinMaxCurve."""
+    if curve['minMaxState'] != 3:
+        return curve['scalar'], 0.0
+    low, high = sorted((curve['scalar'], curve['minScalar']), key=abs)
+    return high, _n(1 - low / high) if high else 0.0
+
+
+def _curve(module_curve):
+    top = module_curve['scalar']
+    keys = module_curve.get('maxCurve', {}).get('m_Curve') or []
+    return [(_n(k['time']), _n(k['value'] * top)) for k in keys]
+
+
+def _keys(g):
+    """(the colour keys, the alpha keys) of a Unity gradient."""
+    colour = [[_n(g['ctime%d' % i] / 65535)] + [_n(g['key%d' % i][c]) for c in 'rgb'] for i in range(g['m_NumColorKeys'])]
+    alpha = [[_n(g['atime%d' % i] / 65535), _n(g['key%d' % i]['a'])] for i in range(g['m_NumAlphaKeys'])]
+    return colour, alpha
+
+
+def _one(c):
+    return [[0.0] + [_n(c[k]) for k in 'rgb']], [[0.0, _n(c['a'])]]
+
+
+def colour_record(rec):
+    """(colour keys, alpha keys, the low end as such a pair or None, one colour of them a particle) of a Unity colour record, by its
+    state (`minMaxState`): 0 one colour, 1 a gradient, 2 between two colours, 3 between two gradients, 4 any colour of a gradient.
+    None: a state not known."""
+    state = rec.get('minMaxState', 1)
+    if state == 0:
+        return _one(rec['maxColor']) + (None, False)
+    if state == 1:
+        return _keys(rec['maxGradient']) + (None, False)
+    if state == 2:
+        return _one(rec['maxColor']) + (_one(rec['minColor']), False)
+    if state == 3:
+        return _keys(rec['maxGradient']) + (_keys(rec['minGradient']), False)
+    if state == 4:
+        return _keys(rec['maxGradient']) + (None, True)
+    return None
+
+
+def _at(keys, t):
+    """The values of `keys` ([[time, value, ...], ...]) at `t`, straight between two keys and held past the ends."""
+    before = keys[0]
+    for key in keys:
+        if key[0] >= t:
+            span = key[0] - before[0]
+            share = (t - before[0]) / span if span > 0 else 1.0
+            return [a + (b - a) * share for a, b in zip(before[1:], key[1:])] if key is not before else list(key[1:])
+        before = key
+    return list(before[1:])
+
+
+def _times(a, b):
+    """Two runs of keys multiplied, at every time either has one."""
+    return [[t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))] for t in sorted({k[0] for k in a} | {k[0] for k in b})]
+
+
+WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
+
+
+def colours(e, t):
+    """The colours of a system: the game's own shader takes its two from the system's custom data where that is on; the start
+    colour and the colour over life are then a tint over the finished colour (without custom data the colour over life is the colour)."""
+    custom, over = t.get('CustomDataModule') or {}, t.get('ColorModule') or {}
+
+    def numbers(x):
+        """`x` with 0 where it holds no number (the file's own "not a number"), and the move held: none is made up."""
+        if isinstance(x, (list, tuple)):
+            return type(x)(numbers(v) for v in x)
+        if isinstance(x, float) and x != x:
+            e['unread'].add('colour state')
+            return 0.0
+        return x
+
+    def read(rec):
+        got = colour_record(rec)
+        if got is None:
+            e['unread'].add('colour state')
+        return numbers(got)
+
+    def put(key, got):
+        colour, alpha, low, pick = got
+        e['colour' + key], e['alpha' + key] = colour, alpha
+        if low:
+            e['colour%s_low' % key], e['alpha%s_low' % key] = low
+        if pick:
+            e['colour_pick'] = True
+
+    on = custom.get('enabled')
+    for key, name in (('', 'color0'), ('_2', 'color1')):
+        got = read(custom[name]) if on and custom.get(name) else None
+        if got:
+            put(key, got)
+    life = read(over['gradient']) if over.get('enabled') and over.get('gradient') else None
+    tints = [read(t['InitialModule']['startColor'])] if t['InitialModule'].get('startColor') else []
+    if life and 'colour' not in e:
+        put('', life)
+    elif life:
+        tints.append(life)
+    tint = WHITE
+    for more in filter(None, tints):
+        low = None
+        if tint[2] or more[2]:
+            low = tuple(_times(a, b) for a, b in zip(tint[2] or tint[:2], more[2] or more[:2]))
+        tint = (_times(tint[0], more[0]), _times(tint[1], more[1]), low, tint[3] or more[3])
+    colour, alpha, low, pick = tint
+    plain = lambda keys: all(v == 1.0 for k in keys for v in k[1:])
+    if not (plain(colour) and plain(alpha) and (low is None or plain(low[0]) and plain(low[1]))):
+        e['tint'], e['tint_alpha'] = colour, alpha
+        if low:
+            e['tint_low'], e['tint_alpha_low'] = low
+        if pick:
+            e['colour_pick'] = True
+
+
+# how the material puts the picture and the two colours together (`_ColorTextureExpression`): the first alone (the picture white),
+# the first times the picture, that plus the second times one less the picture, that plus the second (1 and 3 are a reading)
+COMBINES = {0: 'colour', 1: 'picture', 2: 'mix', 3: 'add'}
+DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 'none'}
+# (`_SrcColor`, `_DestColor`, `_BlendOpColor`), Unity's numbers (0 zero, 1 one, 3 source colour, 4 one less what is behind, 5 source
+# alpha, 10 one less source alpha; op 0 add, 2 what is behind less the picture): the word, and what else the player is to do. (1, 0)
+# is drawn solid, its picture not cut by its alpha (a reading); (1, 1) adds with the alpha taken for 1 (a reading).
+BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
+          (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
+# What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
+HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn')
+# The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
+KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
+                  '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
+                  '_LIGHTCOLORENABLED_')
+# ...and these stand alone. Any other keyword is one the reader has no row for: it holds its move.
+KEYWORDS = frozenset(('_ALPHABLEND_ON', '_CASCADE_SINGLE', '_STRIPEENABLED_OFF', '_COMBINERANIM0', '_SPHEREMAPENABLED_TEX0_OFF',
+                      '_SPHEREMAPENABLED_TEX1_OFF', '_SPHEREMAPENABLED_TEX2_OFF'))
+
+
+def unknown_keywords(words):
+    """What is said of the keywords the reader has no row for: a combiner by its name, any other as a keyword."""
+    return {'combiner ' + w[len('_COMBINER_'):].lower() if w.startswith('_COMBINER_') else 'keyword ' + w.lstrip('_').lower()
+            for w in words if w not in KEYWORDS and not w.startswith(KEYWORD_STARTS)}
+
+
+def combiner_of(floats):
+    """The name of the combiner a material's keywords ask for (`_COMBINER_...`), or None."""
+    return next((w[len('_COMBINER_'):].lower() for w in sorted(floats.get('_keywords', ())) if w.startswith('_COMBINER_')), None)
+
+
+def holds(name):
+    """Whether what is said of an emitter keeps its move from being made (moves/made.py `lacks`)."""
+    return name in HOLDS or name.startswith('keyword ') or name.startswith('combiner ') and name != 'combiner motion'
+MODULES = (('SubModule', 'sub-emitter'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
+# (the start of a material number's name, the values that ask nothing, what is said of any other)
+NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
+           ('_ColorPrimitive', (0,), 'primitive colour'), ('_AlphaPrimitive', (0,), 'primitive alpha'),
+          ('_SoftParticlesEnabled', (0,), 'soft particle'), ('_FresnelAlphaType', (0,), 'fresnel'))
+
+
+def trail_said(e, trail):
+    """A trail drawn behind each particle (`trail`, moves/FORM.md). A ribbon through the particles, a life or a width said as a
+    curve and a ratio under one are unread."""
+    life, width = trail.get('lifetime') or {}, trail.get('widthOverTrail') or {}
+    if trail.get('mode', 0) != 0 or trail.get('ratio', 1.0) < 1 or life.get('minMaxState', 0) != 0 or width.get('minMaxState', 0) != 0:
+        e['unread'].add('trail')
+        return
+    over = trail.get('colorOverTrail') or {}
+    if over.get('minMaxState', 0) == 1:
+        colour, alpha = _keys(over['maxGradient'])
+    else:
+        colour, alpha = _one(over.get('maxColor') or {'r': 1.0, 'g': 1.0, 'b': 1.0, 'a': 1.0})
+    e['trail'] = {'life': _n(life.get('scalar', 1.0)), 'width': _n(width.get('scalar', 1.0)), 'colour': colour, 'alpha': alpha,
+                  'world': bool(trail.get('worldSpace')), 'dies': bool(trail.get('dieWithParticles')),
+                  'inherit': bool(trail.get('inheritParticleColor'))}
+
+
+def renderer_said(e, renderer):
+    """How a particle is drawn, by its renderer's record; a billboard is not said."""
+    draw = DRAWS.get(renderer.get('m_RenderMode', 0))
+    if draw is None:
+        e['unread'].add('render mode')
+        return
+    if draw != 'billboard':
+        e['draw'] = draw
+    pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
+    if any(pivot):
+        e['pivot'] = pivot
+    if draw == 'stretched':             # the quad's length in its own sizes, and the frames of flight added to it
+        e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
+
+
+def sheet_said(e, sheet, picture):
+    """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
+    two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
+    only where it gives square cells and the said grid does not; a stretched one square neither way is left to `settle`."""
+    across, down = sheet['tilesX'], sheet['tilesY']
+    if across * down > 1:
+        swap = e.get('draw') == 'stretched'
+        if picture and swap:                    # any other's grid is as said: Unity cuts the picture by the two counts
+            w, h = picture
+            said, turned = w * down == h * across, w * across == h * down
+            swap = turned and not said
+            if not said and not turned:
+                e['unread'].add('sheet grid')
+        if swap:
+            across, down, e['quarter'], e['reversed'] = down, across, True, True     # its cells count from the far end (a reading)
+    e['sheet'] = [across, down]
+    cells = across * down
+    over, first = sheet.get('frameOverTime'), sheet.get('startFrame')
+    cell = lambda curve: min(max(int(curve['scalar'] * (cells if curve['scalar'] <= 1 else 1)), 0), cells - 1)
+    if cells < 2 or not over:
+        return
+    mode = sheet.get('timeMode', 0)
+    if mode == 1 or sheet.get('animationType', 0) == 1:     # the cell by the particle's speed, or one row of the sheet
+        e['unread'].add('sheet time')
+        return
+    if mode == 2:                                           # by a frame rate
+        e['fps'] = _n(sheet.get('fps', 30.0))
+    if first and first['minMaxState'] == 3 and over['minMaxState'] != 0:
+        share = lambda v: _n(v if v <= 1 else v / cells)
+        e['first_random'] = sorted(share(first[k]) for k in ('minScalar', 'scalar'))
+    if over['minMaxState'] in (1, 2):
+        keys = [[at, _n(value)] for at, value in _curve(over)]
+        if keys and keys != [[0.0, 0.0], [1.0, 1.0]] and not (len(keys) == 2 and keys[0] == [0.0, 0.0] and keys[1][0] == 1.0 and keys[1][1] > 0.99):
+            e['frames_at'] = keys
+    if 'first_random' in e or 'fps' in e:
+        pass
+    elif over['minMaxState'] == 3 or (first or {}).get('minMaxState') == 3 and over['minMaxState'] == 0:
+        e['play'] = 'random'
+    elif over['minMaxState'] == 0:
+        e['play'], e['first'] = 'held', cell(over if over['scalar'] else first or over)
+    if sheet.get('cycles', 1) != 1:
+        e['unread'].add('sheet cycles')
+
+
+def motion_said(e, velocity):
+    """The velocity module: units a frame along and away from the emitter, radians a frame about its axes, and the low end of the
+    share of its speed a particle keeps."""
+    if not velocity or not velocity.get('enabled'):
+        return
+    far = lambda name: _ends(velocity[name])[0] if name in velocity else 0.0
+    along = [_n(far(a) * UNIT / RATE) for a in 'xyz']
+    if any(along):
+        e['velocity'] = along
+    orbit = [_n(far('orbital' + a) / RATE) for a in 'XYZ']
+    if any(orbit):
+        e['orbit'] = orbit
+    if far('radial'):
+        e['radial'] = _n(far('radial') * UNIT / RATE)
+    if 'speedModifier' in velocity:
+        high, short = _ends(velocity['speedModifier'])
+        low = _n(high * (1 - short))
+        if low != 1.0:
+            e['speed_share'] = low
+        if high != 1.0:
+            e['unread'].add('speed modifier')
+
+
+# Unity's shape numbers, in the words Let's Go's are told in (FORM.md)
+SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'box', 16: 'box', 10: 'circle', 12: 'line', 18: 'rectangle',
+          6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
+
+
+def emitter(name, t, material=None, renderer=None, picture=None):
+    """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
+    start, out = t['InitialModule'], t['EmissionModule']
+    life, life_random = _ends(start['startLifetime'])
+    if math.isinf(life):                # it never dies: its normalised age stays at the start, as with a life far past any move
+        life, life_random = FOREVER, 0.0
+    unread = set()
+
+    def sized(curve):
+        if curve['minMaxState'] not in (1, 2):
+            return _ends(curve)
+        unread.add('start size curve')              # a size that changes as the emitter runs: its largest
+        keys = curve.get('maxCurve', {}).get('m_Curve') or []
+        return curve['scalar'] * max((k['value'] for k in keys), default=1.0), 0.0
+
+    size = sized(start['startSize'])
+    sizes = [size] + [sized(start[k]) if start.get('size3D') else size for k in ('startSizeY', 'startSizeZ')]
+    e = {'name': name, 'delay': round(_ends(t['startDelay'])[0] * RATE), 'duration': round(t['lengthInSec'] * RATE),
+         'life': round(life * RATE), 'life_random': life_random,
+         'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
+         'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': bool(t['moveWithTransform']), 'unread': unread}
+    bursts = out.get('m_Bursts') or [] if out.get('enabled') else []
+    if bursts:
+        first = bursts[0]
+        e['count'] = _n(first['countCurve']['scalar'])
+        e['every'] = round(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
+        if len(bursts) > 1:
+            e['more_bursts'] = [[round(b['time'] * RATE), _n(b['countCurve']['scalar'])] for b in bursts[1:]]
+    rate = out['rateOverTime']['scalar'] if out.get('enabled') else 0
+    if rate:
+        e['rate'] = _n(rate / RATE)
+    far = out.get('rateOverDistance', {}).get('scalar', 0) if out.get('enabled') else 0
+    if far:
+        e['travels'], e['per_unit'] = True, _n(far / UNIT)
+    if t.get('looping'):
+        e['loop'] = True
+    force = t.get('ForceModule') or {}
+    pull = [_ends(force[a])[0] if force.get('enabled') else 0.0 for a in 'xyz']
+    fall = [round(f * UNIT / RATE / RATE, 2) + 0.0 for f in pull]
+    fall[1] = round(fall[1] - start['gravityModifier']['scalar'] * FALL, 2) + 0.0
+    if any(fall):
+        e['fall'] = fall
+    if material:
+        e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
+        if material.get('_ZTest') == 0:          # Unity's depth test switched off: laid over whatever stands before it
+            e['through'] = True
+        pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
+        if pair in BLENDS:
+            e['blend'], also = BLENDS[pair]
+            if also:
+                e[also] = True
+        else:
+            unread.add('blend pair')
+        unread |= unknown_keywords(material.get('_keywords', ()))
+        for start_of, asks_nothing, said in NUMBERS:
+            if any(k.startswith(start_of) and v not in asks_nothing for k, v in material.items()):
+                unread.add(said)
+        if material.get('_ColorScale', 1.0) != 1.0:
+            e['bright'] = _n(material['_ColorScale'])
+    if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
+        e['distorts'] = True
+        e['bend'] = [_n(material.get('_DistortionStrengthX', 0.0)), _n(material.get('_DistortionStrengthY', 0.0))]
+    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
+    expression = (material or {}).get('_ColorTextureExpression')
+    turn = _ends(start['startRotation'])
+    if turn[0]:
+        e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
+    spin = t.get('RotationModule') or {}
+    if spin.get('enabled') and abs(spin['curve']['scalar']) >= 0.001:
+        e['spin'] = _n(spin['curve']['scalar'] / RATE)
+    size_over = t.get('SizeModule') or {}
+    if size_over.get('enabled'):
+        keys = _curve(size_over['curve'])
+        if keys and size_over.get('separateAxes'):      # each axis by its own curve
+            axes = [[[at, v] for at, v in (_curve(size_over[k]) if k in size_over else keys)] or [[0.0, 1.0]] for k in ('curve', 'y', 'z')]
+            e['grow'] = [[at] + [_n(_at(axis, at)[0]) for axis in axes] for at in sorted({k[0] for axis in axes for k in axis})]
+        elif keys:
+            e['grow'] = [[at, v, v, v] for at, v in keys]
+    colours(e, t)
+    if expression is not None:
+        if expression in COMBINES:
+            e['combine'] = COMBINES[expression]
+        else:
+            unread.add('combine')
+    if expression == 2 and 'colour_2' in e:
+        e['mix'] = True
+    elif expression in (0, 1):                          # the second colour is not used
+        for k in ('colour_2', 'colour_2_low'):
+            e.pop(k, None)
+    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
+    said = int((material or {}).get('_AlphaExpression', 0))
+    if said == 1:
+        e['alpha_gain'] = True
+    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
+        e['alpha_cut'] = True
+    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
+        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
+    elif said:
+        e['unread'].add('alpha expression')
+    if expression in (0, 1) and said not in (1, 3, 4):
+        for k in ('alpha_2', 'alpha_2_low'):
+            e.pop(k, None)
+    # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
+    combiner = combiner_of(material or {})
+    if combiner:
+        e['combiner'] = combiner
+        if combiner.startswith('dissolve'):
+            e['combine'] = 'picture'
+            e.pop('mix', None)
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
+                e.pop(k, None)
+    renderer_said(e, renderer or {})
+    if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
+        three = [list(map(_n, _ends(start[k]))) if k in start else [0.0, 0.0] for k in ('startRotationX', 'startRotationY', 'startRotation')]
+        if three[0][0] or three[1][0]:
+            e['turn3'] = three
+    motion_said(e, t.get('VelocityModule'))
+    sheet = t.get('UVModule') or {}
+    if sheet.get('enabled'):
+        sheet_said(e, sheet, picture)
+    if (t.get('TrailModule') or {}).get('enabled'):
+        trail_said(e, t['TrailModule'])
+    for module, said in MODULES:
+        if (t.get(module) or {}).get('enabled'):
+            unread.add(said)
+    shape = t.get('ShapeModule') or {}
+    if shape.get('enabled'):
+        e['shape'] = SHAPES.get(shape.get('type', 0), 'point')
+        arc = shape.get('arc', {}).get('value', 360.0)
+        if 0 < arc < 360:
+            e['arc'] = _n(arc * 3.14159265 / 180)
+        r = shape['radius']['value'] * UNIT
+        e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
+        e['position_random'] = _n(shape.get('randomPositionAmount', 0.0) * UNIT)
+        if e['shape'] == 'donut':
+            e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
+        if e['shape'] == 'cone':
+            e['angle'] = _n(shape.get('angle', 25.0) * 3.14159265 / 180)
+            e['hollow'] = _n(1 - shape.get('radiusThickness', 1.0))
+            if shape.get('type') == 8:                  # born all along it, not only at its mouth
+                e['length'] = _n(shape.get('length', 5.0) * UNIT)
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
+    if unread:
+        e['unread'] = sorted(unread)
+    else:
+        del e['unread']
+    return e
+
+
+def main_env(material):
+    """A material's main picture as it is bound (the game's particle shader's first): the pointer, scale and offset; or None."""
+    envs = dict(material['m_SavedProperties']['m_TexEnvs'])
+    for name in ('_Texture0', '_MainTex'):
+        if name in envs and envs[name]['m_Texture']['m_PathID']:
+            return envs[name]
+    return None
+
+
+def main_texture(material):
+    """The pointer of a material's main picture, or None."""
+    env = main_env(material)
+    return env and env['m_Texture']
+
+
+def wrapped(u, mode):
+    """A texture coordinate as Unity's wrap `mode` takes it: 0 repeat, 1 clamp, 2 mirror, 3 mirrored once and then clamped."""
+    if mode == 0:
+        return u % 1.0
+    if mode == 2:
+        u %= 2.0
+        return 2.0 - u if u > 1.0 else u
+    return min(1.0, max(0.0, abs(u) if mode == 3 else u))
+
+
+def placed(image, scale, offset, wrap):
+    """`image` as a card from 0 to 1 samples it: at uv * `scale` + `offset` (up from the bottom, as Unity's are), wrapped by
+    `wrap` (across, down). A quarter of a round glow, twice over and mirrored, is the whole glow. The same picture where the
+    material places it as it is."""
+    from PIL import Image
+    if tuple(scale) == (1, 1) and tuple(offset) == (0, 0):
+        return image
+    w, h = image.size
+    # (a flipbook's frame is cut from this first and the scale applied after, Unity's order, so its grid is cut from the placed picture)
+    width, height = (min(max(n, 2048), n * max(1, round(abs(by)))) for n, by in zip((w, h), scale))
+    across = [min(w - 1, int(wrapped((x + 0.5) / width * scale[0] + offset[0], wrap[0]) * w)) for x in range(width)]
+    down = [min(h - 1, int((1.0 - wrapped((1.0 - (y + 0.5) / height) * scale[1] + offset[1], wrap[1])) * h)) for y in range(height)]
+    columns = Image.new(image.mode, (width, h))
+    for x, at in enumerate(across):
+        columns.paste(image.crop((at, 0, at + 1, h)), (x, 0))
+    out = Image.new(image.mode, (width, height))
+    for y, at in enumerate(down):
+        out.paste(columns.crop((0, at, width, at + 1)), (0, y))
+    return out
+
+
+def placing(env, held):
+    """((across, down) scale, offset, wrap) of a bound picture; `held` is its texture."""
+    settings = getattr(held, 'm_TextureSettings', None)
+    return ((env['m_Scale']['x'], env['m_Scale']['y']),
+            (env.get('m_Offset', {}).get('x', 0.0), env.get('m_Offset', {}).get('y', 0.0)),
+            (getattr(settings, 'm_WrapU', 0), getattr(settings, 'm_WrapV', 0)))
+
+
+# `_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha,
+# OneMinusR (the shader's names, by their numbers): what each is followed by in the made picture's name
+COLOUR_CHANNELS = ('', '-w', '-n', '-a', '-na')
+ALPHA_CHANNELS = ('', '-r', '-o', '-i', '-ir')
+
+
+def picture_held(held):
+    """A Unity texture as a picture. RGBA64 is read here (each channel's high byte, rows from the bottom as Unity keeps them):
+    the library asks Pillow for a mode it does not have."""
+    from PIL import Image
+    if getattr(held, 'm_TextureFormat', None) != 74:
+        return held.image
+    w, h = held.m_Width, held.m_Height
+    data = bytes(held.get_image_data())[1:w * h * 8:2]
+    return Image.frombytes('RGBA', (w, h), data).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+
+def picture_of(image, floats, k=0):
+    """(what the name is followed by, the picture as the material samples it) for its picture `k`: its colour and its alpha each by
+    its own channel; the first is white where the colour does not come from it (`_ColorTextureExpression` 0)."""
+    from PIL import Image, ImageChops
+    colour, alpha = int(floats.get('_ColorTexture%dChannel' % k, 0)), int(floats.get('_AlphaTexture%dChannel' % k, 0))
+    if k == 0 and floats.get('_ColorTextureExpression') == 0:
+        colour = 1
+    if not colour and not alpha:
+        return '', image
+    r, g, b, a = image.convert('RGBA').split()
+    full = Image.new('L', image.size, 255)
+    rgb = [(r, g, b), (full,) * 3, tuple(map(ImageChops.invert, (r, g, b))), (a,) * 3, (ImageChops.invert(a),) * 3][colour]
+    own = [a, r, full, ImageChops.invert(a), ImageChops.invert(r)][alpha]
+    return ALPHA_CHANNELS[alpha] + COLOUR_CHANNELS[colour], Image.merge('RGBA', (*rgb, own))
+
+
+def multiplied(floats):
+    """The further pictures the material's mode counts (`_MultiTextureMode`: Tex1 0 and 1, one picture; Tex2 2 to 5, two; Tex3 6 to
+    13, three). One bound past the count is left over from the effect tool and is not drawn. None where a combiner keyword is in
+    force: its pictures are not layers."""
+    if combiner_of(floats):
+        return []
+    mode = int(floats.get('_MultiTextureMode', 0))
+    return ['_Texture%d' % k for k in range(1, 1 if mode < 2 else 2 if mode < 6 else 3)]
+
+
+def combined(image, layers):
+    """`image` with each of `layers` ((picture, (across, down), colour blend, alpha blend)) joined to it: 0 multiplied, 1 added,
+    2 taken away, clamped. A layer lies over the picture that many times. It is held still: the game's scrolling of it is not read."""
+    from PIL import Image, ImageChops
+    joins = (ImageChops.multiply, ImageChops.add, ImageChops.subtract)
+    out = image.convert('RGBA')
+    w, h = out.size
+    for layer, (across, down), *blends in layers:
+        colour, alpha = blends or (0, 0)
+        tile = layer.convert('RGBA').resize((max(1, round(w / (across or 1))), max(1, round(h / (down or 1)))))
+        sheet = Image.new('RGBA', (w, h))
+        for x in range(0, w, tile.width):
+            for y in range(0, h, tile.height):
+                sheet.paste(tile, (x, y))
+        rgb = joins[colour](out.convert('RGB'), sheet.convert('RGB'))
+        rgb.putalpha(joins[alpha](out.getchannel('A'), sheet.getchannel('A')))
+        out = rgb
+    return out
+
+
+def layers_of(bundles, material, tree, floats):
+    """(what the picture's name is followed by, the layers `combined` joins to it) of a material."""
+    import hashlib
+    envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
+    layers, said = [], []
+    for name in multiplied(floats):
+        env = envs.get(name)
+        texture = bundles.ref(material, env['m_Texture']) if env and env['m_Texture']['m_PathID'] else None
+        if texture:
+            held = texture.read()
+            k = int(name[-1])
+            scale, offset, wrap = placing(env, held)
+            channels, image = picture_of(picture_held(held), floats, k)
+            moved = ''
+            if wrap != (0, 0) and (scale != (1, 1) or offset != (0, 0)):    # not a plain tile: placed here, joined once
+                image, moved = placed(image, scale, offset, wrap), ':st%g,%g,%d%d' % (*offset, *wrap)
+            blends = (int(floats.get('_ColorTexture%dBlendType' % k, 0)), int(floats.get('_AlphaTexture%dBlendType' % k, 0)))
+            layers.append((image, (1, 1) if moved else scale, *blends))
+            said.append('%s%s:%g:%g:%d%d%s' % (held.m_Name, channels, *scale, *blends, moved))
+    return ('-x' + hashlib.sha1('|'.join(said).encode()).hexdigest()[:6] if said else ''), layers
+
+
+def mesh_of(pos, uv, tris):
+    """A mesh particle's mesh as the made file holds it, from Unity's own values: in our right-handed space, the picture's
+    points from its top, `tris` in one list."""
+    import bdsp_reader as br
+    return {'pos': [[_n(c) for c in br.convert_vertex(p)] for p in pos], 'uv': [[_n(u[0]), _n(1.0 - u[1])] for u in uv],
+            'tris': [i for t in br.convert_triangles(tris) for i in t]}
+
+
+def renderer_mesh(bundles, renderer, t):
+    """mesh_of the mesh a particle renderer draws its particles as (`m_RenderMode` 4), or None."""
+    import bdsp_unity
+    source = bundles.ref(renderer, t['m_Mesh']) if t.get('m_RenderMode') == 4 else None
+    if source is None:
+        return None
+    _, MeshHandler = bdsp_unity._unitypy()
+    h = MeshHandler(source.read())
+    h.process()
+    step = 2 if h.m_Use16BitIndices else 4
+    tris = []
+    for sm in source.read().m_SubMeshes:
+        first = sm.firstByte // step
+        indices = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
+        tris += [(indices[k], indices[k + 1], indices[k + 2]) for k in range(0, len(indices) - 2, 3)]
+    return mesh_of(h.m_Vertices, [(u[0], u[1]) for u in h.m_UV0], tris)
+
+
+def fires(e):
+    """Whether a read emitter gives any particle at all."""
+    return any(k in e for k in ('count', 'rate', 'per_unit'))
+
+
+# Unity's sub-emitter events the player bears a child at, as the share of the parent particle's life: its birth and its death
+EVENTS = {0: 0.0, 2: 1.0}
+INHERITS = ((1, 'colour'), (2, 'size'), (4, 'rotation'))
+
+
+def children(systems):
+    """The emitters that fire, of `[(a particle system's id, its tree, its read record)]`, each child saying whose particles bear
+    it (`born_of`, moves/FORM.md). A parent keeps `sub-emitter` unread where a child is not one the player bears: at another
+    event, itself a parent of children, or named twice."""
+    out = [(i, t, made) for i, t, made in systems if fires(made)]
+    place = {i: n for n, (i, _t, _made) in enumerate(out)}
+    subs = {i: ((t.get('SubModule') or {}).get('enabled') and t['SubModule'].get('subEmitters')) or [] for i, t, _made in systems}
+    subs = {i: [s for s in held if s['emitter']['m_PathID']] for i, held in subs.items()}      # an empty slot (0) names no system
+    named = [s['emitter']['m_PathID'] for held in subs.values() for s in held]
+    borne = {s for s in named}
+    silent = set()                                      # children of a system that gives no particle: they give none either
+    for i, _t, made in systems:
+        if i not in place:
+            silent.update(s['emitter']['m_PathID'] for s in subs[i])
+            continue
+        whole = True                                    # (no slot names a system: nothing is left unread)
+        for s in subs[i]:
+            child = s['emitter']['m_PathID']
+            if s.get('type', 0) not in EVENTS or named.count(child) > 1 or i in borne or subs.get(child):
+                whole = False
+            elif child in place:
+                out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': EVENTS[s.get('type', 0)],
+                                                   'inherit': [what for bit, what in INHERITS if s.get('properties', 0) & bit]}
+        if whole and 'sub-emitter' in made.get('unread', ()):
+            made['unread'].remove('sub-emitter')
+            if not made['unread']:
+                del made['unread']
+    kept = [made for i, _t, made in out if i not in silent]
+    if len(kept) < len(out):                            # the parents' places are those of what is kept
+        moved = {place[i]: n for n, (i, _t, _made) in enumerate([o for o in out if o[0] not in silent])}
+        for made in kept:
+            if 'born_of' in made:
+                made['born_of']['emitter'] = moved[made['born_of']['emitter']]
+    return kept
+
+
+def grid_said(grids, picture, t, renderer):
+    """Adds to `grids` {(a main picture's name, its cells): {(across, down)}} what an emitter that is not stretched says."""
+    sheet = t.get('UVModule') or {}
+    if picture and (renderer or {}).get('m_RenderMode') != 1 and sheet.get('enabled') and sheet['tilesX'] * sheet['tilesY'] > 1:
+        grids.setdefault((picture, sheet['tilesX'] * sheet['tilesY']), set()).add((sheet['tilesX'], sheet['tilesY']))
+
+
+def settle(files, grids):
+    """A stretched particle's sheet square neither way (`grid_of`: its picture's name and the grid as said) takes the grid that
+    emitters which are not stretched say of the same picture and cell count (a reading that a picture has one layout). Said by
+    none, a strip one cell wide runs along the particle's length (its pictures show the cells side by side); said both ways, another
+    shape, or wider and said by none, it stays unread. `files`: {particle file: its made records}."""
+    for emitters in files.values():
+        for e in emitters:
+            of = e.pop('grid_of', None)
+            if not of:
+                continue
+            name, across, down = of
+            ways = grids.get((name, across * down))
+            if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
+                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
+            elif ways != {(across, down)}:
+                continue
+            e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
+            if not e['unread']:
+                del e['unread']
+
+
+def read(data, shared=(), images=None, grids=None):
+    """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
+    each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
+    materials and pictures may lie in (effect_common, fxparticle)."""
+    import bdsp_unity
+    bundles = bdsp_unity.Bundles([data, *shared])
+    names = {o.path_id: o for o in bundles.of_type('GameObject')}
+    worn = {}                                           # a game object's first material: its numbers and its picture's name
+    for o in bundles.of_type('ParticleSystemRenderer'):
+        t = bundles.typetree(o)
+        material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
+        if not material:
+            continue
+        tree, picture, linear, raw = bundles.typetree(material), None, False, None
+        floats = dict(tree['m_SavedProperties']['m_Floats'])
+        floats['_keywords'] = set(tree.get('m_ValidKeywords') or (tree.get('m_ShaderKeywords') or '').split())
+        bound, moved = main_env(tree), False
+        pointer = bound and bound['m_Texture']
+        texture = bundles.ref(material, pointer) if pointer and images is not None else None
+        if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
+            held = texture.read()
+            raw = held.m_Name
+            scale, offset, wrap = placing(bound, held)
+            moved = scale != (1, 1) or offset != (0, 0)
+            picture, linear = held.m_Name + '-bend' + ('-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap) if moved else ''), True
+            images.setdefault(picture, placed(picture_held(held), scale, offset, wrap))
+        elif texture:
+            held = texture.read()
+            raw = held.m_Name
+            suffix, image = picture_of(picture_held(held), floats)
+            scale, offset, wrap = placing(bound, held)
+            moved = scale != (1, 1) or offset != (0, 0)
+            if moved:
+                image = placed(image, scale, offset, wrap)
+                suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
+            more, layers = layers_of(bundles, material, tree, floats)
+            if layers:
+                image = combined(image, layers)
+            picture = held.m_Name + suffix + more
+            linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
+            images.setdefault(picture, image)
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
+    out = []
+    for o in bundles.of_type('ParticleSystem'):
+        t = bundles.typetree(o)
+        go = names.get(t['m_GameObject']['m_PathID'])
+        floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        if grids is not None:
+            grid_said(grids, raw, t, renderer)
+            if raw and 'sheet grid' in made.get('unread', ()) and renderer.get('m_RenderMode') == 1:
+                made['grid_of'] = [raw, t['UVModule']['tilesX'], t['UVModule']['tilesY']]
+        if fires(made):
+            if mesh:
+                made['mesh'] = mesh
+            if picture:
+                made['texture'] = picture
+                if linear:
+                    made['linear'] = True
+        out.append((o.path_id, t, made))
+    return children(out)

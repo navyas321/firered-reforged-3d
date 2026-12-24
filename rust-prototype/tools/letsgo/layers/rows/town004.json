@@ -1,0 +1,11 @@
+{"zone": "town004", "firered": "cerulean", "rows": [
+  {"event": "npc:2", "cell": [41, 10], "why": "the robbery's grunt stands in the robbed house's back yard, not at the town's south edge"},
+  {"event": "trigger:33,5", "cell": [41, 9], "why": "the step on one side of the grunt"},
+  {"event": "trigger:33,7", "cell": [40, 10], "why": "the step on the grunt's door side"},
+  {"line": ["trigger:22,6", "trigger:23,6", "trigger:24,6"], "cells": [[24, 8], [6, 8], [7, 8], [25, 8], [8, 8], [26, 8], [27, 8]],
+   "why": "the rival comes down from the north on the player: across the north road and the river beside it (SURF), not the town's wide middle with a wall behind it"},
+  {"ledge": [43, 21], "way": "south", "why": "Let's Go's ledge ends short of the wall: FireRed's way hops down here and never walks back up"},
+  {"ledge": [44, 21], "way": "south", "why": "the same ledge, to the wall"},
+  {"ledge": [45, 21], "way": "south", "why": "the same ledge, to the wall"},
+  {"ledge": [46, 21], "way": "south", "why": "the same ledge, to the wall"}
+]}

@@ -80,6 +80,7 @@ fn extract(mut main: ResMut<MainWorld>, mut shared: ResMut<Shared>) {
     }
 }
 
+#[allow(dead_code)]
 fn apply(mut shared: ResMut<Shared>, mut pictures: ResMut<RenderAssets<GpuImage>>) {
     let Shared { known, first } = &mut *shared;
     share(known, first, |id, set| {
@@ -98,14 +99,8 @@ impl Plugin for PictureShare {
     fn build(&self, _app: &mut App) {}
     fn finish(&self, app: &mut App) {
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
-        render.init_resource::<Shared>().add_systems(ExtractSchedule, extract).add_systems(
-            Render,
-            apply
-                .in_set(RenderSystems::PrepareAssets)
-                .after(prepare_assets::<GpuImage>)
-                .before(bevy::render::erased_render_asset::prepare_erased_assets::<MeshMaterial3d<StandardMaterial>>)
-                .before(bevy::render::erased_render_asset::prepare_erased_assets::<MeshMaterial3d<letsgo_material::FieldMaterial>>),
-        );
+        // Sharing is taken back (12-22, the harbour rooms' black floor and walls): `extract` still drains what `images` notes; `apply` is not run.
+        render.init_resource::<Shared>().add_systems(ExtractSchedule, extract);
     }
 }
 

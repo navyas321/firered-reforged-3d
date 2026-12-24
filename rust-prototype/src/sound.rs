@@ -276,8 +276,16 @@ struct Song {
 /// or a fanfare holding it makes no click.
 const MUSIC_SLEW: f32 = 1.0 / 2048.0;
 /// Eight voices at most, mixed at `OUT_RATE` into stereo samples; the song besides them.
+/// One sound of the place, going round.
+struct Ambient {
+    key: u32,
+    clip: Arc<Clip>,
+    gain: f32,
+    pos: f64,
+}
 #[derive(Default)]
 pub struct Mixer {
+    ambient: Vec<Ambient>,
     voices: Vec<Voice>,
     frame: u64,
     started: u64,
@@ -291,6 +299,15 @@ impl Mixer {
         Self::default()
     }
     /// A new game frame begins (the frame the duplicate rule counts in).
+    /// The sounds of the place, played round and round, each at its gain: (key, clip, gain). One left out stops; one that goes on keeps
+    /// its place in its wave. They are not among the eight voices.
+    pub fn set_ambient(&mut self, loops: &[(u32, Arc<Clip>, f32)]) {
+        let was = std::mem::take(&mut self.ambient);
+        self.ambient = loops.iter().filter(|l| l.1.frames() > 0).map(|(key, clip, gain)| {
+            let pos = was.iter().find(|a| a.key == *key).map_or(0., |a| a.pos);
+            Ambient { key: *key, clip: clip.clone(), gain: *gain, pos }
+        }).collect();
+    }
     pub fn begin_frame(&mut self) {
         self.frame += 1;
     }
@@ -435,6 +452,18 @@ impl Mixer {
             v.heads.retain(|h| h.pos >= 0.0 && h.pos < length as f64);
         }
         self.voices.retain(|v| !v.heads.is_empty());
+        for a in &mut self.ambient {
+            let (channels, length) = (usize::from(a.clip.channels), a.clip.frames());
+            let step = f64::from(a.clip.rate) / f64::from(OUT_RATE);
+            for f in 0..frames {
+                let i = a.pos as usize % length;
+                let frac = a.pos.fract() as f32;
+                let at = |idx: usize, c: usize| f32::from(a.clip.samples[(idx % length) * channels + c.min(channels - 1)]);
+                sum[f * 2] += (at(i, 0) + (at(i + 1, 0) - at(i, 0)) * frac) * a.gain;
+                sum[f * 2 + 1] += (at(i, 1) + (at(i + 1, 1) - at(i, 1)) * frac) * a.gain;
+                a.pos = (a.pos + step) % length as f64;
+            }
+        }
         if let Some(song) = &mut self.song {
             let channels = usize::from(song.clip.channels);
             let length = song.clip.frames();
@@ -521,6 +550,8 @@ pub enum Request {
     Cry { species: u16, mode: CryMode, pan: i32 },
     /// m4aSongNumStop: an effect stopped.
     Stop(u16),
+    /// A made move's own wave, by its file.
+    Wave(String),
 }
 
 /// Hooks asked for by code that has no sound player at hand (a refusal decided deep inside a screen's own logic): they
@@ -566,6 +597,8 @@ pub struct FanfareWait {
 /// The sound player's logic, on the game's own clock.
 pub struct Sounds {
     bank: Bank,
+    /// Made moves' own waves already read, by path.
+    waves: HashMap<String, Option<Arc<Clip>>>,
     mixer: Mixer,
     /// Sixtieths of a second not yet stepped (`advance`).
     carry: f64,
@@ -602,6 +635,7 @@ impl Sounds {
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
             bank: Bank::new(dir),
+            waves: HashMap::new(),
             mixer: Mixer::new(),
             carry: 0.0,
             frames60: 0,
@@ -681,6 +715,33 @@ impl Sounds {
             // The installed sounds are Setup's rendering: one without a file is a gap in it, said once, never a silence nobody hears.
             eprintln!("sound: {} ({number}) is asked for but not in the installed set", song_name(number).unwrap_or("?"));
         }
+    }
+    /// A made move's own wave (made_move.rs), from its file, at the effects' volume. One that does not read is silence.
+    pub fn wave(&mut self, path: &str) {
+        self.note(Request::Wave(path.to_string()));
+        let Some(clip) = self.waves.entry(path.to_string()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone() else {
+            return;
+        };
+        if clip.rate > 0 {
+            let frames = (clip.frames() as u64 * u64::from(FRAMES_PER_SECOND)).div_ceil(u64::from(clip.rate)) as u32;
+            self.effect_left = self.effect_left.max(frames);
+        }
+        // Keys past FireRed's song numbers, one a file.
+        let key = path.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) | 0x8000_0000;
+        let gain = volume_gain(self.sound_volume);
+        self.mixer.play(Play { key, kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+    }
+    /// The sounds of the place the player stands in, each by its wave's file and how loud it is there (`Mixer::set_ambient`), at the
+    /// effects' volume. One that does not read is silence.
+    pub fn ambient(&mut self, heard: &[(PathBuf, f32)]) {
+        let gain = volume_gain(self.sound_volume);
+        let loops: Vec<(u32, Arc<Clip>, f32)> = heard.iter().enumerate().filter_map(|(n, (path, loud))| {
+            let path = path.to_string_lossy().into_owned();
+            let clip = self.waves.entry(path.clone()).or_insert_with(|| std::fs::read(&path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone()?;
+            let key = path.bytes().fold(n as u32 ^ 0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+            (*loud > 0.).then_some((key, clip, loud * gain))
+        }).collect();
+        self.mixer.set_ambient(&loops);
     }
     /// The effects asked for whose file is not in the installed set, each once (empty when no set is installed at all).
     pub fn missing_sounds(&self) -> &std::collections::BTreeSet<u16> {
@@ -857,6 +918,7 @@ impl Sounds {
                 Request::Effect(n) => self.effect_number(n),
                 Request::Fanfare(n) => self.fanfare(n),
                 Request::Cry { species, mode, pan } => self.cry(species, mode, pan),
+                Request::Wave(path) => self.wave(&path),
                 Request::Stop(n) => {
                     self.note(Request::Stop(n));
                     self.mixer.stop_key(u32::from(n));
@@ -897,6 +959,25 @@ mod tests {
     }
     fn play(key: u32, clip: &Arc<Clip>) -> Play {
         Play { key, kind: Kind::Effect, clip: clip.clone(), gain: 1.0, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false }
+    }
+
+    #[test]
+    fn a_places_sound_goes_round_at_its_gain_and_stops_when_it_is_left() {
+        let mut m = Mixer::new();
+        let c = clip(4, OUT_RATE);
+        m.set_ambient(&[(1, c.clone(), 0.5)]);
+        let mut out = vec![0i16; 20];
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 4000), "ten frames of a wave of four: {out:?}");
+        assert_eq!(m.active(), 0, "no voice of the eight is taken");
+        m.set_ambient(&[(1, c, 0.25)]);
+        out.fill(0);
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 2000), "{out:?}");
+        m.set_ambient(&[]);
+        out.fill(0);
+        m.mix(&mut out);
+        assert!(out.iter().all(|&s| s == 0));
     }
 
     #[test]
@@ -1166,6 +1247,19 @@ mod tests {
             std::fs::write(dir.join(name), b).unwrap();
         }
         (Sounds::new(Some(dir.to_path_buf())), dir)
+    }
+
+    /// A made move's own wave: read from its file, asked for by its path and played with the effects' volume; one that is
+    /// not there is silence.
+    #[test]
+    fn a_moves_own_wave_is_played_from_its_file() {
+        let (mut s, dir) = sounds_with(&[("made.wav", vec![1000; 800], 8000)]);
+        let path = dir.join("made.wav").to_string_lossy().into_owned();
+        s.wave(&path);
+        s.wave("nowhere.wav");
+        assert_eq!(s.requests(), [Request::Wave(path), Request::Wave("nowhere.wav".into())]);
+        assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Z-3: the music is held, the fanfare plays, "wait for the fanfare" waits exactly the table's length, and the

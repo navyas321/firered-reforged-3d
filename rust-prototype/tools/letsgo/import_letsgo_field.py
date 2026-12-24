@@ -49,7 +49,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons, building_foot  # noqa: E402
+import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons, building_foot  # noqa: E402
 import sevii_fronts
 import stand_in  # noqa: E402
 import cave_marks
@@ -133,8 +133,8 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
-    'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
-    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs)
+    'cerulean': dict(bridge_shift=(0.75, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge (0.75 west with it)
+    'route24': dict(north=True, bridge_frame='road024_00', bridge_shift=(-0.75, 0.0)),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs). Nugget Bridge stands over FireRed's walk: its arch stood on the cells one walks on east of it (maps-read, 12-22)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -602,6 +602,13 @@ def hole_never(md, fm, w, h, res, cut_mark, walk_holes, lay=False):
             if on and (wet[j][i] or ((i // res, j // res) in ledges and (i, j) not in paved)):
                 never.add((i, j))
     return never
+
+
+def bridge_follows(lead, root, shift):
+    """The second model of one bridge takes the first's root, and the map's shift of the bridge with it: (the move of its bridge pieces in model units, the root its
+    bridge is read at)."""
+    dx, dz = shift or (0.0, 0.0)
+    return ((lead[0] + dx - root[0]) / SCALE, (lead[1] + dz - root[1]) / SCALE), (lead[0] + dx, lead[1] + dz, SCALE)
 
 
 def bridge_offset(md):
@@ -4150,6 +4157,14 @@ def over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log):
     elif res['slide'] is not None or res['left']:
         left = res['left'] or 'a slide that the join does not allow'
         log(f'{mid}: REPORT: {mid} building at entry {tuple(e["at"])} keeps {len(res["left"])} walked cell(s) {left} (OVER-WALKED rule B)')
+    if e.get('kind') == 'cave':      # D-1460: a gate too wide for its block stands on the cells both sides of it
+        stood = [dict(p, tris=[(n, tuple(area_rules._world(v, pl['src'], pl['dst'], pl['scale'], pl['dy'], kx, kz) for v in tri)) for n, tri in p['tris']])
+                 for key, p in orig.items() if key in pl['keep']]
+        k = area_rules.narrowed_gate(stood, fm, ground_final, free, OUTWARD[d['opening']], pl['dst'])
+        if k is not None:
+            across_x = OUTWARD[d['opening']][1] != 0
+            pl = dict(pl, axis=(kx * k if across_x else kx, kz if across_x else kz * k))
+            log(f'{mid}: entry {e["at"]} (cave): {rec["name"]} {d["node"]} narrowed to {k:.2f} of its width about its way in: no side face on a walked cell')
     return pl
 
 
@@ -5445,8 +5460,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
-            md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
-            md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            md['bridge_move'], root = bridge_follows(lead['root'], md['root'], shift)
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], root)
             md['bridge_lead'] = lead
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
@@ -5540,6 +5555,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     bridge_cells = set()
     for md in md_list:
         bridge_cells |= bridge_footprint(models.aparts(md['bridge_rec']), md['bridge_skip'])
+    if fm.get('cells'):
+        bridge_cells |= deck.cells(fm)      # design 3i: CE-3 asks deck.py too: the sea stays under a deck no model's bridge covers
     dry = set(W_cells) if not firered or stand or laid_sea else set()
     model_wet = set()
     for md in md_list:
@@ -6841,6 +6858,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
     clock.mark('cover')
+    on = deck.cells(fm)
+    if on:      # design 3b: every deck's level is set here, from its land joins and the maps made before this one, and the top is drawn from it
+        deck_drawn = dict(deck_drawn)
+        deck_drawn.update(deck.set_levels(fm, res, heights['grid'], deck_level.deck_held(fm, res, on, maps, made)))
     edge_samples = deck_level.deck_edge(fm, res, deck_drawn)
     if edge_samples:
         heights['deck_edge'] = edge_samples      # PIER-DECK-1221: the drawn deck at each border it reaches, for the map made after this one
@@ -7862,6 +7883,7 @@ def make_exterior(mid, models, out):
                 grid[j][i2] = t_grid[j][i2]      # the walking height; the sample stays a hole (the game draws no kit ground on a neighbour's cells, and sea where the model has no piece)
                 taken += 1
     heights['grid'] = grid
+    deck.set_levels(world()[mid], res, grid)      # design 3b: the dock's deck too
     heights['wet_raised'] = level_dock(dict(fm, id=mid), pier['m'], root, grid, res)
     heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
     s = SCALE

@@ -76,6 +76,29 @@ pub(super) fn lift(i: usize) -> f32 {
     if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
 }
 
+/// How much free ground lies behind the foe, in metres, up to the wall or furniture behind it: the backdrop's veil stands no farther
+/// (a wall nearer than the veil stayed light). Set with the lifts.
+static BACK_ROOM: AtomicU32 = AtomicU32::new(0x7f7f_ffff);
+pub(super) fn set_back_room(metres: f32) {
+    BACK_ROOM.store(metres.to_bits(), Ordering::Relaxed);
+}
+pub(super) fn back_room() -> f32 {
+    if WORLD.load(Ordering::Relaxed) { f32::from_bits(BACK_ROOM.load(Ordering::Relaxed)) } else { f32::MAX }
+}
+
+/// The free ground behind the place `from` of the row laid by `frame` (away from the camera), in metres; no limit past 4 of the row's.
+pub(super) fn free_behind(frame: Frame, from: Vec3, ground: &Ground) -> f32 {
+    let mut d = 0.;
+    while d < 4. {
+        let p = frame.world(from + Vec3::new(0., 0., -(d + 0.25)));
+        if !(ground.walkable)(p.x.round() as i32, p.z.round() as i32) || (ground.solid)(p.x, p.z) {
+            return d * frame.scale;
+        }
+        d += 0.25;
+    }
+    f32::MAX
+}
+
 /// How far the idle arc may go on this ground (BC-8), in degrees, set when the frame is chosen (like the lifts); no limit on the far stage.
 static ARC_ROOM: AtomicU32 = AtomicU32::new(0);
 pub(super) fn set_arc_room(degrees: f32) {
@@ -509,7 +532,7 @@ pub(super) fn largest_free_rect(w: i32, h: i32, free: &dyn Fn(i32, i32) -> bool)
 
 /// Where the battle stands in a room of `size` cells on `ground` (see `RoomPlace`).
 pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground, size: (i32, i32)) -> RoomPlace {
-    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let wanted = wanted_yaw(way);
     let passes = &PASSES[..ROOM_PASSES];
     // Where RED stands, only the row turns about him.
     let here = ROOM_SQUEEZES.iter().find_map(|&scale| {
@@ -523,48 +546,91 @@ pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, gr
     if let Some(frame) = here {
         return RoomPlace::Fits(frame);
     }
-    match recentred(wanted, double, ground, size) {
+    match recentred(wanted, double, ground, size, true) {
         Some(frame) => RoomPlace::Recentred(frame),
         None => RoomPlace::Far,
     }
 }
 
+fn wanted_yaw(way: Vec2) -> f32 {
+    Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) })
+}
+
+/// The row as the largest free rectangle alone holds it: what a room that had its row there keeps.
+#[cfg(test)]
+pub(super) fn recentred_in_largest(way: Vec2, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
+    recentred(wanted_yaw(way), double, ground, size, false)
+}
+
 /// The row centred in the room's largest free rectangle, along the way nearest `wanted` (the four ways of the grid) on which it fits.
-fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
+/// A room that cannot hold it there (a shallow floor whose one long stretch runs beside the rectangle, or out through the way in) is
+/// searched whole, nearest the rectangle's middle first.
+fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32), beyond: bool) -> Option<Frame> {
     let free = |x: i32, z: i32| (ground.walkable)(x, z) && !(ground.solid)(x as f32, z as f32);
     let (x0, z0, x1, z1) = largest_free_rect(size.0, size.1, &free)?;
     let (cx, cz) = ((x0 + x1) as f32 / 2., (z0 + z1) as f32 / 2.);
-    // Candidate row middles on the half-metre grid inside the rectangle, nearest its middle first.
-    let mut spots: Vec<(f32, f32)> = Vec::new();
-    let mut z = z0 as f32;
-    while z <= z1 as f32 + 1e-3 {
-        let mut x = x0 as f32;
-        while x <= x1 as f32 + 1e-3 {
-            spots.push((x, z));
-            x += 0.5;
+    // Candidate row middles on the half-metre grid of a rectangle of cells, nearest the free rectangle's middle first.
+    let spots = |x0: i32, z0: i32, x1: i32, z1: i32| {
+        let mut spots: Vec<(f32, f32)> = Vec::new();
+        let mut z = z0 as f32;
+        while z <= z1 as f32 + 1e-3 {
+            let mut x = x0 as f32;
+            while x <= x1 as f32 + 1e-3 {
+                spots.push((x, z));
+                x += 0.5;
+            }
+            z += 0.5;
         }
-        z += 0.5;
-    }
-    spots.sort_by(|a, b| ((a.0 - cx).powi(2) + (a.1 - cz).powi(2)).total_cmp(&((b.0 - cx).powi(2) + (b.1 - cz).powi(2))));
+        spots.sort_by(|a, b| ((a.0 - cx).powi(2) + (a.1 - cz).powi(2)).total_cmp(&((b.0 - cx).powi(2) + (b.1 - cz).powi(2))));
+        spots
+    };
     let mut yaws: Vec<f32> = (0..4).map(|q| q as f32 * std::f32::consts::FRAC_PI_2).collect();
     let apart = |y: f32| (y - wanted + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     yaws.sort_by(|a, b| apart(*a).abs().total_cmp(&apart(*b).abs()));
-    for &scale in &ROOM_SQUEEZES {
-        for pass in &PASSES[..ROOM_PASSES] {
-            for &(x, z) in &spots {
-                let y = (ground.height)(x, z) + 0.025;
-                for &yaw in &yaws {
-                    // The row's middle (z 0.5 of the frame, between the people) on the spot.
-                    let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2. * scale);
-                    let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale };
-                    if fits_pass(frame, double, ground, pass) {
-                        return Some(frame);
+    let search = |spots: Vec<(f32, f32)>, could: &dyn Fn(f32, f32, f32, f32) -> bool| {
+        for &scale in &ROOM_SQUEEZES {
+            for pass in &PASSES[..ROOM_PASSES] {
+                for &(x, z) in &spots {
+                    let y = (ground.height)(x, z) + 0.025;
+                    for &yaw in &yaws {
+                        if !could(x, z, yaw, scale) {
+                            continue;
+                        }
+                        // The row's middle (z 0.5 of the frame, between the people) on the spot.
+                        let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2. * scale);
+                        let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale };
+                        if fits_pass(frame, double, ground, pass) {
+                            return Some(frame);
+                        }
                     }
                 }
             }
         }
+        None
+    };
+    // Nearly every row asked for cannot stand: each is first asked, from one count of the shut cells, whether the cells well inside its
+    // footprint are all free. What that turns away, `fits_pass` would too, after up to some 80 asks of the ground.
+    let (w, h) = (size.0.max(0) as usize, size.1.max(0) as usize);
+    let mut shut = vec![0u32; (w + 1) * (h + 1)];
+    for z in 0..h {
+        for x in 0..w {
+            shut[(z + 1) * (w + 1) + x + 1] = u32::from(!free(x as i32, z as i32)) + shut[z * (w + 1) + x + 1] + shut[(z + 1) * (w + 1) + x] - shut[z * (w + 1) + x];
+        }
     }
-    None
+    let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH };
+    let could = |x: f32, z: f32, yaw: f32, scale: f32| {
+        // Half a cell inside the footprint's sides and ends.
+        let across = (half * scale - 0.5).max(0.);
+        let along = ((REACH_BACK - REACH_FRONT) / 2. * scale - 0.5).max(0.);
+        let (ex, ez) = if yaw.sin().abs() > 0.5 { (along, across) } else { (across, along) };
+        let (a, b, c, d) = ((x - ex).round() as i64, (z - ez).round() as i64, (x + ex).round() as i64, (z + ez).round() as i64);
+        if a < 0 || b < 0 || c >= w as i64 || d >= h as i64 {
+            return false;
+        }
+        let at = |x: i64, z: i64| shut[z as usize * (w + 1) + x as usize];
+        at(c + 1, d + 1) + at(a, b) == at(a, d + 1) + at(c + 1, b)
+    };
+    search(spots(x0, z0, x1, z1), &could).or_else(|| if beyond { search(spots(0, 0, size.0 - 1, size.1 - 1), &could) } else { None })
 }
 
 #[cfg(test)]
@@ -586,6 +652,40 @@ mod picture_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A room whose largest free rectangle is too short for the row, and a narrower, longer stretch beside it that holds it: the row
+    /// stands on that stretch, not on the far set.
+    #[test]
+    fn a_room_holds_the_row_outside_its_largest_rectangle() {
+        // x 1..=8, z 1..=4 is the largest rectangle (32 cells, 8 m long); x 10..=11, z 0..=12 the long one (26 cells).
+        let free = |x: i32, z: i32| ((1..=8).contains(&x) && (1..=4).contains(&z)) || ((10..=11).contains(&x) && (0..=12).contains(&z));
+        let ground_free = open(&free, &|_, _| false, &|_, _| 0.);
+        assert_eq!(largest_free_rect(14, 14, &free), Some((1, 1, 8, 4)), "the made room's largest rectangle");
+        let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (14, 14));
+        let RoomPlace::Recentred(frame) = place else { panic!("the far set, with room for the row at x 10..11") };
+        // (`fits_pass` samples the row every half metre from its front: its last sample is 0.3 short of REACH_BACK)
+        for z in [REACH_FRONT, 0., REACH_BACK - 0.5] {
+            let p = frame.world(Vec3::new(0., 0., z));
+            assert!(free(p.x.round() as i32, p.z.round() as i32) && p.x > 9., "{p:?} is not on the long stretch");
+        }
+    }
+
+    /// The search's cost, by rule: the spots are the half-metre points of the rectangle searched (about 4 a cell), each tried 4 ways, at 3
+    /// sizes, in 2 passes: 96 rows a cell, each up to some 150 asks of the ground. Over a whole 40 by 40 room that is past 150,000 rows.
+    /// The bound: the whole room is first counted once (W by H asks), and only a spot whose inner footprint is free is tried.
+    #[test]
+    fn a_big_room_with_no_place_for_the_row_is_answered_without_trying_every_turn() {
+        let asked = std::cell::Cell::new(0usize);
+        let free = |x: i32, z: i32| {
+            asked.set(asked.get() + 1);
+            (1..=8).contains(&x) && (1..=3).contains(&z)
+        };
+        let ground_free = open(&free, &|_, _| false, &|_, _| 0.);
+        let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (40, 40));
+        assert_eq!(place, RoomPlace::Far);
+        // the two counts of the room (1,600 each) and the rows of the 8 by 3 rectangle alone
+        assert!(asked.get() < 15_000, "the ground was asked {} times", asked.get());
+    }
 
     fn open<'a>(walkable: &'a dyn Fn(i32, i32) -> bool, solid: &'a dyn Fn(f32, f32) -> bool, height: &'a dyn Fn(f32, f32) -> f32) -> Ground<'a> {
         Ground { walkable, solid, height }

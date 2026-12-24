@@ -63,22 +63,23 @@ def test_the_table_at_the_split_is_kept():
     before = json.loads(text(AT_SPLIT))
     now = json.loads(j.join(ROWS))
     assert now['_comment'] == before['_comment']
-    assert [g['group'] for g in now['recipes']] == [g['group'] for g in before['recipes']]
+    split = [g['group'] for g in before['recipes']]      # (a group born since has no numbered row and comes after them)
+    assert [g['group'] for g in now['recipes']][:len(split)] == split
     for b, n in zip(before['recipes'], now['recipes']):
         assert {k: v for k, v in n.items() if k != 'rows'} == {k: v for k, v in b.items() if k != 'rows'}, b['group']
         assert n['rows'][:len(b['rows'])] == b['rows'], b['group'] + ': a row of the split table was edited, moved or removed'
     # the split table's own text is the join of the rows that carry a place number
     with tempfile.TemporaryDirectory() as tmp:
-        for g in os.listdir(ROWS):
+        for g in split:
             src = os.path.join(ROWS, g)
-            if not os.path.isdir(src):
-                continue
             os.makedirs(os.path.join(tmp, g))
             for f in os.listdir(src):
                 row = json.load(open(os.path.join(src, f), encoding='utf-8'))
                 if f.startswith('_') or isinstance(row['at'], int):
                     open(os.path.join(tmp, g, f), 'w', encoding='utf-8', newline='\n').write(open(os.path.join(src, f), encoding='utf-8', newline='').read())
-        open(os.path.join(tmp, '_order.json'), 'w', encoding='utf-8', newline='\n').write(open(os.path.join(ROWS, '_order.json'), encoding='utf-8', newline='').read())
+        order = json.loads(text(os.path.join(ROWS, '_order.json')))
+        order['groups'] = split
+        open(os.path.join(tmp, '_order.json'), 'w', encoding='utf-8', newline='\n').write(json.dumps(order))
         assert j.join(tmp) == text(AT_SPLIT)
 
 

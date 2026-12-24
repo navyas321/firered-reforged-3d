@@ -31,7 +31,11 @@ pub(super) fn tell_observed(session: &mut Session, o: &Observed, id: u16, payloa
     if firered_native_prototype::quest_log_uses::disabled_location(&o.map) {
         return false;
     }
-    if session.recap.active() || !is_told(id, progress(session), story_trainer, wild_species) {
+    let told_now = match session.quest.recording() {
+        true => firered_native_prototype::quest_log_events::is_told_in_scene(id, wild_species),
+        false => is_told(id, progress(session), story_trainer, wild_species),
+    };
+    if session.recap.active() || !told_now {
         return false;
     }
     let Session { quest, state, .. } = session;
@@ -97,9 +101,12 @@ pub(super) fn trainer_won(session: &mut Session, o: &Observed, map_sec: u8, clas
 
 /// The item uses the screens queued (`State::quest_events`, RecordEvent_UsedItem) are told, in order, where the player stands; the queue is emptied whatever the gates
 /// say. Returns how many were recorded.
-pub(super) fn told_items(session: &mut Session, o: &Observed) -> usize {
+pub(super) fn told_items(session: &mut Session, o: &Observed, section: u8) -> usize {
     let queued = std::mem::take(&mut session.state.quest_events);
-    queued.iter().filter(|(id, payload)| tell_observed(session, o, *id, payload, false, None)).count()
+    queued
+        .iter()
+        .filter(|(id, payload)| firered_native_prototype::quest_log_uses::with_section(*id, payload, &o.map, section).is_some_and(|words| tell_observed(session, o, *id, &words, false, None)))
+        .count()
 }
 
 /// The map the frame ended in is not the one before (the field's frame): the building left is marked, and when the player now stands on its street the departure is
@@ -263,12 +270,12 @@ mod tests {
         let mut s = session();
         let o = Observed::default();
         s.state.quest_events.push((ev::USED_ITEM, vec![13, 4, 0xFFFF]));
-        assert_eq!(told_items(&mut s, &o), 0, "before the game links up with Ruby and Sapphire no item use is told");
+        assert_eq!(told_items(&mut s, &o, 1), 0, "before the game links up with Ruby and Sapphire no item use is told");
         assert!(s.state.quest_events.is_empty(), "and the queue is emptied all the same");
         cleared(&mut s);
         s.state.quest_events.push((ev::USED_ITEM, vec![13, 4, 0xFFFF]));
         s.state.quest_events.push((ev::USED_ITEM, vec![14, 7, 0xFFFF]));
-        assert_eq!(told_items(&mut s, &o), 2);
+        assert_eq!(told_items(&mut s, &o, 1), 2);
         assert!(s.state.quest_events.is_empty());
     }
 }

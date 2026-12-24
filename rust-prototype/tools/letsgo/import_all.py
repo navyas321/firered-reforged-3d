@@ -110,9 +110,11 @@ STAGES = [
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),
     ('import_letsgo_items.py', 'assets'),             # D-592: Let's Go's own item icons (assets/letsgo_items); takes the assets folder
+    ('import_letsgo_world.py', True),                # 2.0.0: the world as Let's Go made it (assets/letsgo/world); FireRed's data must stand
 ]
 
 
+WORLD_STAGE = 'import_letsgo_world.py'
 # What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
 # scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
 # the kit's pieces, and the people and the Pokemon both read and write assets/models/slice-models.json (so one after the other, in
@@ -124,41 +126,6 @@ AFTER = {
     'import_letsgo_pokemon.py': 'import_letsgo_trainers.py',
 }
 RELEASED_MARK = os.path.join(HERE, 'work', 'field-released.done')    # made by import_letsgo_field.py in its work folder
-# The share of the memory free at the start each stage's workers may hold (the scenery's parts are the biggest; par.workers reads it).
-MEMORY_SHARE = {'import_letsgo_field.py': 0.65, 'import_letsgo_rooms.py': 0.3}
-# The two shares split the PC between the scenery and the rooms because both run in a whole import. When only one of them runs (an
-# update that remakes only named rooms, or only maps), it takes at least this share: the 0.3 share made the rooms one at a time on a
-# 32 GB PC, about four at once without it (speed review 12-14, the owner's OK). Not 0.9: a measured rooms run under 0.9 on a busy PC
-# (12-14 15:23, six heavy jobs at once) ran out of memory; 0.6 doubles the rooms' share and leaves the scenery its own 0.65.
-# par.MemoryGate still checks the PC's free commit at every start.
-ALONE_SHARE = 0.6
-
-
-def share_of(script, scripts):
-    """The share of the memory free at the start that `script`'s workers may hold, when the stages `scripts` run together."""
-    heavy = [s for s in MEMORY_SHARE if s in scripts]
-    if script in MEMORY_SHARE and len(heavy) == 1:
-        return max(MEMORY_SHARE[script], ALONE_SHARE)
-    return MEMORY_SHARE.get(script, 0.25)
-
-
-def write_shares(folder, free, running):
-    """Speed review rec 3: one budget for the stages that run together. Writes, for each stage of `running`, the bytes it may hold now in its own file
-    in `folder` (par.MemoryGate.current_share reads it at every start): the share_of the stages still running, so when the scenery ends the rooms
-    take its share, and the other way round, instead of a figure fixed at the start. Returns the files by stage."""
-    files = {}
-    for script in running:
-        path = os.path.join(folder, 'share-%s.txt' % script[:-len('.py')])
-        with open(path + '.part', 'w', encoding='ascii') as f:
-            f.write(str(int(free * share_of(script, running))))
-        os.replace(path + '.part', path)
-        files[script] = path
-    say('memory share: free %.1f GB, %s' % (free / (1 << 30), ', '.join(
-        '%s %.1f GB' % (s[len('import_letsgo_'):-len('.py')] if s.startswith('import_letsgo_') else s[:-len('.py')], free * share_of(s, running) / (1 << 30))
-        for s in files)))
-    return files
-
-
 def figure_file(script, arguments):
     """The file in a stage's own assets folder that keeps the most one of its units has held (par.MemoryGate: the next run starts from it
     instead of running its first unit alone), or None for a stage that takes no folder."""
@@ -189,7 +156,11 @@ READS = {
     'import_letsgo_field.py': [('dir', 'bin/archive/field')],
     'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
-    'import_letsgo_battle.py': [('dir', 'bin/archive/background')],
+    'import_letsgo_battle.py': [('dir', 'bin/archive/background'), ('file', 'bin/battle/data_table/wait_camera.prmb'),
+                                ('dir', 'bin/battle/waza/camera/wait'),
+                                ('dir', 'bin/battle/waza/camera/ball'), ('dir', 'bin/battle/waza/camera/toujou'),
+                                ('file', 'bin/archive/capture/capture_game.gfpak')]
+                               + [('file', 'bin/battle/waza/sequence/ee%d.bseq' % n) for n in (330, 410, 420, 450, 460)],
     'import_letsgo_spawns.py': [('any', ('bin/field/param/encount/encount_data_p.bin', 'bin/field/param/encount/encount_data_e.bin')),
                                 ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
     'import_letsgo_trainers.py': [('dir', 'bin/archive/chara/data/tr'), ('dir', 'bin/archive/chara/data/ob')],
@@ -197,6 +168,7 @@ READS = {
     'import_letsgo_effects.py': [('dir', 'bin/battle/waza'), ('dir', 'bin/battle/waza/sequence')],
     'import_letsgo_items.py': [('file', 'bin/archive/capture/capture_game.gfpak'), ('file', 'bin/message/English/common/itemname.dat'),
                                ('file', 'bin/app/icon_item/itemdummy.arc')],
+    'import_letsgo_world.py': [('dir', 'bin/archive/field'), ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
 }
 ROOT_DIRS = ('field', 'pokemon', 'chara', 'background')   # bin/archive/<these>: what a Let's Go RomFS root has, whatever stage runs
 
@@ -269,7 +241,8 @@ def main(romfs, only=None):
 
 def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     """The stages at once, each as soon as the stage it needs (AFTER) is made, one thread to a stage. A stage that fails ends the others (and
-    their helpers), and its error is raised. Each stage gets its share of the memory free now (MEMORY_SHARE), for the workers it starts.
+    their helpers), and its error is raised. The stages' gates share one folder of memory claims (par.CLAIMS_ENV: Setup's when it names one), so each
+    takes what the others do not claim at that moment.
     `runner` (default `run`) starts one stage; `mark` is the file the scenery importer makes when the kit may begin."""
     runner = runner or run
     try:
@@ -279,21 +252,17 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     free = par.free_memory()
     # The scenery step's biggest map needs more than its share of this PC's free memory: say so in plain words and go on (par.memory_note).
     if 'import_letsgo_field.py' in scripts:
-        note = par.memory_note(free, share_of('import_letsgo_field.py', scripts))
+        note = par.memory_note(free, 1.0)
         if note:
             print(note, flush=True)
     finished = {s: threading.Event() for s in scripts}
     processes, failures = [], []
-    share_dir = tempfile.mkdtemp(prefix='fr3d-shares-') if free else None
-    share_lock = threading.Lock()
-    alive = set(scripts)
-    share_files = write_shares(share_dir, free, alive) if share_dir else {}
+    claims = os.environ.get(par.CLAIMS_ENV, '').strip()
+    own = None if claims else tempfile.mkdtemp(prefix='fr3d-shares-')
 
     def work(script):
         env = dict(os.environ)
-        if free:
-            env['FR3D_IMPORT_MEMORY'] = str(int(free * share_of(script, scripts)))
-            env['FR3D_IMPORT_MEMORY_FILE'] = share_files[script]
+        env[par.CLAIMS_ENV] = claims or own
         kept = figure_file(script, arguments[script])
         if kept:
             env[par.FIGURE_FILE_ENV] = kept
@@ -305,25 +274,33 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         if failures:
             return
         try:
-            runner(script, *arguments[script], started=processes, env=env)
+            try:
+                runner(script, *arguments[script], started=processes, env=env)
+            except Exception:
+                if script != WORLD_STAGE or failures or len(scripts) == 1:
+                    raise
+                # The world stops itself when the PC can give too little, likeliest while the other stages hold its memory: it waits for
+                # them and goes on alone, from its records.
+                say('the world waits for the other steps and goes on after them')
+                for other in scripts:
+                    while other != script and not finished[other].is_set() and not failures:
+                        finished[other].wait(0.5)
+                if failures:
+                    return
+                runner(script, *arguments[script], started=processes, env=env)
         except BaseException as e:  # noqa: BLE001
             failures.append(e)
             for proc in list(processes):
                 end_tree(proc)
         finished[script].set()
-        if share_dir:
-            with share_lock:      # its share is let go: the stages still running take it (rec 3)
-                alive.discard(script)
-                if alive:
-                    write_shares(share_dir, free, alive)
 
     threads = [threading.Thread(target=work, args=(s,)) for s in scripts]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    if share_dir:
-        shutil.rmtree(share_dir, ignore_errors=True)      # every stage has ended, passed or failed: nothing reads its share now
+    if own:
+        shutil.rmtree(own, ignore_errors=True)      # every stage has ended, passed or failed: nothing is claimed now
     if failures:
         raise failures[0]
 

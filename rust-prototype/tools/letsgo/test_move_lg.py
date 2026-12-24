@@ -1,0 +1,142 @@
+"""Let's Go's move timeline read into the move form (moves/FORM.md), on made-up timelines: nothing here is from either game."""
+import struct
+
+from moves import lg
+
+
+def f(x):
+    return struct.unpack('<I', struct.pack('<f', x))[0]
+
+
+def record(start, end, track, op, words=(), text=None, text_size=256):
+    body = (text.encode().ljust(text_size, b'\0') if text else b'') + struct.pack('<%dI' % len(words), *[w & 0xFFFFFFFF for w in words])
+    return struct.pack('<IIII', start, end, track, op << 16) + body
+
+
+def timeline(*records):
+    return b'SESD' + struct.pack('<III', 3, 0, 200) + b''.join(records) + struct.pack('<I', 0xFFFFFFFF)
+
+
+def test_an_attack_motion_is_the_users_clip_at_its_frame():
+    move = lg.read(timeline(record(30, 30, 10, 0x14, (0, 41))), 7)
+    assert (move['move'], move['game'], move['rate'], move['end']) == (7, 'letsgo', 60, 200)
+    assert move['steps'] == [{'at': 30, 'to': 30, 'do': 'attack_motion', 'who': 0, 'motion': 41}]
+
+
+def test_a_camera_gives_whom_it_looks_from_its_place_and_its_time():
+    words = (1, 5, f(280), f(80), f(400), f(0), f(30), f(0), f(0), 100, 1, 1, 1, 0, 3, 1, 1, 1, 1, 1, 1)
+    move = lg.read(timeline(record(21, 27, 0x70000A, 0x24, words)), 7)
+    assert move['steps'] == [{'at': 21, 'to': 27, 'do': 'camera_to', 'who': 1, 'node': 5, 'pos': [280.0, 80.0, 400.0],
+                              'look': [0.0, 30.0, 0.0], 'fov': 0.0, 'rate': 100, 'ease': 3, 'variant': 0x70}]
+
+
+def test_a_particle_carries_its_handle_and_its_place_is_bound_to_it():
+    place = (1, 5, f(0), f(10), f(0), 100, 0, 0, 1, 1, 0, 0, 1, 1, 0)
+    move = lg.read(timeline(record(49, 84, 12, 0x36, (0, 0, 2, 6, 0), text='data:/bin/battle/waza/particle/ew999/ew999_hit.ptcl'),
+                            record(49, 49, 12, 0x3a, place),
+                            record(49, 49, 12, 0x3e, (f(0.5), f(0.5), f(0.5), 1, 0))), 999)
+    assert move['steps'] == [
+        {'at': 49, 'to': 84, 'do': 'particle', 'handle': 12, 'file': 'ew999_hit.ptcl'},
+        {'at': 49, 'to': 49, 'do': 'particle_place', 'handle': 12, 'who': 1, 'node': 5, 'pos': [0.0, 10.0, 0.0], 'rate': 100, 'ease': 0},
+        {'at': 49, 'to': 49, 'do': 'particle_scale', 'handle': 12, 'scale': [0.5, 0.5, 0.5], 'relative': 1, 'ease': 0}]
+
+
+def test_an_unnamed_record_is_counted_and_never_guessed():
+    move = lg.read(timeline(record(5, 5, 1, 0x78, (1, 1, 0, 0, 0, 0)), record(9, 9, 1, 0x78, (1, 1, 0, 0, 0, 0))), 1)
+    assert move['steps'] == [] and move['unread'] == [{'code': '0x78', 'count': 2, 'frames': [5, 9]}]
+    assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
+
+
+def test_a_step_named_only_likely_says_so_in_the_counts():
+    move = lg.read(timeline(record(50, 85, 8, 0x2a, (f(0), f(1), f(5), 1, 1, 1))), 1)
+    assert move['steps'] == [{'at': 50, 'to': 85, 'do': 'camera_shake', 'srate': 0.0, 'erate': 1.0, 'dec': 5.0, 'axis': 1, 'who': 1}]
+    assert move['counts'] == {'read': 1, 'likely': 1, 'unread': 0}
+
+
+def test_a_sound_is_kept_as_a_time_mark_and_a_negative_word_stays_negative():
+    move = lg.read(timeline(record(1, 1, 0, 0x70, (7,), text='Play_SE_made', text_size=64),
+                            record(2, 2, 11, 0x55, (f(-60), f(180), f(0), 1, 0))), 1)
+    assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'sound', 'cue': 'Play_SE_made'},
+                             {'at': 2, 'to': 2, 'do': 'model_turn', 'handle': 11, 'rot': [-60.0, 180.0, 0.0], 'relative': 1, 'ease': 0}]
+
+
+def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
+    name = struct.unpack('<III', b'made_node'.ljust(12, b'\0'))
+    follow = (50,) + name + (0, 0, 0, 0, 0, 1, 0, 1, f(1), f(2), f(3), 0, 0, 0)
+    move = lg.read(timeline(record(4, 4, 1, 0x3c, (19, 0, 0, 0, 0, 0, 0, 0, 0, 0)), record(9, 9, 1, 0x44, follow),
+                            record(11, 11, 2, 0x62, (0, f(-0.25), f(-0.5), f(-0.2), 0, 0))), 7)
+    assert [s['do'] for s in move['steps']] == ['particle_to_model', 'particle_follow_model', 'model_light']
+    to, bound, light = move['steps']
+    assert (to['model'], bound['model']) == (19, 50)                                    # each names its model
+    assert bound['point_of'] == 'made_node'
+    assert (bound['on_pos'], bound['on_turn'], bound['on_scale'], bound['offset']) == (1, 0, 1, [1.0, 2.0, 3.0])
+    assert light['dir'] == [-0.25, -0.5, -0.2] and move['counts']['likely'] == 3
+
+
+def test_a_record_without_words_on_a_particles_track_stops_it():
+    made = lg.step(lg.timeline.Record(0, 58, 58, 3, 0x37, b''))
+    assert made == {'at': 58, 'to': 58, 'do': 'particle_stop', 'handle': 3, 'likely': True}
+
+
+def test_a_special_turn_gives_who_turns_and_the_spot_it_turns_to():
+    params = struct.pack('<9I', 0, 1, 0, 0, 0, 1, 1, 0, 0)
+    made_step = lg.step(lg.timeline.Record(0, 0, 9, 1, 0x0a, params))
+    assert made_step == {'at': 0, 'to': 9, 'do': 'turn_special', 'who': 0, 'spot': 1, 'likely': True}
+
+
+def test_record_0x47_turns_a_particles_auto_turn_on():
+    made_step = lg.step(lg.timeline.Record(0, 66, 66, 2, 0x47, struct.pack('<I', 1)))
+    assert made_step == {'at': 66, 'to': 66, 'do': 'particle_auto_turn', 'handle': 2, 'on': 1, 'likely': True}
+
+
+def test_a_particle_to_a_model_names_the_models_group():
+    params = struct.pack('<I', 19) + b'locator'.ljust(36, b'\0')
+    made_step = lg.step(lg.timeline.Record(0, 11, 11, 0x14, 0x3c, params))
+    assert made_step == {'at': 11, 'to': 11, 'do': 'particle_to_model', 'handle': 0x14, 'model': 19, 'likely': True}
+
+
+def test_a_particle_let_go_by_its_model_names_no_model():
+    params = struct.pack('<I', 0xffffffff) + b'made'.ljust(36, b'\0') + struct.pack('<6I', 0, 0, 0, 0, 0, 0)
+    assert lg.step(lg.timeline.Record(0, 30, 30, 2, 0x44, params))['model'] == -1
+
+
+def test_record_0xbc_gives_each_hits_own_frames():
+    words = (0, 60, 64, 102) + (0,) * 8
+    move = lg.read(timeline(record(0, 0, 0, 0xbc, words)), 3)
+    assert move['hits'] == [[0, 60], [64, 102]] and move['unread'] == [] and move['steps'] == []
+    assert 'hits' not in lg.read(timeline(record(0, 0, 0, 0xbc, (0,) * 12)), 3)
+
+
+def test_a_models_state_record_carries_the_name_it_gives():
+    move = lg.read(timeline(record(33, 50, 4, 0x4d, (0, 0, 0, 0), text='data:/bin/battle/waza/model/made/made_hand.gfbmdl'),
+                            record(33, 50, 4, 0x6a, text='made_hand', text_size=64)), 7)
+    assert [(s['do'], s.get('state')) for s in move['steps']] == [('model', None), ('model_state', 'made_hand')]
+
+
+def test_the_record_of_the_pokemons_voice_is_its_cry():
+    move = lg.read(timeline(record(36, 36, 1, 0x74, (1, 0, 0))), 7)
+    assert move['steps'] == [{'at': 36, 'to': 36, 'do': 'cry'}] and move['counts']['likely'] == 1
+
+
+def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confirmed(monkeypatch):
+    mode = lg.timeline.Record(20, 20, 20, 5, 0x56, struct.pack('<5I', 1, 15, 0, 1, 0))
+    speed = lg.timeline.Record(20, 20, 20, 5, 0x69, struct.pack('<2I', f(0.9), 0))
+    shown = lg.timeline.Record(170, 170, 170, 0, 0x1b, struct.pack('<I', 1))
+    assert lg.CONFIRMED == ()
+    assert [lg.step(r) for r in (mode, speed, shown)] == [None, None, None]
+    monkeypatch.setattr(lg, 'CONFIRMED', (0x56, 0x69, 0x1b))
+    assert [lg.step(r) for r in (mode, speed, shown)] == [
+        {'at': 20, 'to': 20, 'do': 'model_mode', 'handle': 5, 'mode': 15, 'on': 1, 'likely': True},
+        {'at': 20, 'to': 20, 'do': 'model_speed', 'handle': 5, 'speed': 0.9, 'likely': True},
+        {'at': 170, 'to': 170, 'do': 'visible_others', 'visible': 1, 'likely': True}]
+
+
+def test_a_move_that_says_two_things_by_the_side_gives_each_side_its_own_once_that_is_confirmed(monkeypatch):
+    particle = dict(op=0x36, words=(0, 0, 2, 6, 0))
+    data = timeline(record(49, 84, 0x14000C, text='data:/bin/battle/waza/particle/ew999/ew999_horn.ptcl', **particle),
+                    record(49, 84, 0x15000C, text='data:/bin/battle/waza/particle/ew999/ew999_horn_Reverse.ptcl', **particle),
+                    record(90, 99, 0x15000D, text='data:/bin/battle/waza/particle/ew999/ew999_lone.ptcl', **particle))
+    said = lambda: [(s['file'][6:-5], s.get('variant'), s.get('user')) for s in lg.read(data, 999)['steps']]
+    assert said() == [('horn', 20, None), ('horn_Reverse', 21, None), ('lone', 21, None)]
+    monkeypatch.setattr(lg, 'CONFIRMED', ('side',))
+    assert said() == [('horn', None, 0), ('horn_Reverse', None, 1), ('lone', 21, None)]

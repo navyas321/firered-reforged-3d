@@ -1,0 +1,4 @@
+{"zone": "town002", "firered": "viridian", "rows": [
+  {"line": ["trigger:20,8"], "cells": [[36, 11]], "why": "the two steps lie either side of the old man, not one on a house door"},
+  {"line": ["trigger:22,8"], "cells": [[38, 11]], "why": "the two steps lie either side of the old man, not one on a house door"}
+]}

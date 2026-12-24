@@ -40,6 +40,48 @@ HACTOOL = ('https://github.com/SciresM/hactool/releases/download/1.4.0/hactool-1
            '36e9a221c8a7949c86ada9388eb703c90663aedfe9f65b6032429614c5e1abe8')
 HACTOOL_LICENSE = ('https://raw.githubusercontent.com/SciresM/hactool/1.4.0/LICENSE',
                    'bde8a8c9f1fdcecaec2dd6f4733ed939a5ff2317a72126668e61ecae049eb5ab')
+# The decoder of the games' own move sounds: vgmstream-cli and the DLLs it loads, bundled as released, which Setup's effects step runs
+# (install.rs names it to the helpers; moves/wwise.py). Without it a made move keeps our sounds. The zip is pinned by SHA-256 and size.
+VGMSTREAM = 'https://raw.githubusercontent.com/vgmstream/vgmstream/r2168/'
+DECODER = ('https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-win64.zip',
+           '692d45070852a35c1fa42726aa3c9de528e44eec925d37d99b1074256b99a229', 4574355)
+# The licence texts the notices name: (address, SHA-256, name in licenses). The zip holds only vgmstream's own.
+DECODER_TEXTS = [
+    (VGMSTREAM + 'COPYING', 'fcc26d35c4c4365e31f21734f846e4ee362ff0b57ba696085605a7b4768d8763', 'vgmstream-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/ffmpeg-9.0.2.COPYING.LGPLv2.1',
+     '246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30', 'ffmpeg-COPYING.LGPLv2.1.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/opus-1.6.1-COPYING',
+     '01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551', 'opus-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/libvorbis-1.3.7.COPYING',
+     'ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a', 'libvorbis-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/libogg-1.3.5.COPYING',
+     'd2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814', 'libogg-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/mpg123-1.33.7-COPYING',
+     'c22482728a634a8dfdb4ff72a96d4c1ed64cd8f3e79335c401751ac591609366', 'mpg123-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/celt-0.6.1.COPYING',
+     '6913f9754c576d04e2c7452202aeff5910ba9b8dd29ac6949926a6d12f33c0b2', 'celt-0.6.1-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/celt-0.11.0.COPYING',
+     '6913f9754c576d04e2c7452202aeff5910ba9b8dd29ac6949926a6d12f33c0b2', 'celt-0.11.0-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/speex-1.2.1.COPYING',
+     '2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01', 'speex-COPYING.txt'),
+]
+DECODER_NOTICE = """\
+vgmstream r2168                         ISC                 vgmstream-COPYING.txt
+                                                            (vgmstream-cli.exe and its libraries, as
+                                                            released; setup runs it to read the sounds)
+  FFmpeg n9.0.2 (avcodec, avformat,     LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt
+  avutil, swresample)
+  libopus 1.6.1 (inside FFmpeg)         BSD-3-Clause        opus-COPYING.txt
+  libvorbis 1.3.7, libogg 1.3.5         BSD-3-Clause        libvorbis-COPYING.txt, libogg-COPYING.txt
+  mpg123 1.33.7                         LGPL-2.1            mpg123-COPYING.txt
+  GNU getopt (inside vgmstream-cli.exe) LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt (the same licence)
+  CELT 0.6.1 and 0.11.0                 see their files     celt-0.6.1-COPYING.txt, celt-0.11.0-COPYING.txt
+  Speex 1.2.1                           BSD (Xiph)          speex-COPYING.txt
+The LGPL libraries are separate DLL files; you may replace them with your own builds. Source code:
+  vgmstream and getopt  https://github.com/vgmstream/vgmstream/tree/r2168
+  FFmpeg                https://github.com/FFmpeg/FFmpeg/tree/n9.0.2
+  mpg123                https://sourceforge.net/projects/mpg123/files/mpg123/1.33.7/
+"""
 GBA_AUDIO = ('https://github.com/mudassarzahid/gba-audio-tools.git', '45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19')
 GCC = pathlib.Path(os.environ.get('MINGW_BIN', r'C:\msys64\mingw64\bin')) / 'gcc.exe'
 STRIP = GCC.parent / 'strip.exe'
@@ -149,6 +191,34 @@ def stage_python():
     log('python staged')
 
 
+def stage_decoder(stage):
+    """importer/vgmstream: the program and its DLLs out of the pinned zip. False when none is carried."""
+    if DECODER is None:
+        return False
+    url, digest, size = DECODER
+    path = fetch(url, digest)
+    if path.stat().st_size != size:
+        raise SystemExit(f'make_payload: {url} is {path.stat().st_size} bytes, not {size}')
+    with zipfile.ZipFile(path) as z:
+        names = [n for n in z.namelist() if '/' not in n and n.lower().endswith(('.exe', '.dll'))]
+        if 'vgmstream-cli.exe' not in names:
+            raise SystemExit('make_payload: the decoder zip holds no vgmstream-cli.exe')
+        out = stage / 'importer' / 'vgmstream'
+        out.mkdir(parents=True)
+        for name in names:
+            (out / name).write_bytes(z.read(name))
+    return True
+
+
+def decoder_notice(lic):
+    """The decoder's rows of THIRD-PARTY-NOTICES with its licence texts put beside them; nothing when none is carried."""
+    if DECODER is None:
+        return ''
+    for url, digest, name in DECODER_TEXTS:
+        shutil.copy2(fetch(url, digest), lic / name)
+    return DECODER_NOTICE
+
+
 def gba_audio_checkout():
     ref = PROTO / 'reference' / 'gba-audio-tools'
     url, rev = GBA_AUDIO
@@ -170,11 +240,24 @@ def letsgo_files():
     out by a name or a pattern), but not the Blender preview scripts (render_*), which are not part of the import.
     0.7.6 copied only *.py and Setup's import ran without the table (BL-3135)."""
     out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
-    files = [PROTO / line for line in out.splitlines() if line and '/' not in line[len('tools/letsgo/'):]]
+    # ... and the move modules, which keep their folder (moves/).
+    # ... and the world stage's two folders (world/, layers/ with its rows), but not their tests or the made-up example world.
+    def travels(path):
+        if '/' not in path or path.startswith('moves/'):
+            return True
+        parts = path.split('/')
+        return parts[0] in ('world', 'layers') and 'example' not in parts and not parts[-1].startswith(('test_', 'conftest'))
+
+    files = [PROTO / line for line in out.splitlines() if line and travels(line[len('tools/letsgo/'):])]
     files = [f for f in files if not f.name.startswith('render_')]
     if not any(f.name == 'import_all.py' for f in files):
         raise SystemExit('make_payload: git lists no tools/letsgo/import_all.py: run from the repository')
     return sorted(files)
+
+
+def staged_name(f):
+    """Where one of letsgo_files() stands under the staged tools/letsgo: its own name, or its folder's and its name."""
+    return f.relative_to(PROTO / 'tools' / 'letsgo').as_posix()
 
 
 def firered_stages():
@@ -200,6 +283,8 @@ ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-rel
 # The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
 # constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
 PROTO_DATA = ('people-models.json', 'master-trainers.json') + ROOM_DATA
+# The game's made data the importers read from beside them (rust-prototype/data in the staged folder).
+IMPORTER_DATA = ('world.json', 'core.json', 'field.json')
 
 
 def letsgo_released_files():
@@ -220,13 +305,14 @@ def stage_import_tools():
         shutil.copy2(PROTO / 'tools' / name, tools / name)
     wanted = letsgo_files()
     for f in wanted:
-        shutil.copy2(f, tools / 'letsgo' / f.name)
+        (tools / 'letsgo' / staged_name(f)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, tools / 'letsgo' / staged_name(f))
     (tools / 'letsgo_released').mkdir(parents=True)
     for f in letsgo_released_files():
         shutil.copy2(f, tools / 'letsgo_released' / f.name)
     # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
-    staged = {f.name for f in (tools / 'letsgo').iterdir() if f.is_file()}
-    lost = sorted(f.name for f in wanted if f.name not in staged)
+    staged = {f.relative_to(tools / 'letsgo').as_posix() for f in (tools / 'letsgo').rglob('*') if f.is_file()}
+    lost = sorted(staged_name(f) for f in wanted if staged_name(f) not in staged)
     if lost:
         raise SystemExit(f'make_payload: the import tools lack {lost}')
     log(f'import tools: {len(wanted)} files of tools/letsgo, the data files among them: '
@@ -239,9 +325,9 @@ def stage_import_tools():
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)
-    shutil.copy2(game_data.data_file('world.json', PROTO), data / 'world.json')
-    # The Let's Go Pokemon importer takes its kinds, Pokedex numbers and sizes from core.json.
-    shutil.copy2(game_data.data_file('core.json', PROTO), data / 'core.json')
+    # The world stage lays FireRed's maps and field events on Let's Go's zones; the Pokemon importer takes its kinds from core.json.
+    for name in IMPORTER_DATA:
+        shutil.copy2(game_data.data_file(name, PROTO), data / name)
     # The project's own symbol tables (BL-2990), made from pret's public symbol map by tools/make_symbols.py.
     symbols = data / 'symbols'
     symbols.mkdir(parents=True)
@@ -270,6 +356,7 @@ def stage_import_tools():
     with zipfile.ZipFile(fetch(*HACTOOL)) as z:
         (hac / 'hactool.exe').write_bytes(z.read('hactool.exe'))
     shutil.copy2(fetch(*HACTOOL_LICENSE), hac / 'LICENSE')
+    stage_decoder(STAGE)
     log('import tools staged')
 
 
@@ -465,6 +552,7 @@ def write_notices():
     crates = rust_notices(lic)
     showdown = showdown_notice(lic)
     mingw_notices(lic)
+    decoder = decoder_notice(lic)
     text = f"""FireRed Reforged 3D - third-party components
 
 The game and its setup use these components. Their licence texts are in this folder.
@@ -477,7 +565,7 @@ archspec                                Apache-2.0 or MIT   archspec-*
 gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
                                                             library setup runs to record the music)
 hactool 1.4.0                           ISC                 hactool-LICENSE.txt
-{showdown}{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
+{decoder}{showdown}{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
                                         Zlib / BSD / ...    and in setup, with its licence text)
 MinGW-w64 runtime DLLs                  GPL-3.0 + GCC       mingw-runtime/ (versions and texts)
                                         Runtime Exception,

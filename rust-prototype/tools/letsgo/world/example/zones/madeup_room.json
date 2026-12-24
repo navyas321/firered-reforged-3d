@@ -1,0 +1,43 @@
+{
+ "format": 1,
+ "zone": "madeup_room",
+ "area": "madeup_house",
+ "kind": "room",
+ "origin": [60, 0],
+ "width": 5,
+ "height": 5,
+ "cells": [
+  "#####",
+  "#...#",
+  "#.#.#",
+  "#...#",
+  "##.##"
+ ],
+ "floor_kinds": {"a": "woodenfloor"},
+ "floor": [
+  "aaaaa",
+  "aaaaa",
+  "aaaaa",
+  "aaaaa",
+  "aaaaa"
+ ],
+ "heights": [
+  [0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0]
+ ],
+ "grass": [],
+ "doors": [
+  {"id": "madeup_room:door:0", "cells": [[2, 4]], "dir": "south", "to": "madeup_town", "arrive": [3, 4], "face": "south"}
+ ],
+ "joins": [],
+ "spots": [
+  {"id": "madeup_room:heal:0", "kind": "heal", "cell": [1, 1], "at": [1.5, 0.0, 1.5], "facing": "north"},
+  {"id": "madeup_room:object:0", "kind": "object", "cell": [2, 2], "at": [2.5, 0.0, 2.5], "model": "madeup_table"}
+ ],
+ "light": "room",
+ "model": "models/madeup_room.glb",
+ "source": {"room": "madeup_house/madeup_room_00"}
+}

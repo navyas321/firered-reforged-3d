@@ -158,7 +158,9 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
         if data is None:
             data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
         try:
-            img = bntx.to_image(dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+            img = model_records.alone('effect picture ' + stem, bntx.to_image, dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+        except MemoryError:
+            raise
         except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
             saved[stem] = None
             print('  picture not made:', name, hex(info['fmt']), e)
@@ -169,6 +171,12 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
         saved[stem] = dict(w=info['w'], h=info['h'])
         model_records.keep(os.path.dirname(out_dir), 'lg-picture-' + stem, saved[stem], [os.path.basename(out_dir) + '/' + stem + '.png'])
     return files
+
+
+def state_anims(names, stem, main):
+    """The motion files of `names` a model has besides its own (`main`, a file name or none): those named after it. A move asks
+    for one by its name (`model_state`)."""
+    return sorted(n[:-len('.gfbanm')] for n in names if n.startswith(stem) and n.endswith('.gfbanm') and n != main)
 
 
 def convert_model(romfs, model_rel, anim_rel, out_path):
@@ -186,13 +194,18 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
         if f.endswith('.bntx'):
             with open(os.path.join(folder, f), 'rb') as fh:
                 parts.append((f, fh.read()))
-    clips = {}
+    clips, main = {}, None
     if anim_rel:
         p = os.path.join(romfs, WAZA, 'model', re.sub(r'\.gfbanmcfg$', '.gfbanm', anim_rel))
         if os.path.exists(p):
+            main = os.path.basename(p)
             with open(p, 'rb') as fh:
                 clips['Play'] = gfbanm.load(fh.read())
     stem = os.path.splitext(os.path.basename(model_rel))[0]
+    motions = os.path.join(romfs, WAZA, 'model', 'anm')
+    for name in state_anims(os.listdir(motions) if os.path.isdir(motions) else [], stem, main):
+        with open(os.path.join(motions, name + '.gfbanm'), 'rb') as fh:
+            clips[name] = gfbanm.load(fh.read())
     named = set(gfbmdl.load(parts[0][1])['textures'])
     gaps = []
     for _n, blob in parts[1:]:
@@ -265,12 +278,17 @@ def build(romfs, out_dir):
                         models[stem] = held
                         continue
                     try:
-                        _info, gaps = convert_model(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
+                        _info, gaps = model_records.alone('effect model ' + stem, convert_model, romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
                         # `textures_not_made` lists the pictures the model names that the .glb lacks: a model with any is
                         # incomplete (`complete` false) and the game must not draw it as if it were whole.
                         models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
                                             complete=not gaps, textures_not_made=gaps)
+                        # The motions the .glb holds, in its order: a move's `model_state` names one.
+                        if len(_info.get('clips', ())) > 1:
+                            models[stem]['clips'] = _info['clips']
                         model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
+                    except MemoryError:
+                        raise
                     except Exception as e:
                         failed_models.append(stem)
                         print('  model not made:', stem, type(e).__name__, e)
@@ -391,5 +409,9 @@ if __name__ == '__main__':
             print("letsgo_effects trade scene: not in this Let's Go file, the plain scene is played")
         else:
             print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
+        from moves import made
+        done = made.make(os.path.join(romfs, WAZA), out, manifest,
+                         sounds=made.wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's"))
+        print(f'letsgo_effects moves played as the game made them: {len(done)}')
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
               f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')
