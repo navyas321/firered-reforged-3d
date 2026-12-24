@@ -49,4 +49,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Setup**
 
 - Setup makes several of Kanto's places at the same time, so the maps take less time.
+- A first install no longer makes old maps the game does not use.
+- The free space Setup asks for now counts the made move effects too, about 1 GB more.
 - Setup makes Brilliant Diamond's models while it brings in Let's Go's, not after.
