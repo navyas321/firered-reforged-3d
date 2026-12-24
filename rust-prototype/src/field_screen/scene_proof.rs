@@ -694,3 +694,13 @@ fn a_person_the_entry_moved_is_talked_to_where_she_stands() {
 fn a_talk_with_a_thing_starts_beside_it() {
     assert_eq!(played("book", "viridian_school: Notebook (press A)", r#""place": {"map": "viridian_school", "cell": [9, 7], "facing": [0, -1]}"#), "ran");
 }
+
+/// A leader talked to beside a gym trainer: the trainer's sight turns the player first, and the talk is still with the leader.
+#[test]
+fn a_leader_is_talked_to_after_a_gym_trainer_s_sight() {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-misty-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"misty": {"about": "cerulean_gym: Misty (press A)", "party": [{"species": "SPECIES_CHARIZARD", "level": 70}], "place": {"map": "cerulean_gym", "cell": [14, 6], "facing": [0, -1]}}}}"#).unwrap();
+    let end = play(&format!("{}#misty", list.display()), "cerulean_gym: Misty (press A)", &[], &ground(None));
+    let _ = std::fs::remove_file(list);
+    assert!(matches!(&end, End::Ran(changes) if changes.flags.contains_key(&0x297)), "Misty hands over TM03");
+}
