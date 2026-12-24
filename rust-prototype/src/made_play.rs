@@ -229,6 +229,8 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
             let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
             Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
         }
+        // In its emitter's own plane: the emitter's turn, not the eye's.
+        "own" => s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
         _ => eye * Quat::from_rotation_z(s.turn),
     };
     let translation = Vec3::from(s.pos) + rotation * (Vec3::from(pivot) * Vec3::new(wide, long, wide));
