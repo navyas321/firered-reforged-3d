@@ -1,0 +1,7 @@
+{
+  "id": "moves-effect-parts-by-the-file",
+  "areas": "all",
+  "changes": "A move's thrown objects take their colour from the source their own file names",
+  "gains": "Move objects coloured as their file says",
+  "at": "2.0.2"
+}
