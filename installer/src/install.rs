@@ -3208,6 +3208,16 @@ mod tests {
 
     use super::*;
 
+    /// The owner's Setup measured 17 minutes for an update and 36 for every place made (D-1654): no text promises him an hour.
+    #[test]
+    fn every_text_that_gives_lets_gos_time_says_half_an_hour() {
+        for (name, text) in [("ui.rs", include_str!("ui.rs")), ("install.rs", include_str!("install.rs")), ("README.md", include_str!("../../README.md"))] {
+            let left = text.replace(concat!("half an hour", " or more"), "").replace(concat!("quarter of an hour", " or more"), "");
+            assert!(!left.contains(concat!("an hour", " or more")), "{name} still says an hour");
+        }
+        assert!(include_str!("ui.rs").contains(concat!("It takes about a minute, or half an hour", " or more with Let's Go")));
+    }
+
     /// A stop for memory or a full disk says so (before: "couldn't build the Let's Go models from your game files", as if the files were bad), and no
     /// stop or disk message runs past two lines of the window.
     #[test]
