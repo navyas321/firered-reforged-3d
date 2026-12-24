@@ -224,7 +224,19 @@ def actor(pack, motion, out_path):
     return char2glb.convert(pack, out_path, clips=clips)
 
 
-def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=slots_of, convert_model=None, convert_actor=None):
+def cell_waves(romfs, out_dir, cues, sounds=None):
+    """The scene's cues as Let's Go's own waves (made/sounds/, the moves' way): {cue: files}. A cue that does not read (the music's
+    switch back) and every cue where Setup brought no decoder have none."""
+    from moves import made, wwise
+    sounds = sounds or wwise.of_game(os.path.join(romfs, *made.LG_BANKS.split('/')), "Let's Go's")
+    if not sounds:
+        return {}
+    steps = [{'do': 'sound', 'cue': name} for _, name in cues]
+    wwise.give_waves({'steps': steps}, *sounds, out_dir, 'lg')
+    return {s['cue']: s['waves'] for s in steps if s.get('waves')}
+
+
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=slots_of, convert_model=None, convert_actor=None, sounds=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
     motion (models/<motion's name>.glb)."""
@@ -263,6 +275,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
             convert_actor(os.path.join(romfs, 'bin', 'archive', *ACTORS[who].split('/')) + '.gfpak', motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
+    manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, separators=(',', ':'))

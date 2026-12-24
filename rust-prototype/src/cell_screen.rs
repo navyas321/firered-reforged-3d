@@ -33,6 +33,8 @@ pub(super) struct CellPlay {
     scene: Option<(Scene, Made)>,
     /// Frames into the scene, at 60 a second.
     at: Option<f32>,
+    /// The frame whose cues have sounded.
+    heard: Option<u32>,
     /// The scene has played since the machines last stood idle: one run of them plays it once.
     played: bool,
 }
@@ -82,6 +84,7 @@ pub(super) fn update(
     mut c: Commands,
     mut play: ResMut<CellPlay>,
     mut field: ResMut<Field>,
+    mut sound: ResMut<super::sound_device::SoundPlayer>,
     s: Res<Simulation>,
     session: Option<Res<super::persistence::Session>>,
     time: Res<Time>,
@@ -108,7 +111,7 @@ pub(super) fn update(
         play.played &= play.at.is_some();
     }
     if starts(&s.game.map, !map.heights.is_empty(), working, play.scene.is_some(), play.played) {
-        (play.at, play.played) = (Some(0.), true);
+        (play.at, play.played, play.heard) = (Some(0.), true, None);
     }
     // Leaving the room ends it.
     if s.game.map != COTTAGE {
@@ -129,6 +132,10 @@ pub(super) fn update(
     };
     play.at = Some(at + time.delta_secs() * 60.);
     let frame = at as u32;
+    for wave in scene.waves_in(play.heard, frame) {
+        sound.sounds.wave(&super::models::asset_root().join("letsgo_effects/cell").join(wave).to_string_lossy());
+    }
+    play.heard = Some(frame);
     let shot = scene.shot(at);
     *camera.0 = Transform { translation: Vec3::from(shot.pos), rotation: Quat::from_array(shot.turn), scale: Vec3::ONE };
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: shot.near, far: shot.far, ..default() });

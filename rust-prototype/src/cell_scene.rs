@@ -53,6 +53,9 @@ pub struct Cell {
     pub effects: Vec<Effect>,
     pub clips: Vec<Clip>,
     pub cues: Vec<(u32, String)>,
+    /// Each cue's waves as Setup made them from Let's Go's banks, paths under the scene's folder.
+    #[serde(default)]
+    pub waves: std::collections::HashMap<String, Vec<String>>,
     /// Each effect's particle file as the moves' maker reads one: its emitters.
     #[serde(default)]
     pub files: serde_json::Map<String, serde_json::Value>,
@@ -128,6 +131,12 @@ impl Cell {
         out
     }
 
+    /// The waves of the cues passed going from frame `from` (None: the scene's start, frame 0's cues with it) to frame `to`.
+    pub fn waves_in(&self, from: Option<u32>, to: u32) -> impl Iterator<Item = &str> {
+        self.cues.iter().filter(move |(at, _)| from.is_none_or(|f| *at > f) && *at <= to)
+            .flat_map(|(_, name)| self.waves.get(name).into_iter().flatten().map(String::as_str))
+    }
+
     /// The cues passed going from frame `from` to frame `to` (the one at `to` counted, the one at `from` not).
     pub fn cues_in(&self, from: u32, to: u32) -> impl Iterator<Item = &str> {
         self.cues.iter().filter(move |(at, _)| *at > from && *at <= to).map(|(_, name)| name.as_str())
@@ -170,6 +179,16 @@ mod tests {
         let start = c.clips[0].start;
         c.clips.insert(1, Clip { name: "with_a.gfbanmcfg".into(), start, track: c.clips[0].track });
         assert_eq!(c.clips_at(start).iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["a.gfbanmcfg", "with_a.gfbanmcfg"]);
+    }
+
+    #[test]
+    fn a_cues_waves_sound_once_from_the_first_frame_on() {
+        let mut c = cell();
+        c.waves.insert("Play_01".into(), vec!["made/sounds/lg-7.wav".into()]);
+        c.cues.insert(0, (0, "Play_01".into()));
+        assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["made/sounds/lg-7.wav"]);
+        assert_eq!(c.waves_in(Some(0), 84).count(), 0);
+        assert_eq!(c.waves_in(Some(84), 85).count(), 1);
     }
 
     #[test]

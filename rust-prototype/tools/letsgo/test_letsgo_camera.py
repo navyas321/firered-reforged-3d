@@ -106,3 +106,35 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
          str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
         (str(archive / 'pokemon' / 'pm0033_00.gfpak'), str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'),
          str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
+
+
+def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(85, 85, 70, 0x13) + text('Play_keys') + head(98, 98, 70, 0x13) + text('Play_nothing'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+
+    class Banks:
+        def waves(self, event):
+            return [7] if event == 'Play_keys' else None
+
+        def wave(self, wid):
+            return b'wem'
+
+    def decode(data, path):
+        with open(path, 'wb') as f:
+            f.write(data)
+        return True
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, sounds=(Banks(), decode))
+    assert [c[1] for c in got['cues']] == ['Play_keys', 'Play_nothing']
+    assert got['waves'] == {'Play_keys': ['made/sounds/lg-7.wav']} and (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').is_file()
