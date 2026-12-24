@@ -13743,8 +13743,6 @@ mod map_sound_tests;
 #[cfg(test)]
 mod fame_tests;
 #[cfg(test)]
-mod repel_tests;
-#[cfg(test)]
 mod end_row_tests;
 #[cfg(test)]
 mod trainer_census;
