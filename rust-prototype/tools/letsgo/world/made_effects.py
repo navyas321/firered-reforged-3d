@@ -126,8 +126,9 @@ def grain(made, e, slots, infos, out_dir):
         cell = (shape.width // across, shape.height // down)
         with Image.open(os.path.join(out_dir, picture['file'])) as img:
             noise = img.convert('RGBA').resize(cell)
-        # (the grain the file names a second time lies over it too: one grain alone left the floor covered, not wisps on it)
-        if len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
+        # (Where the game draws no depth fade the grain the file names a second time lies over it too: one alone left the floor covered.
+        # A floor mist it does fade wears it once: held still, the second is the first's own square, and the mist was all but invisible.)
+        if not e.get('soft') and len(slots) > 2 and slots[2].get('file') and slots[2].get('wrap') == tiles and slots[2].get('cells', 1) == 1:
             noise = ImageChops.multiply(noise, load(os.path.join('pictures', slots[2]['file'] + '.png'), slots[2]).resize(cell))
         # The puffs stand on the floor, which cuts each card along its middle: Let's Go fades them there by depth, the game draws no
         # depth fade, so the fade is in the picture (whole in the top quarter, nothing from the middle down) and the card stays upright.
