@@ -569,6 +569,27 @@ def test_a_dissolve_keeps_its_first_picture_whole():
     assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
 
 
+def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_its_second_colour():
+    """The dissolve's stand-in once the material says its keys: the picture wears away (`alpha_erode`), more as the second key falls,
+    the fade the first colour had multiplies what is left, the second colour draws the dark parts, and the move is no longer held."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 2.0, 1.0, 0.0), (0.88, 1.5, 1.0, 0.5), (0.85, 0.5, 1.0, 1.0), (0.85, 0.5, 1.0, 1.0)]
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert e['alpha_erode'] == 1 and e['alpha'] == [[0.0, 0.0], [0.5, 0.25], [1.0, 0.75]] and 'alpha_low' not in e
+    assert e['alpha_2'] == [[0.0, 1.0]], "the first colour's own fade"
+    assert e['combine'] == 'mix' and e['mix'] is True and e['colour_2'] == [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]]
+    assert 'unread' not in e
+    # keys whose second number does not fall: it wears by our own curve
+    still = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': [(0.95, 0.8, 1.0, 0.0)] * 2})
+    assert still['alpha'] == bd_particles.WEAR and still['alpha_erode'] == 1 and 'unread' not in still
+    # without keys it is held as before, and a material without the keyword is left alone
+    bare = bd_particles.emitter('made', system(CustomDataModule=colours), words)
+    assert bare['unread'] == ['combiner dissolve_tex01_col_multi'] and 'alpha_erode' not in bare
+    plain = bd_particles.emitter('made', system(CustomDataModule=colours), {'_ColorTextureExpression': 1.0, '_dissolve_keys': keys})
+    assert 'alpha_erode' not in plain and 'colour_2' not in plain and 'unread' not in plain
+
+
 def test_the_alpha_expression_says_whether_the_second_alpha_joins():
     """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and the three others."""
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
@@ -822,3 +843,30 @@ def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('own',)))
     on = lg_particles.emitter('made', own)
     assert on['draw'] == 'own' and 'unread' not in on
+
+
+def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
+    """A mesh's random turn about z is a turn about its own length, not about the upright (Thunderbolt's bolts, made along z, swung
+    round and crossed the eye): the player is given the whole start turn (`turn3`). The emitter's own turn (0x788, by chance
+    0x794) lies about x and y with the particle's (0x700, by chance 0x710)."""
+    own = lambda floats, **e: lg_particles.own_turn({'mesh': {}, **e}, block(floats=floats))
+    assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
+    assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
+    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
+    assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
+    half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
+    assert lg_particles.own_turn(dict(half), block(floats=[(0x798, 3.1416)])) == half
+
+
+
+
+
+def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
+    assert of(2, 8) == 16.0
+    assert of(2, 0) == of(2, 1) == 2.0
+    assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
+
