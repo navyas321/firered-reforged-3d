@@ -105,7 +105,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `heal` | where one wakes after a heal | `facing` |
 | `helper` | a Pokemon Let's Go itself places to help (a Center's Chansey): scenery on a shut cell, says nothing | `model` (`pm0113_00`), `turn`, `scale` |
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
-| `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
+| `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture); `half`: the box it moves over, half each way, in cells |
 | `plant` | flowers and grass tufts, look only | `model` |
 
 Of two things Let's Go puts in one spot for its two versions (the bedroom's dolls) a zone holds the Pikachu game's alone (D-1542): a row marked for the Eevee game is left out.

@@ -219,6 +219,9 @@ def rows(b, record, number):
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
             here['type'] = flat.u32(b, holder[6]) if 6 in holder else 0
+            if 2 in holder:                                  # the box it moves over, half each way
+                box = _child(b, holder, 2)
+                here['half'] = (flat.number(b, box, 6), flat.number(b, box, 8))
         if number in (14, 17) and 2 in holder:
             shape = _child(b, holder, 2)
             x, z = (4, 6) if number == 17 else (6, 8)         # list 17 keeps width and depth in the row's own fields

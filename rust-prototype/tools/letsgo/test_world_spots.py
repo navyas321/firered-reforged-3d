@@ -187,3 +187,10 @@ def test_a_door_names_the_leaf_its_warp_s_row_names(tmp_path):
 
     assert doors('town')[0]['leaf'] == {'model': 'made_door01.gfbmdl', 'at': [2.5, 0.0, 2.7], 'turn': 0.0}      # in this zone's cells
     assert 'leaf' not in doors('indoor')[0]
+
+
+def test_a_mover_keeps_its_box_in_cells():
+    """Seafoam's currents are boxes of several cells: the box, half each way, is kept beside the way."""
+    stream, arrow = dict(row(1150, 250), way=1, type=1, half=(300.0, 180.0)), dict(row(1250, 250), way=3, type=0, half=(50.0, 50.0))
+    out = spots.spots('z', {26: [stream, arrow]}, [10, 0], 4, 4)
+    assert [s['half'] for s in out] == [[3.0, 1.8], [0.5, 0.5]]

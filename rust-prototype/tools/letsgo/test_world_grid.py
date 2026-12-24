@@ -160,3 +160,20 @@ def test_a_cell_the_zones_own_pack_has_no_floor_on_takes_a_neighbours():
 def test_a_caves_pool_is_water_too():
     g = made([('col_ore', tris(whole())), ('col_poolhanada', tris(flat(*at(0, 3), *at(4, 4), -50.0)))], [])
     assert rows(g)[3] == '~~~~'
+
+
+def islands(rows):
+    """A made grid from characters: '.' free ground, '~' water, '#' neither."""
+    ground = np.array([[c == '.' for c in r] for r in rows])
+    return {'samples': np.repeat(np.repeat(ground, 4, 0), 4, 1), 'water': [[c == '~' for c in r] for r in rows]}
+
+
+def test_a_story_pokemons_island_that_a_surfer_lands_on_is_walked_and_nothing_else():
+    rows = ['..~~..#..', '..~~..#..', '~~~~~~#..']
+    frames = {'z': dict(area='a', origin=[0, 0], width=9, height=3)}
+    grids = {'z': islands(rows)}
+    walked = grid.reach(grids, frames, [('z', 0.5, 0.5)])
+    # the island at 4..5 lies over the water; the one at 7..8 is walled off from all water; a Pokemon stands on each
+    got = grid.landed(grids, frames, walked, [('z', 4.5, 0.5), ('z', 7.5, 0.5)])
+    assert got == {'z': {(4, 0), (5, 0), (4, 1), (5, 1)}}
+    assert grid.landed(grids, frames, walked, []) == {}, 'no Pokemon, no ground (an item alone floods nothing)'

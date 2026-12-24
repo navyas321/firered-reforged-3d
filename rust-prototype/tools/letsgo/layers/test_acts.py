@@ -250,3 +250,97 @@ def test_a_small_thing_with_no_table_is_never_put_on_a_plant():
     furniture = [{"name": "made_obj/plant01_tree01", "cells": [[2, 0]]}, {"name": "made_obj/bm_shelf01", "cells": [[4, 0]]}]
     got, _ = acts.lay(room({(2, 0): 0x9B}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
     assert got and got[0]["cell"] != [2, 0], got
+
+
+def stream(rows, *boxes, doors=()):
+    """A made-up zone: its cell rows and current boxes (x, z of the middle, half x, half z, way), in cells."""
+    spots = [dict(id="z:mover:%d" % i, kind="mover", type=1, at=[x, 0.0, z], half=[hx, hz], way=way, cell=[int(x), int(z)])
+             for i, (x, z, hx, hz, way) in enumerate(boxes)]
+    return dict(cells=rows, spots=spots, doors=[dict(cells=[list(c) for c in doors])] if doors else [])
+
+
+def test_a_current_is_carried_from_its_box_over_open_water_to_the_stop():
+    rows = ["~~#", "~~#", "~~#", "~~#", "~~#"]
+    got = {(x, z): way for x, z, way in acts.boxed(stream(rows, (1.0, 0.5, 1.0, 0.5, 1), (1.0, 4.5, 1.0, 0.5, 4)))}
+    assert got == {(x, z): "south" for x in (0, 1) for z in range(4)}
+
+
+def test_two_boxes_on_one_cell_and_the_one_that_covers_most_of_it_wins():
+    rows = ["~~~~"]
+    got = {(x, z): way for x, z, way in acts.boxed(stream(rows, (1.0, 0.5, 1.0, 0.5, 3), (2.4, 0.5, 0.6, 0.5, 2), doors=[(3, 0)]))}
+    assert got == {(0, 0): "east", (1, 0): "east", (2, 0): "west"}
+
+
+def test_no_current_lies_off_the_water_and_the_four_ways_are_read():
+    rows = ["~~~~", "####"]
+    ways = [(x + 0.5, 1.0, 0.5, 1.0, way) for x, way in enumerate((0, 1, 2, 3))]
+    got = acts.boxed(stream(rows, *ways, doors=[(0, 0)]))
+    assert [w for _, z, w in sorted(got)] == ["north", "south", "west", "east"] and all(z == 0 for _, z, _ in got)
+    assert acts.boxed(stream(rows)) == [], "a floor's arrows and a zone with no box give none"
+    assert acts.boxed(dict(stream(rows, *ways), spots=[dict(kind="mover", type=0, way=1, at=[0.5, 0.0, 0.5], half=[0.5, 0.5])])) == []
+
+
+def test_every_current_has_a_way_out_or_is_a_fault_line():
+    rows = ["~~~~", "####"]
+    loop = [[0, 0, "east"], [1, 0, "west"]]
+    assert acts.current_faults(stream(rows), loop) == ["a current goes round at 0,0"] or acts.current_faults(stream(rows), loop)[0].startswith("a current goes round")
+    assert acts.current_faults(stream(rows), [[2, 0, "east"], [3, 0, "east"]]) == ["a current ends with no way out at 3,0"]
+    assert acts.current_faults(stream(rows, doors=[(3, 0)]), [[2, 0, "east"]]) == [], "a door ends it"
+    assert acts.current_faults(stream(rows, (3.5, 0.5, 0.5, 0.5, 4)), [[2, 0, "east"]]) == [], "a stop box ends it"
+    assert acts.current_faults(stream(["~~~.", "####"]), [[1, 0, "east"], [2, 0, "east"]]) == [], "ashore"
+
+
+def seafoam(boulders, sunk, rows=("~~~~~~",)):
+    place = dict(npcs=[dict(graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER", script="0x0", at=list(c)) for c in boulders])
+    zone = stream(list(rows))
+    zone["spots"] += [dict(kind="object", model="kairiki_rock.gfbmdl", cell=list(c), at=[c[0] + 0.5, -1.0, c[1] + 0.5]) for c in sunk]
+    return place, zone
+
+
+def test_a_fall_and_a_landed_boulder_pair_firered_s_water_with_the_zone_s():
+    place, zone = seafoam([(8, 3), (9, 3)], [(4, 0), (2, 0)])
+    got, faults = acts.water_pairs(place, zone, holes=[((23, 9), (1, 0)), ((24, 9), (1, 0))])
+    assert got == [((23, 9), (1, 0)), ((24, 9), (2, 0)), ((8, 3), (2, 0)), ((9, 3), (4, 0))] and faults == []
+    place, zone = seafoam([(8, 3), (9, 3), (10, 3)], [(4, 0), (2, 0)])
+    assert acts.water_pairs(place, zone) == ([], ["3 landed boulders and 2 sunk ones"])
+
+
+def test_a_pool_no_box_touches_gets_firered_s_group_and_the_stopped_layout_keeps_its_own():
+    # a box's water on the left, a calm pool on the right, ground between
+    zone = stream(["~~#~~~", "~~#~~~"], (1.0, 0.5, 1.0, 0.5, 1))
+    width = 6
+    behaviours = [0x50 if (i % width, i // width) in {(0, 0), (1, 0)} else 0 for i in range(width * 2)]
+    still = [0x50 if (i % width, i // width) == (1, 0) else 0 for i in range(width * 2)]
+    place = dict(tiles=["." * width] * 2, behaviors=behaviours, alt_layouts=[dict(name="current_stopped", behaviors=still)])
+    currents, stopped = acts.currents_laid(place, zone, [((0, 0), (3, 1))])
+    assert [3, 1, "east"] in currents and [4, 1, "east"] in currents and [0, 0, "south"] in currents
+    assert stopped == [[4, 1, "east"]]
+    assert acts.ride_end(stream(["~~~~"], doors=[(3, 0)]), [[0, 0, "east"], [1, 0, "east"], [2, 0, "east"]], (0, 0)) == (2, 0)
+
+
+def test_a_group_that_turns_moves_as_one_by_the_pair_nearest_any_of_its_cells():
+    zone = stream(["~~~~~~"] * 4)
+    width = 6
+    # north cells touching east cells: (0,2), (0,1) north, then (1,1), (2,1) east
+    turned = {(0, 2): 0x52, (0, 1): 0x52, (1, 1): 0x50, (2, 1): 0x50}
+    place = dict(tiles=["." * width] * 4, behaviors=[turned.get((i % width, i // width), 0) for i in range(width * 4)])
+    currents, stopped = acts.currents_laid(place, zone, [((0, 3), (1, 3)), ((5, 0), (5, 0))])  # the first is 1 from the group's foot
+    assert currents == [[1, 1, "north"], [1, 2, "north"], [2, 1, "east"], [3, 1, "east"]] and stopped == []
+
+
+def test_the_gate_holds_the_island_is_come_to_only_with_the_current_stopped():
+    zone = stream([".~~~~.", "#~####", "#~####"])
+    running = [[1, 0, "south"], [1, 1, "south"]]
+    assert not acts.comes_to(zone, running, (0, 0), (5, 0))
+    assert acts.comes_to(zone, [], (0, 0), (5, 0))
+
+
+def test_the_falls_and_the_hole_doors_of_the_floor_above_are_paired_and_counted():
+    above = dict(tiles=["...."], behaviors=[0x66, 0x66, 0, 0], source="above", warps=[dict(at=[0, 0], map="here", to=[5, 6]), dict(at=[1, 0], map="here", to=[6, 6])])
+    door = lambda x: dict(cells=[[x, 0]], to="zh", arrive=[1, 0])
+    data = {"zh": stream(["~~~~"]), "za": dict(doors=[door(2), door(3)])}
+    zones_of = {"above": ["za"], "here": ["zh"]}
+    holes, rides, faults = acts.water_places("here", {}, "zh", data, zones_of, {"above": above}, None)
+    assert holes == [((5, 6), (1, 0)), ((6, 6), (1, 0))] and rides == [] and faults == []
+    data["za"]["doors"].pop()
+    assert acts.water_places("here", {}, "zh", data, zones_of, {"above": above}, None)[2] == ["2 falls onto water and 1 hole doors"]
