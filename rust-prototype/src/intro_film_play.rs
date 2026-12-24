@@ -118,7 +118,7 @@ pub(super) fn cards(
                 p.spawn((Part::Sub, Node::default(), Text::new("R E F O R G E D   3 D"), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
             });
             p.spawn(centre).with_children(|p| {
-                p.spawn((Part::Notice, Node { max_width: percent(60.), ..default() }, Text::new(NOTICE), TextLayout::new_with_justify(Justify::Center), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
+                p.spawn((Part::Notice, Node { max_width: percent(60.), ..default() }, Text::new(NOTICE), TextLayout::new_with_justify(bevy::text::Justify::Center), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
             });
             for top in [true, false] {
                 let mut bar = Node { position_type: PositionType::Absolute, width: percent(100.), ..default() };
