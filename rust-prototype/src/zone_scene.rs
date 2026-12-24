@@ -1076,7 +1076,7 @@ mod tests {
         people.load(&data, "viridian_center", &state, &[]).unwrap();
         people.sync(&mut world, &state);
         let nurse = world.map("viridian_center").npcs.iter().find(|n| n.local_id == 1).expect("rebuilt");
-        assert_eq!((nurse.at, nurse.graphics.as_str()), ((2, 1), "OBJ_EVENT_GFX_NURSE"), "FireRed's nurse, on the layer's cell");
+        assert_eq!((nurse.at, nurse.graphics.as_str()), (Cell(2, 1), "OBJ_EVENT_GFX_NURSE"), "FireRed's nurse, on the layer's cell");
         let (mut app, _dir) = five_frames_of(world, "viridian_center", Default::default(), dir);
         let w = app.world_mut();
         let parts: Vec<Vec3> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation).collect();
