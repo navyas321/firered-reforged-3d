@@ -834,6 +834,11 @@ impl Made {
         self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
     }
 
+    /// Whether the battle's own hit blink is owed on the target (D-1668 choice 2).
+    pub fn blinks_target(&self, _turn: u8) -> bool {
+        false
+    }
+
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
         let mut now = Camera { from: None, to: None, k: 1., smooth: false };
@@ -1804,6 +1809,21 @@ mod tests {
         assert!((half.weight * half.weight - 0.5).abs() < 1e-6 && (half.zoom * half.zoom - 0.9).abs() < 1e-6 && half.turn == 1.);
         let still = Feedback::NEUTRAL.over(0.5);
         assert_eq!((still.zoom, still.turn, still.bright, still.contrast, still.saturation, still.hue, still.weight), (1., 0., 1., 1., 1., 0., 0.));
+    }
+
+    /// D-1668: the battle's blink shows on a knocked-back target where the file has no flash of its own on it; never both.
+    #[test]
+    fn a_knock_back_with_no_flash_of_the_files_blinks_its_target() {
+        let owed = |steps: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[STEPS]},"files":{}}"#;
+            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").blinks_target(0)
+        };
+        let back = r#"{"at":9,"to":9,"do":"knock_back","who":1}"#;
+        assert!(owed(back), "no flash in the file");
+        assert!(!owed(&format!(r#"{back},{{"at":9,"to":20,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the file tints it");
+        assert!(!owed(&format!(r#"{back},{{"at":9,"to":9,"do":"visible","who":1,"visible":0}}"#)), "the file blinks it");
+        assert!(owed(&format!(r#"{back},{{"at":2,"to":20,"do":"tint","who":0,"colour_from":[1,1,1],"power_from":1,"colour_to":[1,1,1],"power_to":0}}"#)), "the user's own tint is not the hit's flash");
+        assert!(!owed(r#"{"at":9,"to":9,"do":"knock_back","who":0}"#) && !owed(""), "no hit on the target");
     }
 
     #[test]
