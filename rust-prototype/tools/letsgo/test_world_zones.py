@@ -179,3 +179,13 @@ def test_vermilion_s_dock_is_under_the_open_sky_though_let_s_go_numbers_it_as_a_
     sets = {name: dict(directed=[dict(toward=[0, -1, 0])], shadow=dict(toward=[0, -1, 0])) for name in ('default', 'room', 'dungeon')}
     assert light_keys('room', sets, 't006r0301')['light'] == 'default'      # the ship lay under a black sky by day
     assert light_keys('room', sets, 't006r0302')['light'] == 'room' and light_keys('room', sets)['light'] == 'room'
+
+
+HINGED = ['############', '############', '............']      # a house front over open ground
+
+
+def test_a_door_whose_box_stands_at_the_leafs_hinge_is_the_cell_one_is_set_down_before():
+    """Pewter (9,31): Let's Go's box of a one-leaf door stands at the hinge, on the line between two cells; the doorway is the cell to its west,
+    where the way back sets one down. RED walked into the wall beside the door."""
+    assert zones.door_cells([9.1, 1.5], [0.5, 0.5], on(HINGED), front=(-0.6, 1.0)) == ([[8, 2]], 'north')
+    assert zones.door_cells([7.0, 1.5], [0.5, 0.5], on(HINGED), front=(0.0, 1.0)) == ([[7, 2]], 'north'), 'a way back set down on the line moves nothing'

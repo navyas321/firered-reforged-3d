@@ -120,6 +120,8 @@ def door_cells(middle, size, walked, front=None):
         thin = 0 if size[0] < size[1] - EPS else 1
     wide = 1 - thin
     held = _held(middle[wide] - size[wide] / 2, middle[wide] + size[wide] / 2)
+    if front and abs(front[wide]) <= 1 and held == [math.floor(middle[wide])] and not middle[wide] - size[wide] / 2 <= held[0] + 0.5 <= middle[wide] + size[wide] / 2:
+        held = [math.floor(middle[wide] + front[wide])]      # a box holding no cell's middle stands at a leaf's hinge: the doorway is where one is set down
     along = _reached(middle[thin] - size[thin] / 2, middle[thin] + size[thin] / 2) or [math.floor(middle[thin])]
 
     def cell(a, w):
