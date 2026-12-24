@@ -137,4 +137,10 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
     assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
     with Image.open(world / 'effects' / e['picture']['file']) as img:
         assert img.convert('RGBA').size == (8, 8)
-        assert img.convert('RGBA').getpixel((5, 5)) == (40, 40, 40, 40)
+        # (Changed with the mist's thinner wisps and soft floor edge: the grain the file names a second time lies over it too, and a
+        # floor puff fades to nothing at its middle, where the floor cuts the card; Let's Go fades it there by depth.)
+        px = lambda y: img.convert('RGBA').getpixel((5, y))
+        assert px(4) == (8, 8, 8, 8), px(4)          # the top of a cell: a fifth of a fifth
+        assert px(5) == (4, 4, 4, 4), px(5)          # half way down to the middle
+        assert px(6) == (0, 0, 0, 0), px(6)          # under the floor
+    assert not e.get('turn_random') and not e.get('spin') and not e.get('spin_random')      # the soft edge stays at the floor
