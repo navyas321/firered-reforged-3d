@@ -56,7 +56,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 53
+MADE = 54
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -264,7 +264,7 @@ NOT_WRITTEN = dict(
     **{name: _OWN_UV for name in 'Emission_UV ReflectionMap_UV Tex00_UV Tex02_UV Tex03_UV UV UVSet0 UVSet01 UV_tex0 UV_tex01 UV_tex02 UV_tex03 UVset'.split()},
     **{name: _BLEND for name in 'GroundBlend ParallaxTexBlendType PreMultiplieMode TexAlpha TexBlendType TextureBlendType'.split()},
     DepthWrite='on in every material, as the game draws', DepthTest='on in every material, as the game draws',
-    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights', MipMapBias='the made pictures are read at the game\'s level',
+    LightSetNo='the game lights every material alike until it draws Let\'s Go\'s own lights',
     AutoShadow='what it switches is not found out', ShadowMapPrevEnable='what it switches is not found out', ShaderType='what it chooses is not found out',
     CloudEnable='the cloud picture is drawn whenever named', VertexColor='vertex colours are always taken', FogEnable='the game has its own air',
     Overlay='what it switches is not found out', MayaPreviewEnable='the tool Let\'s Go was built in', Wireframe='the tool Let\'s Go was built in',
@@ -586,16 +586,25 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 lg['deep_color'] = list(light[:3])
         shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
         light = s['colors'].get('lightColor')
-        if shine and light and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
+        # With the highlight from the light's direction on, its colour lies where the light catches (no light ramp: nowhere to say).
+        if shine and light and not switches.get('LightDir_Hilight') and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
             at = texture(shine['picture'], wraps_of(shine['sampler']))
             if at >= 0:
                 lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
                 lg['gleam'] = [*light[:3], values.get('HighrightMap_Val', values.get('Hilight_Strength', 1.0))]
+        if values.get('MipMapBias'):      # how much sharper the material's pictures are read (the game: `mip_bias`)
+            lg['mip_bias'] = values['MipMapBias']
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
         if base >= 0:
             pbr['baseColorTexture'] = dict(index=base)
         elif 'Base_Color2' in s['colors']:      # lift the deep base colour towards the bright in-game surface tone (gf2glb)
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
+        # A still material that moves its first picture along the width (a screen is one column of a blue-to-orange picture): Let's Go
+        # takes the move from the coordinate. Whole turns come back to the same place. A reading; the height is left alone (not read).
+        moved = values.get('Tex01_Translate_U', 0.0) % 1.0
+        if base >= 0 and shader.startswith('FieldObjectShader') and min(moved, 1.0 - moved) > 1e-3:
+            pbr['baseColorTexture']['extensions'] = {'KHR_texture_transform': {'offset': [-round(moved, 6), 0.0]}}
+            j['extensionsUsed'] = ['KHR_texture_transform']
         # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
         name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
