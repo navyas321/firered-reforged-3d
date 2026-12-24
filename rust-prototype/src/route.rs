@@ -296,6 +296,11 @@ pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<
     route_by(world, from, map, cell, &step)
 }
 
+/// `route` that never steps onto `taken` of that map: a person a script walks goes round the player.
+pub fn route_round(world: &World, from: &At, map: &str, cell: Option<Cell>, taken: Cell) -> Option<Vec<Cell>> {
+    route_by(world, from, map, cell, &|world, at, d| step(world, at, d).filter(|next| next.map != map || next.cell != taken))
+}
+
 /// `route` for a player who has SURF: the water is a way (`step_surfing`).
 pub fn route_surfing(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
     route_by(world, from, map, cell, &step_surfing)

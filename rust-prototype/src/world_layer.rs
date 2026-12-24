@@ -514,7 +514,7 @@ impl Laid {
                     _ => return false,
                 };
                 at = at.offset(step);
-                map.terrain_walkable(at)
+                map.terrain_walkable(at) && him != Some(at)
             });
             if free {
                 return None;
@@ -525,7 +525,8 @@ impl Laid {
             None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        route::route(world, &at, place, Some(to))
+        // Never across the player; where the only way is through him, the way there is.
+        him.and_then(|him| route::route_round(world, &at, place, Some(to), him)).or_else(|| route::route(world, &at, place, Some(to)))
     }
 
     /// `walk`, for one who comes to the player at `him`.
