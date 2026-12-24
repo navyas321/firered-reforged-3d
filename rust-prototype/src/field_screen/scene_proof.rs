@@ -773,3 +773,37 @@ fn a_tower_floor_s_box_starts() {
     assert_eq!(played("double", "trainer_tower_1f: DoubleBattleTriggerTop (walk into the line)",
         &format!(r#"{team}, "place": {{"map": "trainer_tower_1f", "cell": [8, 12], "facing": [1, 0]}}"#)), "ran");
 }
+
+/// FireRed's nine legendary starts (two SNORLAX, seven others), each to its battle: the species (FireRed's own number) and the level of
+/// the script's `setwildbattle` or `seteventmon`.
+#[test]
+fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
+    const STARTS: [(&str, &str, &str, [i32; 2], [i32; 2], &str); 9] = [
+        ("snorlax-route12", "route12", "Route12_EventScript_Snorlax (press A)", [14, 71], [0, -1], "143 30"),
+        ("snorlax-route16", "route16", "Route16_EventScript_Snorlax (press A)", [30, 13], [1, 0], "143 30"),
+        ("zapdos", "power_plant", "PowerPlant_EventScript_Zapdos (press A)", [5, 12], [0, -1], "145 50"),
+        ("articuno", "seafoam_islands_b4f", "SeafoamIslands_B4F_EventScript_Articuno (press A)", [9, 3], [0, -1], "144 50"),
+        ("moltres", "mt_ember_summit", "MtEmber_Summit_EventScript_Moltres (press A)", [9, 7], [0, -1], "146 50"),
+        ("mewtwo", "cerulean_cave_b1f", "CeruleanCave_B1F_EventScript_Mewtwo (press A)", [7, 13], [0, -1], "150 70"),
+        ("lugia", "navel_rock_base", "NavelRock_Base_EventScript_Lugia (press A)", [10, 16], [0, -1], "249 70"),
+        ("ho-oh", "navel_rock_summit", "NavelRock_Summit_EventScript_HoOh, walk into the line", [9, 13], [0, -1], "250 70"),
+        ("deoxys", "birth_island_exterior", "BirthIsland_Exterior_EventScript_Triangle (press A)", [15, 13], [0, -1], "410 30"),
+    ];
+    let mut wrong = Vec::new();
+    for (id, map, script, cell, facing, battle) in STARTS {
+        let about = format!("{map}: {script}");
+        let flute = if id.starts_with("snorlax") { r#", ["ITEM_POKE_FLUTE", 1]"# } else { "" };
+        let list = std::env::temp_dir().join(format!("fr3d-proof-legend-{id}-{}.json", std::process::id()));
+        std::fs::write(&list, format!(r#"{{"scenes": {{"{id}": {{"about": "{about}", "starter": "CHARMANDER", "money": 50000,
+            "party": [{{"species": "SPECIES_CHARIZARD", "level": 70}}, {{"species": "SPECIES_LAPRAS", "level": 60}}],
+            "place": {{"map": "{map}", "cell": {cell:?}, "facing": {facing:?}}},
+            "steps": [{{"beat": "legend", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_POKEDEX_GET", "0x829"]], "items": [["ITEM_ULTRA_BALL", 40]{flute}]}}]}}}}}}"#)).unwrap();
+        match play(&format!("{}#{id}", list.display()), &about, &[], &ground(None)) {
+            End::Ran(changes) if changes.battles.first().is_some_and(|b| b == battle) => {}
+            End::Ran(changes) => wrong.push(format!("{id}: battles {:?}, FireRed's {battle}", changes.battles)),
+            End::Failed(why) | End::NotJudged(why) => wrong.push(format!("{id}: {why}")),
+        }
+        let _ = std::fs::remove_file(list);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
