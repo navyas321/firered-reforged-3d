@@ -1868,3 +1868,54 @@ mod default_folder_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod kept_glb_tests {
+    use super::{Placed, animated, motions, stood};
+    use std::path::Path;
+
+    /// A GLB of one triangle at height `y`, with one motion of the given name.
+    fn glb(path: &Path, motion: &str, y: f32) {
+        let mut json = serde_json::json!({"nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3}], "bufferViews": [{"byteOffset": 0}],
+            "animations": [{"name": motion}]})
+        .to_string()
+        .into_bytes();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let bin: Vec<u8> = [[0., y, 0.], [1., y, 0.], [0., y, 1.]].iter().flatten().flat_map(|v: &f32| v.to_le_bytes()).collect();
+        let mut out = b"glTF".to_vec();
+        for word in [2, 28 + json.len() as u32 + bin.len() as u32, json.len() as u32, 0x4E4F_534A] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(&json);
+        for word in [bin.len() as u32, 0x004E_4942] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(&bin);
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// The crossing's pause: a piece's file is read once while it stays as it is (its time and length), and anew when it changes.
+    #[test]
+    fn a_piece_s_model_is_read_once_and_again_only_when_it_changes() {
+        let dir = crate::TestPath::new(format!("kept-glb-{}", crate::test_run_id()));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let file = dir.join("door.glb");
+        let placed = [Placed { file: "door.glb".to_owned(), at: [0.; 3], turn: 0., scale: [1.; 3] }];
+        glb(&file, "start", 2.);
+        let when = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(motions(&file), ["start"]);
+        assert!(animated(&file));
+        assert_eq!(stood(&dir, &placed)[0][0][1], 2.);
+        // Other bytes under the same time and length: only a second reading would see them.
+        glb(&file, "stops", 3.);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(when).unwrap();
+        assert_eq!(motions(&file), ["start"], "the motions are not read again");
+        assert_eq!(stood(&dir, &placed)[0][0][1], 2., "nor the triangles");
+        glb(&file, "opening", 3.);
+        assert_eq!(motions(&file), ["opening"], "a file written anew is read anew");
+        assert_eq!(stood(&dir, &placed)[0][0][1], 3.);
+        std::fs::remove_file(&file).unwrap();
+        assert!(motions(&file).is_empty() && !animated(&file) && stood(&dir, &placed).is_empty(), "a file that is gone is not answered");
+    }
+}
