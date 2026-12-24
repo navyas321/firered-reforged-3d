@@ -20,3 +20,13 @@ def test_the_upper_floors_are_the_maps_the_world_lays_nothing_on():
     with open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8") as f:
         upper = [m["source"] for m in json.load(f)["maps"] if m["id"].endswith("_center_2f")]
     assert sorted(made) == sorted(upper) and len(made) == 19
+
+
+def test_an_update_naming_a_room_that_is_no_longer_built_leaves_its_files():
+    """An update from 2.0.0 names the Trainer Tower's lobby; with a made world it is not built, so its old files are not cleared."""
+    old = {"rooms": {"TrainerTower_Lobby": {}, "ViridianCity_PokemonCenter_2F": {}}}
+    known = list(old["rooms"])
+    assert rooms.rooms_remade(["TrainerTower_Lobby"], known, old, {}, True) == set()
+    assert rooms.rooms_remade(known, known, old, {}, True) == {"ViridianCity_PokemonCenter_2F"}
+    assert rooms.rooms_remade(["TrainerTower_Lobby"], known, old, {}, False) == {"TrainerTower_Lobby"}
+    assert rooms.rooms_remade(["NoSuchRoom"], known, old, {}, True) is None
