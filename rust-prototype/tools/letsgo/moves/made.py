@@ -552,6 +552,19 @@ def glint_part(models, held, materials):
     return False
 
 
+# Moves drawn with a stand-in though a part of theirs is not read (the owner's yes): 'black', the part that names a black colour and
+# no picture is left out; 'glint', a part with a highlight table is drawn without it (its picture, colour and edge light).
+STAND_INS = {159: ('black', 'glint')}      # SHARPEN: D-1683, "3. Draw"
+
+
+def leave_out(move, models, names):
+    """Takes the models `names` out of `models` and out of the move: their `model` steps and every step on their handles."""
+    handles = {s.get('handle') for s in move['steps'] if s['do'] == 'model' and s['file'] in names}
+    for name in names:
+        models.pop(name, None)
+    move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
+
+
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
@@ -873,10 +886,14 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
+        stood = STAND_INS.get(number, ())
+        if 'black' in stood:
+            leave_out(made['move'], made['models'], [n for n in made['models']
+                                                     if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
