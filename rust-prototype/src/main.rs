@@ -1920,6 +1920,7 @@ fn main() {
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
         .add_systems(Update, (world_material::shadows, world_material::cave_shadows.after(daynight_scene::where_am_i)).chain())
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(
@@ -3625,6 +3626,21 @@ mod scene_order_tests {
         let src = include_str!("main.rs");
         let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
         assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
+    }
+
+    /// The systems that dress the world (Let's Go's materials, water, sky, the fade at the eye) are in the schedule, one after another: the line that
+    /// holds them went once with two systems beside them (c03ebb2e7e5), every suite stayed green and no place was dressed.
+    #[test]
+    fn the_worlds_materials_are_put_on_by_the_schedule() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, (letsgo_material::swap,")).expect("main() adds letsgo_material::swap to the schedule");
+        let mut at = 0;
+        for system in ["swap", "pool_water", "toggle", "look", "images", "sky", "fade", "fade_diag", "clear_near_eye", "far_shadows"] {
+            let name = format!("letsgo_material::{system}");
+            let next = line[at..].match_indices(&name).find(|(i, _)| line[at + i + name.len()..].starts_with([',', ')'])).map(|(i, _)| at + i);
+            at = next.unwrap_or_else(|| panic!("{name} is in the chain, after the one before it: {line}"));
+        }
+        assert!(line.contains("presentation::exit_pane_view") && line.trim_end().ends_with(".chain())"), "{line}");
     }
 
     /// BUG look|any|tree-kit-black-crowns: a broadleaf tree takes no colour from its vertices (design SMALL-TREE change 2). The system that
