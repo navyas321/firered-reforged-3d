@@ -559,6 +559,7 @@ def glint_part(models, held, materials):
 # without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
 # '0x..', that timeline command, which has no name, is left out.
 STAND_INS = {6: ('glint',),             # PAY DAY
+             86: ('0x1b',),             # THUNDER WAVE
              56: ('0x8c',),             # HYDRO PUMP
              63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
