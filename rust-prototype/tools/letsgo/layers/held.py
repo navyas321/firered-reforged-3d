@@ -609,6 +609,10 @@ def leaks(maps, zones, layers, gates, cases=None, later=False):
                 if side in joined:
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
+                    if not ours and side in ("east", "south"):  # a zone padded past its join: the border is the join's own column or row
+                        dx, dz = next(j["offset"] for j in zones[zone]["joins"] if j["side"] == side)
+                        axis, at = (0, dx) if side == "east" else (1, dz)
+                        ours = {c for c in ground if c[axis] == at} if ground and max(c[axis] for c in ground) == at else set()
                     ways.update(side_ways(place, layer, side, theirs, ours, walked, alive.get(name, set())))
             # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
             fixed = fixtures(place, layer) - {c for _, ours in ways.values() for c in ours if isinstance(c, tuple)}

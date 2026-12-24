@@ -1,0 +1,7 @@
+{
+ "id": "route-9-tree-gate",
+ "areas": ["road009"],
+ "changes": "Route 9 is made again with the trees that close the way past its Cut tree",
+ "gains": "The eastern end of Route 9 can no longer be reached without Cut's way being opened",
+ "at": "2.1.0"
+}

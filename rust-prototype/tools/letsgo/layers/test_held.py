@@ -471,3 +471,12 @@ def test_a_house_walked_through_from_its_front_door_on_a_wall_cell_leads_to_the_
     zones = {"z": zone("z", [".....", ".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,1": [1, 1], "warp:3,1": [3, 1], "npc:1": [0, 2], "npc:2": [4, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_a_zone_padded_past_its_east_join_still_has_its_way_out():
+    """Route 9's piece ends short of the zone's rows: the east join was empty, and nothing behind it was checked."""
+    maps = {"a": dict(place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE")], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}]),
+                      connections=[{"direction": "right", "map": "b"}])}
+    zones = {"z": dict(zone("z", [".....  ", ".....  "]), joins=[{"to": "y", "side": "east", "offset": [4, 0]}])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {("a", "cut"): ["the east join reaches warp:0,0", "warp:0,0 reaches the east join"]}

@@ -1996,8 +1996,9 @@ mod camera_tests {
             "cameras":[{"box":[0,0,3,3],"eye":[0,7,7],"look":[1,0],"fov":35},{"box":[0,0,2,2],"eye":[0,3,4],"look":[1,0],"fov":35}]}"#).unwrap();
         let map = zone.map(std::slice::from_ref(&zone)).unwrap();
         let boom = |x, z| camera_in(&map.cameras, Cell(x, z)).map(|c| c.view().boom.round());
-        assert_eq!(boom(2, 2), Some(10.), "in the outer box");
-        assert_eq!(boom(1, 1), Some(5.), "the smaller box where the two overlap");
+        // (the eye is measured from the player's feet, so 1 nearer the point looked at in height than the file's figure)
+        assert_eq!(boom(2, 2), Some(9.), "in the outer box");
+        assert_eq!(boom(1, 1), Some(4.), "the smaller box where the two overlap");
         assert_eq!((boom(3, 0), boom(0, 3)), (None, None), "outside, the place's own view");
     }
 }
