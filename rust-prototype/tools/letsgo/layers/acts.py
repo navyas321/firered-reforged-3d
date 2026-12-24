@@ -125,9 +125,8 @@ def currents(place, rows, part=None):
 BOX_WAYS = ("north", "south", "west", "east")
 
 
-def boxed(zone, part=None):
-    """Let's Go's current boxes on the zone's water (D-1727): a water cell takes the way of the box that covers most of it (equal: the
-    later row), and a current goes on over open water to the next box, door or shore. -> [[x, z, way]]."""
+def _under_boxes(zone, part=None):
+    """-> (the zone's water cells, {cell: the way number of the box that covers most of it})."""
     rows = zone["cells"]
     x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
     water = {(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"}
@@ -140,8 +139,15 @@ def boxed(zone, part=None):
             share = max(0.0, min(x + hx, c[0] + 1) - max(x - hx, c[0])) * max(0.0, min(z + hz, c[1] + 1) - max(z - hz, c[1]))
             if share > 1e-6 and share >= covered.get(c, (0.0,))[0]:
                 covered[c] = (share, s["way"])
+    return water, {c: w for c, (_, w) in covered.items()}
+
+
+def boxed(zone, part=None):
+    """Let's Go's current boxes on the zone's water (D-1727): a water cell takes the way of the box that covers most of it (equal: the
+    later row), and a current goes on over open water to the next box, door or shore. -> [[x, z, way]]."""
+    water, covered = _under_boxes(zone, part)
     doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
-    ways = {c: BOX_WAYS[w] for c, (_, w) in covered.items() if w < len(BOX_WAYS)}
+    ways = {c: BOX_WAYS[w] for c, w in covered.items() if w < len(BOX_WAYS)}
     for c, way in list(ways.items()):
         dx, dz = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}[way]
         n = (c[0] + dx, c[1] + dz)
@@ -149,6 +155,114 @@ def boxed(zone, part=None):
             ways[n] = way
             n = (n[0] + dx, n[1] + dz)
     return [[x, z, way] for (x, z), way in sorted(ways.items())]
+
+
+WAY_STEP = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0), "waterfall": (0, 1)}
+BESIDE = ((0, 1), (0, -1), (1, 0), (-1, 0))
+
+
+def current_faults(zone, ways):
+    """No current cell with no way out (D-1727 step 3): each is followed; a loop, or an end that is no door, no stop box and not beside
+    walked ground, is a fault line. `ways`: [[x, z, way]]. -> [str]."""
+    rows = zone["cells"]
+    at = {(x, z): way for x, z, way in ways}
+    doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
+    stops = {c for c, w in _under_boxes(zone)[1].items() if w >= len(BOX_WAYS)}
+    ground = lambda c: 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and rows[c[1]][c[0]] == "."
+    out = []
+    for start in sorted(at):
+        cell, seen = start, set()
+        while cell in at and cell not in seen:
+            seen.add(cell)
+            last, cell = cell, (cell[0] + WAY_STEP[at[cell]][0], cell[1] + WAY_STEP[at[cell]][1])
+        if cell in seen:
+            line = "a current goes round at %d,%d" % cell
+        elif cell in doors or cell in stops or ground(cell) or any(ground((e[0] + dx, e[1] + dz)) for e in (last, cell) for dx, dz in BESIDE):
+            continue
+        else:
+            line = "a current ends with no way out at %d,%d" % last
+        if line not in out:
+            out.append(line)
+    return out
+
+
+def water_pairs(place, zone, holes=(), rides=()):
+    """Rule 3: where FireRed's water places lie on the zone's (FireRed's cell, the made cell). `holes`: (the cell of this place a fall lands
+    on, the zone door's arrive); `rides`: the same of a script's warp after a ride. -> (pairs, fault lines)."""
+    ways = {(x, z): way for x, z, way in boxed(zone)}
+    pairs, faults, taken = [], [], {}
+    for fr, made in sorted((tuple(a), tuple(b)) for a, b in holes):
+        n = taken.get(made, 0)
+        taken[made] = n + 1
+        dx, dz = WAY_STEP.get(ways.get(made), (0, 1))
+        pairs.append((fr, (made[0] + n * abs(dz), made[1] + n * abs(dx))))  # two on one cell lie side by side across the channel
+    landed = sorted(tuple(n["at"]) for n in place.get("npcs", ()) if n.get("graphics", "").endswith("PUSHABLE_BOULDER") and n.get("script") in (None, "0x0"))
+    sunk = sorted(tuple(s["cell"]) for s in zone.get("spots", ()) if s["kind"] == "object" and "kairiki_rock" in str(s.get("model")) and s["at"][1] < 0)
+    if len(landed) == len(sunk):
+        pairs += list(zip(landed, sunk))
+    else:
+        faults.append("%d landed boulders and %d sunk ones" % (len(landed), len(sunk)))
+    return pairs + [(tuple(a), tuple(b)) for a, b in rides], faults
+
+
+def _groups(cells):
+    """Cells that touch, whatever their ways."""
+    left, out = set(cells), []
+    while left:
+        group = [left.pop()]
+        for x, z in group:
+            for dx, dz in BESIDE:
+                if (x + dx, z + dz) in left:
+                    left.remove((x + dx, z + dz))
+                    group.append((x + dx, z + dz))
+        out.append(sorted(group))
+    return sorted(out)
+
+
+def _behaviour_cells(behaviours, width):
+    return {(i % width, i // width): CURRENTS[b] for i, b in enumerate(behaviours) if b in CURRENTS}
+
+
+def currents_laid(place, zone, pairs, part=None):
+    """Rules 4 and 5: Let's Go's boxes, and FireRed's own current cells only where Let's Go has none: those its stopped layout keeps, and a
+    group whose nearest pair lies in water no box touches; each moved by that pair's step, on water only. -> (currents, currents_stopped)."""
+    ways = {(x, z): way for x, z, way in boxed(zone, part)}
+    water = _under_boxes(zone, part)[0]
+    width = len(place["tiles"][0])
+    theirs = _behaviour_cells(place["behaviors"], width)
+    kept = set()
+    for other in place.get("alt_layouts") or ():
+        if other["name"] == "current_stopped":
+            kept = set(_behaviour_cells(other["behaviors"], width))
+    stopped = {}
+    for group in _groups(theirs):
+        if not pairs:
+            break
+        fr, made = min(pairs, key=lambda p: (min(abs(p[0][0] - x) + abs(p[0][1] - z) for x, z in group), p))
+        pool = next((g for g in _groups(water) if tuple(made) in g), [])
+        calm = bool(pool) and not any(c in ways for c in pool)
+        for x, z in group:
+            cell = (x + made[0] - fr[0], z + made[1] - fr[1])
+            if cell in water and (calm or (x, z) in kept):
+                ways.setdefault(cell, theirs[(x, z)])
+                if (x, z) in kept:
+                    stopped[cell] = theirs[(x, z)]
+    listed = lambda d: [[x, z, way] for (x, z), way in sorted(d.items())]
+    return listed(ways), listed(stopped)
+
+
+def ride_end(zone, ways, start):
+    """A scripted ride ends on the last cell of the made stream that is no door cell. -> the cell, or None with no current at `start`."""
+    at = {(x, z): way for x, z, way in ways}
+    doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
+    cell, end, seen = tuple(start), None, set()
+    while cell in at and cell not in seen and cell not in doors:
+        seen.add(cell)
+        end = cell
+        cell = (cell[0] + WAY_STEP[at[cell]][0], cell[1] + WAY_STEP[at[cell]][1])
+        if cell not in at and cell not in doors and 0 <= cell[1] < len(zone["cells"]) and 0 <= cell[0] < len(zone["cells"][cell[1]]) and zone["cells"][cell[1]][cell[0]] == "~":
+            end = cell
+    return end
 
 
 def currents_stopped(place, rows, part=None):

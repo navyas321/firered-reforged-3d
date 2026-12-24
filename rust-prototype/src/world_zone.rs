@@ -343,8 +343,8 @@ impl Zone {
             };
             (behaviors[i], encounters[i]) = (TALL_GRASS, 1);
         }
-        // The moving floors, as FireRed's own (the spinner floor and the ice), so the present rules ride them. A current (type 1) is left:
-        // which way its numbers mean is not yet known.
+        // The moving floors, as FireRed's own (the spinner floor and the ice), so the present rules ride them. A current (type 1) is not read
+        // here: the layers lay it from Let's Go's boxes (FORM.md `currents`).
         for spot in self.spots.iter().filter(|s| s.kind == "mover") {
             let Some(i) = index(spot.cell).filter(|i| walked(&cells, *i)) else { continue };
             behaviors[i] = match (spot.floor, spot.way) {

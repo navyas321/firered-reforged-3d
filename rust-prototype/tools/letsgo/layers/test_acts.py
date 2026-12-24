@@ -278,3 +278,41 @@ def test_no_current_lies_off_the_water_and_the_four_ways_are_read():
     assert [w for _, z, w in sorted(got)] == ["north", "south", "west", "east"] and all(z == 0 for _, z, _ in got)
     assert acts.boxed(stream(rows)) == [], "a floor's arrows and a zone with no box give none"
     assert acts.boxed(dict(stream(rows, *ways), spots=[dict(kind="mover", type=0, way=1, at=[0.5, 0.0, 0.5], half=[0.5, 0.5])])) == []
+
+
+def test_every_current_has_a_way_out_or_is_a_fault_line():
+    rows = ["~~~~", "####"]
+    loop = [[0, 0, "east"], [1, 0, "west"]]
+    assert acts.current_faults(stream(rows), loop) == ["a current goes round at 0,0"] or acts.current_faults(stream(rows), loop)[0].startswith("a current goes round")
+    assert acts.current_faults(stream(rows), [[2, 0, "east"], [3, 0, "east"]]) == ["a current ends with no way out at 3,0"]
+    assert acts.current_faults(stream(rows, doors=[(3, 0)]), [[2, 0, "east"]]) == [], "a door ends it"
+    assert acts.current_faults(stream(rows, (3.5, 0.5, 0.5, 0.5, 4)), [[2, 0, "east"]]) == [], "a stop box ends it"
+    assert acts.current_faults(stream(["~~~.", "####"]), [[1, 0, "east"], [2, 0, "east"]]) == [], "ashore"
+
+
+def seafoam(boulders, sunk, rows=("~~~~~~",)):
+    place = dict(npcs=[dict(graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER", script="0x0", at=list(c)) for c in boulders])
+    zone = stream(list(rows))
+    zone["spots"] += [dict(kind="object", model="kairiki_rock.gfbmdl", cell=list(c), at=[c[0] + 0.5, -1.0, c[1] + 0.5]) for c in sunk]
+    return place, zone
+
+
+def test_a_fall_and_a_landed_boulder_pair_firered_s_water_with_the_zone_s():
+    place, zone = seafoam([(8, 3), (9, 3)], [(4, 0), (2, 0)])
+    got, faults = acts.water_pairs(place, zone, holes=[((23, 9), (1, 0)), ((24, 9), (1, 0))])
+    assert got == [((23, 9), (1, 0)), ((24, 9), (2, 0)), ((8, 3), (2, 0)), ((9, 3), (4, 0))] and faults == []
+    place, zone = seafoam([(8, 3), (9, 3), (10, 3)], [(4, 0), (2, 0)])
+    assert acts.water_pairs(place, zone) == ([], ["3 landed boulders and 2 sunk ones"])
+
+
+def test_a_pool_no_box_touches_gets_firered_s_group_and_the_stopped_layout_keeps_its_own():
+    # a box's water on the left, a calm pool on the right, ground between
+    zone = stream(["~~#~~~", "~~#~~~"], (1.0, 0.5, 1.0, 0.5, 1))
+    width = 6
+    behaviours = [0x50 if (i % width, i // width) in {(0, 0), (1, 0)} else 0 for i in range(width * 2)]
+    still = [0x50 if (i % width, i // width) == (1, 0) else 0 for i in range(width * 2)]
+    place = dict(tiles=["." * width] * 2, behaviors=behaviours, alt_layouts=[dict(name="current_stopped", behaviors=still)])
+    currents, stopped = acts.currents_laid(place, zone, [((0, 0), (3, 1))])
+    assert [3, 1, "east"] in currents and [4, 1, "east"] in currents and [0, 0, "south"] in currents
+    assert stopped == [[4, 1, "east"]]
+    assert acts.ride_end(stream(["~~~~"], doors=[(3, 0)]), [[0, 0, "east"], [1, 0, "east"], [2, 0, "east"]], (0, 0)) == (2, 0)
