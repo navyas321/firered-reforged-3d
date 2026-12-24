@@ -28,7 +28,7 @@ def walls(cells, height, pitch, repeat=1.0):
             high = sill(pitch) if south else height
             for dx, dz in lit:
                 cx, cz = x + 0.5 + dx / 2, z + 0.5 + dz / 2
-                ax, az = -dz / 2, dx / 2      # along the face, left to right as it is looked at
+                ax, az = dz / 2, -dx / 2      # along the face, left to right as it is looked at (so wound to be seen from there)
                 ends = ((cx - ax, cz - az), (cx + ax, cz + az))
                 corners = [((ends[0][0], 0.0, ends[0][1]), (0.0, 0.0)), ((ends[1][0], 0.0, ends[1][1]), (repeat, 0.0)),
                            ((ends[1][0], high, ends[1][1]), (repeat, high * repeat)), ((ends[0][0], high, ends[0][1]), (0.0, high * repeat))]

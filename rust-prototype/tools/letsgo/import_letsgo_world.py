@@ -23,6 +23,7 @@ after each zone the stage reads what the PC can still give and stops with a plai
 import collections
 import json
 import os
+import contextlib
 import re
 import shutil
 import sys
@@ -38,6 +39,25 @@ for folder in ('layers', 'world'):
 # What a step must be able to take before it starts. The largest single zone seen (a route or town of the real world, read on a dozen zones)
 # held 1.5 GB: that is what a PC must be able to give, and twice it is asked, for the zones not read.
 NEEDS = 3 << 30
+LARGEST = 21 * (1 << 30) // 10      # its whole step's measured peak, 2.1 GB committed, all 414 places
+
+
+@contextlib.contextmanager
+def claimed():
+    """The world runs one place at a time and has no gate of its own: beside the other importers it claims what its largest place takes
+    in their folder of claims (par.CLAIMS_ENV), so their gates leave it that."""
+    claims = os.environ.get(par.CLAIMS_ENV, '').strip()
+    if not claims:
+        yield
+        return
+    mine = par.claim_file(claims, os.getpid())
+    with contextlib.suppress(OSError), par.claims_lock(claims):
+        par.write_figure(mine, LARGEST)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(mine)
 
 
 def room():
@@ -62,7 +82,7 @@ def layers(world, data):
 
 def maker(romfs, world, work, log, only=None):
     import make_zone
-    make_zone.make_world(romfs, world, work, log=log, only=only, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
+    make_zone.make_world(romfs, world, work, log=log, only=only, workers=None, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
     from world import made_effects
     made_effects.make(romfs, world, log=log)      # Let's Go's cave drips, mists, fires and jet, for every zone that places one
     from world import made_sounds
@@ -217,6 +237,7 @@ def forget(world, areas):
             os.remove(record)
 
 
+@claimed()
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
     be made."""

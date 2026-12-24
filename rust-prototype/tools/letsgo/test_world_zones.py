@@ -172,3 +172,10 @@ def test_a_way_that_lies_in_the_water_is_still_a_way():
         zones.doors(['cave'], warps, frames, dry)
     way = zones.doors(['cave'], warps, frames, dry, surfed=wet)['cave'][0]
     assert way['cells'] == [[1, 0], [1, 1]] and way['dir'] is None and way['arrive'] == [1, 1]
+
+
+def test_vermilion_s_dock_is_under_the_open_sky_though_let_s_go_numbers_it_as_a_room():
+    from world.read import light_keys
+    sets = {name: dict(directed=[dict(toward=[0, -1, 0])], shadow=dict(toward=[0, -1, 0])) for name in ('default', 'room', 'dungeon')}
+    assert light_keys('room', sets, 't006r0301')['light'] == 'default'      # the ship lay under a black sky by day
+    assert light_keys('room', sets, 't006r0302')['light'] == 'room' and light_keys('room', sets)['light'] == 'room'

@@ -2740,6 +2740,8 @@ pub(super) fn sky(
     mut clear: ResMut<ClearColor>,
     look: Res<super::daynight_scene::DayLook>,
     rooms: Res<super::models::RoomArt>,
+    zones: Option<Res<super::zone_scene::ZoneScenes>>,
+    mut seen: Local<(String, bool)>,
 ) {
     // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
     // a cave (SF-10): black, and the dome is hidden.
@@ -2747,7 +2749,8 @@ pub(super) fn sky(
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
-    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source) && !firered_native_prototype::rooms::under_sky(map);      // SV-7: the sky goes by the tileset
+    let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
+    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source) && !firered_native_prototype::rooms::under_sky(map) && !open;      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
@@ -4638,6 +4641,15 @@ mod picture_turn_tests {
             let body = shader.split(name).nth(1).expect(name).split("\n}\n").next().unwrap();
             assert!(body.contains("min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open)"), "{name} {body}");
         }
+    }
+
+    /// Beside Let's Go a house's wall turned from the sun is its lit colour times Shadow_Color in the picture's own values (nearly
+    /// black); multiplied in linear light ours stayed two thirds as light as the front.
+    #[test]
+    fn a_wall_s_shade_colour_multiplies_the_picture_s_own_values() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).expect("object_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), min(lit, l.open))"), "{body}");
     }
 
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the

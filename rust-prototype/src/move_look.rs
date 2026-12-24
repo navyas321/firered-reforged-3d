@@ -52,8 +52,14 @@ const MIN_REACH_FRAC: f32 = 0.25;
 /// What lands on the target at the hit covers at least the target's reach across (a radius of this part of it).
 const COVER_PER_REACH: f32 = 0.5;
 /// THE SKIN RULE: a piece that lands on the target's body is laid on the body's camera-facing surface, this part of the target's own
-/// height towards the camera from the joint (a body's half width), so the depth test does not hide it inside the body.
-const SKIN_PER_HEIGHT: f32 = 0.35;
+/// height towards the camera from the joint, so the depth test does not hide it inside the body. A head that stands out further than
+/// half the body is wide (a Caterpie's) cut through a flat piece laid at 0.35 of the height: patches of its face stayed unlit.
+const SKIN_PER_HEIGHT: f32 = 0.6;
+
+/// THE SKIN RULE: how far from a joint of the target's body, towards the camera (flat), a piece is laid.
+fn skin_offset(eye: Vec3, at: Vec3, height: f32) -> Vec3 {
+    Vec3::new(eye.x - at.x, 0., eye.z - at.z).normalize_or_zero() * SKIN_PER_HEIGHT * height.max(MIN_HEIGHT_M)
+}
 /// THE CORE RULE: every additive (unlit, light-adding) piece has an alpha-blended core of its own colour beside it, this part of its
 /// size and opacity, so it reads on sand and snow where added light vanishes.
 const CORE_SCALE: f32 = 0.8;
@@ -839,8 +845,7 @@ pub(super) fn draw(
     // the body's surface facing the camera, so the depth test does not hide it in the body.
     let skin = |text: &str| -> Vec3 {
         let Some(a) = move_looks::anchor(text).filter(|a| !a.user && a.joint != "feet") else { return Vec3::ZERO };
-        let at = target.at(&a.joint);
-        Vec3::new(real_eye.x - at.x, 0., real_eye.z - at.z).normalize_or_zero() * SKIN_PER_HEIGHT * target.height.max(MIN_HEIGHT_M)
+        skin_offset(real_eye, target.at(&a.joint), target.height)
     };
     let (start, end) = (
         place_of(&row.start).unwrap_or(user.feet) + skin(&row.start),
@@ -1311,6 +1316,17 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod skin_tests {
+    /// A head that stands out towards the camera cuts through a flat piece laid too near the joint: a dark patch on the face.
+    #[test]
+    fn a_piece_on_the_target_is_laid_clear_of_a_head_that_stands_out() {
+        let at = bevy::prelude::Vec3::new(1., 0.5, 2.);
+        let off = super::skin_offset(bevy::prelude::Vec3::new(1., 3., 8.), at, 1.0);
+        assert!(off.z >= 0.55 && off.y == 0. && off.x.abs() < 1e-6, "{off}");
+    }
+}
 
 #[cfg(test)]
 mod spawn_tests {

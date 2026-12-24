@@ -1,1 +1,3 @@
-{"zone": "road010_2", "firered": "route10", "cut": true, "rows": []}
+{"zone": "road010_2", "firered": "route10", "cut": true, "rows": [
+ {"ledge": [3, 45], "way": "south"}
+]}
