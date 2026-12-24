@@ -218,9 +218,9 @@ fn run_frame(app: &mut App, press: bool) {
     frame(app, press);
     // (surf_field.rs `drive` is not in the rig: STRENGTH and the surfer are kept by the game's own rule, and the people of the room move a
     // boulder that was pushed, as it does)
-    let world = app.world().resource::<Simulation>().world.clone();
     app.world_mut().resource_scope::<Session, _>(|app_world, session| {
-        firered_native_prototype::surf::keep(&mut app_world.resource_mut::<Simulation>().game, &world, &session.data, &session.state, &|_| true);
+        let sim = &mut *app_world.resource_mut::<Simulation>();
+        firered_native_prototype::surf::keep(&mut sim.game, &sim.world, &session.data, &session.state, &|_| true);
     });
     let pushed = app.world_mut().resource_mut::<Simulation>().game.pending_push.take();
     if let Some((at, way)) = pushed {
@@ -371,10 +371,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let data = app.world().resource::<Field>().actor_data.maps.get(&at);
             (game.position, line && data.is_some_and(|m| !matches!(m.coord_at(ahead, game.elevation, state), Ok(None))))
         };
-        let world = app.world().resource::<Simulation>().world.clone();
         for _ in 0..64 {
             let input = if talk { Input { direction: None, run: false, interact: true } } else { Input { direction: Some(facing), run: false, interact: false } };
-            app.world_mut().resource_mut::<Simulation>().game.tick(&world, input);
+            tick(&mut app, input);
             run_frame(&mut app, false);
             let game = &app.world().resource::<Simulation>().game;
             let on_box = boxed && game.position == from.offset(facing) && game.motion.is_none() && game.map == at;
@@ -446,8 +445,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
-            let world = app.world().resource::<Simulation>().world.clone();
-            app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction: None, run: false, interact: false });
+            tick(&mut app, Input { direction: None, run: false, interact: false });
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
@@ -907,13 +905,19 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
     Ok(lines)
 }
 
+/// The game's tick on the rig's own world. The world is borrowed, never copied: a copy of its 400 maps each frame made a run of
+/// every scene several times slower.
+fn tick(app: &mut App, input: Input) {
+    let sim = &mut *app.world_mut().resource_mut::<Simulation>();
+    sim.game.tick(&sim.world, input);
+}
+
 /// One tick of the player and one frame of the field; a battle that is open is won.
 fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     if battle_on(app) {
         end_battle(app, 0);
     }
-    let world = app.world().resource::<Simulation>().world.clone();
-    app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction, run: false, interact });
+    tick(app, Input { direction, run: false, interact });
     run_frame(app, press);
 }
 
