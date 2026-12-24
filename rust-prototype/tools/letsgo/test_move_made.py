@@ -241,7 +241,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
     whole = timeline(record(30, 30, 10, 0x14, (0, 41)))
-    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):     # 0x1b: a record nobody reads
+    for number, data in ((26, whole), (45, whole), (46, timeline(record(5, 5, 1, 0x7f, (1,))))):     # 0x7f: a record nobody reads
         (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
     manifest = {'particles': {}, 'models': {}, 'moves': {'26': {}, '45': {}, '46': {}}}
     out = tmp_path / 'out'
@@ -428,7 +428,7 @@ def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_pat
     from test_move_lg import record, timeline
     waza = tmp_path / 'waza'
     (waza / 'sequence').mkdir(parents=True)
-    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):
+    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x7f, (1,))))):
         (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
     out = tmp_path / 'out'
     assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}, '46': {}}}) == [45]
@@ -728,6 +728,7 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
     assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
                                                                    125: ('glint',)}
+    assert made.STAND_INS[231] == ('glint',)    # IRON TAIL: the shine of its tail model is all that is not read
     assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 
 
@@ -927,3 +928,31 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
 
 def test_thunder_wave_is_made_without_its_unnamed_command():
     assert made.STAND_INS.get(86) == ('0x1b',)
+
+
+def test_a_lets_go_record_that_shows_the_others_again_is_read():
+    from moves import lg
+    from test_move_lg import record, timeline
+    got = lg.read(timeline(record(16, 16, 0, 0x1b, (0,)), record(40, 40, 1, 0x1b, (1,))), 4)
+    assert [(s['do'], s['at'], s['visible']) for s in got['steps']] == [('visible_others', 16, 0), ('visible_others', 40, 1)]
+    assert not got['unread']
+
+
+def test_a_sheet_drawn_twice_along_an_axis_has_half_as_many_cells_where_that_closes_its_cards(tmp_path):
+    from PIL import Image, ImageDraw
+    os.makedirs(tmp_path / 'pictures')
+    sheet = Image.new('RGBA', (16, 4), (0, 0, 0, 0))     # two whole puffs side by side, told as four cells drawn twice across
+    for left in (1, 9):
+        ImageDraw.Draw(sheet).rectangle((left, 1, left + 5, 2), fill=(255, 255, 255, 255))
+    sheet.save(tmp_path / 'pictures' / 'two.png')
+    slot = {'picture': 'two', 'file': 'two', 'slot': 0, 'across': 4, 'down': 1, 'cells': 4, 'frames': 1, 'repeat': [2, 1], 'wrap': ['mirror', 'mirror']}
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'a'}]}, {'x/x.ptcl': {'emitters': [{'name': 'a', 'slots': [slot]}]}})
+    made.open_cards(out['files'], str(tmp_path))
+    e = out['files']['x.ptcl'][0]
+    assert e['picture'] == {'file': 'pictures/two.png', 'across': 2, 'down': 1, 'frames': 1} and 'open_card' not in e
+
+
+def test_an_emitter_the_game_fades_by_depth_keeps_its_soft_distance():
+    out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'smoke'}, {'name': 'flash'}]},
+                     {'x/x.ptcl': {'emitters': [{'name': 'smoke', 'slots': [], 'soft': 0.005}, {'name': 'flash', 'slots': []}]}})
+    assert out['files']['x.ptcl'] == [{'name': 'smoke', 'soft': 0.005}, {'name': 'flash'}]

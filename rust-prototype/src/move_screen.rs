@@ -95,10 +95,38 @@ const DRAPE: usize = 24;
 /// way, every corner a finger over the ground under it (`height`). A flat veil through the Pokemon's feet lay under ground that rose,
 /// and there the standing veil's lower edge showed as a straight dark line. The corners in the world and the triangles.
 pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+    draped_to(floor, height, None)
+}
+
+/// `draped`, its far edge on the standing veil (`stands`: the camera's place, its forward and how deep that veil stands):
+/// the flat veil meets it in a straight line, ground that rises or falls meets it nearer or farther, and a veil cut at the
+/// flat one's length left a light strip short of it or lay twice as dark beyond it.
+pub(super) fn draped_to(floor: &Transform, height: &dyn Fn(f32, f32) -> f32, stands: Option<(Vec3, Vec3, f32)>) -> (Vec<[f32; 3]>, Vec<u32>) {
     let n = DRAPE + 1;
+    // How long each line along the veil is, in the flat veil's own length.
+    let reach: Vec<f32> = (0..n)
+        .map(|i| {
+            let Some((pos, forward, deep)) = stands else { return 1. };
+            let across = i as f32 / DRAPE as f32 - 0.5;
+            let (near, far) = (floor.transform_point(Vec3::new(across, -0.5, 0.)), floor.transform_point(Vec3::new(across, 0.5, 0.)));
+            let step = far - near;
+            let along = step.x * forward.x + step.z * forward.z;
+            if along.abs() < 1e-4 {
+                return 1.;
+            }
+            let mut share = 1.0_f32;
+            for _ in 0..6 {
+                let p = near + step * share;
+                let p = Vec3::new(p.x, height(p.x, p.z) + 0.02, p.z);
+                share = (share + (deep - (p - pos).dot(forward)) / along).clamp(0.1, 2.);
+            }
+            share
+        })
+        .collect();
     let at = (0..n * n)
         .map(|i| {
-            let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, (i / n) as f32 / DRAPE as f32 - 0.5, 0.));
+            let down = (i / n) as f32 / DRAPE as f32 * reach[i % n] - 0.5;
+            let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, down, 0.));
             [p.x, height(p.x, p.z) + 0.02, p.z]
         })
         .collect();
@@ -354,7 +382,7 @@ pub(super) fn update(
                         Some(lying) => {
                             // On the world the ground is not flat; the far stage's is the veil's own plane.
                             let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
-                            let _ = meshes.insert(&mesh.0, veil_mesh(draped(&lying, &height)));
+                            let _ = meshes.insert(&mesh.0, veil_mesh(draped_to(&lying, &height, Some((pos, rot * Vec3::NEG_Z, tint_at)))));
                             Transform::IDENTITY
                         }
                         None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
@@ -676,6 +704,22 @@ mod tests {
         for (i, local) in [(0, [-0.5, -0.5]), (DRAPE, [0.5, -0.5]), ((DRAPE + 1) * DRAPE, [-0.5, 0.5]), ((DRAPE + 1) * (DRAPE + 1) - 1, [0.5, 0.5])] {
             let c = lying.transform_point(Vec3::new(local[0], local[1], 0.));
             assert!((at[i][0] - c.x).abs() < 1e-3 && (at[i][2] - c.z).abs() < 1e-3, "corner {i}");
+        }
+    }
+
+    /// The dark back half that ended in a straight line on the ground: where the ground is not flat the veil of the ground
+    /// stopped short of the standing one (a light strip) or ran past it (twice as dark).
+    #[test]
+    fn the_veil_of_the_ground_ends_on_the_standing_one_over_ground_that_is_not_flat() {
+        let (pos, forward, reach) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.45, -0.89).normalize(), 12.);
+        let lying = tint_floor(pos, forward, reach, Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), 20.).unwrap();
+        for rise in [0.7, -0.7] {
+            let height = move |_: f32, z: f32| if z < 0. { rise } else { 0. };
+            let (at, _) = draped_to(&lying, &height, Some((pos, forward, reach)));
+            for p in &at[(DRAPE + 1) * DRAPE..] {
+                let deep = (Vec3::from(*p) - pos).dot(forward);
+                assert!((deep - reach).abs() < 0.05, "rise {rise}: the far edge lies {deep} deep, not {reach}");
+            }
         }
     }
 
