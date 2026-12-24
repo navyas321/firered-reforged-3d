@@ -59,12 +59,15 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
+ADDED = 0      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
     """What a place's record holds (its models are made again when it differs): the maker's number, its zone file, what the layers ask of
     it, and the number of each part of the maker it alone uses (0 adds nothing, so no record changes until a part is raised)."""
-    parts = [['rooms', ROOMS]] if ROOMS and zone.get('kind') == 'room' and not zone.get('source') else []
+    added = not zone.get('source')
+    parts = [['rooms', ROOMS]] if ROOMS and added and zone.get('kind') == 'room' else []
+    parts += [['added', ADDED]] if ADDED and added else []
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)

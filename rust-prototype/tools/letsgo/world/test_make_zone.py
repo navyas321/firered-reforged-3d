@@ -3205,3 +3205,11 @@ def test_a_change_of_the_made_walls_number_makes_only_added_rooms_again(monkeypa
     monkeypatch.setattr(make_zone, 'ROOMS', make_zone.ROOMS + 1)
     changed = [name for name, zone in zones.items() if make_zone.record_of(zone, []) != before[name]]
     assert changed == ['added'], changed
+
+
+def test_a_change_of_the_added_places_number_makes_only_the_places_lets_go_lacks_again(monkeypatch):
+    """A mend of the made ground or of an added place's dress costs the added places alone."""
+    zones = dict(added=dict(zone='added', kind='route', cells=['.']), theirs=dict(zone='theirs', kind='route', source=dict(pack='a/b')))
+    before = {name: make_zone.record_of(zone, []) for name, zone in zones.items()}
+    monkeypatch.setattr(make_zone, 'ADDED', make_zone.ADDED + 1)
+    assert [name for name, zone in zones.items() if make_zone.record_of(zone, []) != before[name]] == ['added']
