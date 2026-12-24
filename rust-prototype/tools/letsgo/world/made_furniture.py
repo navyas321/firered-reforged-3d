@@ -22,6 +22,10 @@ FROM = {0x81: ('t008r0101', 'shelf06'), 0x82: ('t008r0201', 'showcase_01'), 0x83
         0xA3: ('t003r0101', 'display_screen'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t007r0401', 'poster02'), 0xA0: ('r005r0101', 'machine05_01'),
         # signs (Center, Mart, Indigo Plateau's two): the notice board of Mt. Moon's mouth
         **{behavior: ('r004d0101', 'signboard_keiziban') for behavior in (0x87, 0x88, 0x91, 0x92)}}
+# FireRed's region map and boards are laid at their own size, on the middle of the cells they span, never shrunk to one: a board over one cell
+# is the notice board in the whiteboard's place.
+OWN_SIZE = frozenset((0x85, 0x8E, 0x93))
+NARROW = {0x8E: FROM[0x87], 0x93: FROM[0x87]}
 MADE_BY_RULE = {0x96: 'wall_phone',      # no Let's Go part is named a telephone
                 0x20: 'floor_switch', 0x66: 'floor_hole'}      # Victory Road's switches and a boulder's holes: walked floor, no furniture
 IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way
