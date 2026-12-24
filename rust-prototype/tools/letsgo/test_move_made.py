@@ -687,6 +687,42 @@ def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_wit
     assert [(s['do'], s['handle']) for s in wrote['move']['steps']] == [('model', 1)]
 
 
+def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
+    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
+    # (87) without those cards; the same made-up move under another number is held
+    number_of = {}
+
+    def read(data, number):
+        number_of['now'] = number
+        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0x8c', 'at': 1}] if number != 87 else [], 'steps': []}
+
+    def merge(move, records, manifest):
+        cards = [{'name': 'cloud', 'open_card': True}, {'name': 'spark'}] if number_of['now'] != 56 else [{'name': 'spark'}]
+        return {'format': made.FORMAT, 'move': move, 'files': {'a.ptcl': cards}}
+
+    monkeypatch.setattr(made.lg, 'read', read)
+    monkeypatch.setattr(made, 'merge', merge)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    monkeypatch.setattr(made.points, 'bake', lambda *a: None)
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    numbers = (56, 57, 63, 87)
+    for number in numbers:
+        (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
+    out = tmp_path / 'out'
+    manifest = {'particles': {}, 'models': {}, 'moves': {str(n): {} for n in numbers}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [56, 63, 87]
+    for number in (56, 63, 87):
+        wrote = json.loads((out / 'made' / ('%d.json' % number)).read_text())
+        shown = [(e['name'], e.get('draw')) for e in wrote['files']['a.ptcl']]
+        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else [('cloud', 'none'), ('spark', None)])
+
+
+def test_a_stood_in_move_drops_only_what_is_named_for_it():
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125, 152)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+                                                                        125: ('glint',), 152: ('glint',)}
+
+
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
     # lost in the white light behind it. A plain effect model (a light table only) is not held.

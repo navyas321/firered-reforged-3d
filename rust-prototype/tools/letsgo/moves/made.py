@@ -552,9 +552,17 @@ def glint_part(models, held, materials):
     return False
 
 
-# Moves drawn with a stand-in though a part of theirs is not read (the owner's yes): 'black', the part that names a black colour and
-# no picture is left out; 'glint', a part with a highlight table is drawn without it (its picture, colour and edge light).
-STAND_INS = {159: ('black', 'glint')}      # SHARPEN: D-1683, "3. Draw"
+# Moves drawn with a stand-in though a part of theirs is not read (the owner's yes); the rest is the game's own file. A move's words:
+# 'black', the model part that names a black colour and no picture is left out; 'glint', a model part with a highlight table is drawn
+# without it (its picture, colour and edge light); 'open', the flat particles whose cards would show straight edges are left out;
+# '0x..', that timeline command, which has no name, is left out.
+STAND_INS = {6: ('glint',),             # PAY DAY
+             56: ('0x8c',),             # HYDRO PUMP
+             63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
+             87: ('open',),             # THUNDER: its background clouds
+             125: ('glint',),           # BONE CLUB
+             152: ('glint',),           # CRABHAMMER
+             159: ('black', 'glint')}   # SHARPEN
 
 
 def leave_out(move, models, names):
@@ -887,6 +895,12 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             print('  move not made:', number, type(e).__name__, e)
             continue
         stood = STAND_INS.get(number, ())
+        made['move']['unread'] = [u for u in made['move']['unread'] if u['code'] not in stood]
+        if 'open' in stood:         # drawn as nothing, its place kept: a child names its parent by place
+            for emitters in made['files'].values():
+                for e in emitters:
+                    if e.pop('open_card', False):
+                        e['draw'] = 'none'
         if 'black' in stood:
             leave_out(made['move'], made['models'], [n for n in made['models']
                                                      if black_part({n: made['models'][n]}, manifest.get('models', {}), lambda source: materials_of(waza, source))])

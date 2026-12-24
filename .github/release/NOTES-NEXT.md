@@ -34,6 +34,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 
 **Game**
 
+- HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY, BONE CLUB and CRABHAMMER play as in Let's Go.
 - A move that darkens the scene darkens the ground evenly, without a straight dark line across the screen.
 - SHARPEN shows Let's Go's own cube and glints.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
