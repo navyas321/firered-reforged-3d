@@ -1,4 +1,5 @@
 import json
+import math
 import struct
 
 import import_letsgo_trade as trade
@@ -98,14 +99,18 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
     (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
     lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
     seen = []
-    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=lambda *a: seen.append(a))
+    read = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=lambda *a: seen.append(a),
+                           read_path=lambda motion, pack: read.append((motion, pack)) or [[1.0, 0.0, 2.0, 0.0, 1]])
     archive = tmp_path / 'romfs' / 'bin' / 'archive'
     assert got['models'] == ['ev0330_tr0001', 'ev0330_pm0033']     # the partner is left out: FireRed's player has none
     assert [(a[0], a[1], a[2]) for a in seen] == [
         (str(archive / 'chara' / 'data' / 'tr' / 'tr0001_00_hero.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
          str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
-        (str(archive / 'pokemon' / 'pm0033_00.gfpak'), str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'),
-         str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
+        # FireRed's CLEFAIRY stands where Let's Go moves NIDORINO, with its own motions
+        (str(archive / 'pokemon' / 'pm0035_00.gfpak'), None, str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
+    assert read == [(str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'), str(archive / 'pokemon' / 'pm0033_00.gfpak'))]
+    assert got['paths'] == {'ev0330_pm0033.gfbanmcfg': [[1.0, 0.0, 2.0, 0.0, 1]]}
 
 
 def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_path):
@@ -149,3 +154,12 @@ def test_an_emitter_wears_a_picture_that_lies_in_another_effects_file(tmp_path, 
                         {(0, 'light'): {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}})
     slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'), 'shared')
     assert asked == ['shared'] and trade.with_pictures([{'name': 'light'}], slots)[0]['picture'] == {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}
+
+
+def test_the_path_one_pokemon_is_moved_on_is_read_frame_by_frame_for_another_to_walk():
+    # standing 1 m up, coming down while it walks along -z (turned about), then still; the last key sends it off: not walked
+    keys = [(0, [100.0, 46.0, 200.0]), (1, [100.0, 10.0, 190.0]), (2, [100.0, 10.0, 190.0]), (3, [0.0, 10.0, 0.0])]
+    turn = [(0, [0.0, 0.0, 0.0, 1.0])]
+    motion = dict(frames=4, fps=60, bones={'Waist': dict(trans=keys, rot=turn)})
+    got = trade.path_of(motion, 10.0, (0.0, 0.0, 0.0, 1.0))
+    assert [[round(abs(v), 3) for v in f] for f in got] == [[1.0, 0.36, 2.0, round(math.pi, 3), 0], [1.0, 0.0, 1.9, round(math.pi, 3), 1], [1.0, 0.0, 1.9, round(math.pi, 3), 0]]

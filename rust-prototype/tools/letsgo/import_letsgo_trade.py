@@ -16,6 +16,7 @@ part naming the same frames. The camera files' tracks are the animation tracks o
 import bisect
 import hashlib
 import json
+import math
 import os
 import re
 import struct
@@ -219,14 +220,77 @@ def with_pictures(emitters, slots):
 # entry: FireRed's player has no partner beside him here.
 ACTORS = {'tr0001': 'chara/data/tr/tr0001_00_hero', 'tr0002': 'chara/data/tr/tr0002_00_heroine',
           'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00'}
+# FireRed's Pokemon is CLEFAIRY: it takes the path Let's Go's NIDORINO is moved on, with its own motions (their bones differ).
+STANDS = {'pm0033': 'pokemon/pm0035_00'}
+
+
+def path_of(motion, rest, bind):
+    """[[x, y, z, yaw, walking]] a frame, in metres and radians: where a motion carries a Pokemon's Waist (`rest`: its height when
+    standing, `bind`: its turn then), how high above that it is, the way it faces and whether it goes along. A jump of over 2 m in
+    a frame ends it (the motion's last key puts the model back at the room's origin)."""
+    waist = motion['bones']['Waist']
+
+    def at(keys, frame):
+        before = keys[0]
+        for f, v in keys:
+            if f > frame:
+                u = (frame - before[0]) / max(1e-9, f - before[0])
+                return [a + (b - a) * u for a, b in zip(before[1], v)]
+            before = (f, v)
+        return before[1]
+
+    out, last = [], None
+    for frame in range(motion['frames']):
+        x, y, z = at(waist['trans'], frame)
+        if last and math.hypot(x - last[0], z - last[1]) > 200:
+            break
+        ax, ay, az, aw = at(waist['rot'], frame)
+        n = math.sqrt(ax * ax + ay * ay + az * az + aw * aw) or 1.0
+        ax, ay, az, aw = ax / n, ay / n, az / n, aw / n
+        bx, by, bz, bw = -bind[0], -bind[1], -bind[2], bind[3]
+        qx = aw * bx + ax * bw + ay * bz - az * by
+        qy = aw * by - ax * bz + ay * bw + az * bx
+        qz = aw * bz + ax * by - ay * bx + az * bw
+        qw = aw * bw - ax * bx - ay * by - az * bz
+        # the way the turn from the standing pose points +Z, about turned (read: it is the way the Pokemon walks)
+        yaw = math.atan2(-2 * (qx * qz + qw * qy), -(1 - 2 * (qx * qx + qy * qy)))
+        walking = int(bool(last) and math.hypot(x - last[0], z - last[1]) > 0.5)
+        out.append([x / 100, max(0.0, y - rest) / 100, z / 100, yaw, walking])
+        last = (x, z)
+    return out
+
+
+def nidorino_path(motion, pack):
+    """`path_of` the scene's motion file for the Pokemon whose pack that motion was made for."""
+    import char2glb
+    import gfbanm
+    import gfbmdl
+    import gfpak
+    model = next(gfbmdl.load(d) for _, d in gfpak.read(pack) if d[:4] == b'\x20\x00\x00\x00')
+    waist = next(b for b in model['bones'] if b['name'] == 'Waist')
+    with open(motion, 'rb') as f:
+        return path_of(gfbanm.load(f.read()), waist['trans'][1], char2glb.quat_xyz(*waist['rot']))
+
+
+def stand_clips(named):
+    """A Pokemon's standing and walking motions, in that order (the screen asks for them by place: 0 and 1)."""
+    from import_letsgo_pokemon import clips_from_named
+    clips = clips_from_named(named)
+    return {'Idle': clips['FieldIdle'] or clips['Idle'], 'Walk': clips['Walk']}
 
 
 def actor(pack, motion, out_path):
-    """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb."""
+    """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb; with
+    no motion, its own standing and walking ones."""
     import char2glb
     import gfbanm
-    with open(motion, 'rb') as f:
-        clips = {'Play': gfbanm.load(f.read())}
+    if motion is None:
+        import anim_names
+        import gfpak
+        clips = stand_clips(anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack)))
+    else:
+        with open(motion, 'rb') as f:
+            clips = {'Play': gfbanm.load(f.read())}
     return char2glb.convert(pack, out_path, clips=clips)
 
 
@@ -242,12 +306,13 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
     return {s['cue']: s['waves'] for s in steps if s.get('waves')}
 
 
-def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None):
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
     motion (models/<motion's name>.glb)."""
     convert_model = convert_model or convert
     convert_actor = convert_actor or actor
+    read_path = read_path or nidorino_path
     if read_particles is None:
         from moves import lg_particles
         read_particles = lg_particles.read
@@ -257,7 +322,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))
     manifest = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(lens)), os.path.basename(lens)[:-len('.gfbcama')]))
-    manifest['files'], manifest['models'] = {}, []
+    manifest['files'], manifest['models'], manifest['paths'] = {}, [], {}
     for p in paths:
         model = re.fullmatch(r'(.+)/([^/]+)/model/([^/]+)\.gfbmdl', p)
         if p.endswith('.ptcl'):
@@ -280,7 +345,11 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             # the two players have one motion for each partner; Pikachu's (_p) is taken, as its camera is
             motion = os.path.join(anime, clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm'))
             os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
-            convert_actor(os.path.join(romfs, 'bin', 'archive', *ACTORS[who].split('/')) + '.gfpak', motion, os.path.join(out_dir, 'models', clip + '.glb'))
+            pack = os.path.join(romfs, 'bin', 'archive', *ACTORS[who].split('/')) + '.gfpak'
+            if who in STANDS:
+                manifest['paths'][clip + '.gfbanmcfg'] = read_path(motion, pack)
+                pack, motion = os.path.join(romfs, 'bin', 'archive', *STANDS[who].split('/')) + '.gfpak', None
+            convert_actor(pack, motion, os.path.join(out_dir, 'models', clip + '.glb'))
             manifest['models'].append(clip)
     manifest['waves'] = cell_waves(romfs, out_dir, manifest['cues'], sounds)
     os.makedirs(out_dir, exist_ok=True)
