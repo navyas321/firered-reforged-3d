@@ -1932,7 +1932,7 @@ def test_firered_s_computer_is_the_centers_pc_on_its_desk_at_their_own_size():
     zone = {'zone': 'made', 'cells': ['###', '#.#', '...'], 'heights': [[50] * 3] * 3}
     for asked in [('act', {'cell': [1, 0], 'behavior': 0x83})], [('pc', [1, 0])]:
         out, files = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
-        assert [(p['model'], p['at'], p['scale']) for p in out] == [('computer', [1.5, 0.5, 0.5], [1, 1, 1])]
+        assert [(p['model'], p['at'], p['scale']) for p in out] == [('computer', [1.88, 0.5, 0.5], [1, 1, 1])]
         assert {'computer', 'pictures/screen.png'} <= set(files)
 
 
@@ -1948,7 +1948,7 @@ def test_a_computer_stands_clear_of_the_counter_beside_it():
     def lay(left, right):
         return [(p['at'], p['scale']) for p in make_zone.computer(Fake(), 12, 4, 0.0, 0, (left, right))[0]]
 
-    assert lay(9.0, 16.0) == [([12.5, 0.0, 4.5], [1, 1, 1])]                     # free on both sides
+    assert lay(9.0, 16.0) == [([12.88, 0.0, 4.5], [1, 1, 1])]                    # free: it lies over its cell and the next
     assert lay(12.43, 15.0) == [([13.31, 0.0, 4.5], [1, 1, 1])]                  # Viridian's counter reaches 12.43
     assert lay(9.0, 13.0) == [([12.12, 0.0, 4.5], [1, 1, 1])]
     assert lay(12.43, 13.0) == [([13.31, 0.0, 4.5], [1, 1, 1])]                  # no room: clear of the counter first
@@ -3864,3 +3864,15 @@ def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_ce
     asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
     out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
     assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]
+
+
+def test_the_cell_under_the_computer_is_shut_with_nothing_more_drawn():
+    """The desk is what stands there: no wall block beside it."""
+    class Fake:
+        made = {}
+
+        def __getattr__(self, name):
+            raise AssertionError('something is made on the cell: ' + name)
+
+    zone = {'zone': 'made', 'kind': 'room', 'cells': ['..'], 'heights': [[0, 0]]}
+    assert make_zone.made_blocked([{'cell': [1, 0], 'what': 'under the computer'}], zone, Fake(), print) == ([], set())

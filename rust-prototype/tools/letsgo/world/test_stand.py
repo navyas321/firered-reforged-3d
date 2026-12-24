@@ -82,7 +82,7 @@ def test_a_pc_is_the_computer_of_a_room_of_let_s_go_s_and_a_tree_row_stands_noth
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['center', 'r025r0101']
     pieces = {zone: json.loads((world / 'models' / (zone + '.json')).read_text())['pieces'] for zone in ('center', 'r025r0101') if (world / 'models' / (zone + '.json')).is_file()}
     (pc,) = pieces['center']
-    assert (pc['at'], pc['scale']) == ([0.5, 0.5, 1.5], [1, 1, 1])
+    assert (pc['at'], pc['scale']) == ([1.0, 0.5, 1.5], [1, 1, 1])
     j, _ = read((world / pc['model']).read_bytes())
     assert [n['name'] for n in j['nodes']] == ['pc01_1', 'bm_desk02_1']      # not the bed beside them
 
