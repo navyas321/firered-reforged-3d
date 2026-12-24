@@ -937,6 +937,12 @@ fn main() {
             persistence.notice = Some((line, 10.));
         }
     }
+    // A Setup that stopped while it made the maps: the game starts on FireRed's own places, and says so at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::maps_unfinished(std::env::var_os(firered_native_prototype::world_zone::SETTING), &asset_root) {
+            persistence.notice = Some((line, 600.));
+        }
+    }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
         if let Some(line) = imports::still_missing(&asset_root) {
