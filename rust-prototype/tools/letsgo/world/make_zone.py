@@ -207,6 +207,17 @@ def soft_card(path):
     return drawn > 0 and sum(counts[250:]) * 5 < drawn
 
 
+def shade_picture(path):
+    """Whether a picture is a shade: black wherever it draws, its alpha saying how dark (the Viridian gym's gradient of darkness)."""
+    if not os.path.exists(path):
+        return False
+    from PIL import Image
+    with Image.open(path) as im:
+        rgba = im.convert('RGBA')
+    soft = sum(rgba.getchannel('A').histogram()[1:250]) > 0
+    return soft and all(high <= 2 for _, high in rgba.convert('RGB').getextrema())
+
+
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
 
 
@@ -689,7 +700,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg.update(blend='add', blend5=False, no_cast=1)
             out['alphaMode'] = 'BLEND'
         elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
-                       and soft_card(os.path.join(pictures.texdir, first + '.png'))):
+                       and (soft_card(os.path.join(pictures.texdir, first + '.png')) or shade_picture(os.path.join(pictures.texdir, first + '.png')))):
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'

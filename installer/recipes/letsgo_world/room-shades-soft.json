@@ -1,0 +1,9 @@
+{
+ "id": "room-shades-soft",
+ "areas": [
+  "t002gym01"
+ ],
+ "changes": "Shades laid over a room are soft, no longer black blocks",
+ "gains": "No black blocks over the player in the Viridian Gym",
+ "at": "2.0.2"
+}
