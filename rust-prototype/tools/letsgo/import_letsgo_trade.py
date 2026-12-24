@@ -187,15 +187,21 @@ def cell_manifest(seq, lens):
                 camera={k: lens[k] for k in ('position', 'rotation', 'fov', 'near', 'far')}, **listed)
 
 
-def slots_of(data, out_dir):
-    """Each emitter of a particle file's bytes with its picture slots, the pictures saved in `out_dir`."""
+def slots_of(data, out_dir, shared=None):
+    """Each emitter of a particle file's bytes with its picture slots, the pictures saved in `out_dir`; one whose picture lies
+    in another effect's file is given it from the files under `shared`."""
     import import_letsgo_effects as fx
     import lg_particle
     read = lg_particle.read(data)
     wanted = {(s['picture'], fx.form_of(s)) for e in read['emitters'] for s in e['slots']}
     os.makedirs(out_dir, exist_ok=True)
     files = fx.export_pictures(data, read, wanted, out_dir, {}, {}) if wanted and read['bntx'] else {}
-    return [dict(name=e['name'], slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
+    out = [dict(name=e['name'], slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
+    if shared:
+        from moves import made
+        for (i, _name), worn in made.give_borrowed(None, data, os.path.dirname(out_dir), {}, folder=shared).items():
+            out[i]['slots'].insert(0, dict(file=os.path.splitext(os.path.basename(worn['file']))[0], across=worn['across'], down=worn['down'], frames=worn['frames']))
+    return out
 
 
 def with_pictures(emitters, slots):
@@ -236,7 +242,7 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
     return {s['cue']: s['waves'] for s in steps if s.get('waves')}
 
 
-def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=slots_of, convert_model=None, convert_actor=None, sounds=None):
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
     motion (models/<motion's name>.glb)."""
@@ -246,6 +252,7 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
         from moves import lg_particles
         read_particles = lg_particles.read
     demo = os.path.join(romfs, DEMO)
+    read_slots = read_slots or (lambda data, out: slots_of(data, out, os.path.join(demo, 'res', 'effect')))
     seq = open(os.path.join(demo, CELL), 'rb').read()
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))

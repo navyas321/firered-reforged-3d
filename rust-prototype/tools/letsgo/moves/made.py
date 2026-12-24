@@ -137,16 +137,16 @@ def holders(folder, ids):
     return found
 
 
-def give_borrowed(waza, data, out_dir, infos):
+def give_borrowed(waza, data, out_dir, infos, folder=None):
     """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
-    them is added to `infos` {picture name: its row}."""
+    them is added to `infos` {picture name: its row}. `folder`: where the other files lie, else the moves' own."""
     import import_letsgo_effects as effects
     own = lg_particle.read(data)
     ids = {i for e in own['emitters'] for _k, i in e.get('unnamed', ())}
     if not ids:
         return {}
     held, rows = {}, {}
-    for i, (path, picture) in holders(os.path.join(waza, 'particle'), ids).items():
+    for i, (path, picture) in holders(folder or os.path.join(waza, 'particle'), ids).items():
         with open(path, 'rb') as f:
             other = f.read()
         reading = lg_particle.read(other)

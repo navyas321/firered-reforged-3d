@@ -138,3 +138,14 @@ def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_pa
     got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, sounds=(Banks(), decode))
     assert [c[1] for c in got['cues']] == ['Play_keys', 'Play_nothing']
     assert got['waves'] == {'Play_keys': ['made/sounds/lg-7.wav']} and (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').is_file()
+
+
+def test_an_emitter_wears_a_picture_that_lies_in_another_effects_file(tmp_path, monkeypatch):
+    import lg_particle
+    from moves import made
+    monkeypatch.setattr(lg_particle, 'read', lambda data: {'emitters': [{'name': 'light', 'slots': []}], 'pictures': {}, 'bntx': None})
+    asked = []
+    monkeypatch.setattr(made, 'give_borrowed', lambda waza, data, out, infos, folder=None: asked.append(folder) or
+                        {(0, 'light'): {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}})
+    slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'), 'shared')
+    assert asked == ['shared'] and trade.with_pictures([{'name': 'light'}], slots)[0]['picture'] == {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}
