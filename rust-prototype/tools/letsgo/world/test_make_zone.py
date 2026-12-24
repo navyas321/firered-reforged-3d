@@ -3184,3 +3184,14 @@ def test_places_made_side_by_side_are_the_same_files_as_one_by_one(tmp_path, mon
         assert ticks == [(i + 1, 6) for i in range(6)]
         got.append((sorted(made), sorted(said), {str(p.relative_to(world)): p.read_bytes() for p in sorted(world.rglob('*')) if p.is_file()}))
     assert len(got[0][0]) == 6 and got[0] == got[1]
+
+
+def test_a_shut_cell_deep_inside_a_room_stands_as_a_block_and_the_rooms_outside_stays_bare():
+    """The Rocket Warehouse's black strips: a shut cell with no floor beside it, inside the room, took no piece at all. It stands as the
+    wall's block; the shut cells of the room's outline that nothing touches stay bare."""
+    cells = ['########', '#......#', '#.###..#', '#.###..#', '#.###..#', '#......#', '########', '########']
+    zone = dict(zone='z', kind='room', cells=cells, width=8, height=8)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    blocks = {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == 'wall.glb'}
+    assert (3, 3) in blocks, 'the middle of a thick wall'
+    assert not any(y == 7 for x, y in blocks), 'past the walls'
