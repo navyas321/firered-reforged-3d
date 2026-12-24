@@ -7311,7 +7311,7 @@ pub(super) fn animate(
     // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
-    let row = firered_native_prototype::riding::view_of(&s.game.map, made);
+    let row = firered_native_prototype::riding::view_on(&s.game.map, made, s.world.map(&s.game.map).map_type == "MAP_TYPE_UNDERGROUND");
     // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
     let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
     let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);

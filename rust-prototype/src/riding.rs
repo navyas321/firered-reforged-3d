@@ -203,8 +203,10 @@ const IN_A_GYM: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 8.
 /// Rocket Hideout's and Silph Co.'s floors, measured from five of Let's Go's own pictures of them (floor grid and wall uprights: 48
 /// degrees, within 2; 9 cells, within 1; the usual lens).
 const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE, measured: true };
+/// A cave, from Let's Go's own two pictures of Mt. Moon (45 and 47 degrees, 11 cells) and a photograph of one in play (40 to 47).
+const IN_A_CAVE: View = View { pitch: 46. * std::f32::consts::PI / 180., boom: 11., fov: CAMERA_FOV_MADE, measured: true };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (the forest
-/// measures as out of doors; the caves' reading is weak and has no row yet).
+/// measures as out of doors).
 const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("cerulean_gym", View { pitch: 34.5 * std::f32::consts::PI / 180., boom: 11.4, fov: CAMERA_FOV_MADE, measured: true }), ("vermilion_gym", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
@@ -223,8 +225,8 @@ pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
 }
 /// `view_of`, for a place that may be a cave (`underground`: its map is MAP_TYPE_UNDERGROUND).
 pub fn view_on(place: &str, made: Option<bool>, underground: bool) -> Option<View> {
-    let _ = underground;
-    view_of(place, made)
+    let row = view_of(place, made);
+    if underground && row == Some(OUT_OF_DOORS) { Some(IN_A_CAVE) } else { row }
 }
 /// The angle the camera looks down at, the player's own being `pitch`; `view`: None on the old maps.
 pub fn camera_pitch(pitch: f32, view: Option<View>) -> f32 {
