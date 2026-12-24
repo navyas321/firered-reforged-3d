@@ -643,6 +643,33 @@ fn settled(app: &mut App) -> bool {
     false
 }
 
+/// The item used as the BAG's USE uses it: the BICYCLE gets the player on or off; a rod is cast where the game lets it be.
+/// (The screens themselves are not opened: the rig has none of them.)
+fn used(app: &mut App, item: &str) -> Result<(), String> {
+    let state = &app.world().resource::<Session>().state;
+    let party = state.party.clone();
+    let session = app.world().resource::<Session>();
+    let id = *session.data.ids.get(item).ok_or_else(|| format!("no item {item}"))?;
+    if !session.state.bag.has(&session.data, id, 1) {
+        return Err(format!("{item} is not in the bag"));
+    }
+    let sim = app.world().resource::<Simulation>();
+    let place = format!("{} {},{}", sim.game.map, sim.game.position.0, sim.game.position.1);
+    if item != "ITEM_BICYCLE" {
+        return match crate::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, false) {
+            Some(crate::fishing_scene::RodUse::Cast(_)) => Ok(()),
+            _ => Err(format!("the rod is refused at {place}")),
+        };
+    }
+    let mut game = sim.game.clone();
+    crate::ride_field::answer(&mut game, &sim.world, &party, &session.data, &|_| None, crate::ride_field::Ask::Bicycle, "refused".into());
+    if game.dialogue.is_some() || game.mount.is_some() == sim.game.mount.is_some() {
+        return Err(format!("the BICYCLE is refused at {place}"));
+    }
+    app.world_mut().resource_mut::<Simulation>().game = game;
+    Ok(())
+}
+
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -686,7 +713,19 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
-            Line::Use(_) | Line::Save => {}
+            Line::Use(ref item) => {
+                if let Err(why) = used(&mut app, item) {
+                    return End::Failed(format!("line {}: {why}", number + 1));
+                }
+                settled(&mut app);
+            }
+            Line::Save => {
+                let state = &app.world().resource::<Session>().state;
+                let kept = serde_json::to_value(state).ok().and_then(|saved| serde_json::from_value::<firered_native_prototype::core::State>(saved).ok());
+                if !kept.is_some_and(|k| k.girl == state.girl && k.party.len() == state.party.len()) {
+                    return End::Failed(format!("line {}: the save does not come back as it was", number + 1));
+                }
+            }
         }
     }
     if !settled(&mut app) {
