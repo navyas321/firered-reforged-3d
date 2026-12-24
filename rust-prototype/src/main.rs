@@ -479,6 +479,22 @@ mod surfer_float_tests {
         assert_eq!(sc.afloat(true, "route23", 10., 95.), None, "no water drawn");
         assert!(near(sc.surface(true, "route23", 10., 95.), 1.37 + 0.6 - firered_native_prototype::swim::POOL_DEPTH), "a room's pool, as before");
     }
+    /// A made zone's height on a water cell is the water's surface (what one surfs on, where its sheet lies): a swimmer's water line is there,
+    /// not a room pool's depth under it (the Cerulean Gym's swimmer lay under her pool, only the top of her head out).
+    #[test]
+    fn a_swimmer_in_a_made_zone_floats_on_its_water_not_under_it() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut gym = world.map("cerulean_gym").clone();
+        let width = gym.width();
+        let wet = (0..gym.height()).flat_map(|z| (0..width).map(move |x| Cell(x as i32, z as i32))).find(|c| gym.water(*c)).unwrap();
+        gym.heights = vec![0.; width * gym.height()];
+        gym.heights[wet.1 as usize * width + wet.0 as usize] = -0.28;
+        let mut sc = models::Scenery::default();
+        sc.zones.insert("gym".into(), gym);
+        let (x, z) = (wet.0 as f32, wet.1 as f32);
+        assert!(near(sc.surface(true, "gym", x, z), -0.28), "the zone's water, not {}", sc.surface(true, "gym", x, z));
+        assert!(near(sc.surface(true, "gym", x + 0.4, z), -0.28), "the sheet is flat up to the cell's edge");
+    }
 }
 /// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
 const ROUTE1_START: Cell = Cell(12, 36);
@@ -935,6 +951,11 @@ fn main() {
     let film = intro_film_play::Film {
         allowed: !qa && !launcher_flag,
         pending: firered_native_prototype::intro_film::plays_at_start(qa, launcher_flag),
+        stills: args.iter().position(|a| a == "--film-stills").and_then(|i| Some(intro_film_play::Stills {
+            dir: args.get(i + 1)?.into(),
+            left: firered_native_prototype::intro_film::stills_asked(args.get(i + 2)?),
+            since: 0,
+        })),
         ..default()
     };
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
@@ -1454,7 +1475,7 @@ fn main() {
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
         .insert_resource(film)
-        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
+        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::stills.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(

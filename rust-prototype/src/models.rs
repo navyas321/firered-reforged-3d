@@ -1156,9 +1156,13 @@ impl Heights {
     }
 }
 impl Scenery {
-    /// The water's surface at a map-local position (C36: where a swimmer's water line is): the water the map draws there (`afloat`), else the
-    /// pool of a room, which lies below its walkways.
+    /// The water's surface at a map-local position (C36: where a swimmer's water line is): in a made zone the height of the water cell itself
+    /// (what one surfs on, where its sheet lies); else the water the map draws there (`afloat`), else the pool of a room, which lies below its
+    /// walkways.
     pub fn surface(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
+        if let Some(level) = self.zones.get(map).and_then(|m| firered_native_prototype::world_zone::height_at(m, x.round(), z.round())) {
+            return level;
+        }
         self.afloat(enabled, map, x, z).unwrap_or_else(|| self.ground(enabled, map, x, z) - firered_native_prototype::swim::POOL_DEPTH)
     }
     /// BUG-6d255100: the surface of the water the map draws at a map-local position, on the level its scene stands at: its pond's (S-17, the
