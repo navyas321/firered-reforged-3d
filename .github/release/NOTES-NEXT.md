@@ -55,7 +55,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - People walking out of a door or up to someone during a scene stay on the floor.
 - People in scenes walk round whoever stands in their way.
 - The rock barrier on Victory Road's first floor can no longer be walked round.
-- In Cerulean City the way east and to the house behind the fence stays shut until the story opens it.
+- In Cerulean City the ways east, south and into the yard stay shut by a barrier until you have the S.S. TICKET, and the guard stands in the way to Cerulean Cave.
 - Team Rocket's grunts in Saffron stand in the doorways they guard, and can no longer be walked round.
 - In Bill's cottage the two machines light up, open and pass the ball along again.
 
