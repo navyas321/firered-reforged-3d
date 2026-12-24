@@ -478,9 +478,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             println!("PROOF END {spec} | at {} {},{} | last script at {:?} | pending {:?}", sim.game.map, sim.game.position.0, sim.game.position.1, field.script_label, sim.game.pending_script);
             // (why a run went quiet with nothing said: who stands about him, which way he faces and what the script holds)
-            let about: Vec<String> = field.actors.actors.iter().filter(|a| a.present && (a.at.0 - sim.game.position.0).abs() + (a.at.1 - sim.game.position.1).abs() <= 3)
+            let near: Vec<String> = field.actors.actors.iter().filter(|a| a.present && (a.at.0 - sim.game.position.0).abs() + (a.at.1 - sim.game.position.1).abs() <= 3)
                 .map(|a| format!("{}:{} {},{}{}", a.object.local_id, a.object.graphics, a.at.0, a.at.1, if a.visible { "" } else { " unseen" })).collect();
-            println!("PROOF HELD {spec} | faces {},{} | about him {about:?} | active {} waiting {} | ended because {:?}", sim.game.facing.0, sim.game.facing.1, field.active(), field.waiting.is_some(), field.ended_because);
+            let named = about.split(" (").next().and_then(|h| h.split_once(": ")).map(|(_, n)| n);
+            let there: Vec<(u16, Cell, bool)> = field.actors.actors.iter().filter(|a| named.is_some_and(|n| a.object.script.ends_with(n))).map(|a| (a.object.local_id, a.at, a.present && a.visible)).collect();
+            println!("PROOF HELD {spec} | began at {},{} | the recipe's one {there:?} | faces {},{} | about him {near:?} | active {} waiting {} | ended because {:?}", stood_at.1.0, stood_at.1.1, sim.game.facing.0, sim.game.facing.1, field.active(), field.waiting.is_some(), field.ended_because);
             let hers = app.world().resource::<Field>().actor_data.maps.get("ssanne_exterior").and_then(|m| m.objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_SS_ANNE"));
             let gone = hers.map(|o| o.flag != 0 && app.world().resource::<Session>().state.events.flag_get(o.flag));
             if let Some(said) = ship_line(&app.world().resource::<Simulation>().game.map, sailed, gone) {
