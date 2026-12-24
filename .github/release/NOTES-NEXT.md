@@ -52,6 +52,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Water plants no longer hang over Route 24's bridge.
 - Holes in cave floors are dark openings, no longer framed squares.
 - Dirt roads have no straight-edged pale patches.
+- Paths meet the lawn as in Let's Go, without a pale stripe along them.
 - Celadon Gym has no brown box among its hedges.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
 - The Trainer Tower's lobby is made on every install.
