@@ -97,3 +97,11 @@ class RunOrdered(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_a_unit_of_the_world_is_reserved_its_own_peak_on_a_first_install():
+    """Every running unit was reserved the largest peak seen (1.9 GB) where half of them hold under 1.25 GB, so fewer ran than memory held."""
+    import par
+    gate = par.MemoryGate('world')
+    small = gate.figure_for('world:gogo_play01')
+    assert small and small < 1.0e9 and gate.figure_for('world:altering_cave') > 1.6e9
