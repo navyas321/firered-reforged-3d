@@ -60,14 +60,28 @@ fn log_drawn(w: &mut bevy::ecs::world::World, shot: &str, at: Vec3) {
         .filter(|(_, t, seen)| seen.get() && (t.translation() - at).xz().abs().max_element() <= 3.)
         .map(|(e, t, _)| (e, t.translation())).collect();
     for (mut e, p) in found {
-        let (mut names, mut key) = (Vec::new(), None);
+        let (mut names, mut key, mut stood) = (Vec::new(), None, None);
         loop {
             names.extend(w.get::<Name>(e).map(|n| n.to_string()));
             key = key.or_else(|| w.get::<super::models::Character>(e).map(|c| c.key.clone()));
+            stood = stood.or_else(|| w.get::<super::models::Character>(e).map(|c| c.stood_for()));
             let Some(up) = w.get::<ChildOf>(e) else { break };
             e = up.parent();
         }
-        eprintln!("world shots: {shot}: drawn {:.2},{:.2},{:.2} character {} | {}", p.x, p.y, p.z, key.as_deref().unwrap_or("-"), names.join(" < "));
+        let who = stood.map(|(what, id)| {
+            let actor = id.and_then(|id| w.get_resource::<super::field_screen::Field>().and_then(|f| f.actors.actors.iter().find(|a| a.object.local_id == id)));
+            drawn_who(what, id, actor.map(|a| (a.object.graphics.as_str(), a.object.script.as_str(), (a.at.0, a.at.1))))
+        });
+        eprintln!("world shots: {shot}: drawn {:.2},{:.2},{:.2} character {} | {} | {}", p.x, p.y, p.z, key.as_deref().unwrap_or("-"), names.join(" < "), who.as_deref().unwrap_or("-"));
+    }
+}
+
+/// Whose a drawn model is: what it was stood for and, for a person, the actor of this map that bears his id (none: nobody of this map does).
+fn drawn_who(what: &str, id: Option<u16>, actor: Option<(&str, &str, (i32, i32))>) -> String {
+    match (id, actor) {
+        (Some(id), Some((graphics, script, (x, z)))) => format!("{what} {id} {graphics} {script} at {x},{z}"),
+        (Some(id), None) => format!("{what} {id}, no actor of this map"),
+        _ => what.to_string(),
     }
 }
 
@@ -818,6 +832,14 @@ mod tests {
     }
 
     /// A row with no pitch is taken as play sees the place; one that names a pitch of its own, or a boom, says so in its picture's name.
+    /// The drawn log names whose a model is, down to the script that stands him.
+    #[test]
+    fn the_drawn_log_names_whose_a_model_is() {
+        assert_eq!(super::drawn_who("person", Some(3), Some(("OBJ_EVENT_GFX_BIKER", "Made_Script", (47, 7)))), "person 3 OBJ_EVENT_GFX_BIKER Made_Script at 47,7");
+        assert_eq!(super::drawn_who("person", Some(3), None), "person 3, no actor of this map");
+        assert_eq!(super::drawn_who("warm", None, None), "warm");
+    }
+
     #[test]
     fn a_row_that_names_the_view_says_so_in_its_picture_s_name() {
         let row = |name: &str, more: &str| format!(r#"{{"name": "{name}", "map": "pallet", "x": 5, "z": 5, "look": 0{more}}}"#);

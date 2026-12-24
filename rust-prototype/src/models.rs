@@ -4158,6 +4158,22 @@ pub(super) fn follower_ball(
 }
 
 impl Character {
+    /// What this model was stood for, and the person's local id where it is a person of the field (the drawn log).
+    pub(super) fn stood_for(&self) -> (&'static str, Option<u16>) {
+        match self.role {
+            Role::Player => ("player", None),
+            Role::FieldMove => ("field move", None),
+            Role::Npc(id) => ("person", Some(id)),
+            Role::Battle(_) => ("battle", None),
+            Role::Wild(_) => ("wild", None),
+            Role::Trainer(_) => ("trainer", None),
+            Role::Follower => ("follower", None),
+            Role::Warm => ("warm", None),
+            Role::Mount => ("mount", None),
+            Role::Sheet | Role::SheetField => ("sheet", None),
+            _ => ("other", None),
+        }
+    }
     pub(super) fn new(key: &str, role: Role) -> Self {
         Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
