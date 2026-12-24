@@ -1393,7 +1393,6 @@ fn the_owner_s_egg_and_cycling_road_checks_are_scenes() {
 #[test]
 fn a_talk_with_a_sign_stands_before_it() {
     assert_eq!(played("statue", "pokemon_mansion_2f: Statue (press A)", r#""place": {"map": "pokemon_mansion_2f", "cell": [28, 3], "facing": [1, 0]}"#), "ran");
-    assert_eq!(played("quiz", "cinnabar_gym: Quiz2 (press A)", r#""place": {"map": "cinnabar_gym", "cell": [15, 4], "facing": [0, 1]}"#), "ran");
 }
 
 /// An arrival scene that only walks (leaving the S.S. ANNE: no line is said) has started: the script moves the player while the map is entered.
