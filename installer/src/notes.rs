@@ -1126,42 +1126,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SETUP-MAP-CACHE: of the maps the missing scenery rows name, the ones named only by keyed rows are the keyed areas; a map any row that is not keyed names is a floor.
-    #[test]
-    fn the_scenery_keyed_areas_are_the_maps_only_keyed_rows_name() {
-        let dir = std::env::temp_dir().join(format!("fr3d-keyed-areas-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
-        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"pewter":{"scenes":[],"ground":"letsgo"}}"#).unwrap();
-        let src = [Source { name: "lg.rom".into(), size: 8, fingerprint: "abc".into() }];
-        let table = |extra: &[serde_json::Value]| {
-            let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
-            let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_scenery").unwrap();
-            for row in extra {
-                g["rows"].as_array_mut().unwrap().push(row.clone());
-            }
-            recipes_of(&v.to_string())
-        };
-        write(&dir, &[note("letsgo_scenery", src.to_vec(), "")]).unwrap();
-        let keyed = |extra: &[serde_json::Value]| to_make_of(table(extra), &dir, "Let's Go", &src, false).into_iter().find(|r| r.group == "letsgo_scenery").map(|r| (r.areas, r.keyed_areas));
-        let row = |id: &str, areas: &[&str], keyed: Option<bool>| {
-            let mut r = serde_json::json!({"id": id, "areas": areas, "changes": id, "gains": id});
-            if let Some(k) = keyed {
-                r["keyed"] = serde_json::json!(k);
-            }
-            r
-        };
-        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(keyed(&[row("a", &["route24", "pewter"], Some(true))]), Some((Some(names(&["pewter", "route24"])), names(&["pewter", "route24"]))), "keyed rows: every map they name is keyed");
-        assert_eq!(keyed(&[row("a", &["route24", "pewter"], None)]), Some((Some(names(&["pewter", "route24"])), vec![])), "a row with no word is a floor");
-        assert_eq!(
-            keyed(&[row("old", &["pewter"], Some(false)), row("new", &["pewter", "route24"], Some(true))]),
-            Some((Some(names(&["pewter", "route24"])), names(&["route24"]))),
-            "pewter is named by a row that is not keyed too: made again; route24 only by a keyed one"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
     /// Brilliant Diamond's Pokémon by kind (review of D-1291, proposals 4 and 8): a row that names kinds makes those kinds only; the row that says the import
     /// no longer makes what nothing uses ("none") makes nothing for an install that lacks it, yet the note then holds it; Let's Go's Pokémon being

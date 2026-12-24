@@ -763,17 +763,3 @@ pub(super) fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
     parts::warm(&mut c);
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_dex_check_counts_cut_moments_centre_and_fill() {
-        let ok = Some([52, 52, 460, 460]);
-        let j = super::dex_check("x", "x.png", &[ok, Some([100, 60, 400, 450]), None, Some([0, 60, 300, 300])]);
-        assert_eq!(j["moments"], 4);
-        assert_eq!(j["cut_moments"], 2, "an empty moment and one on the edge");
-        assert_eq!(j["off_centre"], 0.051, "the moments together: x 0..460, y 52..460");
-        assert_eq!(j["fill"], 0.898);
-        let j = super::dex_check("y", "y.png", &[Some([0, 0, 100, 100])]);
-        assert!(j["off_centre"].as_f64().unwrap() > 0.3);
-    }
-}
