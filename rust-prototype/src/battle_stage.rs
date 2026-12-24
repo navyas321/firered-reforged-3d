@@ -880,8 +880,8 @@ pub(super) fn update(
     server: Res<AssetServer>,
 ) {
     // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
-    // (nor behind the intro film's two once the sky there has begun to turn white)
-    let versus = screen.active && (director.player.view == Some(super::battle_director::View::Versus) || screen.film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) > 0.));
+    // (nor behind the intro film's two once the sky there has turned white)
+    let versus = screen.active && (director.player.view == Some(super::battle_director::View::Versus) || screen.film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) >= 1.));
     for mut visibility in &mut part_vis {
         let want = if versus { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != want {

@@ -242,6 +242,11 @@ pub(super) fn fight(
     catalog: Option<Res<super::models::Catalog>>,
     mut sound: Option<ResMut<super::sound_device::SoundPlayer>>,
     mut before: Local<u32>,
+    mut c: Commands,
+    camera: Query<Entity, With<super::SceneCamera>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sky: Local<Option<(Entity, Handle<StandardMaterial>)>>,
 ) {
     // Without a stage no battle plays: the cry is the one thing of it left to sound.
     let now = film.frame().unwrap_or(0);
@@ -256,6 +261,9 @@ pub(super) fn fight(
         if screen.film.is_some() {
             (screen.film, screen.active) = (None, false);
         }
+        if let Some((panel, _)) = sky.take() {
+            c.entity(panel).despawn();
+        }
         return;
     };
     if screen.film.is_none() {
@@ -268,6 +276,17 @@ pub(super) fn fight(
         }
     }
     screen.film = Some(frame);
+    // The white sky of the leap: a panel behind everything the stage holds, square to the camera.
+    if sky.is_none() {
+        if let Ok(eye) = camera.single() {
+            let material = materials.add(StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, ..default() });
+            let panel = c.spawn((Mesh3d(meshes.add(Rectangle::new(80., 50.))), MeshMaterial3d(material.clone()), Transform::from_xyz(0., 0., -30.), ChildOf(eye))).id();
+            *sky = Some((panel, material));
+        }
+    }
+    if let Some(mut material) = sky.as_ref().and_then(|(_, m)| materials.get_mut(m)) {
+        material.base_color = Color::WHITE.with_alpha(numbers::behind_white(frame));
+    }
     let Some(catalog) = catalog else { return };
     // FireRed's offsets are pixels of a 64 px sprite: n px is n/64 of the Pokemon's own height.
     let px = |b: usize| {
