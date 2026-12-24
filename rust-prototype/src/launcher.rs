@@ -817,7 +817,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         })
         .id();
     if l.film {
-        c.entity(root).insert(Visibility::Hidden);
+        c.entity(root).try_insert(Visibility::Hidden);
     }
     l.root = Some(root);
 }

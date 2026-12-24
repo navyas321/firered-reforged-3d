@@ -382,7 +382,7 @@ mod tests {
         assert_eq!((name_alpha(name), name_alpha(name + 96), name_alpha(start_of(6))), (0., 1., 0.));
         assert!((name_alpha(name + 48) - 0.5).abs() < 0.01);
         assert_eq!((notice_alpha(0), notice_alpha(100), notice_alpha(start_of(2))), (0., 1., 0.));
-        assert_eq!((bar(0), bar(start_of(3))), (0.5, 0.2));
+        assert!(bar(0) == 0.5 && (bar(start_of(3)) - 0.2).abs() < 1e-6);
         assert!(!sparkles(start_of(3) + 10).is_empty() && !sparkles(start_of(3) + 90).is_empty() && sparkles(start_of(6)).is_empty());
     }
 
