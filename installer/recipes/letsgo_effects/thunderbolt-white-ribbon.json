@@ -1,0 +1,7 @@
+{
+  "id": "thunderbolt-white-ribbon",
+  "areas": "all",
+  "changes": "A move's effect with two colours is drawn in both, also where its picture is stored as it is",
+  "gains": "THUNDERBOLT's bolt yellow with a white core, and ten more moves in their own two colours",
+  "at": "2.0.2"
+}
