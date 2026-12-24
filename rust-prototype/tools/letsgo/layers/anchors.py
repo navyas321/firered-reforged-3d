@@ -403,7 +403,7 @@ def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), 
     """One whose scene a step box starts stands by that box, the offset FireRed gives him, on a walked cell (BUG-4496652c: Pewter's gym
     guide spoke from 50 cells away); Let's Go's own person spots are for the others. Moves `cells`; -> the events moved."""
     boxes = [tuple(c["at"]) for c in place.get("coords", []) if "trigger:%d,%d" % tuple(c["at"]) in cells]
-    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may be one
+    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] or "/wall/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
     under = furnished(furniture)
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     steps = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
@@ -514,7 +514,7 @@ def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep
     """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
     side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.
     Moves `cells`; -> the events moved."""
-    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may be one
+    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] or "/wall/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
     under = furnished(furniture) | {tuple(s["cell"]) for s in spots if str(s.get("pose", "")).startswith("chair")}  # a seat is for one who sits
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     if not floor:
