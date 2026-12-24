@@ -22,6 +22,7 @@ SETS = {'ruin_room': 'prefab_map/d07r0103', 'turnback': 'prefab_map/d17r0102', '
         'ruin_hall': 'prefab_map/d07r0101', 'icefall': 'prefab_map/d20r0102', 'spear_pillar': 'prefab_map/d05r0114', 'legend_room': 'prefab_map/d10r0502',
         'villa': 'fields/area014'}
 HOUSE = 'P_D_014_House_01'      # a Resort Area house: 4 squares wide from its mesh's x 0, 3 deep behind z 0, its door in the second square
+SNOWED = 'icefall_cave_'      # the places whose floor is snow (made_ice.snow_picture)
 PICTURE = ('_MainTex', '_LayerTex')      # a material's picture; Sinnoh's floors and walls bind only their second layer's
 
 
@@ -117,6 +118,8 @@ def tiled(zone, pieces, mesh_of):
                 if triangles and pictured(material) is not None:
                     worn[role] = material, repeat_of(surface, positions, triangles)
                     break
+    if zone.get('zone', '').startswith(SNOWED):      # FireRed draws its plain floor icy (no behaviour says so): snow made by rule, not the set's floor
+        worn['floor'] = dict(name='ice_snow', made_ice=True), made_ice.REPEAT
     for role in ('floor', 'wall'):
         if role not in worn:
             raise ValueError('no %s piece with a picture' % role)
@@ -155,7 +158,7 @@ def tiled(zone, pieces, mesh_of):
         ways = [(0, 0)] if flat else [(-0.2, 0), (0.2, 0)] if quad[0][0] == quad[1][0] else [(0, -0.2), (0, 0.2)]
         return any((math.floor(x + dx), math.floor(z + dz)) in drawn for dx, dz in ways)
     ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', *ice)]), ('ice', ice),
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', 'nose', *ice)]), ('ice', ice),
                         ('frost', [r for r in ('frost',) if r in shapes]), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
         if not roles:
             continue
@@ -188,7 +191,7 @@ def as_model(drawn, picture_of, folder):
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
     of = {m['name']: m for m, *_ in drawn}
     cropped = set()
-    ice, ice_settings, ice_pictures = made_ice.material()
+    ice, ice_settings, ice_pictures = made_ice.material(snow=True)
     if any(of[name].get('made_ice') for name in names):
         made_ice.saved(ice_pictures, folder)
     for name in names:
