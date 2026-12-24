@@ -455,7 +455,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 let rotation = mesh_turn(&emitter.draw, &s, turned);
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
-                    Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
+                    Transform { translation: Vec3::from(s.pos), rotation, scale: mesh_scale(&s) },
                 )
             }
             None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
@@ -612,6 +612,12 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
+/// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
+/// Brilliant Diamond's (`screen`) keeps the one size it was looked at with.
+fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
+    Vec3::splat(s.size[0])
+}
+
 /// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
 /// lies along its flight (which the camera has already turned, where it flies before the lens).
 fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
@@ -625,6 +631,19 @@ fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_mesh_is_made_as_large_as_its_file_says_each_way() {
+        use super::{made_move, mesh_scale};
+        use bevy::prelude::Vec3;
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[100,300,200],"draw":"stretched"}]}}"#;
+        let mut s = made_move::Made::parse(text).expect("the made-up move reads").sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
+        s.screen = false;
+        assert!(mesh_scale(&s).abs_diff_eq(Vec3::new(1., 3., 2.), 1e-4), "{:?}", mesh_scale(&s));
+        s.screen = true;
+        assert!(mesh_scale(&s).abs_diff_eq(Vec3::ONE, 1e-4), "{:?}", mesh_scale(&s));
+    }
 
     #[test]
     fn a_stretched_mesh_lies_along_its_flight() {
@@ -658,7 +677,7 @@ mod tests {
     #[test]
     fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
         let s = made_move::Sprite {
-            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], deep: 1., rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
             second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false,
             lens: false, strip: Vec::new(), lie: None,
         };
@@ -684,7 +703,7 @@ mod tests {
             mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"mist.png","across":1,"down":1,"frames":1}"#).unwrap();
             let files = std::collections::HashMap::from([("mist".to_string(), vec![made_move::Emitter { picture: Some(picture), soft, ..Default::default() }])]);
-            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
+            let sprite = made_move::Sprite { file: "mist".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend: Blend::Over,
                 second: None, combine: Combine::Product, screen: true, along: None, turn3: None, cut: false, erode: None, through: false, lens: false, strip: Vec::new(), lie: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), Quat::IDENTITY,

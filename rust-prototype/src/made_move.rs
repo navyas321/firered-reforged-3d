@@ -563,6 +563,8 @@ pub struct Sprite {
     pub pos: [f32; 3],
     /// Metres across and up.
     pub size: [f32; 2],
+    /// A mesh's third size, along its own z.
+    pub deep: f32,
     pub rgba: [f32; 4],
     /// The cell of the picture's sheet.
     pub cell: u32,
@@ -1433,6 +1435,12 @@ impl Made {
     /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
     #[allow(clippy::too_many_arguments)]
     fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
+        let (world, yaw) = origin(if self.goes_with(s, e, now) { when } else { born });
+        Anchor { pos: world, yaw }.place(self.flown(s, e, r, born, when, now))
+    }
+
+    /// The same, from its emitter's point and in the emitter's own units.
+    fn flown(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
         let follows = self.goes_with(s, e, now);
         let scale = self.emitter_scale(s, if follows { when } else { born }, now);
         let age = when - born;
@@ -1461,9 +1469,7 @@ impl Made {
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
         }
-        let local: [f32; 3] = std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell));
-        let (world, yaw) = origin(if follows { when } else { born });
-        Anchor { pos: world, yaw }.place(local)
+        std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1547,10 +1553,12 @@ impl Made {
             let (over, turned, sized) = taken(born);
             let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);
             let pos = place(age);
-            // The way it flies, from a frame of its own path.
+            // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
+            // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
             let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
-                let (a, b) = (place((age - 1.).max(0.)), place(age.max(1.)));
-                let way: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+                let (a, b) = (self.flown(s, e, &r, born, born + (age - 1.).max(0.), frame), self.flown(s, e, &r, born, born + age.max(1.), frame));
+                let yaw = origin(if follows { frame } else { born }).1;
+                let way = Anchor { pos: [0.; 3], yaw }.place(std::array::from_fn(|i| b[i] - a[i]));
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-5).then(|| (way.map(|v| v / far), far))
             }).flatten();
@@ -1636,7 +1644,7 @@ impl Made {
             });
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -3018,6 +3026,20 @@ mod tests {
         let gain = r#"{"count":1,"life":100,"size":[1,1,1],"alpha_2":[[0.22,1],[1,0]],"alpha_gain":GAIN}"#;
         let [with, without] = ["true", "false"].map(|g| at(&lets_go(&gain.replace("GAIN", g)), 61.).rgba[3]);
         assert!((with / without - 0.5).abs() < 0.05, "{with} {without}");
+    }
+
+    /// HYPER BEAM's beam on a battle's stage, 4000 m off: a flight of 0.00004 m a frame says its way there too, and the beam is as long and as deep as its file says.
+    #[test]
+    fn a_beam_on_the_far_stage_lies_along_its_slow_flight_at_its_own_length() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"rate":100}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,3,2],"grow":[[0,1,1,1],[1,1,10,1]],"draw":"stretched","shape":"point","push":0.005,"direction":[0,0,1],"follows":true}]}}"#;
+        let made = Made::parse(text).expect("the made-up move reads");
+        for frame in [10f32, 25., 40.] {
+            let s = made.sprites(frame, |_, _| Anchor { pos: [4001.5, 0.8, 4003.25], yaw: 0. }).remove(0);
+            let along = s.along.expect("it says a way");
+            assert!(along[2] > 0.999, "{frame}: {along:?}");
+            assert!((s.deep / s.size[0] - 2.).abs() < 1e-3 && s.size[1] / s.size[0] > 3.5, "{frame}: {:?} {}", s.size, s.deep);
+        }
     }
 
     #[test]
