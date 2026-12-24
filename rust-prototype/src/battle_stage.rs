@@ -3999,3 +3999,17 @@ mod tests {
         }
     }
 }
+
+/// Why a battle that was to have the 3D stage is drawn on the flat panel instead, for the log.
+pub(super) fn no_stage_reason(_battle_3d: bool, _files: usize) -> Option<&'static str> {
+    None
+}
+
+#[cfg(test)]
+mod no_stage_tests {
+    #[test]
+    fn a_battle_without_its_files_says_why_it_is_flat() {
+        assert!(super::no_stage_reason(true, 0).is_some_and(|why| why.contains("assets/letsgo/battle")));
+        assert_eq!((super::no_stage_reason(true, 3), super::no_stage_reason(false, 0)), (None, None));
+    }
+}

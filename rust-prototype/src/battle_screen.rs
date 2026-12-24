@@ -5199,3 +5199,23 @@ mod tests {
         assert_eq!(crate::battle_screen::next_question(&ask(false)), Some("Use next POKéMON?"));
     }
 }
+
+/// The flat panel's heading, and the line under it in a trainer's battle (`moves`, `switch`: what to press).
+pub(super) fn panel_title(is_wild: bool) -> &'static str {
+    if is_wild { "WILD POKÉMON BATTLE" } else { "FIRST RIVAL BATTLE" }
+}
+
+pub(super) fn trainer_line(_moves: &str, _switch: &str) -> String {
+    "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
+}
+
+#[cfg(test)]
+mod panel_word_tests {
+    /// BUG-c7866735: the panel drawn when there is no 3D stage said every trainer battle was the first rival's, with a test starter.
+    #[test]
+    fn a_trainer_battle_on_the_flat_panel_is_not_called_a_test() {
+        assert_eq!(super::panel_title(false), "TRAINER BATTLE");
+        assert_eq!(super::panel_title(true), "WILD POKÉMON BATTLE");
+        assert_eq!(super::trainer_line("1-4", "6"), "Trainer battle. Fight with [1-4] or switch with [6].");
+    }
+}
