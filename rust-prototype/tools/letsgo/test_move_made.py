@@ -703,3 +703,77 @@ def test_a_part_with_a_highlight_table_holds_its_move():
     assert not made.glint_part(models, held, lambda _s: [part('HighLightTableTex', shader='PokeDefault')])
     move = {'unread': [], 'steps': []}
     assert made.lacks(move, {}, {}, glinting=True) == ['a part whose highlight table is not read']
+
+
+def test_a_word_the_file_says_is_not_overwritten_by_our_guess_of_two_colours(tmp_path):
+    """D-1668: an emitter that has its file's colour word keeps it, two differing colours or not."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (2, 1), (200, 200, 200, 90)).save(tmp_path / 'pictures' / 'p.png')
+    files = {'f.ptcl': [{'name': 'a', 'colour': [[0, 1, 1, 1]], 'colour_2': [[0, 1, 1, 0]], 'combine': 'picture',
+                         'picture': {'file': 'pictures/p.png', 'across': 1, 'down': 1, 'frames': 1}}]}
+    made.lay(files, {'f.ptcl': {'p': {'map': (2, 3, 4, 5), 'fmt': 0x1c01}}}, str(tmp_path))
+    assert files['f.ptcl'][0]['combine'] == 'picture'
+
+
+def lg_laid(tmp_path, said, pictures=None, first=((200, 200, 200, 90), (0, 0, 0, 255))):
+    """One emitter of a Let's Go file with a 2 x 1 picture (and `pictures`, by slot) and the words `said`: its record after `lay`, and the
+    made picture's two pixels."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures', exist_ok=True)
+    infos = {}
+    for name, pixels in (('p', first), *(pictures or {}).values()):
+        img = Image.new('RGBA', (2, 1))
+        for x, pixel in enumerate(pixels):
+            img.putpixel((x, 0), pixel)
+        img.save(tmp_path / 'pictures' / (name + '.png'))
+        infos[name] = {'map': (2, 3, 4, 5), 'fmt': 0x1c06}
+    e = {'name': 'a', 'said': said, 'picture': {'file': 'pictures/p.png', 'across': 1, 'down': 1, 'frames': 1}}
+    if pictures:
+        e['pictures'] = {slot: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1} for slot, (name, _pixels) in pictures.items()}
+    made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+    out = Image.open(tmp_path / e['picture']['file']).convert('RGBA')
+    return e, [out.getpixel((0, 0)), out.getpixel((1, 0))]
+
+
+def test_a_lets_go_pictures_alpha_comes_from_the_channel_its_block_names(tmp_path):
+    """D-1668: 0x903 names the channel the alpha comes from; only the picture file's own channel map was read."""
+    e, out = lg_laid(tmp_path / 'red', {'_AlphaTexture0Channel': 1})
+    assert [p[3] for p in out] == [200, 0] and e['picture']['file'] == 'made/pictures/p-r.png' and 'said' not in e
+    assert [p[3] for p in lg_laid(tmp_path / 'one', {'_AlphaTexture0Channel': 2})[1]] == [255, 255]
+    assert lg_laid(tmp_path / 'own', {'_AlphaTexture0Channel': 0})[0]['picture']['file'] == 'pictures/p.png'
+
+
+def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
+    """D-1668: 0x8fa and 0x8fd say how the second picture joins the first (multiplied, added, taken away), 0x8fb and 0x8fe the third."""
+    first, second = ((100, 100, 100, 100),) * 2, ('q', ((100, 100, 100, 100),) * 2)
+    alphas = {}
+    for blend in (0, 1, 2):
+        said = {'_ColorTexture1BlendType': 0, '_AlphaTexture1BlendType': blend}
+        e, out = lg_laid(tmp_path / str(blend), said, pictures={1: second}, first=first)
+        alphas[blend] = out[0][3]
+        assert 'pictures' not in e
+    assert alphas == {0: 39, 1: 200, 2: 0}
+    third = ('r', ((10, 10, 10, 10),) * 2)
+    said = {'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1}
+    assert lg_laid(tmp_path / 'three', said, pictures={1: second, 2: third}, first=first)[1][0][3] == 210
+    alone = lg_laid(tmp_path / 'alone', {'_AlphaTexture1BlendType': 1}, first=first)
+    assert alone[0]['picture']['file'] == 'pictures/p.png'
+
+
+def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
+    """D-1668: the picture's right end lies at the trail's tail; where the file fades the strip to nothing there, a picture solid to that
+    edge ends in nothing seen. A long side still shows."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    end = Image.new('RGBA', (4, 4), (0, 0, 0, 0))
+    for y in range(1, 3):
+        end.putpixel((3, y), (255, 255, 255, 255))
+    end.save(tmp_path / 'made' / 'pictures' / 'end.png')
+
+    def marked(alpha):
+        files = {'a.ptcl': [{'trail': {'life': 0.5, 'alpha': alpha}, 'blend': 'over', 'picture': {'file': 'made/pictures/end.png'}}]}
+        made.square_ends(files, str(tmp_path))
+        return 'solid_edge' in files['a.ptcl'][0]['trail']
+
+    assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
