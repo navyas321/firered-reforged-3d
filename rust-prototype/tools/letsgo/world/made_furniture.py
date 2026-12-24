@@ -10,7 +10,7 @@ sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__f
 import acts  # noqa: E402  (the layers' own rule of which piece is of a kind)
 
 # FireRed's behaviour -> (the Let's Go zone, a word of its part's name)
-FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 0x83: 'pc',       # the computer the layers' `pc` stands, by make_zone's THINGS: no word of a room's parts names it alone
+FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 0x83: 'pc',       # the computer the layers' `pc` stands, by make_zone.computer(): three parts of one room
         0x85: ('r003pc01', 'com_pc_map_01'),
         0x93: ('t001r0301', 'whiteboard'), 0x94: ('t001r0201', 'bm_picture01'), 0x95: ('r005r0101', 'machine05_01'), 0x97: ('s001r0101', 'wall_moniter4'),
         0x98: ('t001r0301', 'poster'), 0x99: ('r012r0101', 'teaset01_01'), 0x9A: ('r002g0101', 'dustbox01'), 0x9B: ('r002r0101', 'cup01_01'),
@@ -95,8 +95,8 @@ def face(behavior, cell, zone):
 
 
 def part_of(model, word):
-    """The model's groups whose part is named so (the hashes left out); `word` a list: those whose own bone's name begins with one of it (a part
-    Let's Go gives no name but a hash)."""
+    """The model's groups whose part is named so (the hashes left out), `a|b` either name; `word` a list: those whose own bone's name begins
+    with one of it (a part Let's Go gives no name but a hash)."""
     if isinstance(word, str):
-        return dict(model, groups=[g for g in model['groups'] if word in furniture.name_of(model['bones'], g['bone'])])
+        return dict(model, groups=[g for g in model['groups'] if any(w in furniture.name_of(model['bones'], g['bone']) for w in word.split('|'))])
     return dict(model, groups=[g for g in model['groups'] if model['bones'][g['bone']]['name'].startswith(tuple(word))])

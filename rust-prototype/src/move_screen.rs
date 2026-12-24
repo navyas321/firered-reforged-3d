@@ -16,6 +16,8 @@
 //! engine's own word about who is away; a look that played to its end with its user hidden bridges the text lines until that word).
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, letsgo_material, models};
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use firered_native_prototype::{move_looks, move_tasks};
 
 /// The tint quad of the whole view (spawned on first use).
@@ -84,6 +86,45 @@ pub(super) fn tint_floor(pos: Vec3, forward: Vec3, at: f32, near: Vec3, far: Vec
     let yaw = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
     let centre = Vec3::new(pos.x, below + slope * length * 0.5, pos.z) + dir * length * 0.5;
     Some(Transform::from_translation(centre).with_rotation(yaw * Quat::from_rotation_x(tilt - std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(width, length / tilt.cos(), 1.)))
+}
+
+/// How many parts the ground's veil is cut into each way.
+const DRAPE: usize = 24;
+
+/// The ground's veil laid over the ground as it is: the flat veil `floor` (`tint_floor`'s unit square) cut into `DRAPE` parts each
+/// way, every corner a finger over the ground under it (`height`). A flat veil through the Pokemon's feet lay under ground that rose,
+/// and there the standing veil's lower edge showed as a straight dark line. The corners in the world and the triangles.
+pub(super) fn draped(floor: &Transform, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+    let n = DRAPE + 1;
+    let at = (0..n * n)
+        .map(|i| {
+            let p = floor.transform_point(Vec3::new((i % n) as f32 / DRAPE as f32 - 0.5, (i / n) as f32 / DRAPE as f32 - 0.5, 0.));
+            [p.x, height(p.x, p.z) + 0.02, p.z]
+        })
+        .collect();
+    let tris = (0..DRAPE * DRAPE)
+        .flat_map(|i| {
+            let a = (i + i / DRAPE) as u32;
+            [a, a + 1, a + n as u32, a + 1, a + n as u32 + 1, a + n as u32]
+        })
+        .collect();
+    (at, tris)
+}
+
+/// The height of the flat veil `floor`'s own plane at a place of the world (the far stage's ground: nothing to follow).
+fn flat_under(floor: &Transform, x: f32, z: f32) -> f32 {
+    let normal = floor.rotation * Vec3::Z;
+    floor.translation.y - (normal.x * (x - floor.translation.x) + normal.z * (z - floor.translation.z)) / normal.y - 0.02
+}
+
+/// `draped`'s corners and triangles as a mesh for the renderer; it is unlit, its normals are up.
+fn veil_mesh((at, tris): (Vec<[f32; 3]>, Vec<u32>)) -> Mesh {
+    let n = at.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; n])
+        .with_inserted_indices(Indices::U32(tris))
 }
 
 #[derive(Default)]
@@ -236,13 +277,14 @@ pub(super) fn update(
     roots: Query<&models::Character>,
     camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     stage: Res<battle_stage::StageState>,
-    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility, Has<TintFloor>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
+    mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &Mesh3d, &mut Visibility, Has<TintFloor>), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
     backdrop: Query<(Entity, &Backdrop, &MeshMaterial3d<StandardMaterial>), Without<battle_stage::StagePart>>,
     mut backdrop_t: Query<&mut Transform, (With<Backdrop>, Without<battle_stage::StagePart>, Without<TintQuad>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut last: Local<Last>,
+    (prefs, sim, scenery): (Res<Preferences>, Res<Simulation>, Res<models::Scenery>),
 ) {
     let height = |side: usize| -> f32 { roots.iter().find(|ch| ch.ready && ch.battle_side() == Some(side)).map_or(0.7, |ch| catalog.height(&ch.key).max(0.2)) };
     // The stage's measures: FireRed's two Pokemon are ~104 pixels apart on its 240 pixel wide screen (the single battle's two, in a
@@ -272,8 +314,10 @@ pub(super) fn update(
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
-        c.spawn((TintQuad, Mesh3d(quad.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
-        c.spawn((TintQuad, TintFloor, Mesh3d(quad), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
+        // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
+        let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+        c.spawn((TintQuad, TintFloor, Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
     let size = 6. / TINT_DISTANCE * tint_at;
@@ -283,12 +327,17 @@ pub(super) fn update(
     let key = want.zip(cam_pose).map(|(w, (pos, rot))| (w, pos, rot, tint_at));
     let changed = key.is_some() && last.tint_key != key;
     last.tint_key = key;
-    for (_, mut t, m, mut vis, on_ground) in &mut tint {
+    for (_, mut t, m, mesh, mut vis, on_ground) in &mut tint {
         match (want.filter(|_| !on_ground || floor.is_some()), cam_pose) {
             (Some(w), Some((pos, rot))) => {
                 if changed {
                     *t = match floor.filter(|_| on_ground) {
-                        Some(lying) => lying,
+                        Some(lying) => {
+                            // On the world the ground is not flat; the far stage's is the veil's own plane.
+                            let height = |x: f32, z: f32| if battle_strip::world_battle() { scenery.ground(prefs.letsgo_scenery, &sim.game.map, x, z) } else { flat_under(&lying, x, z) };
+                            let _ = meshes.insert(&mesh.0, veil_mesh(draped(&lying, &height)));
+                            Transform::IDENTITY
+                        }
                         None => Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.)),
                     };
                     if let Some(mat) = materials.get_mut(&m.0) {
@@ -591,6 +640,24 @@ mod tests {
             }
         }
         assert!(tint_floor(pos, Vec3::NEG_Y, at, Vec3::ZERO, Vec3::NEG_Z, 20.).is_none());
+    }
+
+    /// The judge's straight dark edge across Thunderbolt, Hyper Beam, Flamethrower and Crunch: the flat veil lay under ground that rose
+    /// over the Pokemon's feet, and the standing veil's lower edge showed. The veil of the ground is laid over the ground as it is.
+    #[test]
+    fn the_veil_of_the_ground_follows_ground_that_is_not_flat() {
+        let lying = tint_floor(Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12., Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), 20.).unwrap();
+        let height = |x: f32, z: f32| 0.3 * (x * 0.7).sin() + 0.2 * (z * 0.9).cos();
+        let (at, tris) = draped(&lying, &height);
+        assert_eq!((at.len(), tris.len()), ((DRAPE + 1) * (DRAPE + 1), DRAPE * DRAPE * 6));
+        for p in &at {
+            assert!((p[1] - height(p[0], p[2]) - 0.02).abs() < 1e-4, "{p:?} is not a finger over its own ground");
+        }
+        // It covers what the flat veil covered: the same four corners, seen from above.
+        for (i, local) in [(0, [-0.5, -0.5]), (DRAPE, [0.5, -0.5]), ((DRAPE + 1) * DRAPE, [-0.5, 0.5]), ((DRAPE + 1) * (DRAPE + 1) - 1, [0.5, 0.5])] {
+            let c = lying.transform_point(Vec3::new(local[0], local[1], 0.));
+            assert!((at[i][0] - c.x).abs() < 1e-3 && (at[i][2] - c.z).abs() < 1e-3, "corner {i}");
+        }
     }
 
     #[test]
