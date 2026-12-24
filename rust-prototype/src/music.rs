@@ -245,7 +245,11 @@ pub(super) fn title_theme(title: bool, exists: &dyn Fn(&str) -> bool) -> Option<
 }
 
 /// What travel plays over the map's song: surfing's over cycling's.
-pub(super) fn travel_theme(_title: bool, cycling: bool, surfing: bool, region_section: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+pub(super) fn travel_theme(title: bool, cycling: bool, surfing: bool, region_section: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    // (the title keeps its own, whatever the save behind it was doing)
+    if title {
+        return None;
+    }
     surfing_theme(surfing, region_section, exists).or_else(|| cycling_theme(cycling, region_section, exists))
 }
 
