@@ -88,9 +88,7 @@ pub(super) fn update(
     mut play: ResMut<CellPlay>,
     mut field: ResMut<Field>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
-    s: Res<Simulation>,
-    session: Option<Res<super::persistence::Session>>,
-    time: Res<Time>,
+    (s, session, time): (Res<Simulation>, Option<Res<super::persistence::Session>>, Res<Time>),
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -100,9 +98,11 @@ pub(super) fn update(
     motions: Res<Assets<AnimationClip>>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>, Without<InCell>)>,
     (mut models, children, mut players): (Query<(Entity, &mut CellModel, &mut Transform, &mut Visibility), (With<InCell>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>, Query<&Children>, Query<&mut AnimationPlayer>),
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InCell>)>,
-    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InCell>)>,
+    (mut live, mut live_two, mut live_bend): (
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InCell>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InCell>)>,
+    ),
 ) {
     let play = &mut *play;
     let map = s.world.map(&s.game.map);
