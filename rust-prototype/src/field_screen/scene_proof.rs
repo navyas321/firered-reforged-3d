@@ -306,10 +306,10 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
 }
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
-fn answered(asked: &super::super::choice_list::Request, before: u32) -> u16 {
+fn answered(asked: &Request, before: u32) -> u16 {
     let again = before >= 3;
     match asked {
-        super::super::choice_list::Request::YesNo { .. } => u16::from(!again),
+        Request::YesNo { .. } => u16::from(!again),
         // (FireRed's MULTI_B_PRESSED: the list is left)
         _ => if again { 127 } else { 0 },
     }
@@ -621,8 +621,39 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
 /// A box that asks is answered: yes, or the first row; one asked over and over is closed, so the scene ends.
 #[test]
 fn a_box_that_asks_is_answered() {
-    let yes = super::super::choice_list::Request::YesNo { left: 20, top: 8 };
-    let list = super::super::choice_list::Request::ListMenu { id: 1 };
+    let yes = Request::YesNo { left: 20, top: 8 };
+    let list = Request::ListMenu { id: 1 };
     assert_eq!((answered(&yes, 0), answered(&yes, 2), answered(&yes, 3)), (1, 1, 0));
     assert_eq!((answered(&list, 0), answered(&list, 3)), (0, 127));
+}
+
+/// One scene of a made-up list over FireRed's own maps, played.
+fn played(name: &str, about: &str, rest: &str) -> String {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-{name}-{}.json", std::process::id()));
+    std::fs::write(&list, format!(r#"{{"scenes": {{"{name}": {{"about": "{about}", {rest}}}}}}}"#)).unwrap();
+    let end = play(&format!("{}#{name}", list.display()), about, &[], &ground(None));
+    let _ = std::fs::remove_file(list);
+    match end {
+        End::Ran(_) => "ran".into(),
+        End::Failed(why) | End::NotJudged(why) => why,
+    }
+}
+
+/// A trigger whose script says nothing and is over within a frame has still started.
+#[test]
+fn a_step_box_that_only_sets_a_var_has_started() {
+    assert_eq!(played("exit", "route16_gate_1f: EventScript_SetExitingCyclingRoad (walk into the line)",
+        r#""steps": [{"beat": "K06", "vars": [["VAR_MAP_SCENE_ROUTE16", "0x405E", 1]]}], "place": {"map": "route16_gate_1f", "cell": [11, 12], "facing": [0, -1]}"#), "ran");
+}
+
+/// A person the map's entry has moved is talked to where she stands.
+#[test]
+fn a_person_the_entry_moved_is_talked_to_where_she_stands() {
+    assert_eq!(played("lady", "pallet: SignLady (press A)", r#""place": {"map": "pallet", "cell": [3, 11], "facing": [0, -1]}"#), "ran");
+}
+
+/// A talk whose recipe stands on the thing itself starts beside it.
+#[test]
+fn a_talk_with_a_thing_starts_beside_it() {
+    assert_eq!(played("book", "viridian_school: Notebook (press A)", r#""place": {"map": "viridian_school", "cell": [9, 7], "facing": [0, -1]}"#), "ran");
 }
