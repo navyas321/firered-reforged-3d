@@ -388,3 +388,40 @@ pub(super) fn bits(
         }
     }
 }
+
+#[cfg(test)]
+mod first_start_tests {
+    use super::*;
+
+    fn run(film: Film, launcher: Launcher, key: Option<KeyCode>, seconds: f32) -> App {
+        let mut app = App::new();
+        let mut time = Time::<Real>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(seconds));
+        let mut keys = ButtonInput::<KeyCode>::default();
+        if let Some(key) = key { keys.press(key); }
+        app.insert_resource(time).insert_resource(keys).init_resource::<ButtonInput<MouseButton>>().insert_resource(film).insert_resource(launcher)
+            .add_message::<bevy::window::CursorMoved>().add_systems(Update, drive);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn the_film_plays_at_the_first_start_as_the_loading_screen_lifts() {
+        let app = run(Film { allowed: true, pending: true, ..Default::default() }, Launcher::default(), None, 0.);
+        assert!(app.world().resource::<Film>().frame().is_some());
+    }
+
+    #[test]
+    fn any_button_skips_the_film() {
+        let app = run(Film { allowed: true, playing: true, seconds: 3., ..Default::default() }, Launcher::default(), Some(KeyCode::KeyQ), 0.016);
+        assert!(app.world().resource::<Film>().frame().is_none());
+    }
+
+    #[test]
+    fn the_launcher_left_alone_for_45_seconds_plays_the_film_again() {
+        let mut launcher = Launcher::default();
+        launcher.open = true;
+        let app = run(Film { allowed: true, idle: 44.99, ..Default::default() }, launcher, None, 0.05);
+        assert!(app.world().resource::<Film>().frame().is_some());
+    }
+}
