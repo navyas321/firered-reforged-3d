@@ -302,6 +302,16 @@ pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
 
+/// The frames `--film-stills` asks for, in the film's order.
+pub fn stills_asked(_list: &str) -> Vec<u32> {
+    Vec::new()
+}
+
+/// The first frame asked for that the film has reached, taken off the list.
+pub fn still_due(_left: &mut Vec<u32>, _frame: u32) -> Option<u32> {
+    None
+}
+
 /// Every start of the game opens on the film (D-1669); a test run, and a run that asks for the title (`--launcher`), never does.
 pub fn plays_at_start(test_run: bool, launcher_flag: bool) -> bool {
     !test_run && !launcher_flag
@@ -446,6 +456,16 @@ mod tests {
     #[test]
     fn a_second_start_plays_it_again() {
         assert!(plays_at_start(false, false), "every start of a player's");
+    }
+
+    /// `--film-stills`: each frame asked for is taken once, the first time the film is at or past it.
+    #[test]
+    fn each_still_is_taken_once_at_its_frame() {
+        let mut left = stills_asked("877,190,1305,nonsense");
+        assert_eq!(left, [190, 877, 1305]);
+        assert_eq!(still_due(&mut left, 189), None);
+        assert_eq!((still_due(&mut left, 192), still_due(&mut left, 193)), (Some(190), None));
+        assert_eq!((still_due(&mut left, 1400), still_due(&mut left, 1401), still_due(&mut left, 1402)), (Some(877), Some(1305), None));
     }
 
     #[test]
