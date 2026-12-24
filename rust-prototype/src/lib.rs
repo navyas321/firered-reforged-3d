@@ -659,6 +659,9 @@ pub struct Map {
     /// room fall back to plain blocks.
     #[serde(skip)]
     pub shipped: std::collections::HashMap<usize, (u16, u16)>,
+    /// The cells of gates no script opens (by index), shut or open as the save says: `open_held`.
+    #[serde(skip)]
+    pub held: Vec<(usize, Vec<world_layer::Opens>)>,
     /// The attribute words of this map's two tilesets (FireRed's metatile_attributes.bin of `tilesets`, primary then secondary): `World::load`
     /// gives each map those of world.json's `metatile_attributes`. `set_metatile` reads the new metatile's behaviour, terrain and encounter
     /// type from them, as FireRed reads them at every look at the cell. None for an import from before they were kept.
@@ -1057,6 +1060,7 @@ impl Map {
             stone_metatiles: Vec::new(),
             alt_layouts: Vec::new(),
             followers: Vec::new(),
+            held: Vec::new(),
             on_layout: None,
             first_layout: None,
         }
@@ -1222,6 +1226,8 @@ impl Map {
     /// behaviour, terrain and encounter type become the new metatile's own (BUG-4ad0d9d7: the Rocket Warehouse's door, 0x2AF, is a door,
     /// MB_WARP_DOOR, once the password opens it). An import without the tables keeps the old ones. The letter follows tools/import_world.py's
     /// rule. A cell outside the map is left as it is.
+    pub fn open_held(&mut self, _events: &crate::core::Events) {}
+
     pub fn set_metatile(&mut self, p: Cell, metatile: u16, impassable: bool) {
         if !self.in_bounds(p) {
             return;
@@ -1447,6 +1453,7 @@ impl Map {
             stone_metatiles: Vec::new(),
             alt_layouts: vec![],
             followers: Vec::new(),
+            held: Vec::new(),
             on_layout: None,
             first_layout: None,
             dynamic_warps: Vec::new(),
