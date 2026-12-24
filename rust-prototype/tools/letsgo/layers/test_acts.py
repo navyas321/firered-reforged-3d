@@ -316,3 +316,13 @@ def test_a_pool_no_box_touches_gets_firered_s_group_and_the_stopped_layout_keeps
     assert [3, 1, "east"] in currents and [4, 1, "east"] in currents and [0, 0, "south"] in currents
     assert stopped == [[4, 1, "east"]]
     assert acts.ride_end(stream(["~~~~"], doors=[(3, 0)]), [[0, 0, "east"], [1, 0, "east"], [2, 0, "east"]], (0, 0)) == (2, 0)
+
+
+def test_a_group_that_turns_moves_as_one_by_the_pair_nearest_any_of_its_cells():
+    zone = stream(["~~~~~~"] * 4)
+    width = 6
+    # north cells touching east cells: (0,2), (0,1) north, then (1,1), (2,1) east
+    turned = {(0, 2): 0x52, (0, 1): 0x52, (1, 1): 0x50, (2, 1): 0x50}
+    place = dict(tiles=["." * width] * 4, behaviors=[turned.get((i % width, i // width), 0) for i in range(width * 4)])
+    currents, stopped = acts.currents_laid(place, zone, [((0, 3), (1, 3)), ((5, 0), (5, 0))])  # the first is 1 from the group's foot
+    assert currents == [[1, 1, "north"], [1, 2, "north"], [2, 1, "east"], [3, 1, "east"]] and stopped == []

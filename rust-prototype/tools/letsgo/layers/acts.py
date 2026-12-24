@@ -224,29 +224,38 @@ def _behaviour_cells(behaviours, width):
 
 
 def currents_laid(place, zone, pairs, part=None):
-    """Rules 4 and 5: Let's Go's boxes, and FireRed's own current cells only where Let's Go has none: those its stopped layout keeps, and a
-    group whose nearest pair lies in water no box touches; each moved by that pair's step, on water only. -> (currents, currents_stopped)."""
-    ways = {(x, z): way for x, z, way in boxed(zone, part)}
+    """Rules 4 and 5: Let's Go's boxes, and FireRed's own current cells only where Let's Go has none, by group (cells that touch side by
+    side, of any way, each layout by itself): a group the stopped layout keeps, and a group whose nearest pair lies in water no box
+    touches. The nearest pair has the least Manhattan distance, in FireRed's cells, from its FireRed cell to any cell of the group (equal:
+    the lower z, then x); the whole group moves by its step, on water only. -> (currents, currents_stopped)."""
+    boxes = {(x, z): way for x, z, way in boxed(zone, part)}
     water = _under_boxes(zone, part)[0]
+    pools = _groups(water)
     width = len(place["tiles"][0])
-    theirs = _behaviour_cells(place["behaviors"], width)
-    kept = set()
+    kept = {}
     for other in place.get("alt_layouts") or ():
         if other["name"] == "current_stopped":
-            kept = set(_behaviour_cells(other["behaviors"], width))
-    stopped = {}
-    for group in _groups(theirs):
-        if not pairs:
-            break
-        fr, made = min(pairs, key=lambda p: (min(abs(p[0][0] - x) + abs(p[0][1] - z) for x, z in group), p))
-        pool = next((g for g in _groups(water) if tuple(made) in g), [])
-        calm = bool(pool) and not any(c in ways for c in pool)
-        for x, z in group:
-            cell = (x + made[0] - fr[0], z + made[1] - fr[1])
-            if cell in water and (calm or (x, z) in kept):
-                ways.setdefault(cell, theirs[(x, z)])
-                if (x, z) in kept:
-                    stopped[cell] = theirs[(x, z)]
+            kept = _behaviour_cells(other["behaviors"], width)
+
+    def moved(theirs, calm_only):
+        out = {}
+        for group in _groups(theirs):
+            if not pairs:
+                break
+            fr, made = min(pairs, key=lambda p: (min(abs(p[0][0] - x) + abs(p[0][1] - z) for x, z in group), p[0][1], p[0][0]))
+            pool = next((g for g in pools if tuple(made) in g), [])
+            if calm_only and (not pool or any(c in boxes for c in pool)):
+                continue
+            for x, z in group:
+                cell = (x + made[0] - fr[0], z + made[1] - fr[1])
+                if cell in water:
+                    out[cell] = theirs[(x, z)]
+        return out
+
+    stopped = moved(kept, False)
+    ways = dict(boxes)
+    for cell, way in list(moved(_behaviour_cells(place["behaviors"], width), True).items()) + list(stopped.items()):
+        ways.setdefault(cell, way)
     listed = lambda d: [[x, z, way] for (x, z), way in sorted(d.items())]
     return listed(ways), listed(stopped)
 
