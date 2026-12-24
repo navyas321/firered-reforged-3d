@@ -64,7 +64,7 @@ pub(super) fn update(
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     (mut twos, mut bends, mut graphs): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>, ResMut<Assets<AnimationGraph>>),
     (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
-    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>)>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>, Without<InCell>)>,
     (mut models, children, mut players): (Query<(Entity, &mut CellModel)>, Query<&Children>, Query<&mut AnimationPlayer>),
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
     mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InCell>)>,
