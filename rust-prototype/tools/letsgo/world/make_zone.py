@@ -1686,7 +1686,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             up = edge.get('rises', {}).get(uri, 1)
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
-                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK) / edge['top']
+                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -1896,6 +1896,9 @@ STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: mor
 
 
 FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
+
+
+TOP_UNDER = 0.005      # cells a cliff length's top stays under the ground laid on the rock: at one height the two fought
 
 
 def ground_tile(own, materials, pictures, world):
