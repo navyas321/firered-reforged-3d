@@ -28,18 +28,29 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: An update now brings every map fix to your install, and Viridian Forest's light beams fade into the ground
+### What's new in <version>: You can move in the Safari Zone again, and an update now brings every map fix to your install
 
-Until now an update rebuilt only a few places, so most map fixes of 2.0.2 and 2.0.3 never reached an install that was updated. This release rebuilds every place once and brings them all. It also goes on with the look of places and moves. The list below is everything that changed since 2.0.3.
+Entering the Safari Zone held you in place for good, which stopped the story there: that is mended. Until now an update also rebuilt only a few places, so most map fixes of 2.0.2 and 2.0.3 never reached an install that was updated. This release rebuilds every place once and brings them all. It also goes on with the look of places and moves. The list below is everything that changed since 2.0.3.
 
 **Game**
 
+- You can move again when you arrive in the Safari Zone: until now the game held you there for good.
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
+- The opening film plays when the game starts and a button skips it.
+- A battle without a 3D stage no longer shows test wording.
+- Battles in caves are no longer dimmed.
+- The title screen keeps its song when your last save was made on the bicycle or surfing.
+- A Pokémon knocked back by a move blinks.
+- A way blocked by a person opens once they have moved on.
 
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
+- The PC in a Pokémon Center stands on its own desk beside the counter.
+- The S.S. Anne's first corridor is seen from a lower camera, as in Let's Go.
+- Turning the camera near an open edge of an area shows less past it.
+- On a game updated from 2.0.0, the old man in Route 16's gate no longer stands where the guard stops you.
 - The Game Freak room in Celadon has its extra desk again, with what stands on it.
 - The Pokémon Center on One Island and the lobby of the Trainer Tower have their healing machine.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.

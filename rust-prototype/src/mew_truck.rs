@@ -35,6 +35,26 @@ pub fn dock_open(state: &State) -> bool {
     state.rules().extra_legends() && state.events.flag_get(NATIONAL_DEX)
 }
 
+/// The length of the truck over the dock, in cells: the three cells FireRed's truck covers.
+const LONG: f32 = 2.9;
+
+/// How the harbour's own truck (its box `lo` to `hi` in its zone's cells, cab to the west) stands for the object at `at` facing `facing`:
+/// the turn about the upright axis, the size, and where the box's own origin goes. It covers the object's cell and the two ahead of it,
+/// and lies half a cell to the object's left, as the truck drawn without a made world does.
+pub fn stand(lo: [f32; 3], hi: [f32; 3], at: [f32; 2], facing: (i32, i32)) -> (f32, f32, [f32; 3]) {
+    let yaw = (facing.0 as f32).atan2(facing.1 as f32);
+    let size = LONG / (hi[0] - lo[0]);
+    // The object's frame (+z ahead, +x to its left) in the map's.
+    let turned = |x: f32, z: f32| [x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin()];
+    let middle = turned(0.5, 1.0);
+    let middle = [at[0] + middle[0], at[1] + middle[1]];
+    // A quarter turn puts the cab (west) ahead.
+    let turn = yaw + std::f32::consts::FRAC_PI_2;
+    let own = [(lo[0] + hi[0]) / 2. * size, (lo[2] + hi[2]) / 2. * size];
+    let own = [own[0] * turn.cos() + own[1] * turn.sin(), own[1] * turn.cos() - own[0] * turn.sin()];
+    (turn, size, [middle[0] - own[0], -lo[1] * size, middle[1] - own[1]])
+}
+
 /// The truck that was pushed and stands still is taken off the map and MOVED_FLAG is set; true when that happened now.
 pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     let done = actors.take_pushed(TRUCK_SCRIPT);
@@ -185,5 +205,22 @@ mod tests {
         };
         assert_eq!(push(Cell(20, 11), NORTH), None, "not north, open as the floor is");
         assert_eq!(push(Cell(19, 10), EAST), Some((at, EAST)), "east, onto its own shut ground");
+    }
+}
+
+#[cfg(test)]
+mod stand_tests {
+    use super::stand;
+
+    /// The harbour's truck, taken to the object on the pier facing east: the object's cell and the two east of it, its cab east.
+    #[test]
+    fn the_harbour_s_truck_covers_the_cells_of_the_object_with_its_cab_ahead() {
+        let (lo, hi) = ([66.4, 0.02, 2.66], [70.6, 2.53, 5.10]);
+        let (turn, size, origin) = stand(lo, hi, [43.0, 7.0], (1, 0));
+        let put = |x: f32, z: f32| [origin[0] + size * (x * turn.cos() + z * turn.sin()), origin[2] + size * (z * turn.cos() - x * turn.sin())];
+        let (cab, back) = (put(lo[0], (lo[2] + hi[2]) / 2.), put(hi[0], (lo[2] + hi[2]) / 2.));
+        assert!((cab[0] - 45.45).abs() < 1e-3 && (back[0] - 42.55).abs() < 1e-3, "{cab:?} {back:?}");
+        assert!((cab[1] - 6.5).abs() < 1e-3 && (back[1] - 6.5).abs() < 1e-3, "{cab:?} {back:?}");
+        assert!((origin[1] + size * lo[1]).abs() < 1e-4, "on the ground");
     }
 }

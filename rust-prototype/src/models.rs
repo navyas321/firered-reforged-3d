@@ -3930,6 +3930,9 @@ pub(super) fn update(
                     if hurt {
                         root.action = Some((4, now + HURT_SECS));
                         root.acting = true;
+                        if director.player.made_blink[i] {
+                            root.hit_at = Some(now);
+                        }
                     } else if root.action.is_some_and(|(m, _)| m == 4) {
                         root.action = None;
                         root.acting = false;
@@ -3945,8 +3948,8 @@ pub(super) fn update(
                     root.action = None;
                 }
                 // The follower walking in to its place at a battle's start: its walking clip plays (no ball).
-                if directed && director.player.walking[i] && !root.acting {
-                    root.action = Some((1, now + 0.2));
+                if let Some(clip) = slide_clip(director.player.walking[i], director.player.running[i]).filter(|_| directed && !root.acting) {
+                    root.action = Some((clip, now + 0.2));
                 }
                 // A new Pokemon on this side stands up again.
                 if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
@@ -6308,4 +6311,17 @@ pub(crate) mod mesh_handover_tests {
         assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
     }
 
+}
+
+/// The clip a battle's Pokemon moves to its place with: running (the intro film's two sliding in), or walking (the follower at a start).
+pub(super) fn slide_clip(walking: bool, running: bool) -> Option<usize> {
+    if running { Some(2) } else { walking.then_some(1) }
+}
+
+#[cfg(test)]
+mod film_run_tests {
+    #[test]
+    fn a_pokemon_that_slides_in_at_a_run_plays_its_run() {
+        assert_eq!((super::slide_clip(false, true), super::slide_clip(true, false), super::slide_clip(false, false)), (Some(2), Some(1), None));
+    }
 }

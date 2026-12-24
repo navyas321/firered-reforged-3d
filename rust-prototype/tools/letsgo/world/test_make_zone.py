@@ -1314,16 +1314,19 @@ def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path,
 
 @pytest.mark.parametrize('shader', ['FieldCliffShader01', 'FieldRockShader', 'FieldGroundShader01', 'FieldObjectShader_Emission'])
 def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
-    def said_of(maps):
+    def said_of(maps, colors={}, lamp=()):
         model = dict(textures=['wall', 'white', 'grey'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                      groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
-        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors={}, render={},
-                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps])]
+        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors=colors, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps]
+                         + [dict(slot='EmissionMap', picture=p, sampler={}) for p in lamp])]
         tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255), grey=(90, 90, 90, 255))
         j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
         return j['materials'][0]['extras']['lg']
     assert said_of(['white'])['flat'] == 1
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
+    if shader == 'FieldObjectShader_Emission':      # a lamp's globe or Victory Road's column: what glows keeps the lighting that draws its glow
+        assert 'flat' not in said_of(['white'], colors={'EmissionColor': (0.2, 0.6, 1.0)}, lamp=['white'])
 
 
 def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tmp_path):
@@ -2751,6 +2754,21 @@ def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothin
     assert (mx, mz) == (150 / make_zone.UNITS, 50 / make_zone.UNITS)
 
 
+def test_a_forest_of_one_material_gives_a_whole_tree_its_trunk_with_the_leaves_over_it():
+    """Viridian Forest's tree08_01 holds trunks and leaf clusters, none joined: one leaf cluster alone stood on every shut cell of Berry Forest,
+    a dark half cone with no trunk."""
+    u = make_zone.UNITS
+    trunk = [(0, 0, 0), (0.5 * u, 0, 0), (0, 5 * u, 0)]
+    leaf = lambda x, y: [(x * u, y * u, 0), ((x + 1) * u, y * u, 0), (x * u, y * u, u)]
+    points = trunk + leaf(-0.2, 4.5) + leaf(-0.3, 0.2) + leaf(20, 1) + leaf(30, 1)      # over the trunk; at its foot; two bushes far off
+    data = b''.join(struct.pack('<3f', *p) for p in points)
+    mesh_ = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data, polys=[dict(material=0, faces=list(range(len(points))))])
+    model = dict(textures=[], materials=[dict(name='leaf', maps=[])], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh_])
+    tree, (mx, mz), low = make_zone.one_tree(model, 'leaf', 'leaf')
+    assert tree['meshes'][0]['polys'][0]['faces'] == [0, 1, 2, 3, 4, 5] and low == 0
+    assert (mx, mz) == (0.25, 0)
+
+
 def test_a_tree_alone_is_cut_where_its_crown_stands():
     """The dress took the first trunk of the map and whatever crown was near it: Route 1's first trunks are its far edge's, whose crown is a
     plain hull."""
@@ -3913,3 +3931,21 @@ def test_the_machine_the_layers_ask_for_stands_with_what_it_says_of_the_heal(tmp
     assert rows == [dict(model='pieces/m.glb', at=[6.0, 0.0, 2.5], turn=0, scale=[1, 1, 1], heal={'balls': [1]})]
     assert files == {'pieces/m.glb', 'textures/m.png'}
 
+
+
+def test_a_stair_is_as_wide_as_its_flight(monkeypatch):
+    """The donor's stair is two cells wide with a cheek past each side: on a flight of two it stood 2.4 wide, into the rock."""
+    cheeks = [(0, 0, [], 0, 0, 0, [(-0.2, 0, 0), (2.2, 0, 1)])]
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: ('model', None, None, None))
+    monkeypatch.setattr(make_zone.made_edges, 'faced', lambda *a: cheeks)
+    monkeypatch.setattr(make_zone.made_edges, 'clipped', lambda model, faces, axes, cuts: (cuts[0][1], cuts[1][1]))
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, from_, found: ('%r %r %r' % (found[0][0], found[0][1], found[1][0]), set(), 0.0))
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    cuts, _ = make_zone.cliff_cuts(None, None, None, dict(stair=dict(material='m', **{'from': 'x'})))
+    zone = dict(kind='route', cells=['..', '..', '..'], heights=[[81, 81], [56, 56], [31, 31]], floor=['gg', 'ss', 'gg'],
+                floor_kinds={'g': 'grass', 's': 'stairs'})
+    spans = []
+    for piece in make_zone.stair_pieces(zone, cuts):
+        a, b, middle = map(float, piece['model'].split())
+        spans.append((round(piece['at'][0] + a - middle, 4), round(piece['at'][0] + b - middle, 4)))
+    assert sorted(spans) == [(0.0, 1.0), (1.0, 2.0)], spans

@@ -96,6 +96,16 @@ def test_a_moving_walk_with_no_end_wants_a_row_and_a_row_gives_its_start():
     assert next(w for w in laid.walks if w["actor"] == 255 and w["kind"] == "turn")["ends"] == [{"from": [2, 5], "to": [1, 2]}]
 
 
+def test_a_row_may_say_where_a_walk_ends_on_the_zone():
+    """BILL's walk to the middle of the made cottage: Let's Go's room is laid out another way, so the zone's cell is named."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "turn", "steps": ["right"] * 3, "ends": [((3, 3), (6, 3))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan, rows=[{"walk": "M", "actor": 1, "to": [2, 2]}])
+    assert laid.walks[0]["ends"] == [{"from": [1, 1], "to": [2, 2]}]
+
+
 def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
     """Wave 0's real lab, a room laid out another way: a two-step walk's two ends were tied to two anchors far apart, and ends lay on the table."""
     fr = place(warps=[{"at": [3, 3], "map": "a"}, {"at": [6, 3], "map": "b"}])

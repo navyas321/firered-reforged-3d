@@ -25,16 +25,14 @@ const PIECES: [&str; 3] = ["models", "letsgo_effects", "letsgo_items"];
 /// Where a folder's records are, and the file that says what Brilliant Diamond's were made for.
 const RECORDS: &str = ".made";
 const BD_STAMP: &str = "bd.stamp";
-/// In the scenery folder handed back: the maps the rows added since it was made name (tools/letsgo/goes_on.py reads it).
-const REMAKE: &str = ".remake.json";
 
 /// What a kept folder was made for, and the recipe rows of the Setup that made it.
-pub fn stamp(game_files: &str, scripts: &[&str], field_maps: Option<&str>) -> String {
-    stamp_of(&recipes(), game_files, scripts, field_maps)
+pub fn stamp(game_files: &str, scripts: &[&str]) -> String {
+    stamp_of(&recipes(), game_files, scripts)
 }
 
-fn stamp_of(table: &[Recipe], game_files: &str, scripts: &[&str], field_maps: Option<&str>) -> String {
-    format!("game={game_files}\nscripts={}\nmaps={}\nrows={}\n", scripts.join(","), field_maps.unwrap_or("*"), row_ids(table))
+fn stamp_of(table: &[Recipe], game_files: &str, scripts: &[&str]) -> String {
+    format!("game={game_files}\nscripts={}\nrows={}\n", scripts.join(","), row_ids(table))
 }
 
 fn row_ids(table: &[Recipe]) -> serde_json::Value {
@@ -45,9 +43,9 @@ fn line<'a>(stamp: &'a str, name: &str) -> Option<&'a str> {
     stamp.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
 }
 
-/// `now` asks for everything `kept` did ("*" is everything).
+/// `now` asks for everything `kept` did.
 fn covers(now: &str, kept: &str) -> bool {
-    now == "*" || (kept != "*" && kept.split(',').all(|k| now.split(',').any(|n| n == k)))
+    kept.split(',').all(|k| now.split(',').any(|n| n == k))
 }
 
 /// The rows of each group that the Setup which wrote `rows` did not hold. None when it held a row this one lacks (it is newer than this one).
@@ -63,8 +61,6 @@ fn rows_since<'a>(table: &'a [Recipe], rows: &str) -> Option<Vec<(&'a str, Vec<&
 /// What of a kept folder the rows added since it was made say to make again.
 #[derive(Debug, Default, PartialEq)]
 struct Again {
-    /// Map ids; `*` is every map.
-    maps: Vec<String>,
     /// Whole folders of pieces.
     folders: Vec<&'static str>,
     /// Places of the world a newer row names: their records go. A row for every place adds none: the maker makes again what differs.
@@ -76,26 +72,16 @@ fn again(table: &[Recipe], kept: &str, now: &str) -> Option<Again> {
     let both = |name: &str| Some((line(kept, name)?, line(now, name)?));
     let (old_game, game) = both("game")?;
     let (old_scripts, scripts) = both("scripts")?;
-    let (old_maps, maps) = both("maps")?;
-    // A folder an older Setup stopped in names the rooms stage, which is gone: what it made beside the rooms stands.
-    let old_scripts = old_scripts.split(',').filter(|s| *s != "import_letsgo_rooms.py").collect::<Vec<_>>().join(",");
-    if old_game != game || !covers(scripts, &old_scripts) || !covers(maps, old_maps) {
+    // A folder an older Setup stopped in names the rooms and field stages, which are gone: what it made beside them stands.
+    let old_scripts = old_scripts.split(',').filter(|s| !matches!(*s, "import_letsgo_rooms.py" | "import_letsgo_field.py")).collect::<Vec<_>>().join(",");
+    if old_game != game || !covers(scripts, &old_scripts) {
         return None;
     }
     let mut out = Again::default();
     for (group, rows) in rows_since(table, line(kept, "rows")?)? {
         for row in rows.iter().filter(|row| !matches!(row.areas.as_slice(), [a] if a == "none")) {
             let whole = row.areas.is_empty() || row.areas.iter().any(|a| a == "all");
-            let named = |list: &mut Vec<String>| {
-                if whole {
-                    list.push("*".into());
-                } else {
-                    // The scenery's other stages (kit, battle, spawns) have no record: they are made by every run.
-                    list.extend(row.areas.iter().filter(|a| !matches!(a.as_str(), "kit" | "battle" | "spawns")).cloned());
-                }
-            };
             match group {
-                "letsgo_scenery" => named(&mut out.maps),
                 "letsgo_world" if !whole => out.world.extend(row.areas.iter().cloned()),
                 // A row of these names no piece: their whole folder is made again.
                 "letsgo_people" | "letsgo_pokemon" => out.folders.push("models"),
@@ -176,11 +162,6 @@ fn take_as(install: &Path, again: Option<Again>, into: &Path) -> bool {
             taken = std::fs::create_dir_all(into).is_ok() && move_folder(&root.join("letsgo"), &scenery);
             for name in &again.world {
                 let _ = std::fs::remove_file(scenery.join("world").join(RECORDS).join(format!("{name}.json")));
-            }
-            // The importer forgets these maps' keys itself, after it has put back what a stopped step changed (goes_on.py).
-            if !again.maps.is_empty() && std::fs::write(scenery.join(REMAKE), serde_json::json!(again.maps).to_string()).is_err() {
-                let _ = std::fs::remove_dir_all(&scenery);
-                taken = false;
             }
         }
         for folder in PIECES.into_iter().filter(|f| !again.folders.contains(f)) {
@@ -313,7 +294,7 @@ mod tests {
     fn a_stop_keeps_the_scenery_and_the_same_run_takes_it_up() {
         let t = TestDir::new("goes-on");
         let (install, work, _) = folders(&t);
-        let s = stamp("game", &["a.py"], None);
+        let s = stamp("game", &["a.py"]);
         begin(&work, &install, &s);
         keep(&work);
         let next = t.path().join("next");
@@ -337,7 +318,7 @@ mod tests {
             fs::write(models.join(format!("{name}.glb")), b"x").unwrap();
             fs::write(models.join(RECORDS).join(format!("{name}.json")), format!("{{\"sizes\": {{\"{name}.glb\": 1}}}}")).unwrap();
         }
-        let s = stamp("game", &["a.py"], None);
+        let s = stamp("game", &["a.py"]);
         begin(&work, &install, &s);
         keep(&work);
         let next = t.path().join("next");
@@ -350,12 +331,11 @@ mod tests {
     fn another_setup_game_or_choice_does_not_take_it_and_it_is_removed() {
         let t = TestDir::new("goes-on-stamp");
         let (install, work, _) = folders(&t);
-        begin(&work, &install, &stamp("game", &["a.py"], None));
+        begin(&work, &install, &stamp("game", &["a.py"]));
         keep(&work);
         let into = t.path().join("next");
-        assert!(!take(&install, &stamp("other game", &["a.py"], None), &into));
+        assert!(!take(&install, &stamp("other game", &["a.py"]), &into));
         assert!(!into.exists() && !kept(&install).exists());
-        assert_ne!(stamp("g", &["a.py"], None), stamp("g", &["a.py"], Some("pallet")));
     }
 
     #[test]
@@ -371,7 +351,7 @@ mod tests {
         let t = TestDir::new("goes-on-no-stamp");
         let (install, _, _) = folders(&t);
         fs::create_dir_all(kept(&install).join("letsgo")).unwrap();
-        assert!(!take(&install, &stamp("game", &[], None), &t.path().join("next")));
+        assert!(!take(&install, &stamp("game", &[]), &t.path().join("next")));
     }
 
     #[test]
@@ -414,7 +394,7 @@ mod tests {
         piece(&made.join("letsgo_effects"), "lg-ember", &[("ember.png", "fire")]);
         fs::create_dir_all(made.join("letsgo_items")).unwrap();
         fs::write(made.join("letsgo_items/x.png"), "no records at all").unwrap();
-        let s = stamp("game", &[], None);
+        let s = stamp("game", &[]);
         begin(&work, &install, &s);
         keep(&work);
         assert!(!kept(&install).join("letsgo_items").exists(), "a folder with no record is not kept");
@@ -437,7 +417,7 @@ mod tests {
         let (install, work) = (t.path().join("install"), t.path().join("work"));
         fs::create_dir_all(install.join(crate::romfs_cache::FOLDER)).unwrap();
         piece(&assets(&work).join("models"), "lg-a", &[("a/a.glb", "a")]);
-        let s = stamp("game", &[], None);
+        let s = stamp("game", &[]);
         begin(&work, &install, &s);
         keep(&work);
         assert!(!has_scenery(&install, &s));
@@ -499,10 +479,10 @@ mod tests {
         }
         let old = table(&[("letsgo_world", "w1", &["all"])]);
         let new = table(&[("letsgo_world", "w1", &["all"]), ("letsgo_world", "w2", &["road001"]), ("letsgo_world", "w3", &["all"])]);
-        let kept_stamp = stamp_of(&old, "game", &["a.py"], None);
+        let kept_stamp = stamp_of(&old, "game", &["a.py"]);
         begin(&work, &install, &kept_stamp);
         keep(&work);
-        let a = again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"], None)).unwrap();
+        let a = again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"])).unwrap();
         let next = t.path().join("next");
         assert!(take_as(&install, Some(a), &next));
         // The named place is made again; every other finished place is kept, a row for "all" too (the maker remakes what differs).
@@ -517,16 +497,14 @@ mod tests {
         let new = table(&[("letsgo_scenery", "s1", &["pallet"]), ("letsgo_scenery", "s2", &["route1", "battle"]), ("letsgo_pokemon", "p1", &["all"])]);
         piece(&assets(&work).join("models"), "lg-a", &[("a/a.glb", "a")]);
         piece(&assets(&work).join("letsgo_effects"), "lg-e", &[("e.png", "e")]);
-        let kept_stamp = stamp_of(&old, "game", &["a.py"], Some("pallet"));
+        let kept_stamp = stamp_of(&old, "game", &["a.py"]);
         begin(&work, &install, &kept_stamp);
         keep(&work);
-        // A newer Setup names more maps: everything the older one asked for is still asked for.
-        let now = stamp_of(&new, "game", &["a.py"], Some("pallet,route1"));
+        let now = stamp_of(&new, "game", &["a.py"]);
         let a = again(&new, &kept_stamp, &now).unwrap();
-        assert_eq!(a, Again { maps: vec!["route1".into()], folders: vec!["models"], world: vec![] });
+        assert_eq!(a, Again { folders: vec!["models"], world: vec![] });
         let next = t.path().join("next");
         assert!(take_as(&install, Some(a), &next));
-        assert_eq!(fs::read_to_string(next.join("letsgo").join(REMAKE)).unwrap(), r#"["route1"]"#);
         assert!(!next.join("models").exists() && next.join("letsgo_effects/e.png").is_file());
     }
 
@@ -534,19 +512,19 @@ mod tests {
     #[test]
     fn a_folder_of_a_setup_that_still_made_rooms_is_taken_up() {
         let now = table(&[("letsgo_scenery", "s1", &["pallet"])]);
-        let kept = "game=g\nscripts=a.py,import_letsgo_rooms.py\nmaps=*\nrooms=*\nrows={\"letsgo_rooms\":[\"r1\"],\"letsgo_scenery\":[\"s1\"]}\n";
-        assert_eq!(again(&now, kept, &stamp_of(&now, "g", &["a.py"], None)), Some(Again::default()));
+        let kept = "game=g\nscripts=a.py,import_letsgo_rooms.py,import_letsgo_field.py\nmaps=*\nrooms=*\nrows={\"letsgo_rooms\":[\"r1\"],\"letsgo_scenery\":[\"s1\"]}\n";
+        assert_eq!(again(&now, kept, &stamp_of(&now, "g", &["a.py"])), Some(Again::default()));
     }
 
     #[test]
     fn other_game_files_a_smaller_choice_or_an_older_setup_take_nothing() {
         let old = table(&[("letsgo_scenery", "s1", &["pallet"])]);
         let new = table(&[("letsgo_scenery", "s1", &["pallet"]), ("letsgo_scenery", "s2", &["all"])]);
-        let kept_stamp = stamp_of(&old, "game", &["a.py"], Some("pallet,route1"));
-        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "other", &["a.py"], Some("pallet,route1"))), None);
-        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"], Some("pallet"))), None);
-        assert_eq!(again(&old, &stamp_of(&new, "game", &["a.py"], None), &stamp_of(&old, "game", &["a.py"], None)), None);
-        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"], None)).unwrap().maps, ["*"]);
+        let kept_stamp = stamp_of(&old, "game", &["a.py", "b.py"]);
+        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "other", &["a.py", "b.py"])), None);
+        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py"])), None);
+        assert_eq!(again(&old, &stamp_of(&new, "game", &["a.py"]), &stamp_of(&old, "game", &["a.py"])), None);
+        assert_eq!(again(&new, &kept_stamp, &stamp_of(&new, "game", &["a.py", "b.py"])), Some(Again::default()));
     }
 
     #[test]

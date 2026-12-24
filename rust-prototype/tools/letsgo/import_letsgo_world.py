@@ -281,6 +281,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     read_zones(romfs, world, say)
     say(SCREEN[1])
     room()
+    # (an update keeps the world folder: the two layer steps write every layer, so one an earlier build left is taken out first)
+    shutil.rmtree(os.path.join(world, 'layers'), ignore_errors=True)
     say(lay_layers(world, data))
     say(SCREEN[2])
     room()

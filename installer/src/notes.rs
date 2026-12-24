@@ -418,13 +418,8 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
     let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     let gone = |p: Option<&str>| p.is_some_and(|p| !assets.join(p).is_file());
     match r.group.as_str() {
-        "letsgo_scenery" => manifest("letsgo/scenery.json").is_some_and(|m| {
-            m.as_object().into_iter().flatten().any(|(_, e)| {
-                let scenes = e["scenes"].as_array().into_iter().flatten().any(|s| gone(s["path"].as_str()));
-                let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
-                scenes || ground
-            })
-        }),
+        // A world a stopped run left without its `whole` mark is not read by the game, whatever its note says.
+        "letsgo_world" => assets.join("letsgo/world/zones").is_dir() && !assets.join("letsgo/world/whole").is_file(),
         // Brilliant Diamond's models sit in the same folder and manifest, which Let's Go's Pokémon replace when they are made again: none of
         // its entries left, or a file of one gone, is a group to make again.
         "bdsp_pokemon" => manifest("models/slice-models.json").is_none_or(|m| {
@@ -938,38 +933,6 @@ mod tests {
         for text in [&row.takes, &row.adds, &row.without] {
             assert!(readme.contains(text.as_str()), "the README must say: {text}");
         }
-    }
-
-    /// A group whose note says it is current but whose manifest names files that are gone is made again (the flat-world repair): through the files an
-    /// install holds, Setup's status says so, its plan lists the scenery (and the people that read it), and once the file is back nothing is made.
-    #[test]
-    fn a_current_group_with_a_scene_file_gone_is_made_again() {
-        let dir = std::env::temp_dir().join(format!("fr3d-damaged-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
-        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"},{"name":"update.nsp","size":3,"fingerprint":"def"}]"#;
-        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
-            let rows: Vec<String> = r.rows.iter().map(|row| format!("\"{}\"", row.id)).collect();
-            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","recipe":{},"version":"0.18.1","date":"2026-12-07","counts":"","rows":[{}],"sources":{sources}}}"#, r.group, r.recipe, rows.join(",")));
-        }
-        for (folder, notes) in by_folder {
-            std::fs::create_dir_all(dir.join(&folder)).unwrap();
-            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
-        }
-        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
-        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
-        whole_item_listings(&dir);
-        let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let scenery = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").map(|(_, s, _)| s).unwrap();
-        assert!(to_make(&dir, "Let's Go", &both, false).is_empty() && scenery(&dir) == State::UpToDate, "every file is there: nothing to make");
-        std::fs::remove_file(dir.join("assets/letsgo/a_0.glb")).unwrap();
-        assert_eq!(scenery(&dir), State::Damaged);
-        assert!(names(to_make(&dir, "Let's Go", &both, false)).contains(&"letsgo_scenery".to_string()), "the plan lists the scenery");
-        assert!(stale_line(&status(&dir), "Let's Go").is_some_and(|l| l.contains("scenery files")));
-        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
-        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The rooms, the Pokémon and the people hold up to the same rule as the scenery: a note that says made, a manifest that names a file

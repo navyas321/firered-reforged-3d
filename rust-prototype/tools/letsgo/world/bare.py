@@ -11,6 +11,7 @@ import numpy as np
 import stopped
 
 from . import grid
+import made_ground
 import skirt
 
 BACKDROP = 'bm_combg'
@@ -140,7 +141,8 @@ def report(world, say):
 
     for name, zone in zones.items():
         try:
-            walked = {(x, z): c for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row) if c in '.~'}
+            # a walk rock walls in on every side is drawn as rock (made_ground.closed): nothing comes to it, so no floor is owed there
+            walked = {(x, z): c for z, row in enumerate(made_ground.closed(zone).get('cells', [])) for x, c in enumerate(row) if c in '.~'}
             every, land = of(name) if walked or zone.get('floor') else (set(), set())
             left, dry = set(walked) - every, floored(zone) - land
             wet = dry & every       # drawn under, by water alone so far
