@@ -534,11 +534,11 @@ impl Laid {
             None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        // Round those who stand there now (and him); where there is no way round them, the way there is. None onto one of them.
+        // Round those who stand there now (and him); where there is no way round them, the way there is. None ends on one of them or on him.
         let him = him.filter(|_| actor != 0xff);
         let people: Vec<Cell> = others.iter().copied().chain(him).collect();
         let go = |to: Cell| {
-            if others.contains(&to) {
+            if others.contains(&to) || him == Some(to) {
                 return None;
             }
             route::route_round(world, &at, place, Some(to), &people).or_else(|| match him {
@@ -552,7 +552,7 @@ impl Laid {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
-            sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c)).find_map(|(side, d)| {
+            sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c) && him != Some(*c)).find_map(|(side, d)| {
                 let mut way = if side == from { Vec::new() } else { go(side)? };
                 if door {
                     way.push(Cell(-d.0, -d.1));
@@ -2203,6 +2203,9 @@ mod tests {
         laid.layers[0].walks = walks;
         world.laid = Some(Arc::new(laid.clone()));
         let him = Cell(0, 2);
+        // The story proof of 12-24 (Cinnabar's quiz): a walk whose written end is where he stands ends beside him, never on him.
+        let onto = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, Cell(0, 3), &[]).expect("a way beside him");
+        assert_ne!(onto.iter().fold(Cell(0, 1), |at, d| at.offset(*d)), Cell(0, 3), "{onto:?}");
         let way = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, him, &[]).expect("a way");
         let mut at = Cell(0, 1);
         for d in way {
