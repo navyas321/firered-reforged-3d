@@ -363,7 +363,8 @@ pub(super) fn update(
 
 /// The wash a made move's `tint` puts on a Pokemon.
 fn made_wash(w: [f32; 4]) -> [f32; 4] {
-    w
+    // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
+    [w[0], w[1], w[2], w[3].min(0.65)]
 }
 
 fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba) {
