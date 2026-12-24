@@ -530,11 +530,11 @@ impl Laid {
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
     /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
     pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
-        self.path(world, place, actor, movement, from, elevation, None)
+        self.path(world, place, actor, movement, from, elevation, None, &[])
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>) -> Option<Vec<Cell>> {
+    fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>, others: &[Cell]) -> Option<Vec<Cell>> {
         let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
         if walk.kind == "still" {
             return None;
@@ -553,7 +553,8 @@ impl Laid {
                     _ => return false,
                 };
                 at = at.offset(step);
-                map.terrain_walkable(at)
+                // Nor through one who stands there now: on a made room the list's cells are not FireRed's.
+                map.terrain_walkable(at) && !others.contains(&at)
             });
             if free {
                 return None;
@@ -564,9 +565,17 @@ impl Laid {
             None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
         };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        let go = |to: Cell| match him.filter(|_| actor != 0xff) {
-            Some(him) => route::route_past(world, &at, place, Some(to), him),
-            None => route::route(world, &at, place, Some(to)),
+        // Round those who stand there now (and him); where there is no way round them, the way there is. None ends on one of them or on him.
+        let him = him.filter(|_| actor != 0xff);
+        let people: Vec<Cell> = others.iter().copied().chain(him).collect();
+        let go = |to: Cell| {
+            if others.contains(&to) || him == Some(to) {
+                return None;
+            }
+            route::route_round(world, &at, place, Some(to), &people).or_else(|| match him {
+                Some(him) => route::route_past(world, &at, place, Some(to), him),
+                None => route::route(world, &at, place, Some(to)),
+            })
         };
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
         // beside it, the nearest to where he is, and onto a door by the last step. Never the list's own steps on a made room.
@@ -574,7 +583,7 @@ impl Laid {
             let door = map.warps.iter().any(|w| w.at == to);
             let mut sides = [NORTH, SOUTH, WEST, EAST].map(|d| (to.offset(d), d));
             sides.sort_by_key(|(c, _)| (c.0 - from.0).abs() + (c.1 - from.1).abs());
-            sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c)).find_map(|(side, d)| {
+            sides.into_iter().filter(|(c, _)| map.terrain_walkable(*c) && !others.contains(c) && him != Some(*c)).find_map(|(side, d)| {
                 let mut way = if side == from { Vec::new() } else { go(side)? };
                 if door {
                     way.push(Cell(-d.0, -d.1));
@@ -584,10 +593,10 @@ impl Laid {
         })
     }
 
-    /// `walk`, for one who comes to the player at `him`.
+    /// `walk`, for one who comes to the player at `him`, among `others` standing on their cells.
     #[allow(clippy::too_many_arguments)]
-    pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell) -> Option<Vec<Cell>> {
-        self.path(world, place, actor, movement, from, elevation, Some(him))
+    pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell, others: &[Cell]) -> Option<Vec<Cell>> {
+        self.path(world, place, actor, movement, from, elevation, Some(him), others)
     }
 
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
@@ -2221,6 +2230,26 @@ mod tests {
         assert!(beside == Some(Cell(2, 2)) || beside == Some(Cell(1, 3)), "beside the one who stands there, on his own side: {beside:?}");
     }
 
+    /// The story proof of 12-24 (Three Island's bikers): a short list was replayed through one who stood on its cells.
+    #[test]
+    fn a_scripted_walk_goes_round_one_who_stands_in_its_way() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 80, "kind": "short", "steps": ["right", "right"], "ends": [{"from": [0, 1], "to": [2, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let cells = |others: &[Cell]| {
+            laid.walk_to(&world, "town", 1, 80, Cell(0, 1), 3, Cell(4, 3), others).map(|way| way.iter().scan(Cell(0, 1), |at, d| { *at = at.offset(*d); Some(*at) }).collect::<Vec<_>>())
+        };
+        assert_eq!(cells(&[]), None, "nobody in the way: the list as it is");
+        let round = cells(&[Cell(1, 1)]).expect("a way round");
+        assert!(!round.contains(&Cell(1, 1)) && round.last() == Some(&Cell(2, 1)), "{round:?}");
+        let beside = cells(&[Cell(2, 1)]).expect("a way beside");
+        assert!(!beside.contains(&Cell(2, 1)), "{beside:?}");
+    }
+
     /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside
     /// him wherever on it he stands.
     #[test]
@@ -2233,7 +2262,7 @@ mod tests {
         let mut laid = (**world.laid.as_ref().unwrap()).clone();
         laid.layers[0].walks = walks;
         world.laid = Some(Arc::new(laid.clone()));
-        let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
+        let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him, &[]).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
         assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
     }
@@ -2249,7 +2278,10 @@ mod tests {
         laid.layers[0].walks = walks;
         world.laid = Some(Arc::new(laid.clone()));
         let him = Cell(0, 2);
-        let way = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, him).expect("a way");
+        // The story proof of 12-24 (Cinnabar's quiz): a walk whose written end is where he stands ends beside him, never on him.
+        let onto = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, Cell(0, 3), &[]).expect("a way beside him");
+        assert_ne!(onto.iter().fold(Cell(0, 1), |at, d| at.offset(*d)), Cell(0, 3), "{onto:?}");
+        let way = laid.walk_to(&world, "town", 1, 50, Cell(0, 1), 3, him, &[]).expect("a way");
         let mut at = Cell(0, 1);
         for d in way {
             at = at.offset(d);
@@ -2350,7 +2382,7 @@ mod tests {
         let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
         for coord in &oaks {
             let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
-            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).map(|way| end_of(oak, &way));
+            let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at, &[]).map(|way| end_of(oak, &way));
             if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
                 oak_missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
             }
@@ -2463,7 +2495,7 @@ mod tests {
                     continue;
                 }
             };
-            let approached = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player).unwrap_or_default();
+            let approached = laid.walk_to(&world, "pallet", 3, approach, oak, map.elevation(oak), player, &[]).unwrap_or_default();
             if approached.is_empty() {
                 wrong.push(format!("{player:?}: Oak's approach is not found"));
                 continue;

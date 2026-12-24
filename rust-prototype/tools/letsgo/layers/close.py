@@ -338,9 +338,9 @@ def widen_one(case):
                 if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
                     continue
                 x, y = layer["cells"][ident]
-                stood_on = case.get("fixed", set()) - {(x, y)} - at_ways  # nobody walks there or meets him from there
+                stood_on = case.get("fixed", set()) - {(x, y)} - at_ways - mine  # nobody walks there or meets him from there
                 beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor - stood_on)
-                wider = cut(floor - more - stood_on, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                wider = cut(floor - more - stood_on, mine, beyond, {c: w for c, w in free.items() if not ident.startswith("npc") or abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
                 if wider is None and take and not reaching:  # behind the gate from every way, and the gate's own cells are not between
                     far = {c: 1000 + min(abs(c[0] - a) + abs(c[1] - b) for a, b in now) for c in floor - at_ways - stay - through if abs(c[0] - x) + abs(c[1] - y) > 1}
                     wider = cut(floor - more - stood_on, mine, beyond, far, pads)
@@ -534,11 +534,16 @@ def prune(case, added):
         open_floor = case["floor"] - _shut(case, layer) - stands
         return [_flood(open_floor, cells & open_floor, pads) for cells in at]
 
+    def met(regions):  # (way, thing) FireRed keeps apart and the way's region touches: one who never leaves is still a thing to reach
+        return {(way, i) for way, region in zip(case["ways"], regions) for i, reaching in case.get("things", {}).items()
+                if way not in reaching and i in layer.get("cells", {}) and i not in case["ways"] and i not in case.get("lines", ()) and _touches(tuple(layer["cells"][i]), region)}
+
     for cell in sorted(added):
         before, held = reach(), [list(g["cells"]) for g in layer.get("gates", [])]
         for gate in layer.get("gates", []):
             gate["cells"] = [c for c in gate["cells"] if tuple(c) != cell]
-        if any(after - {cell} != was for after, was in zip(reach(), before)):
+        opened = reach()
+        if any(after - {cell} != was for after, was in zip(opened, before)) or met(opened) - met(before):
             for gate, cells in zip(layer["gates"], held):
                 gate["cells"] = cells
     if "gates" in layer:
