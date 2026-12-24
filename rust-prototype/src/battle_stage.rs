@@ -2066,6 +2066,15 @@ pub(super) fn camera(
         eye = old_eye.lerp(eye, k);
         look = old_look.lerp(look, k);
     }
+    // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
+    // side view, would leave its pieces out of sight or across the lens.
+    let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
+    if held.is_some_and(|m| !m.places_camera()) {
+        let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
+        *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
+        return;
+    }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
     // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
     // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
@@ -4124,5 +4133,22 @@ mod no_stage_tests {
     fn a_battle_without_its_files_says_why_it_is_flat() {
         assert!(super::no_stage_reason(true, 0).is_some_and(|why| why.contains("assets/letsgo/battle")));
         assert_eq!((super::no_stage_reason(true, 3), super::no_stage_reason(false, 0)), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod model_piece_view_tests {
+    use bevy::prelude::{Transform, Vec3};
+
+    /// BONE CLUB's bone as its file places it (0.8 up, 2.5 m ahead of the target) stands inside the home view. The view a move's
+    /// model piece is lost in is a close one by one Pokemon, not this one.
+    #[test]
+    fn the_home_view_holds_where_bone_club_stands_its_bone() {
+        let bone = super::SINGLE_SPOTS[1] + Vec3::Y * 0.8 + super::facing(1) * Vec3::Z * 2.5;
+        let wide = super::WIDE_SINGLE;
+        let camera = Transform::from_translation(wide.eye()).looking_at(wide.look, Vec3::Y);
+        let seen = camera.rotation.inverse() * (bone - wide.eye());
+        let half = (wide.lens.to_radians() * 0.5).tan();
+        assert!(seen.z < 0. && seen.y.abs() < half * -seen.z && seen.x.abs() < half * 16. / 9. * -seen.z, "{seen:?}");
     }
 }

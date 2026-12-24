@@ -213,12 +213,13 @@ def _lay(key, place, table, zone_id, data, firered, field):
     used = {c for line in banded for c in line["cells"]}
     ids = {i for line in banded for i in line["events"]}
     triggers = banded + [dict(t, cells=[c for c in t["cells"] if c not in used] or t["cells"]) for t in triggers if not ids & set(t["events"])]
-    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     for ident in anchors.by_boxes(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from),
                                   [c for c, _ in blocked] + list(stands), set(served), walks.addressed(place, field) if field else None, triggers):  # before the walks: a walk is from his cell
         made.spot_of.pop(ident, None)
     for ident in anchors.off_lines(place, made.cells, zone["walked"], data[zone_id]["cells"], triggers, tuple(zone_from), [c for c, _ in blocked] + list(stands), list(made.trees) + [c for c, w in blocked if "tree" in w]):
         made.spot_of.pop(ident, None)
+    # judged where they end up: the two steps above move people (Pewter's aide was judged where Let's Go has him, west of the guide's line)
+    faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
     if data[zone_id].get("kind", "room") == "room":  # a story person is seen by the one who talks to him; a walk is from his cell
         for ident in anchors.unhidden(place, made.cells, zone["walked"], data[zone_id].get("furniture", ()), {w["actor"] for w in found_walks.walks}):

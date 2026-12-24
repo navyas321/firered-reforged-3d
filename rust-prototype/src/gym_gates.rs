@@ -2,8 +2,8 @@
 //! with `setmetatile` (CinnabarIsland_Gym_EventScript_OpenDoor1 to 6: a quiz answered right, or its trainer beaten, and the map's OnLoad
 //! for each flag set). The three cells of BLAINE's door frame (row 20) are set by no script and stay shut. What is on show is read from the map's cells now, never from a second copy of the quiz's state: a gate cell (the
 //! room's kind `gate`, named by its shipped metatile) that FireRed blocks now is a shut panel; once the script has set the cell open it is
-//! floor. The room builder lays a gate cell as floor (`rooms::plan`: the kind is no piece and no wall); `presentation.rs` draws the panel.
-use crate::rooms::{cell_kind, CellKind};
+//! floor. The room builder lays a gate cell as floor (`crate::furniture_plan::plan`: the kind is no piece and no wall); `presentation.rs` draws the panel.
+use crate::cell_kinds::{cell_kind, CellKind};
 use crate::{Cell, Map};
 
 /// The map the gates belong to.
@@ -24,7 +24,7 @@ pub fn shut(map: &Map) -> Vec<Cell> {
     for z in 0..map.height() as i32 {
         for x in 0..map.width() as i32 {
             let c = Cell(x, z);
-            if draws(map, c) && !map.terrain_walkable(c) && crate::rooms::kind_now(map, c).as_deref() == Some("gate") {
+            if draws(map, c) && !map.terrain_walkable(c) && crate::cell_kinds::kind_now(map, c).as_deref() == Some("gate") {
                 out.push(c);
             }
         }
@@ -36,7 +36,7 @@ pub fn shut(map: &Map) -> Vec<Cell> {
 /// the CARD KEY, the League's doors behind the player. The room's plan reads the map as shipped, so nothing else is drawn there: `presentation.rs` draws
 /// a shut door panel. The quiz gates above and the Vermilion beams are drawn by their own rules.
 pub fn script_shut(map: &Map) -> Vec<Cell> {
-    if map.id == MAP || !map.indoor || crate::rooms::room(map).is_none() {
+    if map.id == MAP || !map.indoor || crate::furniture_plan::room(map).is_none() {
         return Vec::new();
     }
     let cells = (0..map.height() as i32).flat_map(|z| (0..map.width() as i32).map(move |x| Cell(x, z)));
@@ -69,7 +69,7 @@ pub fn shut_doors(map: &Map) -> Vec<([i32; 4], bool)> {
 
 /// rooms-shut-doors: `plan` without what stood on cells FireRed ships shut and a switch has opened since (the Mansion's shutters and their shelves,
 /// the walls beside them): the plan reads the map as shipped, so they stayed drawn and were walked through. Stairs stay.
-pub fn as_opened(map: &Map, plan: &crate::rooms::Plan) -> crate::rooms::Plan {
+pub fn as_opened(map: &Map, plan: &crate::furniture_plan::Plan) -> crate::furniture_plan::Plan {
     let opened = |c: Cell| map.in_bounds(c) && !map.shipped_walkable(c) && map.terrain_walkable(c);
     let mut out = plan.clone();
     out.pieces.retain(|p| p.stairs.is_some() || p.cells.is_empty() || !p.cells.iter().all(|&c| opened(c)));
@@ -89,8 +89,8 @@ mod tests {
     fn nothing_stays_drawn_where_a_switch_has_opened() {
         let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let mut map = world.map("pokemon_mansion_1f").clone();
-        let plan = crate::rooms::plan(&map);
-        let over = |p: &crate::rooms::Plan, c: Cell| {
+        let plan = crate::furniture_plan::plan(&map);
+        let over = |p: &crate::furniture_plan::Plan, c: Cell| {
             p.pieces.iter().any(|q| q.cells.contains(&c)) || p.walls.iter().any(|b| b.rect.covers(c) > 0.5)
         };
         let cells: Vec<Cell> = (22..=24).flat_map(|x| [Cell(x, 10), Cell(x, 11)]).collect();

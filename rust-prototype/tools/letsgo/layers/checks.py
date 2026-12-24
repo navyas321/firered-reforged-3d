@@ -235,13 +235,11 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
         if not (counter and _across(walked, ledges, there, plan.cells[e["id"]])):
             faults.append("%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]))
     for line in _lines(found):
-        if not all(e["id"] in plan.cells for e in line):
-            continue
+        if line[0]["kind"] == "cut_tree" or not all(e["id"] in plan.cells for e in line):
+            continue  # a tree's way is judged after the walls are built (close.walked_round)
         fr_shut = closers(place, line)
         laid = next((t["cells"] for t in triggers if line[0]["id"] in t["events"]), None)
         shut = set(laid) if laid else set().union(*(_covers(e, zone, plan) for e in line))
-        if line[0]["kind"] == "cut_tree":
-            shut |= set(plan.trees)
         by = [plan.cells.get("npc:%d" % n["local_id"]) for n in place.get("npcs", []) if tuple(n["at"]) in fr_shut]
         shut |= {c for c in by if c and any(abs(c[0] - x) + abs(c[1] - y) == 1 for x, y in shut)}  # he stands at the zone's line too
 

@@ -29,11 +29,11 @@ def test_an_event_with_no_cell_or_a_cell_nobody_can_stand_beside_is_told():
     assert faults == ["npc:1 has no cell", "npc:2 at (20, 20) cannot be reached from the entrance"]
 
 
-def test_a_tree_that_shut_the_way_in_firered_shuts_it_on_the_zone():
+def test_a_tree_s_way_round_is_not_the_plan_s_to_report_its_walls_are_not_built_yet():
     fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
     z = zone([], walked=wall(3))
     assert run(fr, z, made({"npc:1": (6, 1), "npc:2": (3, 3)}), fr_walked=wall(3)) == []
-    assert run(fr, z, made({"npc:1": (6, 1), "npc:2": (5, 5)}), fr_walked=wall(3)) == ["npc:2 does not shut the way to npc:1"]
+    assert run(fr, z, made({"npc:1": (6, 1), "npc:2": (5, 5)}), fr_walked=wall(3)) == [], "close.walked_round judges it on the finished layer"
 
 
 def test_a_trigger_line_stands_across_the_way_it_stood_across():

@@ -53,6 +53,24 @@ use std::path::PathBuf;
 const SCENE_FAILED: i32 = 5;
 
 /// How a run ends: a shot left out for scenery that never came is a failure whatever the pictures taken say.
+/// FR3D_LOG_DRAWN (a measuring run): every mesh in view within three cells of the player, one line each: where it is, whose it is
+/// (the names up to its root) and the character it belongs to.
+fn log_drawn(w: &mut bevy::ecs::world::World, shot: &str, at: Vec3) {
+    let found: Vec<(Entity, Vec3)> = w.query_filtered::<(Entity, &GlobalTransform, &ViewVisibility), With<Mesh3d>>().iter(w)
+        .filter(|(_, t, seen)| seen.get() && (t.translation() - at).xz().abs().max_element() <= 3.)
+        .map(|(e, t, _)| (e, t.translation())).collect();
+    for (mut e, p) in found {
+        let (mut names, mut key) = (Vec::new(), None);
+        loop {
+            names.extend(w.get::<Name>(e).map(|n| n.to_string()));
+            key = key.or_else(|| w.get::<super::models::Character>(e).map(|c| c.key.clone()));
+            let Some(up) = w.get::<ChildOf>(e) else { break };
+            e = up.parent();
+        }
+        eprintln!("world shots: {shot}: drawn {:.2},{:.2},{:.2} character {} | {}", p.x, p.y, p.z, key.as_deref().unwrap_or("-"), names.join(" < "));
+    }
+}
+
 fn end_code(missed: usize, pictures: AppExit) -> AppExit {
     if missed > 0 { AppExit::from_code(SCENE_FAILED as u8) } else { pictures }
 }
@@ -773,6 +791,10 @@ pub(super) fn drive(
                 }
             }
             None => eprintln!("world shots: {}: no camera frame yet, no camera record", shot.name),
+        }
+        if std::env::var_os("FR3D_LOG_DRAWN").is_some() {
+            let (name, at) = (shot.name.clone(), s.displayed);
+            c.queue(move |w: &mut bevy::ecs::world::World| log_drawn(w, &name, at));
         }
         if shot.window {
             crate::flat_check::shoot(&mut c, file);

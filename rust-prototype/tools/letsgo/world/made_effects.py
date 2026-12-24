@@ -220,7 +220,10 @@ def make(romfs, world, log=print):
             for held in (PARTICLES, BATTLE_PARTICLES):
                 for who, picture in made.give_borrowed(os.path.join(romfs, *held.split('/')[:-1]), data, out_dir, infos).items():
                     lent.setdefault(who, picture)
-            laid = made.merge(0, {key: lg_particles.read(data, world=True)}, {key: {'emitters': told}})['files']
+            # The moves' own words for joining an emitter's pictures (`said`) are a move's: a field effect keeps its pictures as
+            # they are, shaped by the grain or sheet laid over them.
+            records = [{k: v for k, v in e.items() if k != 'said'} for e in lg_particles.read(data, world=True)]
+            laid = made.merge(0, {key: records}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:
                     laid[key][i]['picture'] = dict(picture)
