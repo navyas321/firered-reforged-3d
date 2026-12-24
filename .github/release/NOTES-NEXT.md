@@ -28,12 +28,13 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Holes in cave floors lose their square outline, and nobody stands inside a pillar in Cinnabar Gym
+### What's new in <version>: The world is drawn again after 2.0.2's blank screen, and more moves play as in Let's Go
 
-This release clears up small faults in caves and gyms: the thin square around round holes in the floor is gone, the rock tops of Mt. Ember and Icefall Cave wear the same stone as their walls, and people no longer stand inside pillars and walls. The list below is everything that changed since 2.0.2.
+2.0.2 showed a blank sky in every place, with only the place's name and the key bar: this release puts the world back. If you installed 2.0.2, update to this one. It also brings Let's Go's own look to more moves and its own camera to gyms and hideouts. The list below is everything that changed since 2.0.2.
 
 **Game**
 
+- The world is drawn again: 2.0.2 showed a blank sky in every place.
 - A move that darkens the scene darkens the ground evenly, without a straight dark line across the screen.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
@@ -53,5 +54,3 @@ This release clears up small faults in caves and gyms: the thin square around ro
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
 - Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
 - Nobody stands inside a pillar or a wall any more, as the scientist by the door of Cinnabar Gym did.
-- On the Sevii Islands and in the Safari Zone, rock that nobody walks on is one brown rock face with a flat top, as FireRed draws it, not a stair of little lawns.
-- Seas and rivers go on where they stopped short of the next place: the gap with sky in it north of Cerulean City is water now.
