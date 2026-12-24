@@ -370,10 +370,10 @@ def _after(start, moved):
 
 
 def _floor_side(side, lines, came, walked):
-    """FireRed's side of the player, or, where the made room has no floor there beside every cell of the line (Silph 11F is drawn the other way
+    """FireRed's side of the player, or, where the made room has no floor there beside any cell of the line (Silph 11F is drawn the other way
     round), the side nearest to where the one who comes stands. None: no side holds every cell."""
     holds = lambda d: all((x + d[0], z + d[1]) in walked for x, z in lines)
-    if not lines or holds(side):
+    if not lines or any((x + side[0], z + side[1]) in walked for x, z in lines):      # (a line's cells may run different scripts: one that holds is enough)
         return side
     sides = [d for d in STEPS.values() if holds(d)]
     if not sides or not came:

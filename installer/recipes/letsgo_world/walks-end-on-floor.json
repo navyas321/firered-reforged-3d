@@ -1,13 +1,10 @@
 {
  "id": "walks-end-on-floor",
  "areas": [
-  "road024",
   "t006r0303",
-  "t011r0411",
-  "town003",
-  "town004"
+  "t011r0411"
  ],
  "changes": "People who walk up to the player in story scenes stop on floor beside him",
- "gains": "Nobody walks into a wall in Silph Co., on the S.S. Anne or on Route 24",
+ "gains": "Nobody walks into a wall in Silph Co. or on the S.S. Anne",
  "at": "2.0.3"
 }
