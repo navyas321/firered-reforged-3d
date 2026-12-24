@@ -1,0 +1,183 @@
+import json
+import math
+import struct
+import sys
+
+import import_letsgo_trade as trade
+
+
+def test_a_near_plane_that_moves_is_read_as_one_value_a_frame():
+    # ev0330_masaki (BILL's cottage): near and fov move inside a shot.
+    assert trade.in_metres(10.0) == 0.1
+    assert trade.in_metres([10.0, 20.0]) == [0.1, 0.2]
+
+
+def test_a_particle_tracks_place_and_size_are_read_in_metres():
+    # ev0330_masaki: 0xd is where a track's effect stands (centimetres), 0xf how large it is.
+    def record(start, end, track, op, *values):
+        return struct.pack('<4I', start, end, track, op << 16) + struct.pack('<4f', *values)
+
+    data = struct.pack('<4I', 0, 0, 0, 1353) + record(136, 136, 41, 0xd, 497.81, 0, 216.03, 0) + record(714, 714, 47, 0xf, 3, 3, 3, 0)
+    assert trade.places(data) == {41: [(136, 'at', [4.9781, 0.0, 2.1603])], 47: [(714, 'scale', [3.0, 3.0, 3.0])]}
+
+
+def test_a_scenes_effects_clips_and_cues_come_with_their_frames_and_places():
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    data = (struct.pack('<4I', 0, 0, 0, 1353)
+            + head(136, 599, 41, 0x1d) + text('data:/bin/demo/res/effect/x/particle/ev0330_Machine_L.ptcl')
+            + head(136, 136, 41, 0xd) + struct.pack('<4f', 497.81, 0, 216.03, 0)
+            + head(834, 834, 5, 7) + text('data:/bin/demo/res/x/ev0330_pm0033.gfbanmcfg')
+            + head(162, 162, 30, 2) + text('Play_EV_cue03'))
+    assert trade.scene(data) == {
+        'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0]}],
+        'clips': [{'name': 'ev0330_pm0033.gfbanmcfg', 'start': 834, 'track': 5}],
+        'cues': [(162, 'Play_EV_cue03')]}
+
+
+def test_the_cell_separators_file_holds_its_one_camera_and_its_scene():
+    seq = struct.pack('<4I', 0, 0, 0, 1353)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0, fps=60, frames=1)
+    got = trade.cell_manifest(seq, lens)
+    assert got == {'frames': 1353, 'camera': {'position': [[1, 2, 3]], 'rotation': [[0, 0, 0, 1]], 'fov': 0.5, 'near': 0.1, 'far': 100.0},
+                   'effects': [], 'clips': [], 'cues': []}
+
+
+def test_the_maker_writes_the_cell_separators_file_from_a_made_up_sequence(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 135, 40, 0x1d) + text('data:/bin/demo/res/effect/ev/particle/light.ptcl')
+           + head(0, 1353, 10, 1) + text('data:/bin/demo/res/ev/room/model/bg.gfbmdl')
+           + head(0, 0, 10, 7) + text('data:/bin/demo/res/ev/room/anime/bg01.gfbanmcfg'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    (demo / 'res' / 'effect' / 'ev' / 'particle').mkdir(parents=True)
+    (demo / 'res' / 'effect' / 'ev' / 'particle' / 'light.ptcl').write_bytes(b'x')
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, lambda data: [{'name': data.decode()}],
+                           lambda data, out: [{'name': 'x', 'slots': [{'file': 'glow', 'across': 4}]}], lambda *a: seen.append(a))
+    assert got['files'] == {'light.ptcl': [{'name': 'x', 'picture': {'file': 'pictures/glow.png', 'across': 4, 'down': 1, 'frames': 1}}]}
+    assert got['effects'][0]['name'] == 'light.ptcl' and got['models'] == ['bg01'] and [(a[1], a[3]) for a in seen] == [('bg', 'room')]
+    assert seen[0][4] == str(demo / 'res' / 'ev' / 'room' / 'anime' / 'bg01.gfbanm')     # the room moves by its own motion
+    assert json.loads((tmp_path / 'out' / 'cell.json').read_text()) == json.loads(json.dumps(got))
+
+
+def test_the_cell_separator_is_made_beside_the_trade_where_the_game_has_it(tmp_path, monkeypatch):
+    made = []
+    monkeypatch.setattr(trade, 'build_cell', lambda romfs, out: made.append(out))
+    assert trade.build_if_present(str(tmp_path), str(tmp_path / 'fx' / 'trade')) is None and made == []
+    (tmp_path / 'bin' / 'demo' / 'sequence').mkdir(parents=True)
+    (tmp_path / 'bin' / 'demo' / 'sequence' / 'ev0330_masaki.bseq').write_bytes(b'')
+    assert trade.build_if_present(str(tmp_path), str(tmp_path / 'fx' / 'trade')) is None
+    assert made == [str(tmp_path / 'fx' / 'cell')]
+
+
+def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_scenes_motions(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + b''.join(head(0, 0, 23, 7) + text('data:/bin/demo/res/ev/%s/anime/ev0330_%s.gfbanmcfg' % (a, a)) for a in ('tr0001', 'bd0001'))
+           + head(834, 1353, 5, 7) + text('data:/bin/demo/res/ev/pm0033/anime/ev0330_pm0033.gfbanmcfg'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+    seen = []
+    read = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=lambda *a: seen.append(a),
+                           read_path=lambda motion, pack: read.append((motion, pack)) or [[1.0, 0.0, 2.0, 0.0, 1]])
+    archive = tmp_path / 'romfs' / 'bin' / 'archive'
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_pm0033']     # the partner is left out: FireRed's player has none
+    assert [(a[0], a[1], a[2]) for a in seen] == [
+        (str(archive / 'chara' / 'data' / 'tr' / 'tr0001_00_hero.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
+         str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
+        # FireRed's CLEFAIRY stands where Let's Go moves NIDORINO, with its own motions
+        (str(archive / 'pokemon' / 'pm0035_00.gfpak'), None, str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
+    assert read == [(str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'), str(archive / 'pokemon' / 'pm0033_00.gfpak'))]
+    assert got['paths'] == {'ev0330_pm0033.gfbanmcfg': [[1.0, 0.0, 2.0, 0.0, 1]]}
+
+
+def test_the_scenes_cues_come_with_lets_gos_own_waves_made_from_its_banks(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(85, 85, 70, 0x13) + text('Play_keys') + head(98, 98, 70, 0x13) + text('Play_nothing'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+
+    class Banks:
+        def waves(self, event):
+            return [7] if event == 'Play_keys' else None
+
+        def wave(self, wid):
+            return b'wem'
+
+    def decode(data, path):
+        with open(path, 'wb') as f:
+            f.write(data)
+        return True
+
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, sounds=(Banks(), decode))
+    assert [c[1] for c in got['cues']] == ['Play_keys', 'Play_nothing']
+    assert got['waves'] == {'Play_keys': ['made/sounds/lg-7.wav']} and (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').is_file()
+
+
+def test_an_emitter_wears_a_picture_that_lies_in_another_effects_file(tmp_path, monkeypatch):
+    import lg_particle
+    from moves import made
+    monkeypatch.setattr(lg_particle, 'read', lambda data: {'emitters': [{'name': 'light', 'slots': []}], 'pictures': {}, 'bntx': None})
+    asked = []
+    monkeypatch.setattr(made, 'give_borrowed', lambda waza, data, out, infos, folder=None: asked.append(folder) or
+                        {(0, 'light'): {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}})
+    slots = trade.slots_of(b'', str(tmp_path / 'out' / 'pictures'), 'shared')
+    assert asked == ['shared'] and trade.with_pictures([{'name': 'light'}], slots)[0]['picture'] == {'file': 'pictures/glow.png', 'across': 2, 'down': 1, 'frames': 2}
+
+
+def test_the_path_one_pokemon_is_moved_on_is_read_frame_by_frame_for_another_to_walk():
+    # standing 1 m up, coming down while it walks along -z (turned about), then still; the last key sends it off: not walked
+    keys = [(0, [100.0, 46.0, 200.0]), (1, [100.0, 10.0, 190.0]), (2, [100.0, 10.0, 190.0]), (3, [0.0, 10.0, 0.0])]
+    turn = [(0, [0.0, 0.0, 0.0, 1.0])]
+    motion = dict(frames=4, fps=60, bones={'Waist': dict(trans=keys, rot=turn)})
+    got = trade.path_of(motion, 10.0, (0.0, 0.0, 0.0, 1.0))
+    assert [[round(abs(v), 3) for v in f] for f in got] == [[1.0, 0.36, 2.0, round(math.pi, 3), 0], [1.0, 0.0, 1.9, round(math.pi, 3), 1], [1.0, 0.0, 1.9, round(math.pi, 3), 0]]
+
+
+def test_one_of_the_scenes_waves_is_decoded_by_the_moves_own_decoder(tmp_path):
+    from moves import wwise
+    program = tmp_path / 'vgm.py'     # run as the moves run vgmstream: `<program> -o <wav> <wem>`
+    program.write_text("import sys\nwav, wem = sys.argv[2], sys.argv[3]\nopen(wav, 'wb').write(b'RIFF' + open(wem, 'rb').read())\n")
+
+    class Banks:
+        def waves(self, event):
+            return [7]
+
+        def wave(self, wid):
+            return b'one wave'
+
+    got = trade.cell_waves('', str(tmp_path / 'out'), [[85, 'Play_keys']], (Banks(), wwise.decoder([sys.executable, str(program)])))
+    assert got == {'Play_keys': ['made/sounds/lg-7.wav']}
+    assert (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').read_bytes() == b'RIFFone wave'
