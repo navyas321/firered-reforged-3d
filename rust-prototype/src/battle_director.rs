@@ -3294,6 +3294,11 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn the_leap_wears_horn_attack_s_own_look() {
+        assert!(film_beats().iter().any(|b| matches!(b, Beat::MoveLook { side: 1, target: 0, move_id, .. } if move_id == "MOVE_HORN_ATTACK")));
+    }
+
+    #[test]
     fn a_film_s_battle_has_nobody_behind_the_two_and_no_box() {
         assert_eq!(trainer_places(true, true, true, true, true), [false; 3]);
         assert_eq!(trainer_places(false, true, true, true, false), [true, true, false]);
