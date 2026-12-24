@@ -289,10 +289,40 @@ def surface(zone, tops):
     return out
 
 
+def land_over(low, low_role):
+    """The height a side rises from as seen: its low ground, or the land's own level over the water a bed lies under."""
+    return round(low + BED + added_cells.BANK / UNITS, 4) if low_role == 'bed' else low
+
+
+def runs_of(sides_, slopes):
+    """The sides of a town's or a route's rock that lie on one line, face one way, touch end to end and stand under one flat are a run: it has
+    one lean (half its greatest height, at most LEAN) and, beside a slope, one foot (its lowest), so its crest is one straight line and its
+    courses one stack. Sets `lean` and `foot` of each side marked `rock`."""
+    lines = {}
+    for s in sides_:
+        if s['rock']:
+            lines.setdefault((s['turn'], s['line'], s['high']), []).append(s)
+    for members in lines.values():
+        members.sort(key=lambda s: s['start'])
+        run = [members[0]]
+        for s in members[1:] + [None]:
+            if s is not None and s['start'] - run[-1]['start'] - run[-1]['length'] < EDGE:
+                run.append(s)
+                continue
+            foot = min(land_over(m['low'], m['low_role']) for m in run)
+            lean = max(0.0, min(LEAN, round((run[0]['high'] - foot) / 2, 4)))
+            sloping = any(m['lo'][0] // 2 == c[0] and m['lo'][1] // 2 == c[1] for m in run for c in [(m['lo'][0] // 2, m['lo'][1] // 2)] if c in slopes)
+            for m in run:
+                m['lean'] = lean
+                if sloping and m['low_role'] != 'bed':
+                    m['foot'] = foot
+            run = [s]
+
+
 def sides(zone, tops, half=None):
     """Every side between two half cells of different height, as dict(cell (of the high side), turn (it faces, made_edges.SIDES), line and start
-    (where it runs, cells), length, low, high, low_role, high_role, foot, lean). `foot` is `low`. `lean`: how far back from `line` the side's
-    top lies (rock, but at a door)."""
+    (where it runs, cells), length, low, high, low_role, high_role, foot, lean, hi, lo (the half cells), rock). `foot` is `low`, but beside a
+    slope on a rock run (runs_of). `lean`: how far back from `line` the side's top lies (rock, but at a door)."""
     half = surface(zone, tops) if half is None else half
     cells = zone['cells']
     wide, deep = len(cells[0]) * 2, len(cells) * 2
@@ -320,14 +350,44 @@ def sides(zone, tops, half=None):
                 low, high = (there, here) if first else (here, there)
                 hi, lo = ((i, j), at) if first else (at, (i, j))
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
-                lean = 0
+                lean, stony = 0, False
                 if low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright:
                     if cave and high[1] == 'lid':
                         lean = LEAN
                     elif (hi[0] // 2, hi[1] // 2) in rock:
-                        lean = lean_of(high[0], low[0], low[1])
+                        stony = True
                 out.append(dict(cell=(hi[0] // 2, hi[1] // 2), turn=turn, line=z1 if along_x else x1, start=x0 if along_x else z0, length=0.5,
-                                low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0], lean=lean))
+                                low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0], lean=lean, hi=hi, lo=lo, rock=stony))
+    runs_of(out, slopes)
+    return out
+
+
+def shore_strips(sides_, half):
+    """[(the ground it wears, four corners)] of the level strip on each wet side's water wall: from the cell's line out to the wall's, at the
+    land's height over that water, run on WALL_OUT past each end that no land lies at (there it would only lie under it). No point of the land
+    is moved for it."""
+    out = []
+    wet = [s for s in sides_ if s['low_role'] == 'bed' and s['high_role'] not in ('waterfall', 'pit', 'out')]
+    goes_on = {(s['turn'], s['line'], s['start']) for s in wet}      # a straight shore's next piece lies there
+    for s in wet:
+        y = land_over(s['low'], 'bed')
+        dx, dz = {0: (0, 1), 90: (1, 0), 180: (0, -1), 270: (-1, 0)}[s['turn']]      # the way the side faces: toward the water
+        a, b = s['start'], s['start'] + s['length']
+        (li, lj) = s['lo']      # the half cell of water the side looks on
+        past = lambda by: half.get((li + by, lj) if dz else (li, lj + by), (0.0, 'out'))[1] in ('bed', 'out', 'waterfall', 'pit')
+        a, b = a - WALL_OUT if past(-1) and (s['turn'], s['line'], round(a - 0.5, 4)) not in goes_on else a, b + WALL_OUT if past(1) and (s['turn'], s['line'], b) not in goes_on else b
+        if dx:      # in a pool's corner the strip that faces north or south covers the square: this one stops at it
+            corner = lambda e, way: any(q['turn'] == (0 if way > 0 else 180) and q['line'] == e and q['start'] < s['line'] + dx * WALL_OUT / 2 < q['start'] + q['length'] for q in wet)
+            a, b = a + WALL_OUT if corner(a, 1) else a, b - WALL_OUT if corner(b, -1) else b
+            # at a headland the strip that faces north or south runs past the corner and covers the square: this one does not run on
+            out_ = lambda e: any(q['turn'] in (0, 180) and q['line'] == e and s['line'] == q['start'] + (q['length'] if dx > 0 else 0) for q in wet)
+            a, b = s['start'] if a < s['start'] and out_(s['start']) else a, s['start'] + s['length'] if b > s['start'] + s['length'] and out_(s['start'] + s['length']) else b
+        if dz:
+            z0, z1 = sorted((s['line'], round(s['line'] + dz * WALL_OUT, 4)))
+            out.append((s['high_role'], ((a, y, z0), (a, y, z1), (b, y, z1), (b, y, z0))))
+        else:
+            x0, x1 = sorted((s['line'], round(s['line'] + dx * WALL_OUT, 4)))
+            out.append((s['high_role'], ((x0, y, a), (x0, y, b), (x1, y, b), (x1, y, a))))
     return out
 
 
@@ -456,67 +516,76 @@ def faces(zone, tops, row=None):
         land = [q for q in round_ if half[q][1] not in ('bed', 'waterfall', 'pit')]
         if not (bed and land and zone.get('kind') in ('town', 'route')):
             return [], land, 0.0
-        if any((a // 2, b // 2) in slopes for a, b in land):      # a flight down to the water goes out whole, no ledge on it
-            return bed, land, 99.0
         return bed, land, round(min(half[q][0] for q in bed) + BED + added_cells.BANK / UNITS, 4)
 
-    def place(vi, vj, h):
-        """Where the corner at height `h` over the lattice point (vi, vj) stands (leant()). Where the heights over one point draw back against
-        each other (a lawn one way, the top over it the other) the edge leans one way, straight from its foot to its top: it ran a whole cell
-        sideways for a cell of rise."""
-        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
-        bed, _, foot = shore(vi, vj)
-        ys = sorted({heights[q][ring(*q).index((vi, vj))] for q in round_ if not bed or heights[q][ring(*q).index((vi, vj))] > foot + EDGE})
-        if not (rock and ys):
-            return leant(vi, vj, h)
-        low = (vi / 2, foot, vj / 2) if bed else leant(vi, vj, ys[0])
-        high = leant(vi, vj, ys[-1])
-        if not low[1] + EDGE < h < high[1] - EDGE:
-            return leant(vi, vj, h)
-        off = [(p[0] - vi / 2, p[2] - vj / 2) for p in (leant(vi, vj, y) for y in ys)]
-        if not any(a[n] * b[n] < -EDGE for a in off for b in off for n in (0, 1)):
-            return leant(vi, vj, h)
-        t = (h - low[1]) / (high[1] - low[1])
-        return round(low[0] + (high[0] - low[0]) * t, 4), h, round(low[2] + (high[2] - low[2]) * t, 4)
+    listed = sides(zone, tops, half) if rock or zone.get('kind') in ('town', 'route') else []
+    side_at = {(s['hi'], s['lo']): s for s in listed}
+    high_of = lambda q, v: heights[q][ring(*q).index(v)] if q in half else 0.0
 
-    def leant(vi, vj, h):
-        """At an open-air rock side the corner is drawn back into the high ground by the side's lean, so that the face under it slopes."""
-        x, z = vi / 2, vj / 2
+    def quarters(v):
+        """The four half cells round the lattice point `v`."""
+        return [(a, b) for a in (v[0] - 1, v[0]) for b in (v[1] - 1, v[1])]
+
+    def wall_point(vi, vj, h):
+        """A point of a water wall (or of the bed at its foot): out from the cell's line by WALL_OUT, toward the water."""
         sign = lambda n: (n > 0) - (n < 0)
-        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
-        bed, land, foot = shore(vi, vj)
-        if bed and h <= foot + EDGE:      # the land stands out to the water's wall, to its own height over that water
-            x += sign(sum(a for a, _ in bed) * len(land) - sum(a for a, _ in land) * len(bed)) * WALL_OUT
-            z += sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
-            return round(x, 4), h, round(z, 4)
-        if not rock:
-            return x, h, z
-        high = [q for q in round_ if abs(heights[q][ring(*q).index((vi, vj))] - h) < EDGE]
-        if not any((a // 2, b // 2) in rock for a, b in high):
-            return x, h, z
-        low = [(q, heights[q][ring(*q).index((vi, vj))]) for q in round_ if heights[q][ring(*q).index((vi, vj))] < h - EDGE
-               and half[q][1] != 'pit' and (q[0] // 2, q[1] // 2) not in upright]
-        if not low:
-            return x, h, z
-        back = max(lean_of(h, y, half[q][1]) for q, y in low)
-        # towards the low quarters from the high ones: at the grid's edge only one row of each stands, and it pulls no point out of the zone
-        dx = sign(sum(a for (a, _), _ in low) * len(high) - sum(a for a, _ in high) * len(low))
-        dz = sign(sum(b for (_, b), _ in low) * len(high) - sum(b for _, b in high) * len(low))
-        return x - dx * back, h, z - dz * back
+        bed, land, _ = shore(vi, vj)
+        if not bed:
+            return vi / 2, h, vj / 2
+        x = vi / 2 + sign(sum(a for a, _ in bed) * len(land) - sum(a for a, _ in land) * len(bed)) * WALL_OUT
+        z = vj / 2 + sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
+        return round(x, 4), h, round(z, 4)
+
+    def flat_point(q, vi, vj):
+        """Where the corner of the flat that `q` belongs to stands over the lattice point (vi, vj): moved back at right angles to each line on
+        which THAT flat drops, by that run's lean. A side that rises from it moves nothing of it; beside a slope, the slope's own ground is
+        carried under the face to the crest's line."""
+        v = (vi, vj)
+        h = high_of(q, v)
+        if half.get(q, (0, ''))[1] == 'bed':
+            return wall_point(vi, vj, h)
+        four = quarters(v)
+        beside = lambda g: ((2 * vi - 1 - g[0], g[1]), (g[0], 2 * vj - 1 - g[1]))      # across the line x = vi / 2, across z = vj / 2
+        group, todo = {q}, [q]
+        while todo:
+            for n in beside(todo.pop()):
+                if n in half and n not in group and n in four and half[n][1] != 'bed' and abs(high_of(n, v) - h) < EDGE:
+                    group.add(n)
+                    todo.append(n)
+        move = [[0.0, 0.0], [0.0, 0.0]]      # by axis: the furthest toward lower numbers, toward higher
+        for g in group:
+            for axis, n in enumerate(beside(g)):
+                s = side_at.get((g, n))
+                if s and s['rock'] and high_of(n, v) < h - EDGE:      # this flat drops there
+                    toward = 1 if g[axis] >= v[axis] else -1
+                    move[axis][toward > 0] = max(move[axis][toward > 0], s['lean'])
+                s = side_at.get((n, g))
+                if s and s['rock'] and (g[0] // 2, g[1] // 2) in slopes and high_of(n, v) > h + EDGE:      # a slope under a face
+                    toward = 1 if n[axis] >= v[axis] else -1
+                    move[axis][toward > 0] = max(move[axis][toward > 0], s['lean'])
+        for axis, n in enumerate(beside(q)):      # ground that drops upright of itself here keeps its line: the rock beside it turns square
+            s = side_at.get((q, n))
+            if s and not s['rock'] and high_of(n, v) < h - EDGE:
+                move[axis][q[axis] >= v[axis]] = 0.0
+        x, z = (round(v[axis] / 2 - move[axis][0] + move[axis][1], 4) for axis in (0, 1))
+        return x, h, z
+
     for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
         level_ = len({h for q in own for h in heights[q]}) == 1
-        straight = level_ and all(place(i, j, heights[own[0]][0])[::2] == (i / 2, j / 2) for i in (2 * x, 2 * x + 1, 2 * x + 2) for j in (2 * z, 2 * z + 1, 2 * z + 2))
+        straight = level_ and all(flat_point(q, *v)[::2] == (v[0] / 2, v[1] / 2) for q in own for v in ring(*q))
         if len(own) == 4 and len({half[q] for q in own}) == 1 and straight:
             h, role = heights[own[0]][0], half[own[0]][1]
             add(role, (x, h, z), (x, h, z + 1), (x + 1, h, z + 1), (x + 1, h, z))
             continue
         for q in own:
-            corners = [place(*v, h) for v, h in zip(ring(*q), heights[q])]
+            corners = [flat_point(q, *v) for v in ring(*q)]
             ys = [p[1] for p in corners]
             odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             sloped = half[q][1] == 'lid' and max(ys) - min(ys) > EDGE
             add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
+    for role, quad in shore_strips(listed, half):
+        add(role, *quad)
 
     # frost along every side where a cell of ice meets one that is none
     iced = lambda x, z: 0 <= x < across and 0 <= z < down and half.get((2 * x, 2 * z), (0, 'out'))[1] in ('ice', 'thin_ice')
@@ -549,61 +618,116 @@ def faces(zone, tops, row=None):
         # the ends run so that the front looks at the lower side
         if turn in (180, 90):
             ends, both = ends[::-1], both[::-1]
-        # each end's upright line runs through every height a quarter round that point stands at, leaning as each does: faces beside it
-        # share the line, so no gap opens between them
-        lines, ledges = [], []
-        for v, h in zip(ends, both):
-            round_ = [(m, n) for m in (v[0] - 1, v[0]) for n in (v[1] - 1, v[1]) if (m, n) in half]
-            between = {y for y in (heights[q][ring(*q).index(v)] for q in round_) if rock and min(h) + EDGE < y < max(h) - EDGE}
-            beds, _, foot = shore(*v)
-            ys = between | set(h)
-            over = beds and min(ys) < foot - EDGE and max(ys) > foot + EDGE
-            line, ledge = [], None
-            for y in sorted(ys | ({foot} if over else set())):
-                # on the land's own level beside water a face that goes on up starts on the line, as the one over the water does on its ledge
-                on_line = beds and abs(y - foot) < EDGE and min(ys) > foot - EDGE and max(ys) > foot + EDGE
-                line.append((v[0] / 2, foot, v[1] / 2) if on_line else place(*v, y))
-                if over and abs(y - foot) < EDGE:      # the ledge on the wall's top, back to the line the rock stands on
-                    ledge = len(line)
-                    line.append((v[0] / 2, foot, v[1] / 2))
-            lines.append(line)
-            ledges.append(ledge)
-        left, right = lines
-        quad = [left[0], right[0], right[-1], left[-1]]
+        qh, ql = (a, b) if a_high else (b, a)
+        record = side_at.get((qh, ql))
+        stony = bool(record and record['rock'])
         role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
         name = row and zone.get('kind') in ('town', 'route') and role in ('wall', 'shore') and low[1] != 'out' and row(high[1])
-        if name:
-            course, bank = ('bare', name) if name == 'sand' else (name, name)      # Let's Go has no sand cliff
-            if ledges == [None, None]:
-                out.setdefault('bank_' + bank if role == 'shore' else 'course_' + course, []).append((left, right))
+        course, bank = (('bare', name) if name == 'sand' else (name, name)) if name else (None, None)      # Let's Go has no sand cliff
+
+        def face(left, right):
+            """A side on two upright lines: banded courses where it has a cliff row, else plain faces."""
+            if name:
+                out.setdefault('course_' + course, []).append((left, right))
+                return
+            if len(left) == 2 and len(right) == 2:
+                quad = [left[0], right[0], right[-1], left[-1]]
+                if right[0] == right[-1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
+                    quad = quad[3:] + quad[:3]
+                add(role, *quad)
+                return
+            m, n = 0, 0      # a strip of triangles up the two lines
+            while m < len(left) - 1 or n < len(right) - 1:
+                if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
+                    add(role, left[m], right[n], left[m + 1], left[m + 1])
+                    m += 1
+                else:
+                    add(role, left[m], right[n], right[n + 1], right[n + 1])
+                    n += 1
+
+        lines, banks, hips = [], [], []
+        for v, h in zip(ends, both):
+            top_, foot = max(h), min(h)
+            crest = flat_point(qh, *v) if stony else (v[0] / 2, top_, v[1] / 2)
+            if stony:
+                foot = land_over(record['foot'], low[1])
+            wet = low[1] == 'bed'
+            if wet:
+                bed_y = min(h)
+                land = min(land_over(bed_y, 'bed'), top_)
+                banks.append([wall_point(*v, bed_y), wall_point(*v, land)])
+                foot = land
+            line = [(v[0] / 2, foot, v[1] / 2), crest]
+            if rock and not stony and not wet:      # every height a quarter round the point stands at is a point of the line: no gap between faces
+                mids = sorted({high_of(q, v) for q in quarters(v) if q in half and foot + EDGE < high_of(q, v) < top_ - EDGE})
+                line = [line[0]] + [(v[0] / 2, y, v[1] / 2) for y in mids] + [line[1]]
+            lines.append(line)
+            # three heights: the hip of the highest runs from its corner to the lowest foot at the point; this face takes the triangle under its end
+            if stony and (crest[0], crest[2]) != (v[0] / 2, v[1] / 2):
+                lower = [land_over(high_of(q, v), half[q][1]) for q in quarters(v) if q in half and q != qh and half[q][1] != 'pit']
+                if lower and min(lower) < foot - EDGE:
+                    hips.append((len(lines) - 1, (v[0] / 2, min(lower), v[1] / 2)))
+        if banks:
+            left_bank, right_bank = banks
+            if name:
+                out.setdefault('bank_' + bank, []).append((left_bank, right_bank))
+            else:
+                face(left_bank, right_bank)
+        left, right = lines
+        if left[-1][1] - left[0][1] > EDGE or right[-1][1] - right[0][1] > EDGE:
+            face(left, right)
+        for end, under in hips:
+            mine = lines[end]
+            other = [under, mine[-1]]
+            face(*((other, mine) if end == 0 else (mine, other)))
+        if not stony:
+            continue
+        # where walked ground beside keeps its line and this crest is drawn back, a closed end stands under the walked ground's edge
+        axis = 0 if along_x else 2      # the line's own direction
+        for n, v in enumerate(ends):
+            step_ = 1 if v[not along_x] > ends[1 - n][not along_x] else -1
+            beyond = (qh[0] + step_, qh[1]) if along_x else (qh[0], qh[1] + step_)
+            across = (beyond[0] + ql[0] - qh[0], beyond[1] + ql[1] - qh[1])
+            walked = side_at.get((beyond, across))
+            if walked and not walked['rock'] and abs(high_of(beyond, v) - high_of(qh, v)) < EDGE and flat_point(beyond, *v) != flat_point(qh, *v):
+                point, edge = lines[n][0], flat_point(beyond, *v)
+                pair = [point, edge], [point, lines[n][-1]]
+                if point != (v[0] / 2, point[1], v[1] / 2):
+                    continue
+                look = (step_ if along_x else 0, 0 if along_x else step_)      # toward where the crest has gone
+                way = (look[1], -look[0])
+                face(*sorted(pair, key=lambda line: line[-1][0] * way[0] + line[-1][2] * way[1]))
+        # an upright closed end where the low flat has itself dropped away before this side's end; it and its face run half a cell on under
+        for n, v in enumerate(ends):
+            if low[1] == 'bed' or ql not in half or ql[0] // 2 < 0:
+                break
+            mine = lines[n]
+            corner_ = flat_point(ql, *v)
+            gone = round(corner_[axis] - v[along_x is False] / 2, 4)
+            if abs(gone) < EDGE:
                 continue
-            i, j = ledges      # the wall up to the land's height over the water, its ledge, and the courses standing on it
-            upper = [left if i is None else left[i:], right if j is None else right[j:]]
-            if i is not None and j is not None:
-                out.setdefault('bank_' + bank, []).append((left[:i], right[:j]))
-                add('shore', left[i - 1], right[j - 1], right[j], left[i])
-            elif i is not None:      # one end alone stands in the water: the gap under its ledge closes to the other end's foot
-                for k in range(i):
-                    add('shore', left[k], right[0], left[k + 1], left[k + 1])
-            else:
-                for k in range(j):
-                    add('shore', left[0], right[k], right[k + 1], right[k + 1])
-            if any(line[-1][1] - line[0][1] > EDGE for line in upper):
-                out.setdefault('course_' + course, []).append(tuple(upper))
-            continue
-        if len(left) == 2 and len(right) == 2:
-            if right[0] == right[-1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
-                quad = quad[3:] + quad[:3]
-            add(role, *quad)
-            continue
-        m, n = 0, 0      # a strip of triangles up the two lines
-        while m < len(left) - 1 or n < len(right) - 1:
-            if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
-                add(role, left[m], right[n], left[m + 1], left[m + 1])
-                m += 1
-            else:
-                add(role, left[m], right[n], right[n + 1], right[n + 1])
-                n += 1
+            lower = [land_over(high_of(q, v), half[q][1]) for q in quarters(v) if q in half and half[q][1] != 'pit']
+            bottom, level_ = min(lower), corner_[1]
+            if bottom > level_ - EDGE:
+                continue
+            step = lambda p, k, by: tuple(round(p[i] + (by if i == k else 0), 4) for i in range(3))
+            here = [(v[0] / 2, bottom, v[1] / 2), (v[0] / 2, level_, v[1] / 2)]
+            there = [step(p, axis, gone) for p in here]
+            face(*((here, there) if n == 0 else (there, here)))
+            # under the higher side: from the point across the line, into the higher ground
+            other = 2 if along_x else 0
+            into = 0.5 * (1 if qh[other == 2] >= v[other == 2] else -1)
+            foot_low = here[0]
+            crest_low = step(here[1], axis, gone)
+            run_on = [foot_low, crest_low], [step(foot_low, other, into), step(crest_low, other, into)]
+            front = [0, 0]
+            front[axis == 2] = -1 if gone > 0 else 1      # the low flat's own drop looks away from where its corner went
+            way = (front[1], -front[0])      # left to right of a face that looks to `front`
+            run_on = sorted(run_on, key=lambda line: line[0][0] * way[0] + line[0][2] * way[1])
+            face(*run_on)
+            x0, x1 = sorted((crest_low[0], round(step(crest_low, axis, 0.5 if gone > 0 else -0.5)[0] if axis == 0 else crest_low[0] + into, 4)))
+            z0, z1 = sorted((crest_low[2], round(crest_low[2] + into if axis == 0 else crest_low[2] + (0.5 if gone > 0 else -0.5), 4)))
+            add(half[ql][1], (x0, level_, z0), (x0, level_, z1), (x1, level_, z1), (x1, level_, z0))
     return out
 
 

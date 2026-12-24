@@ -4510,6 +4510,11 @@ pub(super) fn update(
     if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    // The gates no script opens (a holder's own) stand by the save's flags and variables now.
+    let here = simulation.game.map.clone();
+    if let Some(map) = simulation.world.maps.iter_mut().find(|m| m.id == here && !m.held.is_empty()) {
+        map.open_held(&session.state.events);
+    }
     teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {

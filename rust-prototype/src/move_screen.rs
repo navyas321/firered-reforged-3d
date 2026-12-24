@@ -214,6 +214,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         player.mon_pose = rest;
         player.boxes_hidden = [false; move_tasks::SIDES];
         player.made_hurt = [false; move_tasks::SIDES];
+        player.made_blink = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -267,6 +268,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             (at[0], at[2]) = (at[0] + by.x, at[2] + by.z);
         }
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
+        player.made_blink = hurt_stood_down(target_side, m.blinks_target(look.turn));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
         if let Some((step, secs)) = m.run(look.turn, frame).filter(|&(step, _)| last.ran != Some(step)) {
             last.ran = Some(step);

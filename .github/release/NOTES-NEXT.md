@@ -38,11 +38,18 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - The opening film plays when the game starts and a button skips it.
+- A battle without a 3D stage no longer shows test wording.
+- Battles in caves are no longer dimmed.
+- The title screen keeps its song when your last save was made on the bicycle or surfing.
+- A Pokémon knocked back by a move blinks.
+- A way blocked by a person opens once they have moved on.
 
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
 - The PC in a Pokémon Center stands on its own desk beside the counter.
+- The S.S. Anne's first corridor is seen from a lower camera, as in Let's Go.
+- Turning the camera near an open edge of an area shows less past it.
 - On a game updated from 2.0.0, the old man in Route 16's gate no longer stands where the guard stops you.
 - The Game Freak room in Celadon has its extra desk again, with what stands on it.
 - The Pokémon Center on One Island and the lobby of the Trainer Tower have their healing machine.

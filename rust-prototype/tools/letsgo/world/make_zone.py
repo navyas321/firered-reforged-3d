@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 22      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 23      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -685,7 +685,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(shader == SHADE_CARD or switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
         ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
-        if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
+        shines = (shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])      # a lamp's globe: the flat
+                  and any(m['slot'] == 'EmissionMap' and m['picture'] for m in s['maps']))      # shading reads no glow, and it stood black
+        if (ramp and not shines and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
                 and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
             lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
             # A rock's or cliff's light ramp goes in slot 2 and its light colour in `deep`: black where the file adds none.
@@ -1970,7 +1972,7 @@ def foot_sink(side, cut, wet):
 
 OPEN = ('town', 'route')      # the zone kinds whose made sides are Let's Go's courses (made_ground.banded)
 WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
-STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
+STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narrow_right': 0.75}      # where each cut's middle lies over its cell
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -1991,10 +1993,10 @@ def cliff_cuts(romfs, world, work, asked):
             x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
             level, mz = min(p[1] for p in points), (min(p[2] for p in points) + max(p[2] for p in points)) / 2
             middle = (x0 + x1) / 2
-            # the source is two cells wide with a cheek past each side: its halves, and the run between the cheeks' insides for a middle cell
+            # the source is two cells wide with a cheek past each side, which is left out: a stair is as wide as its flight
             over = (x1 - x0 - 2) / 2
-            for part, (a, b) in (('left', (x0, middle)), ('right', (middle, x1)), ('middle', (middle - 0.5, middle + 0.5)),
-                                 ('narrow_left', (x0, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1))):
+            for part, (a, b) in (('left', (x0 + over, middle)), ('right', (middle, x1 - over)), ('middle', (middle - 0.5, middle + 0.5)),
+                                 ('narrow_left', (x0 + over, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1 - over))):
                 piece = made_edges.clipped(model, faces, (0, 2), ((0, a, True), (0, b, False)))
                 stairs[part] = kept((piece, ((a + b) / 2, level, mz)))
         let_go(from_)

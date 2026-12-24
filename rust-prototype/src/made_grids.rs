@@ -116,7 +116,7 @@ pub fn yard(present: &World) -> World {
     let car = Layer { zone: "shaft".into(), firered: "silph_co_elevator".into(), named: vec![[2, 5, 4, 3]],
         // (and a hole, as FireRed's floors have them)
         acts: vec![Act { cell: Cell(1, 1), behavior: 0x66 }],
-        gates: vec![world_layer::Gate { cells: vec![Cell(5, 1)], model: None, at: [0.; 3], turn: 0. }], ..Default::default() };
+        gates: vec![world_layer::Gate { cells: vec![Cell(5, 1)], model: None, at: [0.; 3], turn: 0., opens: vec![] }], ..Default::default() };
     let zones = ZonePlaces(vec![yard, shaft]).world(&|_, _| true).expect("the zones hold together");
     world_layer::lay(zones, vec![car], present, &HashMap::new(), &HashMap::new()).expect("the layer lays")
 }

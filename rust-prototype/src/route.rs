@@ -752,7 +752,7 @@ mod tests {
     /// - Pokemon Tower 2F (4, 10), from 3F;
     /// - Pokemon Tower 5F (18, 10), from 6F.
     ///
-    /// `rooms::keeps_arrival_way_off` is the fix. The landings named in `KNOWN` have no step off in the data. FireRed itself moves the player off them, and each is checked to
+    /// `crate::stair_lanes::keeps_arrival_way_off` is the fix. The landings named in `KNOWN` have no step off in the data. FireRed itself moves the player off them, and each is checked to
     /// still be such a landing, so the list cannot go stale. Any other landing with no way off fails the census.
     #[test]
     fn every_warp_arrival_has_a_way_off_that_is_no_warp_straight_back() {
