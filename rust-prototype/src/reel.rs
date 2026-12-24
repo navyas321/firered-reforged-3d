@@ -61,6 +61,7 @@ pub(super) enum End {
 
 /// One shot of the reel. The shot is filmed as a whole take (it ends when it has walked its last waypoint, turned and filmed `tail` more
 /// frames) and cut by `frames.txt`; `cut_seconds` is the length the cut keeps (the sum with the cards and BILL's is checked against 60 to 90 s).
+#[derive(Clone)]
 pub(super) struct Shot {
     pub name: &'static str,
     /// Where RED is set down, and the places he then walks to, in order (each by the game's own way-finding, across map borders too).
@@ -892,8 +893,29 @@ pub(super) const TAKES: [Shot; 19] = [
 
 /// `--reel-cells <file>`: the shot's places as the made world's layers hand them in, in the place of the table's: {"<shot>": {"start":
 /// [map, x, y], "waypoints": [[map, x, y]], "stand": [x, y], "face": [x, y], "at": [x, y]}}. Every place the shot has is given.
-fn on_made_cells(shot: &'static Shot, _cells: &serde_json::Value) -> Result<&'static Shot, String> {
-    Ok(shot)
+fn on_made_cells(shot: &'static Shot, cells: &serde_json::Value) -> Result<&'static Shot, String> {
+    let name = shot.name;
+    let row = cells.get(name).ok_or_else(|| format!("--reel {name}: the cells file has no made cells for it"))?;
+    let cell = |v: &serde_json::Value, from: usize, what: &str| match (v.get(from).and_then(|x| x.as_i64()), v.get(from + 1).and_then(|y| y.as_i64())) {
+        (Some(x), Some(y)) => Ok(Cell(x as i32, y as i32)),
+        _ => Err(format!("--reel {name}: {what}: no cell in the cells file")),
+    };
+    // (a film's run holds its take to the end: the few names are kept for as long)
+    let spot = |v: &serde_json::Value, what: &str| -> Result<Spot, String> {
+        let map = v.get(0).and_then(|m| m.as_str()).ok_or_else(|| format!("--reel {name}: {what}: no map in the cells file"))?;
+        Ok((&*Box::leak(map.to_owned().into_boxed_str()), cell(v, 1, what)?))
+    };
+    let mut made = shot.clone();
+    made.start = spot(&row["start"], "start")?;
+    let waypoints = row["waypoints"].as_array().filter(|w| w.len() == shot.waypoints.len())
+        .ok_or_else(|| format!("--reel {name}: waypoints: the take walks to {} places", shot.waypoints.len()))?;
+    made.waypoints = Box::leak(waypoints.iter().map(|w| spot(w, "waypoints")).collect::<Result<Vec<_>, _>>()?.into_boxed_slice());
+    made.event = match shot.event {
+        Event::Chase { species, level, .. } => Event::Chase { species, level, at: cell(&row["at"], 0, "at")? },
+        Event::Talk { .. } => Event::Talk { stand: cell(&row["stand"], 0, "stand")?, face: cell(&row["face"], 0, "face")? },
+        other => other,
+    };
+    Ok(Box::leak(Box::new(made)))
 }
 
 /// The shot or take called `name`.
@@ -907,6 +929,14 @@ pub(super) fn film(args: &[String]) -> Result<Option<Film>, String> {
     let Some(i) = args.iter().position(|a| a == "--reel") else { return Ok(None) };
     let name = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("--reel: no shot name after it")?;
     let shot = shot_named(name).ok_or_else(|| format!("--reel {name}: no such shot; scripted: {:?}", SHOTS.iter().chain(TAKES.iter()).map(|s| s.name).collect::<Vec<_>>()))?;
+    let shot = match args.iter().position(|a| a == "--reel-cells").map(|i| args.get(i + 1)) {
+        None => shot,
+        Some(file) => {
+            let file = file.ok_or("--reel-cells: no file after it")?;
+            let text = std::fs::read_to_string(file).map_err(|e| format!("--reel-cells {file}: {e}"))?;
+            on_made_cells(shot, &serde_json::from_str(&text).map_err(|e| format!("--reel-cells {file}: {e}"))?)?
+        }
+    };
     let dir = film_dir(args, &[]).map_err(|e| format!("--reel {name}: {e}"))?.ok_or_else(|| format!("--reel {name}: no --promo <folder> to put the frames in"))?;
     let fps = args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(30.);
     let (song, tail_frames) = music_args(args, shot, fps)?;
