@@ -2591,6 +2591,8 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
         if kind != 'room_gate':      # the gate house's wall has nothing to cut: the block stands
             assert entry['rock']['from'] == zone and entry['wall'] in entry['rock']['material'] and entry['rock']['faces'] == [0, 90, 270], name
     assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room'
+    # Route 16's gate house is made on FireRed's plan (its two ways never join): Let's Go's gate dress
+    assert make_zone.dress_kind(dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2')) == 'room_gate'
 
 
 def test_a_model_without_indices_is_read_as_its_corners_in_order():
@@ -3122,3 +3124,63 @@ def test_a_cliff_over_water_sinks_its_grass_fringe_under_the_sea():
         cliffs = [r for r in make_zone.dressed(zone, dress, set(), set(), ground=False) if r['model'] == 'cliff' and r['turn'] == 0]
         assert [(round(r['at'][1], 3), r['scale'][1]) for r in cliffs] == [(round(1 - sink - up, 3), up)], below
     assert make_zone.SEA_SINK >= 0.12 + 0.17 * make_zone.SEA_SINK + 0.17      # the fringe, stretched with its cliff, under the sea
+
+
+def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, monkeypatch):
+    """Cerulean's one-way ledge: FireRed hops there, Let's Go's ground is flat. The layer's `ledges` row is the zone's own ledge mark and a
+    lip turned to the low side; where Let's Go's ground already steps down it is left alone."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(f=edge('fence', 2), l=edge('lip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(ledges=[dict(cell=[1, 2], way='south'), dict(cell=[5, 2], way='south')])))
+    heights = [[100 if x > 3 and z < 2 else 50 for x in range(9)] for z in range(5)]
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    zone = dict(zone='z', kind='town', source=dict(pack='made/up'), cells=['.' * 9] * 5, heights=heights)
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert make_zone.ledged(zone, asked) == ['.' * 9, '.' * 9, '.v.......', '.' * 9, '.' * 9]
+    made, _ = make_zone.make_things(asked, zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert [(r['model'], r['at'][0], r['turn']) for r in made] == [('pieces/lip.glb', 1.5, 0)]
+
+
+def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
+    """Places are made side by side and share pictures and pieces by name: one worker's half-written or open file is no other's fault."""
+    into = tmp_path / 'pieces' / 'a.glb'
+    into.parent.mkdir()
+    with open(str(into) + '.part', 'wb'):      # another worker's own, still open
+        make_zone.write(str(into), b'piece')
+    assert into.read_bytes() == b'piece'
+    with open(into, 'rb'):      # another worker reads it while this one writes the same bytes
+        make_zone.write(str(into), b'piece')
+    assert into.read_bytes() == b'piece' and [p.name for p in into.parent.glob('a.glb*') if p.name != 'a.glb.part'] == ['a.glb']
+
+
+def made_up_reads():
+    """A worker's setup for the test below: the made-up source in place of Let's Go's files (a worker process sees no monkeypatch)."""
+    model, settings, _ = made_up()
+    tex = os.environ['FR3D_TEST_WORLD_TEX']
+    make_zone.read_source = lambda romfs, source, work: (model, settings, tex)
+
+
+def test_places_made_side_by_side_are_the_same_files_as_one_by_one(tmp_path, monkeypatch):
+    _, _, boxes = made_up()
+    tex = folder(tmp_path / 'tex', brick=(1, 2, 3, 255))
+    monkeypatch.setenv('FR3D_TEST_WORLD_TEX', str(tex))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    monkeypatch.setattr(make_zone, 'read_source', make_zone.read_source)      # made_up_reads puts it back after the one-worker run
+    got = []
+    for workers in (1, 2):
+        world = tmp_path / ('world%d' % workers)
+        (world / 'zones').mkdir(parents=True)
+        for area in ('one', 'two', 'three'):      # three areas, each its own source: three units
+            for name, box in boxes.items():
+                zone = dict(origin=list(box[:2]), width=box[2], height=box[3], area=area, source=dict(pack='made/' + area))
+                (world / 'zones' / (area + name + '.json')).write_text(json.dumps(zone))
+        if workers == 1:
+            made_up_reads()
+        ticks, said = [], []
+        made = make_zone.make_world('no romfs', str(world), str(tmp_path / ('work%d' % workers)), log=said.append, tick=lambda done, of: ticks.append((done, of)),
+                                    workers=workers, setup=made_up_reads)
+        assert ticks == [(i + 1, 6) for i in range(6)]
+        got.append((sorted(made), sorted(said), {str(p.relative_to(world)): p.read_bytes() for p in sorted(world.rglob('*')) if p.is_file()}))
+    assert len(got[0][0]) == 6 and got[0] == got[1]

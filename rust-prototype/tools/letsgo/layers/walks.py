@@ -171,6 +171,19 @@ def _block(data, names, at):
         at += 1 + SIZE[name]
 
 
+def stops(field, label):
+    """The flag a map's script changes its layout on (Seafoam's stopped current), or None where it has no such script."""
+    if label not in field["labels"]:
+        return None
+    data, names, flag = bytes(field["bytes"]), [h.replace("ScrCmd_", "") for h in field["handlers"]], None
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name == "checkflag":
+            flag = arg(0)
+        elif name == "call_if" and flag and arg(0, 1) == 1 and any(inner == "setmaplayoutindex" for inner, _ in _block(data, names, arg(1, 4))):
+            return flag
+    return None
+
+
 def opened(field, label, walked, doors=()):
     """What a map's on-load script shuts and opens: {cell: what is true when it is open}: a flag ({"flag", "set"}), a variable
     ({"var", "op", "value"}) or trainers beaten ({"trainers"}: a count the script makes of them). `walked`: the template's walked cells.

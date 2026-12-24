@@ -105,10 +105,12 @@ pub(super) fn gate(
 }
 
 /// TD-10: a room, a place under the ground and a cave (the same test as the sky's, letsgo_material::sky) keep the day's light.
-pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>) {
+pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>,
+    zones: Option<Res<super::zone_scene::ZoneScenes>>, mut seen: Local<(String, bool)>) {
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
-    let now = (map.closed_over() && !firered_native_prototype::rooms::under_sky(map)) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
+    let open = p.letsgo_scenery && super::zone_scene::open_sky(&mut seen, zones.as_deref(), &s.world, &s.game.map, s.game.position);
+    let now = (map.closed_over() && !firered_native_prototype::rooms::under_sky(map) && !open) || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
     if indoors.0 != now {
         indoors.0 = now;
     }

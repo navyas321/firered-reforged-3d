@@ -399,14 +399,14 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
 BOX, SLACK = 4, 3  # cells: a step box this near one in FireRed is his scene's; he is left where he is only this much farther from it
 
 
-def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), scenes=None):
+def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), scenes=None, lines=()):
     """One whose scene a step box starts stands by that box, the offset FireRed gives him, on a walked cell (BUG-4496652c: Pewter's gym
     guide spoke from 50 cells away); Let's Go's own person spots are for the others. Moves `cells`; -> the events moved."""
     boxes = [tuple(c["at"]) for c in place.get("coords", []) if "trigger:%d,%d" % tuple(c["at"]) in cells]
     under = furnished(furniture)
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     steps = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
-    out = []
+    out, settled = [], set()  # `settled`: the steps whose cell someone already stands by
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
         here, at = cells.get(ident), tuple(n["at"])
@@ -424,7 +424,16 @@ def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), 
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
         reached = set(distances(floor - taken, entrance))
         free = sorted(floor - under - taken, key=lambda c: (steps(c, want), steps(c, ours), c[1], c[0]))
-        cell = next((c for c in free if c in reached and len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1), None)  # never in a shut yard: he walks to the player
+        stands = lambda c: c in reached and len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1  # never in a shut yard: he walks to the player
+        name = "trigger:%d,%d" % box
+        run = next((l["cells"] for l in lines if list(l["events"]) == [name]), ())  # a step's line: any of its cells may be the step's own
+        for step in sorted(map(tuple, run), key=lambda c: (steps(c, ours), c[1], c[0])) if name not in settled else ():
+            fit = (step[0] + at[0] - box[0], step[1] + at[1] - box[1])
+            if fit in free and stands(fit):
+                cells[name], ours, free = step, step, [fit]
+                break
+        settled.add(name)
+        cell = next((c for c in free if stands(c)), None)
         if cell is not None and steps(ours, cell) < steps(ours, here):
             cells[ident] = cell
             out.append(ident)
