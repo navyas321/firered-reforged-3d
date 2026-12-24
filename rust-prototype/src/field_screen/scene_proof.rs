@@ -220,6 +220,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stepped = None;
     let mut battles = Vec::new();
     let mut started = false;
+    let mut boxes = 0;
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
@@ -264,12 +265,21 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             end_battle(&mut app, 0);
         }
         let field = app.world().resource::<Field>();
-        let asked = matches!(field.waiting, Some(Host::Choice(_))) && field.choice.as_ref().is_some_and(ChoiceList::is_open);
-        if asked && n % 4 == 0 && said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")) {
-            app.world_mut().resource_mut::<Field>().answer_choice(0, true);
+        let asked = match &field.waiting {
+            Some(Host::Choice(request)) if field.choice.as_ref().is_some_and(ChoiceList::is_open) => Some(request.clone()),
+            _ => None,
+        };
+        if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
+            // A nickname is not given (NO); every other box is answered.
+            let value = if said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")) {
+                0
+            } else {
+                boxes += 1;
+                answered(request, boxes - 1)
+            };
+            app.world_mut().resource_mut::<Field>().answer_choice(value, true);
         }
-        let press = !asked && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some()
-            || (asked && n % 4 == 0 && !said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")));
+        let press = asked.is_none() && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
         run_frame(&mut app, press);
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
@@ -297,8 +307,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
 fn answered(asked: &super::super::choice_list::Request, before: u32) -> u16 {
-    let _ = (asked, before);
-    0
+    let again = before >= 3;
+    match asked {
+        super::super::choice_list::Request::YesNo { .. } => u16::from(!again),
+        // (FireRed's MULTI_B_PRESSED: the list is left)
+        _ => if again { 127 } else { 0 },
+    }
 }
 
 /// `play`, a panic of the game being that scene's failure and not the run's end.
