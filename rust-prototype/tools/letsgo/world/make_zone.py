@@ -629,7 +629,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['caster'] = 1
         if 'Shadow_Color' in s['colors']:      # the file's own shade tint, not the colour lg_extras fills in
             lg['tint'] = 1
-        if shader in OBJECT_SHADERS:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named
+        # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named. The emission
+        # shader is an object too where nothing of it glows (the Center's counter); a glowing one keeps the lighting that draws its glow.
+        glows = shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])
+        if shader in OBJECT_SHADERS or (shader == 'FieldObjectShader_Emission' and 'ShadowToonTable' in ramps and not glows):
             for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
                 if slot in ramps:
                     lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
@@ -1433,6 +1436,10 @@ def screen_tracks(romfs):
     with open(path, 'rb') as f:
         read = material_anim.decode(f.read())
     kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    # A still material's move is taken from the coordinate (its made offset is minus the file's value): the clip is handed over the same way.
+    for tracks in kept.values():
+        for track in tracks.values():
+            track['keys'] = [[k[0], -k[1], *k[2:]] for k in track['keys']]
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
@@ -3054,6 +3061,29 @@ def plain_wall(faces, x, z, floor):
     return wall
 
 
+CLEAR_TOP = 1.7      # cells: the highest thing a hung one is lifted over; above that the wall behind a room's shelves and fridge ends
+
+
+def over_furniture(tris, x, row, foot):
+    """The foot (cells up) of a thing hung on the wall at the north edge of cell (x, row) with the room's own furniture standing before it:
+    lifted to the top of what is low enough to hang over, so it is on the wall above a counter and not in it (BUG-893e1a13). `tris`: the
+    furniture's (corners in the zone's cells)."""
+    top = foot
+    for corners in tris:
+        xs, ys, zs = ([c[k] for c in corners] for k in range(3))
+        if min(xs) < x + 0.8 and max(xs) > x + 0.2 and min(zs) < row + 1.2 and max(zs) > row - 0.1:
+            top = max(top, max(ys))
+    return round(top, 4) if top <= CLEAR_TOP else foot
+
+
+def furniture_faces(model, origin):
+    """The corners of the faces of a source model's placed things (its `_obj` parts, not the room's shell)."""
+    for group in model['groups']:
+        if '_obj' in made_furniture.furniture.name_of(model['bones'], group['bone']):
+            for _, corners, _ in triangles(dict(model, groups=[group]), origin):
+                yield corners
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
@@ -3081,6 +3111,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
+        if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
+            foot = floor + pieces.low.get(uri, 0) * scale
+            floor = round(floor + over_furniture(furniture_faces(model, zone['origin']), x, row, foot) - foot, 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears

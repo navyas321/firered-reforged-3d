@@ -1296,6 +1296,36 @@ def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tm
     assert lg['tex'][2] == -1
 
 
+def test_the_heal_screen_slides_the_way_a_still_picture_is_moved(tmp_path, monkeypatch):
+    """BUG-7387c648, the Center's big screen blue for Let's Go's orange: a still material's move is taken from the coordinate (the made
+    offset is minus Tex01_Translate_U), and the screen's clip was handed to the game with the plus sign, so its first frame stood on blue."""
+    anm = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    anm.mkdir(parents=True)
+    (anm / 'pc_machine_s.gfbanm').write_bytes(b'x')
+    monkeypatch.setattr(make_zone.material_anim, 'decode', lambda data: dict(frames=60, fps=30, materials={
+        'box_sha': {'Tex01_Translate_U': dict(kind=2, keys=[[0, 0.0625], [59, 1.0]])}}))
+    keys = make_zone.screen_tracks(str(tmp_path))['materials']['box_sha']['Tex01_Translate_U']['keys']
+    assert keys == [[0, -0.0625], [59, -1.0]]
+
+
+@pytest.mark.parametrize('glow, shaded', [(None, True), ([1.0, 0.5, 0.0], False)])
+def test_an_emission_object_that_glows_nowhere_is_shaded_as_an_object(tmp_path, glow, shaded):
+    """BUG-7387c648, the Center's counter salmon for Let's Go's deep red: FieldObjectShader_Emission wears the object's shadow ramp, and
+    with nothing that glows it was lit by the standard lighting, brighter than its picture."""
+    shader = 'FieldObjectShader_Emission'
+    colours = {'EmissionColor': glow} if glow else {}
+    names = [('Texture01', 'wood'), ('ShadowToonTable', 'shade')] + ([('EmissionMap', 'wood')] if glow else [])
+    model = dict(textures=['wood', 'shade'], materials=[dict(name='counter', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='counter', shader=shader, switches={}, values={}, colors=colours, render={},
+                     maps=[dict(slot=a, picture=p, sampler={}) for a, p in names])]
+    tex = folder(tmp_path / 'tex', wood=(200, 100, 80, 255), shade=(90, 90, 90, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    lg = j['materials'][0]['extras']['lg']
+    assert (lg.get('toon') == 1) is shaded
+    assert (lg['tex'][3] >= 0) is shaded
+
+
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
     def said_of(switches):
         colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}
@@ -3533,3 +3563,13 @@ def test_a_made_cave_with_a_ladder_a_flight_and_a_second_dress_is_made_to_its_en
     left = json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']
     worn_by = {name for p in left for name in box_of(tmp_path / p['model'])[1]}
     assert worn_by == {'cliff001_01_x', 'ladder001_r023d01'}, (worn_by, said)
+
+
+def test_a_thing_hung_behind_a_counter_is_lifted_over_it_and_not_over_a_fridge():
+    """BUG-893e1a13: the town map stood in the cooker of Mr. Psychic's house."""
+    box = lambda top, x=3, z=2: [[(x, 0.0, z), (x + 1, top, z), (x + 1, top, z + 1)]]
+    assert make_zone.over_furniture(box(0.91), 3, 2, 0.43) == 0.91
+    assert make_zone.over_furniture(box(0.91, x=5), 3, 2, 0.43) == 0.43, "a counter beside it hides nothing"
+    assert make_zone.over_furniture(box(0.91, z=4), 3, 2, 0.43) == 0.43, "nor one out in the room"
+    assert make_zone.over_furniture(box(3.0), 3, 2, 0.43) == 0.43, "a shelf to the ceiling leaves no wall above"
+    assert make_zone.over_furniture([], 3, 2, 0.43) == 0.43
