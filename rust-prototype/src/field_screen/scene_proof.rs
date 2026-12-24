@@ -535,6 +535,16 @@ fn a_talk_is_started_where_no_trainer_looks_on() {
 }
 
 #[test]
+fn a_walk_that_does_not_end_says_what_holds_it() {
+    let on = ground(None);
+    let (app, _dir) = stand(r#"nothing#here"#, &on).map_or_else(|_| rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]), |stood| stood);
+    let said = holds(&app);
+    for part in ["script", "line", "lock", "walking", "waiting on"] {
+        assert!(said.contains(part), "{said:?} does not say {part}");
+    }
+}
+
+#[test]
 fn what_a_scene_changed_is_compared_between_the_grids() {
     let (flags, vars) = ([0u8; 16], [0u16; 0x60]);
     let (mut f, mut v) = (flags, vars);
@@ -644,6 +654,11 @@ fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     let world = app.world().resource::<Simulation>().world.clone();
     app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction, run: false, interact });
     run_frame(app, press);
+}
+
+/// What holds a scene that does not end, so that the next step is read and not guessed.
+fn holds(_app: &App) -> String {
+    String::new()
 }
 
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
