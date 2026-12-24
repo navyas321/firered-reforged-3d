@@ -1728,6 +1728,19 @@ def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
     assert [p['at'][0] for p in out] == [0.5]
 
 
+def test_a_door_is_made_only_against_a_plain_wall_of_the_room():
+    """A leaf made where the room's model draws no wall stood free in the floor (the Safari Zone's entrance), and on a hung picture it hid part
+    of it (Silph Co. 7F): both read as a board in the way."""
+    def face(material, z):      # an upright face, two cells wide and three high, looking south
+        return [(material, [(0.0, 0.0, z), (2.0, 0.0, z), (2.0, 3.0, z)]), (material, [(0.0, 0.0, z), (2.0, 3.0, z), (0.0, 3.0, z)])]
+    plain = face('wall01_room', 5.0)
+    assert make_zone.plain_wall(plain, 0, 5, 0.0)
+    assert not make_zone.plain_wall([], 0, 5, 0.0)      # no wall at all
+    assert not make_zone.plain_wall(face('wall01_room', 4.0), 0, 5, 0.0)      # the wall stands a cell behind
+    assert not make_zone.plain_wall(face('machine_room', 5.0), 0, 5, 0.0)      # something that is no wall
+    assert not make_zone.plain_wall(plain + face('picture03_room', 5.02), 0, 5, 0.0)      # a picture hangs there
+
+
 def test_a_ground_s_second_picture_and_blend_picture_are_marked_to_be_laid(tmp_path):
     """Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex."""
     data = b''
@@ -1817,8 +1830,7 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
         def doorway(self):
             return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
     rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': {}}, Doors())      # under the sky both sides: none (below)
-    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
-                                                             ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
+    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([0.5, 0.6, 3.5], 90, 'isle:door:1')]      # none for a south way (below)
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
 
 
@@ -3053,6 +3065,21 @@ def test_no_doorway_stands_on_a_way_between_two_places_under_the_sky():
     assert [r['way'] for r in rows] == ['isle:door:1']
 
 
+def test_under_the_sky_no_doorway_stands_on_a_way_that_leads_south():
+    """It opens north, so the camera, which looks north, saw its back: a white block in front of the player at the Safari entrance."""
+    ways = [dict(id='p:door:0', cells=[[3, 6], [4, 6]], dir='south', to='gate'), dict(id='p:door:1', cells=[[3, 1]], dir='north', to='gate')]
+
+    class Doors:
+        def building(self, *wanted):
+            return None
+
+        def doorway(self):
+            return 'pieces/frame.glb', set(), 0.1
+    for kind in ('route', 'town'):
+        zone = dict(zone='p', kind=kind, cells=['.' * 8] * 8, doors=ways)
+        assert [r['way'] for r in make_zone.buildings(zone, {'p': zone, 'gate': dict(kind='room')}, Doors())[0]] == ['p:door:1'], kind
+
+
 def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
     """FireRed lets the front of its furniture be walked: a thing laid over those cells stood round the player."""
     table = {'furnished': {'a_room': [{'cells': [1, 1, 2, 3], 'from': 'r', 'part': 'desk'}, {'cells': [4, 2, 1, 1], 'from': 'r', 'part': 'desk'},
@@ -3069,3 +3096,17 @@ def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
     assert rows[0]['at'] == [2.0, 0.0, 2.0] and rows[0]['scale'] == [1.0, 1, round(2 / 3, 4)] and taken == {(1, 1), (2, 1), (1, 2), (2, 2)}
     assert rows[1]['at'] == [4.5, 0.0, 2.5]      # one that stands wholly on walked floor stays where it is named
     assert rows[2]['at'] == [0.5, 0.0, 3.0]      # and so does one with no shut cells behind (a stair, a seat)
+
+
+def test_a_place_whose_record_is_2_0_0_s_is_made_again(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    for name, box in boxes.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=list(box[:2]), width=box[2], height=box[3], source=dict(pack='made/up'))))
+    world, now = str(tmp_path), make_zone.MADE
+    monkeypatch.setattr(make_zone, 'MADE', 54)      # as 2.0.0's maker recorded it
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+    monkeypatch.setattr(make_zone, 'MADE', now)
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']

@@ -736,11 +736,12 @@ def test_a_half_turn_at_birth_turns_the_card_half_way_round():
 
 
 def test_a_half_turn_the_player_cannot_give_holds_its_move():
-    # The player turns a mesh about the upright and does not turn a card stretched along its flight at all.
-    for drawn in ({'mesh': {}}, {'draw': 'stretched'}):
+    # The player turns a mesh about the upright only. A card stretched along its flight it turns end for end since it learned to
+    # (CELEBRATE's shafts of light), so that one is played.
+    for drawn in ({'mesh': {}},):
         e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
         assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
-    for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}):
+    for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}, {'draw': 'stretched'}):
         assert 'unread' not in lg_particles.half_turned({'rotation': 3.1416, **drawn})
     assert 'unread' not in lg_particles.half_turned({'mesh': {}})
 
