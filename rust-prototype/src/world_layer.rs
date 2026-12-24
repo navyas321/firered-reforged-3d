@@ -2558,6 +2558,20 @@ mod tests {
         world.laid.as_deref().map(|l| l.layers.iter().map(|l| l.firered.as_str()).collect()).unwrap_or_default()
     }
 
+    /// The arrival hold ends only when the entry asks answer (field_screen.rs): an error there held the player where he came in,
+    /// for good. So every place the world lays answers them, one that has no script of FireRed's with none.
+    #[test]
+    fn every_made_place_answers_its_entry_asks() {
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let mut data = actors::Data::source();
+        world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut data);
+        let (state, scripts) = (crate::core::State::new(&crate::core::Data::source(), 1, 2), crate::field::Data::source());
+        let held: Vec<String> = laid_places(&world).into_iter()
+            .flat_map(|place| (1..=5).filter_map(|tag| data.table(&scripts, place, tag, &state).err().map(|e| format!("{place}, table {tag}: {e}"))).collect::<Vec<_>>())
+            .collect();
+        assert!(held.is_empty(), "{}", held.join("\n"));
+    }
+
     /// Every place loads: each zone alone, then each layer alone on the whole world (so one run names every place that fails, where the
     /// game's loader stops at the first), then all together; and every way's far side is a walked cell.
     #[test]
