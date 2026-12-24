@@ -909,6 +909,13 @@ fn a_person_is_not_asked_of_another_map_s_people_after_a_warp() {
     assert!(unheld(&facts, of_start_map(&lab, "lab", "pallet"), Cell(0, 0)).is_empty());
 }
 #[test]
+fn a_walk_counts_a_push_as_one_press_and_asks_for_surf_at_the_water() {
+    assert!(pushed(Some(2), None) && pushed(Some(2), Some(3)));
+    assert!(!pushed(Some(2), Some(2)) && !pushed(None, None) && !pushed(None, Some(1)));
+    assert!(at_the_water(3, 1, false));
+    assert!(!at_the_water(1, 1, false) && !at_the_water(3, 3, false) && !at_the_water(3, 1, true));
+}
+#[test]
 fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
     assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
     assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
@@ -1076,6 +1083,19 @@ fn asked(app: &App) -> Option<Request> {
     }
 }
 
+/// Who of the map's boulders stands on `cell`.
+fn boulder_on(app: &App, cell: Cell) -> Option<u16> {
+    let field = app.world().resource::<Field>();
+    field.actors.actors.iter().find(|a| a.present && a.at == cell && a.object.graphics == "OBJ_EVENT_GFX_PUSHABLE_BOULDER").map(|a| a.object.local_id)
+}
+/// The boulder that stood ahead has left that cell.
+fn pushed(before: Option<u16>, now: Option<u16>) -> bool {
+    before.is_some() && now != before
+}
+/// He stands on land before water and does not SURF yet.
+fn at_the_water(here: u8, ahead: u8, mounted: bool) -> bool {
+    ahead == 1 && here != 1 && !mounted
+}
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -1096,11 +1116,18 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 for _ in 0..steps {
                     let from = place(&app);
                     // (the QA bot's own patience, story_bot.rs: a boulder pushed stands him still while it rolls)
+                    let ahead = from.1.offset(way);
+                    let stone = boulder_on(&app, ahead);
                     for _ in 0..150 {
                         key(&mut app, Some(way), false, false);
-                        if place(&app) != from || !idle(&app) {
+                        if place(&app) != from || !idle(&app) || pushed(stone, boulder_on(&app, ahead)) {
                             break;
                         }
+                    }
+                    // (a push is one press of the recipe's: the key held on would take him after the boulder and count one press for two)
+                    if place(&app) == from && pushed(stone, boulder_on(&app, ahead)) {
+                        settled(&mut app);
+                        continue;
                     }
                     let moved = place(&app) != from;
                     let taken = !idle(&app) || battle_on(&app);
@@ -1109,6 +1136,16 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         break;
                     }
                     if !moved {
+                        let sim = app.world().resource::<Simulation>();
+                        let there = sim.world.map(&from.0);
+                        // (SURF is asked for at the water's edge: A, yes, and he is on it, which is the recipe's one press)
+                        if matches!(line, Line::Walk(..)) && at_the_water(there.elevation(from.1), there.elevation(ahead), sim.game.mount.is_some()) {
+                            key(&mut app, None, true, false);
+                            settled(&mut app);
+                            if place(&app) != from {
+                                continue;
+                            }
+                        }
                         if matches!(line, Line::Bump(..)) {
                             break;
                         }
