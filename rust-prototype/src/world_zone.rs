@@ -822,9 +822,7 @@ pub fn ship(folder: &Path, zone: &str, offset: Cell) -> Option<Ship> {
 
 /// The box of a model that holds a ship's hull, None for any other model.
 fn hull(file: &Path) -> Option<([f32; 3], [f32; 3])> {
-    let glb = std::fs::read(file).ok()?;
-    let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
-    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + long)?).ok()?;
+    let json = glb_json(file)?;
     let nodes = json["nodes"].as_array()?;
     if !nodes.iter().any(|n| n["name"].as_str().is_some_and(|n| n.contains("_ship_body"))) {
         return None;
@@ -1077,14 +1075,52 @@ pub fn heals(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Heal>, Strin
     }).collect())
 }
 
+/// What was read of each file, with the time and length it had then.
+type Stamped<V> = std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, V)>>>;
+
+/// `read` of `file`, kept while the file is unchanged. None for a file that is gone or that `read` cannot read.
+fn by_stamp<V: Clone>(kept: &Stamped<V>, file: &Path, read: impl FnOnce() -> Option<V>) -> Option<V> {
+    let now = std::fs::metadata(file).and_then(|m| Ok((m.modified()?, m.len()))).ok()?;
+    let held = |kept: &Stamped<V>| kept.lock().unwrap_or_else(|e| e.into_inner()).get(file).filter(|k| (k.0, k.1) == now).map(|k| k.2.clone());
+    if let Some(value) = held(kept) {
+        return Some(value);
+    }
+    // (read with nothing locked: another thread's file does not wait for this one)
+    let value = read()?;
+    let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+    // (as `kept_json`: what is far behind is let go rather than held for the whole play)
+    if kept.len() >= KEPT_MODELS {
+        kept.clear();
+    }
+    kept.insert(file.to_owned(), (now.0, now.1, value.clone()));
+    Some(value)
+}
+const KEPT_MODELS: usize = 256;
+
+/// A GLB's JSON chunk, read without the binary that follows it. Gates, healers, doors and the ship ask the same pieces at every crossing.
+fn glb_json(file: &Path) -> Option<std::sync::Arc<serde_json::Value>> {
+    static KEPT: Stamped<std::sync::Arc<serde_json::Value>> = std::sync::LazyLock::new(Default::default);
+    by_stamp(&KEPT, file, || {
+        use std::io::Read;
+        let mut f = std::fs::File::open(file).ok()?;
+        let mut head = [0u8; 20];
+        f.read_exact(&mut head).ok()?;
+        let long = u32::from_le_bytes(head[12..16].try_into().ok()?);
+        let mut json = Vec::new();
+        f.take(u64::from(long)).read_to_end(&mut json).ok()?;
+        serde_json::from_slice(&json).ok().map(std::sync::Arc::new)
+    })
+}
+
+/// A GLB's triangles (`model_triangles`), kept while the file is unchanged.
+fn triangles_of(file: &Path) -> std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>> {
+    static KEPT: Stamped<std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>>> = std::sync::LazyLock::new(Default::default);
+    by_stamp(&KEPT, file, || model_triangles(&std::fs::read(file).ok()?).map(std::sync::Arc::new)).unwrap_or_default()
+}
+
 /// The names of a GLB's motions, in the file's order.
 pub fn motions(file: &Path) -> Vec<String> {
-    let json = || -> Option<serde_json::Value> {
-        let glb = std::fs::read(file).ok()?;
-        let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
-        serde_json::from_slice(glb.get(20..20 + long)?).ok()
-    };
-    json().and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
+    glb_json(file).and_then(|j| j["animations"].as_array().map(|a| a.iter().map(|m| m["name"].as_str().unwrap_or("").to_owned()).collect())).unwrap_or_default()
 }
 
 /// The triangles of a GLB's bytes, each with its material's Let's Go kind, where its nodes stand them; None where it is not one.
@@ -1189,10 +1225,10 @@ pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]
 
 /// What `placed` stands that is solid: water, its foam, the sky, fire and gas are not.
 fn stood(folder: &Path, placed: &[Placed]) -> Vec<[[f32; 3]; 3]> {
-    let mut read: std::collections::HashMap<&str, Vec<(u64, [[f32; 3]; 3])>> = Default::default();
+    let mut read: std::collections::HashMap<&str, std::sync::Arc<Vec<(u64, [[f32; 3]; 3])>>> = Default::default();
     let mut out = Vec::new();
     for p in placed {
-        let triangles = read.entry(&p.file).or_insert_with(|| std::fs::read(folder.join(&p.file)).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default());
+        let triangles = read.entry(&p.file).or_insert_with(|| triangles_of(&folder.join(&p.file)));
         let (sin, cos) = p.turn.sin_cos();
         out.extend(triangles.iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)).map(|(_, t)| {
             t.map(|v| {
@@ -1235,12 +1271,7 @@ pub fn holds_water(folder: &Path, zone: &str, form: Option<&str>) -> bool {
 
 /// Whether a GLB holds a motion of its own.
 pub fn animated(file: &Path) -> bool {
-    let json = || -> Option<serde_json::Value> {
-        let glb = std::fs::read(file).ok()?;
-        let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
-        serde_json::from_slice(glb.get(20..20 + long)?).ok()
-    };
-    json().is_some_and(|j| j["animations"].as_array().is_some_and(|a| !a.is_empty()))
+    glb_json(file).is_some_and(|j| j["animations"].as_array().is_some_and(|a| !a.is_empty()))
 }
 
 
