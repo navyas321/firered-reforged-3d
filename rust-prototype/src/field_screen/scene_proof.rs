@@ -515,6 +515,21 @@ fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
     assert_eq!(of("wall").0, Verdict::NotJudged, "{}", of("wall").1);
 }
 
+/// Stood on Misty's south side the player is in the eye of the gym's swimmer across the floor, who battles him first: her badge and
+/// TM were then never given, and the made world's run was counted a fault of the game for giving them.
+#[test]
+fn a_talk_is_started_where_no_trainer_looks_on() {
+    let on = ground(None);
+    let list = std::env::temp_dir().join(format!("fr3d-proof-sight-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"misty": {"about": "cerulean_gym: Misty (press A), a test", "starter": "CHARMANDER", "money": 50000,
+"party": [{"species": "SPECIES_CHARIZARD", "level": 70}, {"species": "SPECIES_LAPRAS", "level": 60}], "place": {"map": "cerulean_gym", "cell": [14, 6], "facing": [0, -1]},
+"steps": [{"beat": "missing", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_POKEDEX_GET", "0x829"]]}]}}}"#).unwrap();
+    let end = play(&format!("{}#misty", list.display()), "cerulean_gym: Misty (press A), a test", &[], &on);
+    std::fs::remove_file(&list).unwrap();
+    let End::Ran(changed) = end else { panic!("the talk did not run") };
+    assert_eq!(changed.flags.get(&0x297), Some(&true), "FLAG_GOT_TM03_FROM_MISTY; battles {:?}", changed.battles);
+}
+
 #[test]
 fn what_a_scene_changed_is_compared_between_the_grids() {
     let (flags, vars) = ([0u8; 16], [0u16; 0x60]);
