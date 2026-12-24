@@ -2871,10 +2871,12 @@ mod tests {
         for t in [0., 4., 25.] {
             let (one, two) = super::band_uv([0.1, 0.85], road020, t);
             assert!((one[1] - 0.81).abs() < 1e-5 && (two[1] - 0.809).abs() < 1e-5, "{t}: {one:?} {two:?}");
-            assert!((one[0] - (0.1 + 3.883 * t)).abs() < 1e-4 && (two[0] - (0.1 + 3.633 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
+            // Let's Go's own clip of the band (t006r0306, t011r0401, sub_050: Tex01/Tex02_Translate_U) runs both layers 0.25 pictures a
+            // second; the material's U is where the clip stood when the area was made (0.25 apart), not a speed.
+            assert!((one[0] - (0.1 + 3.883 + 0.25 * t)).abs() < 1e-4 && (two[0] - (0.1 + 3.633 + 0.25 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
         }
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        for read in ["in.uv + vec2<f32>(lg.scroll_b.x * t, lg.scroll_b.y)", "in.uv + vec2<f32>(lg.scroll_b.z * t, lg.scroll_b.w)"] {
+        for read in ["in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0)", "in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0)", "BAND_RATE: f32 = 0.25;"] {
             assert!(shader.contains(read), "the foam reads {read}");
         }
     }
