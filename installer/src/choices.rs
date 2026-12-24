@@ -396,7 +396,7 @@ mod tests {
         item_listing(dir, "letsgo_items");
         item_listing(dir, "firered_items");
         // (an install of today holds the made world's note too: without it, one with Let's Go's scenery is behind by the world)
-        let others = ["letsgo_pokemon", "letsgo_world", "letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_items", "firered_music", "firered_battle", "firered_items"];
+        let others = ["letsgo_pokemon", "letsgo_world", "letsgo_scenery", "letsgo_people", "letsgo_items", "firered_music", "firered_battle", "firered_items"];
         let mut all: Vec<_> = others.iter().map(|g| notes::note(g, vec![], "")).collect();
         all.push(if older { n.made_before_rows(1) } else { n });
         notes::write(dir, &all).unwrap();
@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(r.missing[0], "Added by an older version. Choose your files again to get everything this version changes.");
         // Both current: an update has nothing to add.
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
     }
 
@@ -515,7 +515,7 @@ mod tests {
         let (_g, dir) = install("choices-people");
         item_listing(&dir, "letsgo_items");
         let people = notes::note("letsgo_people", vec![], "").made_before_rows(1);
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
         let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
         for (p, b) in [(&game, 1u8), (&keys, 3)] {
             std::fs::write(p, vec![b; 2048]).unwrap();
@@ -536,10 +536,10 @@ mod tests {
         };
         assert_eq!(r.missing, [line(1)]);
         let people = notes::note("letsgo_people", vec![], "").made_before_rows(2);
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
         assert_eq!(ready(&dir).missing, [line(2)]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_world", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
     }
 }

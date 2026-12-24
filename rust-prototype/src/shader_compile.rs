@@ -67,9 +67,32 @@ fn bevy_shader_files() -> Vec<(String, String)> {
     files
 }
 
+thread_local! {
+    /// The entry points of the module last built: a pipeline asks for one by name and stage, which compiling alone does not.
+    static ENTRIES: std::cell::RefCell<Vec<(String, naga::ShaderStage)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The names of the shaders the game ships: the files of shaders/, and the name each `Shader::from_wgsl` of the sources gives.
+fn shipped_shaders() -> Vec<String> {
+    let root = Path::new(firered_native_prototype::PROJECT_ROOT);
+    let files = |dir: &str| std::fs::read_dir(root.join(dir)).expect("the folder is there").flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let mut names: Vec<String> = files("shaders").iter().filter_map(|p| p.file_name()?.to_str().map(str::to_string)).filter(|n| n.ends_with(".wgsl")).collect();
+    for path in files("src").iter().filter(|p| p.extension().is_some_and(|x| x == "rs") && !p.ends_with("shader_compile.rs")) {
+        let src = std::fs::read_to_string(path).expect("a source is read");
+        for call in src.split("Shader::from_wgsl(").skip(1) {
+            let line = call.lines().next().unwrap_or_default();
+            if let Some(name) = line.split('"').rev().find(|s| s.ends_with(".wgsl")) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
 /// What the validator is given in place of the game's device: a desktop one (no optional feature, every downlevel capability).
 fn load_module(_: &(), source: ShaderCacheSource, _: &ValidateShader) -> Result<(), PipelineCacheError> {
     if let ShaderCacheSource::Naga(module) = source {
+        ENTRIES.with(|e| *e.borrow_mut() = module.entry_points.iter().map(|p| (p.name.clone(), p.stage)).collect());
         // wgpu-core's `create_validator` (device/mod.rs): with no optional feature, a device's capabilities are the ones its downlevel flags
         // give; a desktop device has both (the cube-array textures of the shadow maps are one).
         let caps = naga::valid::Capabilities::CUBE_ARRAY_TEXTURES | naga::valid::Capabilities::MULTISAMPLED_SHADING;
@@ -117,6 +140,7 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     }
     for (what, src, path, d) in [
         ("battle_start", crate::battle_start::WGSL, "battle_start.wgsl", &none[..]),
+        ("battle_wipes", crate::battle_wipes::WGSL, "battle_wipes.wgsl", &none[..]),
         ("darkness", crate::darkness::WGSL, "darkness.wgsl", &none[..]),
         ("recap_gray", crate::recap::GRAY_WGSL, "recap_gray.wgsl", &none[..]),
         ("mosaic", crate::mosaic::WGSL, "mosaic.wgsl", &none[..]),
@@ -138,15 +162,38 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     let shadow = ["PREPASS_PIPELINE", "DEPTH_PREPASS", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_UVS", "VERTEX_UVS_A", "VERTEX_UVS_B", "UNCLIPPED_DEPTH_ORTHO_EMULATION"];
     let normals = [&shadow[..], &["VERTEX_NORMALS", "NORMAL_PREPASS", "NORMAL_PREPASS_OR_DEFERRED_PREPASS"]].concat();
     cases.push(("letsgo_field.wgsl (made rock)".to_string(), FIELD, "shaders/letsgo_field.wgsl".to_string(), defs(&rock)));
+    // A mesh may carry the sets of texture coordinates and a vertex colour in any mix (made ground has all three): the field's
+    // fragment stage is built for each, so a part under one define never calls what another left out. The second set without the
+    // first is not asked for: Bevy's own pbr_fragment.wgsl does not build it, so no mesh of the game can give it.
+    for mix in (0..8u32).filter(|mix| mix & 3 != 2) {
+        let mut d = forward_no_uv.to_vec();
+        d.extend([("VERTEX_UVS", 3), ("VERTEX_UVS_A", 1), ("VERTEX_UVS_B", 2), ("VERTEX_COLORS", 4)].iter().filter(|(_, bit)| mix & bit != 0).map(|(name, _)| *name));
+        cases.push((format!("letsgo_field.wgsl (mix {})", d[forward_no_uv.len()..].join("+")), FIELD, "shaders/letsgo_field.wgsl".to_string(), defs(&d)));
+    }
     for (what, d) in [("forward", &rock[..]), ("shadow", &shadow[..]), ("normal prepass", &normals[..])] {
         cases.push((format!("letsgo_lowered.wgsl ({what})"), LOWERED, "shaders/letsgo_lowered.wgsl".to_string(), defs(d)));
     }
 
     let mut failures: Vec<String> = Vec::new();
+    // A shader added to the game is added to this list: every file of shaders/ and every source the game registers by name.
+    let listed: Vec<&str> = cases.iter().map(|c| c.2.as_str()).collect();
+    for name in shipped_shaders() {
+        if !listed.iter().any(|l| l.rsplit('/').next() == Some(name.as_str())) {
+            failures.push(format!("{name}: the game ships it and this test does not compile it"));
+        }
+    }
     for (name, src, path, d) in cases {
         let id = next_id();
         cache.set_shader(id, Shader::from_wgsl(src.to_string(), path));
+        ENTRIES.with(|e| e.borrow_mut().clear());
         match cache.get(&(), 0, id, &d) {
+            // The field material overrides the fragment stage: the entry point the game's pipeline asks for is `fragment`.
+            Ok(_) if name.starts_with("letsgo_field") => {
+                let found = ENTRIES.with(|e| e.borrow().clone());
+                if found != [("fragment".to_string(), naga::ShaderStage::Fragment)] {
+                    failures.push(format!("{name}: the fragment stage is `fragment` alone, but the module's entry points are {found:?}"));
+                }
+            }
             Ok(_) => {}
             Err(PipelineCacheError::ProcessShaderError(e)) => failures.push(format!("{name}: {}", e.emit_to_string(&cache.composer))),
             Err(e) => failures.push(format!("{name}: {e}")),

@@ -207,6 +207,25 @@ def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_pa
     assert e['picture'] == lent
 
 
+def test_a_soft_emitter_keeps_its_picture_whole_and_says_soft():
+    """Let's Go fades its mist by the scene's depth, and the game is to: the fade is not painted into the picture, and the card turns and sinks."""
+    import tempfile
+    from pathlib import Path
+    from PIL import Image
+    from moves import made
+    out = Path(tempfile.mkdtemp()) / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out / 'pictures' / 'noise.png')
+    Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out / 'pictures' / 'puffs.png')
+    slots = [{'picture': 'noise', 'file': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+             {'picture': 'puffs', 'file': 'puffs', 'slot': 1, 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}]
+    e = {'name': 'mist', 'draw': None, 'soft': 1.0, 'spin': 0.5, 'fall': [0.0, -0.01, 0.0], 'picture': {'file': 'pictures/noise.png'}}
+    made_effects.grain(made, e, slots, {}, str(out))
+    with Image.open(out / e['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((1, 3))[3] > 0      # nothing cut off under the middle
+    assert e['spin'] == 0.5 and e['fall'] == [0.0, -0.01, 0.0] and e['soft'] == 1.0
+
+
 def test_a_flat_floor_card_does_not_overwrite_the_faded_picture_of_an_upright_one(tmp_path):
     """One effect lays flat floor mist and upright puffs from the same two pictures: each has its own composed picture. They
     shared one name, so the flat card's whole picture was written over the faded one and the floor cut the puffs hard."""

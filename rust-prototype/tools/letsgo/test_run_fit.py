@@ -129,10 +129,3 @@ def test_every_room_not_released_that_holds_a_run_of_furniture_is_named():
     plans = {'A': laid('table'), 'B': laid('poster', 'counter'), 'C': laid('poster', 'table'), 'D': laid(), 'E': laid('table')}
     assert run_fit.changed_rooms(plans, kinds, ()) == ['A', 'C', 'E']
     assert run_fit.changed_rooms(plans, kinds, ('E',)) == ['A', 'C']
-
-
-def test_the_rows_areas_are_the_rules_list():
-    here = os.path.dirname(os.path.abspath(__file__))
-    load = lambda *p: json.load(open(os.path.join(here, *p), encoding='utf-8'))
-    want = run_fit.changed_rooms(load('..', '..', 'room-plans.json')['rooms'], load('..', '..', 'room-kinds.json')['kinds'], load('..', '..', 'room-plans-released.json')['rooms'])
-    assert load('..', '..', '..', 'installer', 'recipes', 'letsgo_rooms', 'furniture-fits-its-run.json')['areas'] == want

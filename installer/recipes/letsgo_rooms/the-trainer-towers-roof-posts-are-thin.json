@@ -1,9 +1,0 @@
-{
-  "id": "the-trainer-towers-roof-posts-are-thin",
-  "areas": [
-    "TrainerTower_Roof"
-  ],
-  "changes": "The posts on the Trainer Tower's roof are thin short aerials as FireRed draws them: they were thick grey pillars",
-  "gains": "FireRed's aerials",
-  "at": "1.3.3"
-}
