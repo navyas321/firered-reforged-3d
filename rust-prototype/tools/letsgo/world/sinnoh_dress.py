@@ -125,6 +125,12 @@ def tiled(zone, pieces, mesh_of):
     near = set(open_) | {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     walls = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
              if c == '#' and any((x + dx, z + dz) in near for dx in (-1, 0, 1) for dz in (-1, 0, 1))]      # by a corner too: the tops close
+    shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'} - set(walls)
+    while True:      # a shut cell with drawn cells on two sides is a pocket in the walls' top, not past the outline
+        more = {(x, z) for x, z in shut if sum(n in near or n in walls for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))) > 1}
+        if not more:
+            break
+        walls, shut = walls + sorted(more), shut - more
     out = []
     free = inside(cells, walls)
     own = props(pieces, mesh_of) if free else []
@@ -135,7 +141,12 @@ def tiled(zone, pieces, mesh_of):
     # the first dress's made ground (made_ground.py) in the set's two pictures: a level's floor under the walked cells, a mass on every shut
     # cell that is no prop's, every side between two heights
     laid = [''.join('.' if (x, z) in free and own else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
-    shapes = made_ground.faces(dict(zone, cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.2})
+    floor = [list(row) for row in zone.get('floor', ())]
+    for x, z in free if own and floor else ():      # a prop's cell names no floor: the one around it, so ice stays ice under a rock
+        around = [floor[b][a] for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if (a, b) in near]
+        if around:
+            floor[z][x] = max(sorted(set(around)), key=around.count)
+    shapes = made_ground.faces(dict(zone, **({'floor': [''.join(row) for row in floor]} if floor else {}), cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.2})
     drawn = set(walls) | near | (set(free) if own else set())      # past the outline nothing is drawn (black, as before); under a prop, its floor
 
     def beside(quad):

@@ -225,3 +225,23 @@ def test_the_wall_s_top_is_closed_at_its_corners():
     tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
             for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
     assert tops >= {(0, 0), (4, 0), (0, 3), (4, 3)}
+
+
+def test_a_pocket_in_the_walls_top_is_filled():
+    """A shut cell two cells from the room with drawn wall on two sides was a black notch in the top."""
+    cells = ['#######', '#.###.#', '#.###.#', '#.....#', '#######']
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
+            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
+    assert (3, 1) in tops
+
+
+def test_a_prop_that_stands_on_the_ice_stands_on_ice():
+    """Its own cell is shut and names no floor: it takes the floor around it, or it sat on a dark square in the sheet."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    zone = dict(zone='c', cells=cells, floor=['iiiiiii', 'iiiiiii', 'iii.iii', 'iiiiiii', 'iiiiiii'], floor_kinds={'i': 'ice'})
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    ice = next(o for o in sinnoh_dress.tiled(zone, pieces, meshes.__getitem__) if o[0]['name'] == 'ice_made')
+    assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in ice[1][i:i + 4]) for i in range(0, len(ice[1]), 4))
