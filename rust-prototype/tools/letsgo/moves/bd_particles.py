@@ -141,7 +141,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn')
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn', 'picture channel')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',

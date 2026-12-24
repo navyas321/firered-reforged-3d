@@ -786,3 +786,15 @@ def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('gain',)))
     one = lg_particles.emitter('made', b)
     assert one['alpha_gain'] is True and 'combine' not in one
+
+
+def test_a_lets_go_emitters_channels_and_joins_go_with_it_once_switched_on(monkeypatch):
+    b = block(bytes_=[(0x8fa, 1), (0x903, 1), (0x8f8, 0)])
+    assert 'said' not in lg_particles.emitter('made', b)
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel', 'join', 'colour')))
+    words = lg_particles.emitter('made', b)['said']
+    assert (words['_AlphaTexture0Channel'], words['_ColorTexture1BlendType'], words['_ColorTextureExpression']) == (1, 1, 0)
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('join',)))
+    assert '_AlphaTexture0Channel' not in lg_particles.emitter('made', b)['said']
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel',)))
+    assert 'picture channel' in lg_particles.emitter('made', block(bytes_=[(0x903, 9)]))['unread']

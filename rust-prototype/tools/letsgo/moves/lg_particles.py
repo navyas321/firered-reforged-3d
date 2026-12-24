@@ -61,7 +61,8 @@ def said(block):
 
 
 # D-1668: a kind of word is drawn once a look at a move of that kind has been seen right: 'colour', 'picture', 'mix', 'add' (how the two colours
-# meet) and 'gain', 'cut', 'erode' (how the alpha is made). Until then the word is read and changes nothing.
+# meet), 'gain', 'cut', 'erode' (how the alpha is made), 'channel' (which channel of each picture) and 'join' (how the further pictures
+# join the first). Until then the word is read and changes nothing.
 ON = frozenset()
 
 
@@ -74,6 +75,14 @@ def switched(words):
     if {1: 'gain', 2: 'cut', 3: 'erode', 4: 'erode'}.get(alpha) in ON or alpha > 4:
         out['_AlphaExpression'] = alpha
     return out
+
+
+def baked(words):
+    """The channels and joins `made.lay` bakes into the picture, for the kinds that are on; none where neither is."""
+    keys = [k for kind, part in (('channel', 'Channel'), ('join', 'BlendType')) if kind in ON for k in words if part in k]
+    if keys and 'colour' in ON:
+        keys.append('_ColorTextureExpression')      # 0: the picture's colour is not used (bd_particles.picture_of)
+    return {k: words[k] for k in keys}
 
 
 def _motion(block):
@@ -149,7 +158,15 @@ def emitter(name, block):
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
     unread = set()
-    bd_particles.words(e, switched(said(block)), unread)
+    words = said(block)
+    bd_particles.words(e, switched(words), unread)
+    kept = baked(words)
+    if kept:
+        e['said'] = kept
+        if any(v >= len(bd_particles.ALPHA_CHANNELS if 'Alpha' in k else bd_particles.COLOUR_CHANNELS) for k, v in kept.items() if 'Channel' in k):
+            unread.add('picture channel')
+        if any(v > 2 for k, v in kept.items() if 'BlendType' in k):
+            unread.add('combine')
     if unread:
         e['unread'] = sorted(unread)
     return e
