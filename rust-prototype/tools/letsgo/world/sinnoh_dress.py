@@ -177,12 +177,22 @@ def tiled(zone, pieces, mesh_of):
     return out
 
 
+def atlas(picture):
+    """A set's picture of several pieces cut out of black: its top left corner holds none. Laid whole over a wall it showed them."""
+    corner = picture.convert('RGB').crop((0, 0, max(1, picture.width // 32), max(1, picture.height // 32)))
+    return max(high for _, high in corner.getextrema()) < 8
+
+
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
     of = {m['name']: m for m, *_ in drawn}
+    cropped = set()
     for name in names:
         picture = picture_of(pictured(of[name]))
+        if atlas(picture):      # its straight courses alone, the lower half
+            picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
+            cropped.add(name)
         (made_land.iced(picture) if of[name].get('iced') else picture).save(os.path.join(folder, name + '.png'))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
@@ -190,8 +200,8 @@ def as_model(drawn, picture_of, folder):
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
     for material, positions, normals, uvs, triangles in drawn:
         data = bytearray()
-        for p, n, uv in zip(positions, normals, uvs):
-            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, *uv)
+        for p, n, (u, v) in zip(positions, normals, uvs):
+            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, u, v * 2 if material['name'] in cropped else v)      # half as high
         meshes.append(dict(polys=[dict(material=names.index(material['name']), faces=[v for t in triangles for v in t])], attrs=attrs, data=bytes(data)))
     model = dict(textures=names, materials=materials, bones=[made_gates.BONE], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(len(meshes))])
     return model, settings

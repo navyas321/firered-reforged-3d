@@ -1,8 +1,7 @@
 """D-1466/D-1467: setup-log.txt must say why a stage was slow: what each memory-gated pool did (how many at once, what held it back), the
-share of the PC each stage has, and no half clock lines from the processes of single maps."""
+share a run is held to by hand, and no half clock lines from the processes of single maps."""
 import re
 
-import import_all
 import par
 import step_clock
 
@@ -32,11 +31,6 @@ def test_a_pool_with_no_gate_name_is_named_by_its_unit(monkeypatch, capsys, tmp_
     monkeypatch.delenv('FR3D_IMPORT_MEMORY_FILE', raising=False)
     par.run_ordered(nothing, [1, 2], n=2, memory=True)
     assert 'nothing timing: 2 units, ' in capsys.readouterr().out
-
-
-def test_each_change_of_the_shares_is_one_line(tmp_path, capsys):
-    import_all.write_shares(str(tmp_path), 20 * GB, ['import_letsgo_field.py', 'import_letsgo_rooms.py', 'import_letsgo_trainers.py'])
-    assert capsys.readouterr().out.splitlines() == ['memory share: free 20.0 GB, field 13.0 GB, rooms 6.0 GB, trainers 5.0 GB']
 
 
 def test_a_single_maps_process_prints_no_clock_lines(monkeypatch, capsys):
