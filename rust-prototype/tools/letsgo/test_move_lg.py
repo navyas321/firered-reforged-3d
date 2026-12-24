@@ -122,13 +122,20 @@ def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confir
     mode = lg.timeline.Record(20, 20, 20, 5, 0x56, struct.pack('<5I', 1, 15, 0, 1, 0))
     speed = lg.timeline.Record(20, 20, 20, 5, 0x69, struct.pack('<2I', f(0.9), 0))
     shown = lg.timeline.Record(170, 170, 170, 0, 0x1b, struct.pack('<I', 1))
-    assert lg.CONFIRMED == ()
+    monkeypatch.setattr(lg, 'CONFIRMED', ())
     assert [lg.step(r) for r in (mode, speed, shown)] == [None, None, None]
     monkeypatch.setattr(lg, 'CONFIRMED', (0x56, 0x69, 0x1b))
     assert [lg.step(r) for r in (mode, speed, shown)] == [
         {'at': 20, 'to': 20, 'do': 'model_mode', 'handle': 5, 'mode': 15, 'on': 1, 'likely': True},
         {'at': 20, 'to': 20, 'do': 'model_speed', 'handle': 5, 'speed': 0.9, 'likely': True},
         {'at': 170, 'to': 170, 'do': 'visible_others', 'visible': 1, 'likely': True}]
+
+
+def test_a_models_own_speed_is_read():
+    # IRON TAIL's tail model: it was the one record that kept the move in the game's own look.
+    speed = lg.timeline.Record(31, 31, 31, 8, 0x69, struct.pack('<2I', f(0.7), 0))
+    assert lg.CONFIRMED == (0x69,)
+    assert lg.step(speed)['do'] == 'model_speed'
 
 
 def test_a_move_that_says_two_things_by_the_side_gives_each_side_its_own_once_that_is_confirmed(monkeypatch):

@@ -274,6 +274,8 @@ pub struct Emitter {
     pub spin: f32,
     pub spin_random: f32,
     pub spin_drag: f32,
+    /// Let's Go, a mesh: radians a frame it turns about x and about y, each with the width of its random part.
+    pub spin_across: Option<[[f32; 2]; 2]>,
     /// Radians at birth, and the share they may fall short.
     pub rotation: f32,
     pub rotation_random: f32,
@@ -1590,8 +1592,11 @@ impl Made {
         } else {
             grown(1)
         };
-        let turn3 = e.turn3.map(|three| {
-            let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
+        let turn3 = (e.turn3.is_some() || e.spin_across.is_some()).then(|| {
+            let [x, y]: [f32; 2] = std::array::from_fn(|a| {
+                let born = e.turn3.map_or(0., |t| t[a][0] * (1. - t[a][1] * r(16 + a as u32)));
+                born + e.spin_across.map_or(0., |s| (s[a][0] + (r(19 + a as u32) - 0.5) * s[a][1]) * travel(e.spin_drag, age).0)
+            });
             [x, -y, -turn]
         });
         let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
@@ -2937,6 +2942,16 @@ mod tests {
     fn brilliant(emitter: &str) -> Made {
         let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+    }
+
+    #[test]
+    fn a_coin_tumbles_about_x_and_y_as_it_flies() {
+        // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,1,1],"draw":"own","spin_across":[[0.1,0],[0.05,0]]}]}}"#;
+        let made = Made::parse(text).expect("the made-up move reads");
+        let at = |frame| made.sprites(frame, anchor)[0].turn3.expect("a whole turn");
+        assert!((at(20.)[0] - 2.).abs() < 0.15 && (at(20.)[1] + 1.).abs() < 0.1, "{:?}", at(20.));
     }
 
     /// The guard of D-1668's steps 1 to 3: a Let's Go file that says its words is played by them.
