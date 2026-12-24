@@ -914,6 +914,14 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
 }
 
+/// A room that lies in a town's own area (`area09`, where a house or a gym has an area of its own): the harbour, open to the sky though
+/// both games call it a room.
+pub fn open_air(folder: &Path, zone: &str) -> bool {
+    let Some(json) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()) else { return false };
+    json["kind"].as_str() == Some("room") && json["area"].as_str().is_some_and(|area| area.starts_with("area"))
+}
+
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
 pub fn light(folder: &Path, zone: &str) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;

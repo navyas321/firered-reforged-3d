@@ -187,6 +187,16 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
 #[derive(Component)]
 pub(super) struct ZoneShip(pub f32);
 
+/// Whether the player stands in a made room that lies under the open sky (world_zone.rs `open_air`), read once for each place.
+pub(super) fn open_sky(seen: &mut (String, bool), zones: Option<&ZoneScenes>, world: &firered_native_prototype::World, map: &str, at: Cell) -> bool {
+    let Some((folder, _)) = zones.and_then(|z| z.0.as_ref()) else { return false };
+    if seen.0 != map {
+        let here = shown(world.map(map), world.laid.as_deref(), at);
+        *seen = (map.to_owned(), here.first().is_some_and(|(zone, _)| firered_native_prototype::world_zone::open_air(folder, zone)));
+    }
+    seen.1
+}
+
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
 pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
