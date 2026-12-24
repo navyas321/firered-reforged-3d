@@ -209,6 +209,8 @@ enum Line {
     /// An item the game must refuse here (`refused ITEM_BICYCLE`: nobody gets off on the Cycling Road).
     Refused(String),
     Save,
+    /// The map the walk must have reached (`at rock_tunnel_1f`: a door was taken).
+    At(String),
 }
 
 
@@ -974,6 +976,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
+            Some("at") => Line::At(words.get(1).ok_or_else(|| format!("no map: {raw}"))?.to_string()),
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
     }
@@ -1125,6 +1128,13 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                     return End::Failed(format!("line {}: {why}", number + 1));
                 }
                 settled(&mut app);
+            }
+            Line::At(ref map) => {
+                settled(&mut app);
+                let at = place(&app);
+                if at.0 != *map {
+                    return End::Failed(format!("line {}: at {} {},{}, not {map}", number + 1, at.0, at.1 .0, at.1 .1));
+                }
             }
             Line::Save => {
                 let state = &app.world().resource::<Session>().state;
@@ -1299,6 +1309,8 @@ fn the_bot_uses_the_bicycle_and_a_rod_and_saves() {
     assert_eq!(run("road", "use ITEM_SUPER_ROD\n"), "line 1: the rod is refused at route1 9,30");
     assert!(run("indoors", "use ITEM_BICYCLE\n").starts_with("line 1: the BICYCLE is refused at viridian_center"));
     assert_eq!(run("road", "use ITEM_OLD_ROD\n"), "line 1: ITEM_OLD_ROD is not in the bag");
+    assert_eq!(run("road", "at route1\n"), "ran");
+    assert_eq!(run("road", "at pallet\n"), "line 1: at route1 9,30, not pallet");
     let _ = std::fs::remove_file(list);
 }
 
