@@ -538,3 +538,17 @@ def test_a_ledge_hopped_one_way_does_not_open_the_way_back():
     left = room - {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
     assert not close._walk(left, {(2, 0)}, {(2, 2)}, (), pads), "down the ledge is shut"
     assert close._walk(left, {(2, 2)}, {(2, 0)}, (), pads), "the way FireRed has stays"
+
+
+def test_the_gate_leaves_the_walk_to_the_switch_that_opens_it():
+    """A boulder switch is a step line FireRed reaches from one side. It lies down a passage off the way: the one cell that parts the two
+    sides at the passage's mouth would shut the switch off too."""
+    room = floor(".......",
+                 "###.###",
+                 "###.#.#")
+    one = case("strength", room, {"gates": [{"cells": [[5, 2]], "model": None, "make": "rock_barrier"}], "cells": {"trigger:9,9": [3, 2]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"trigger:9,9": ["warp:6,0"]}, gate="strength")
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    far = close._flood(room - shut, {(6, 0)})
+    assert (3, 2) in far and (0, 0) not in far

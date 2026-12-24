@@ -477,6 +477,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             reader.join(10)      # its reader is done with the process before its memory handle is let go
         raise
     finally:
+        gate.release()
         for *_, memory in running.values():
             memory.close()
     look()

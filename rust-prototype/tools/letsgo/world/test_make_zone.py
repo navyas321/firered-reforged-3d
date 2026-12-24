@@ -3110,3 +3110,32 @@ def test_a_place_whose_record_is_2_0_0_s_is_made_again(tmp_path, monkeypatch):
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
     monkeypatch.setattr(make_zone, 'MADE', now)
     assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+
+
+def test_a_cliff_over_water_sinks_its_grass_fringe_under_the_sea():
+    """A cliff length carries a fringe of grass at its foot, made to meet a lawn: 0.2 under the floor it still stood out of the sea, which lies
+    0.12 under the ground, as torn green strips (Navel Rock's pier)."""
+    dress = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
+    for below, sink in (('~', make_zone.SEA_SINK), ('.', make_zone.FOOT_SINK)):
+        zone = dict(zone='p', kind='route', cells=['.', '#', below], walls=[' ', 'r', ' '], heights=[[100], [100], [100]])
+        up = round(1 + sink - make_zone.TOP_UNDER, 4)
+        cliffs = [r for r in make_zone.dressed(zone, dress, set(), set(), ground=False) if r['model'] == 'cliff' and r['turn'] == 0]
+        assert [(round(r['at'][1], 3), r['scale'][1]) for r in cliffs] == [(round(1 - sink - up, 3), up)], below
+    assert make_zone.SEA_SINK >= 0.12 + 0.17 * make_zone.SEA_SINK + 0.17      # the fringe, stretched with its cliff, under the sea
+
+
+def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, monkeypatch):
+    """Cerulean's one-way ledge: FireRed hops there, Let's Go's ground is flat. The layer's `ledges` row is the zone's own ledge mark and a
+    lip turned to the low side; where Let's Go's ground already steps down it is left alone."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(f=edge('fence', 2), l=edge('lip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(ledges=[dict(cell=[1, 2], way='south'), dict(cell=[5, 2], way='south')])))
+    heights = [[100 if x > 3 and z < 2 else 50 for x in range(9)] for z in range(5)]
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    zone = dict(zone='z', kind='town', source=dict(pack='made/up'), cells=['.' * 9] * 5, heights=heights)
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert make_zone.ledged(zone, asked) == ['.' * 9, '.' * 9, '.v.......', '.' * 9, '.' * 9]
+    made, _ = make_zone.make_things(asked, zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert [(r['model'], r['at'][0], r['turn']) for r in made] == [('pieces/lip.glb', 1.5, 0)]

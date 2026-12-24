@@ -20,7 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. If your Let's Go files are where they were, Setup builds the new Kanto from them by itself. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 12 GB of free disk and 3 GB of free memory, so close big programs first.
+Open the new setup and click **Update**. If your Let's Go files are where they were, Setup makes Kanto's maps again from them by itself, with this version's changes. This takes much longer than a usual update (the maps alone took about 40 minutes on the PC they were made on). It needs about 12 GB of free disk and 3 GB of free memory, so close big programs first.
 
 Your saves and settings are kept. The places have moved, so a save from before 2.0.0 wakes up where you last healed.
 
@@ -29,3 +29,20 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
 ### What's new in <version>
+
+**Maps and story**
+
+- Icefall Cave has its rock walls on every side.
+- Places the story keeps shut can no longer be walked around: the roads where SNORLAX sleeps, the tree before Vermilion City's Gym, Cerulean City's river and Victory Road's barrier.
+- GIOVANNI at SILPH CO., the master of Saffron City's Dojo and the thief behind Cerulean City's robbed house stand where FireRed has them.
+- The light in Viridian Forest falls in soft streaks.
+
+**Pokémon Centers and battles**
+
+- The healing machine shows each of your Pokémon in its own ball, and its screen runs while they are healed.
+- Move effects that belong right in front of the camera play there, and a move that darkens the scene darkens all of it.
+
+**Setup**
+
+- Setup makes Brilliant Diamond's models while it brings in Let's Go's, not after.
+- Setup no longer stops on the Trainer Tower's lobby.
