@@ -40,7 +40,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 - A target kicked by JUMP KICK slides back and returns, as in the real games.
 - A person who walks off in a scene goes round you, not through you.
-- HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY and BONE CLUB play as in Let's Go.
+- HYDRO PUMP, HYPER BEAM and THUNDER play as in Let's Go.
 - FLAME WHEEL's flames keep their colour instead of turning brown.
 - SHARPEN shows Let's Go's cube and its glints.
 
@@ -48,9 +48,3 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Gyms, the Rocket Hideout, Silph Co. and other places are seen from Let's Go's own camera for each spot.
 - A Pokémon Center no longer carries you up to an old upper floor from a bare spot of its floor.
-- Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
-- The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
-- Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
-- On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
-- Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
-- Nobody stands inside a pillar or a wall any more, as the scientist by the door of Cinnabar Gym did.
