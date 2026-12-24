@@ -276,6 +276,35 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
 
 
+def words(e, floats, unread):
+    """The colour word and the alpha word as the game's material names them (`floats`), onto `e`: both games' emitters go through this one."""
+    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
+    expression = floats.get('_ColorTextureExpression')
+    if expression is not None:
+        if expression in COMBINES:
+            e['combine'] = COMBINES[expression]
+        else:
+            unread.add('combine')
+    if expression == 2 and 'colour_2' in e:
+        e['mix'] = True
+    elif expression in (0, 1):                          # the second colour is not used
+        for k in ('colour_2', 'colour_2_low'):
+            e.pop(k, None)
+    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
+    said = int(floats.get('_AlphaExpression', 0))
+    if said == 1:
+        e['alpha_gain'] = True
+    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
+        e['alpha_cut'] = True
+    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
+        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
+    elif said:
+        unread.add('alpha expression')
+    if expression in (0, 1) and said not in (1, 3, 4):
+        for k in ('alpha_2', 'alpha_2_low'):
+            e.pop(k, None)
+
+
 def emitter(name, t, material=None, renderer=None, picture=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
@@ -338,8 +367,6 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
         e['distorts'] = True
         e['bend'] = [_n(material.get('_DistortionStrengthX', 0.0)), _n(material.get('_DistortionStrengthY', 0.0))]
-    # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
-    expression = (material or {}).get('_ColorTextureExpression')
     turn = _ends(start['startRotation'])
     if turn[0]:
         e['rotation'], e['rotation_random'] = _n(turn[0]), turn[1]
@@ -355,29 +382,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         elif keys:
             e['grow'] = [[at, v, v, v] for at, v in keys]
     colours(e, t)
-    if expression is not None:
-        if expression in COMBINES:
-            e['combine'] = COMBINES[expression]
-        else:
-            unread.add('combine')
-    if expression == 2 and 'colour_2' in e:
-        e['mix'] = True
-    elif expression in (0, 1):                          # the second colour is not used
-        for k in ('colour_2', 'colour_2_low'):
-            e.pop(k, None)
-    # `_AlphaExpression`: ComboAMulA0 is what is drawn; ComboAMulA0MulA1 multiplies by the second colour's alpha too; three more are not
-    said = int((material or {}).get('_AlphaExpression', 0))
-    if said == 1:
-        e['alpha_gain'] = True
-    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
-        e['alpha_cut'] = True
-    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
-        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
-    elif said:
-        e['unread'].add('alpha expression')
-    if expression in (0, 1) and said not in (1, 3, 4):
-        for k in ('alpha_2', 'alpha_2_low'):
-            e.pop(k, None)
+    words(e, material or {}, unread)
     # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
     combiner = combiner_of(material or {})
     if combiner:

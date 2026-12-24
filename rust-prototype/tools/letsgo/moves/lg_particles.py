@@ -7,6 +7,8 @@ import struct
 
 import lg_particle
 
+from . import bd_particles
+
 BLOCK = 0xac0
 # (count word, table): keys of four floats, the last the time within a life (0 to 1)
 COLOUR, ALPHA, COLOUR_2, ALPHA_2, GROW = (0x60, 0x3c0), (0x64, 0x440), (0x68, 0x4c0), (0x6c, 0x540), (0x70, 0x600)
@@ -43,6 +45,35 @@ SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ba
 # How an emitter's cards stand, by the byte at 0x8aa: read against Brilliant Diamond's renderers of the same files and names (5 goes
 # with `stretched`, 656 of 690; 2 with `upright`, 13 of 17; 4 with `flat`, 53 of 84). The other numbers are not known and face the eye.
 STANDS = {2: 'upright', 4: 'flat', 5: 'stretched'}
+
+
+# The words of an emitter's material, plain bytes of the block, under Brilliant Diamond's names for the same numbers (read against its twin
+# emitters; 0x901, 0x902, 0x904 and 0x905 by their place in the run).
+SAID = ((0x8f8, '_ColorTextureExpression'), (0x8f9, '_AlphaExpression'), (0x8fa, '_ColorTexture1BlendType'), (0x8fd, '_AlphaTexture1BlendType'),
+        (0x8fb, '_ColorTexture2BlendType'), (0x8fe, '_AlphaTexture2BlendType'), (0x900, '_ColorTexture0Channel'),
+        (0x903, '_AlphaTexture0Channel'), (0x901, '_ColorTexture1Channel'), (0x902, '_ColorTexture2Channel'),
+        (0x904, '_AlphaTexture1Channel'), (0x905, '_AlphaTexture2Channel'), (0x995, '_FresnelAlphaType'))
+
+
+def said(block):
+    """{name: number} of the words the block's material says."""
+    return {name: block[at] for at, name in SAID}
+
+
+# D-1668: a kind of word is drawn once a look at a move of that kind has been seen right: 'colour', 'picture', 'mix', 'add' (how the two colours
+# meet) and 'gain', 'cut', 'erode' (how the alpha is made). Until then the word is read and changes nothing.
+ON = frozenset()
+
+
+def switched(words):
+    """The colour and alpha words of `words` whose kind is on; a number with no kind is kept, so its emitter says it."""
+    colour, alpha = words['_ColorTextureExpression'], words['_AlphaExpression']
+    out = {}
+    if bd_particles.COMBINES.get(colour) in ON or colour not in bd_particles.COMBINES:
+        out['_ColorTextureExpression'] = colour
+    if {1: 'gain', 2: 'cut', 3: 'erode', 4: 'erode'}.get(alpha) in ON or alpha > 4:
+        out['_AlphaExpression'] = alpha
+    return out
 
 
 def _motion(block):
@@ -117,6 +148,10 @@ def emitter(name, block):
     second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
+    unread = set()
+    bd_particles.words(e, switched(said(block)), unread)
+    if unread:
+        e['unread'] = sorted(unread)
     return e
 
 
@@ -268,7 +303,7 @@ def half_turned(e):
     at birth holds its move (the two cannot both be said)."""
     if 'rotation' in e and 'mesh' in e:
         if 'turn_random' in e:
-            e['unread'] = ['starting half turn']
+            e['unread'] = sorted(set(e.get('unread', ())) | {'starting half turn'})
         else:
             turn = e.pop('rotation')
             e['turn3'] = [[0, 0], [0, 0], [turn, turn]]

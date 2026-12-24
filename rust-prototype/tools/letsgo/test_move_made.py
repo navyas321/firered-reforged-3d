@@ -689,3 +689,14 @@ def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_hel
     assert cut['picture']['file'] == 'made/pictures/grain-by-round.png' and 'open_card' not in cut
     assert held['picture']['file'] == 'pictures/grain.png' and held.get('open_card') is True
     assert not any('shapes' in e['picture'] for e in files['p'])
+
+
+def test_a_word_the_file_says_is_not_overwritten_by_our_guess_of_two_colours(tmp_path):
+    """D-1668: an emitter that has its file's colour word keeps it, two differing colours or not."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (2, 1), (200, 200, 200, 90)).save(tmp_path / 'pictures' / 'p.png')
+    files = {'f.ptcl': [{'name': 'a', 'colour': [[0, 1, 1, 1]], 'colour_2': [[0, 1, 1, 0]], 'combine': 'picture',
+                         'picture': {'file': 'pictures/p.png', 'across': 1, 'down': 1, 'frames': 1}}]}
+    made.lay(files, {'f.ptcl': {'p': {'map': (2, 3, 4, 5), 'fmt': 0x1c01}}}, str(tmp_path))
+    assert files['f.ptcl'][0]['combine'] == 'picture'

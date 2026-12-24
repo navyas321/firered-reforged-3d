@@ -260,9 +260,9 @@ def lay(files, infos, out_dir):
             picture = e.get('picture')
             if not picture:
                 continue
-            mixed = two_colours(e)
-            if mixed:
+            if two_colours(e):      # a record with no word of its own
                 e['combine'] = 'mix'
+            mixed = e.get('combine') in ('mix', 'add')
             mask = picture.pop('mask', None)
             shapes = picture.pop('shapes', ())
             for one in (picture, picture.get('second')):
