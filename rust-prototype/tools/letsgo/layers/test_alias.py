@@ -54,3 +54,10 @@ def test_route_11_is_cut_in_two_by_lets_gos_gate():
     table = alias.read(alias.ROWS)
     assert table.zones_of["route11"] == ["road011_1", "road011_2"]
     assert all(table.files[zone].get("cut") for zone in table.zones_of["route11"])
+
+
+def test_route_12s_tm_ball_lies_on_lets_gos_own_item_spot():
+    """The spot is on a rock in the sea, no floor under it, so the match dropped it and gave the ball the next item spot, 80 cells south,
+    the far side of the Snorlax. It is picked up from the water beside it."""
+    rows = alias.read(alias.ROWS).files["road012"]["rows"]
+    assert {"event": "npc:10", "cell": [18, 37]} in rows
