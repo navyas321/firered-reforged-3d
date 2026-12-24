@@ -29,6 +29,9 @@ MODELS = {"cut_tree": "iaigiri_tree", "boulder": "kairiki_rock"}
 FACES = {"MOVEMENT_TYPE_FACE_UP": "north", "MOVEMENT_TYPE_FACE_DOWN": "south", "MOVEMENT_TYPE_FACE_LEFT": "west", "MOVEMENT_TYPE_FACE_RIGHT": "east"}
 
 
+HOT_SPRING = 0x28      # MB_HOT_SPRINGS: walked in, and water lies round the walker's feet
+
+
 def _cells(place):
     width = len(place["tiles"][0])
     _, ledges = zone_form.fr_grid(place)
@@ -117,6 +120,7 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
             cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
     width, height = len(cells[0]), len(cells)
     grass = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == TALL_GRASS]
+    hot = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == HOT_SPRING and cells[y][x] == "."]
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}
              for a in place.get("alt_layouts") or () if len(a["cells"]) == len(place["cells"])}
     tilesets = place.get("tilesets") or ()      # FireRed's second tileset says which kind of room it is: the maker's wall goes by it
@@ -124,7 +128,7 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     floor = ["".join(" " if c == "#" else "p" if kind in ("town", "route") and c == "." and wall_kinds.path(place, y * width + x) else "f"
                      for x, c in enumerate(row)) for y, row in enumerate(cells)]
     pathed = {"p": "path"} if any("p" in row for row in floor) else {}
-    return {**({"forms": forms} if forms else {}), **({"tileset": tilesets[1].split("/")[-1]} if len(tilesets) > 1 else {}), "format": 1, "zone": name, "area": name, "kind": kind, "origin": [0, 0],
+    return {**({"hot": hot} if hot else {}), **({"forms": forms} if forms else {}), **({"tileset": tilesets[1].split("/")[-1]} if len(tilesets) > 1 else {}), "format": 1, "zone": name, "area": name, "kind": kind, "origin": [0, 0],
             "width": width, "height": height, "cells": cells, "floor_kinds": {"f": dress["floor"], **pathed},
             "floor": floor, "heights": [[0] * width for _ in range(height)],
             "grass": grass, "doors": [dict(d, arrive=list(inside[d["to"]][0]), face=inside[d["to"]][1]) if d["to"] in dict(inside) else d for d in _doors(place, name, opened)], "joins": _joins(place, width, height, sizes or {}), "spots": _spots(place, name), "light": dress["light"],

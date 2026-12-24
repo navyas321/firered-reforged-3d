@@ -1087,6 +1087,9 @@ def with_water(model, materials, texdir, waters, box):
     return model, materials
 
 
+SPA_DEPTH = 0.08      # a hot spring lies this far over its floor (our choice: the ankles)
+
+
 def water_source(romfs, work, kind, lakes):
     """(model, settings, pictures' folder) of Let's Go's water of a place of `kind` (a zone's `water_kind`; made_water.FROM)."""
     if kind not in lakes:
@@ -1096,7 +1099,7 @@ def water_source(romfs, work, kind, lakes):
     return lakes[kind]
 
 
-def water_piece(romfs, world, work, zone, cells, lakes, log):
+def water_piece(romfs, world, work, zone, cells, lakes, log, lies=None):
     """(piece, its files) of the sheet and band made for the water cells `cells` of `zone` (made_water), in Let's Go's materials for the zone's
     kind of water, or None where they cannot be had (named in a line: the game keeps its own sheet)."""
     kind = zone.get('water_kind') if zone.get('water_kind') in made_water.FROM else 'sea'
@@ -1105,7 +1108,7 @@ def water_piece(romfs, world, work, zone, cells, lakes, log):
         sheet, band = made_water.worn(model, made_water.SHEET), made_water.worn(model, made_water.BAND)
         if sheet is None:
             raise ValueError('its model has no water sheet')
-        parts = list(zip(made_water.shapes(zone, cells), (sheet, band)))
+        parts = list(zip(made_water.shapes(zone, cells, lies), (sheet, band)))
         parts = [(corners, at) for corners, at in parts if corners and at is not None]
         shaped, wears = made_water.model_of(parts, (model, settings))
         data, _ = zone_glb(shaped, wears, Pictures(world, texdir), 'piece', {'piece': (0, 0, len(zone['cells'][0]), len(zone['cells']))})
@@ -3436,6 +3439,12 @@ class Maker:
                     if piece:
                         placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                     water = 1 if piece or not missing else None
+                if zone.get('hot'):      # a hot spring: a shallow sheet over floor that is walked in
+                    heights = zone.get('heights')
+                    lies = {(x, z): round((heights[z][x] / 100 if heights else 0.0) + SPA_DEPTH, 4) for x, z in zone['hot']}
+                    piece = water_piece(romfs, world, work, zone, set(lies), lakes, log, lies)
+                    if piece:
+                        placed_, used = placed_ + [dict(model=piece[0], at=[0, 0, 0], turn=0, scale=[1, 1, 1])], used | piece[1]
                 outdoor = zone.get('kind') in skirt.OUTDOOR and zone.get('cells')
                 faces = list(triangles(own, zone['origin'])) if key and zone.get('cells') else []      # read once: the tops and the skirt
                 tops = stand.tops(faces, zone['cells'], zone.get('heights')) if faces else []
