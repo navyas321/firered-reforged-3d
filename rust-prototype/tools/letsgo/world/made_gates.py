@@ -94,11 +94,12 @@ def faces(x0, x1, y0, y1, z0, z1):
             ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)])]
 
 
-def built(kind, blocks, textures, materials):
+def built(kind, blocks, textures, materials, cut=()):
     """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]."""
     data, by = bytearray(), {}
     for material, block, (u0, v0, u1, v1) in blocks:
-        for normal, corners in faces(*block):
+        flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
+        for normal, corners in faces(*block)[:1 if flat and material in cut else None]:
             at = len(data) // 32
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
@@ -144,5 +145,5 @@ def own(kind, length):
     cut = lambda n: (dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n == 'hole_soft' else ({}, {})      # clear round the hole
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
-    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials)
+    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n == 'hole_soft'])
     return model, settings, folder

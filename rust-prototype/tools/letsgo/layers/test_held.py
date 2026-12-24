@@ -445,3 +445,13 @@ def test_a_side_on_three_grounds_is_one_way_for_each_live_one():
     said = " | ".join(x for v in out.values() for x in v)
     assert "the east join 0 reaches the east join 2" in said, said
     assert "the east join 4" not in said, "a pocket nobody reaches is no way"
+
+
+def test_a_house_walked_through_from_its_front_door_on_a_wall_cell_leads_to_the_yard_behind():
+    """Fuchsia: the front door is a shut cell, walked into from before it; the house lets out in a yard FireRed's town never touches."""
+    doors = [{"at": [1, 1], "map": "h", "to": [0, 0]}, {"at": [3, 1], "map": "h", "to": [2, 0]}, {"at": [0, 0], "map": "b", "to": [0, 0]}]
+    maps = {"a": place("a", ["..#..", ".##..", "..#.."], npcs=[thing(1, 0, 2, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)], warps=doors),
+            "h": place("h", ["..."])}
+    zones = {"z": zone("z", [".....", ".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:1,1": [1, 1], "warp:3,1": [3, 1], "npc:1": [0, 2], "npc:2": [4, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}

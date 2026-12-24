@@ -301,3 +301,12 @@ def test_the_half_of_a_side_no_neighbour_lies_beside_is_carried_on():
     past = {(x, z) for x, z, _ in cells if x < 0}
     assert {(-1, 2), (-1, 3)} <= past and not {(-1, 0), (-1, 1)} & past
     assert 'west' not in skirt.open_sides(dict(zone, joins=[dict(to='n', side='west', offset=[-9, 0])]), set(), dict(n=dict(width=9, height=4)))
+
+
+def test_on_sides_names_the_ends_at_inside_corners():
+    """An L of rock: a south run that meets a west face going on south from its east end; each is mitred at that one end."""
+    side = lambda cell, turn, line, start, length: dict(cell=cell, turn=turn, line=line, start=start, length=length, foot=0.0, high=1.0, low_role='grass')
+    south = [side((0, 0), 0, 1.0, 0.0, 1.0), side((1, 0), 0, 1.0, 1.0, 1.0)]
+    west = [side((2, 1), 270, 2.0, 1.0, 1.0)]
+    got = {(turn, middle): ends for middle, turn, _, _, _, _, _, ends in made_edges.on_sides(south + west, lambda *_: [2, 1], False)}
+    assert got == {(0, (1.0, 1.0)): (False, True), (270, (2.0, 1.5)): (True, False)}
