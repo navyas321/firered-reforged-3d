@@ -355,6 +355,18 @@ pub(super) fn fog_layer(
 pub(super) mod tests {
     use super::*;
 
+    /// In a place made as Let's Go made it the fog lies on the floor, under the people and behind the walls (FireRed blends its fog
+    /// sprites with the map only: the people stand clear over them), at FireRed's own blend: 12/16 of the fog over 8/16 of the floor.
+    /// Elsewhere it is the screen's layer, as before.
+    #[test]
+    fn a_made_places_fog_lies_under_the_people_at_firereds_blend() {
+        assert!(!under_the_people(false), "the plain blocks keep the screen's layer");
+        assert!(under_the_people(true));
+        let tint = floor_tint(w::FogBlend { eva: 12, evb: 8, ..Default::default() });
+        assert_eq!((tint.red, tint.green, tint.blue, tint.alpha), (0.75, 0.75, 0.75, 0.5), "added: fog 12/16, the floor behind 1 - 0.5");
+        assert_eq!(floor_tint(w::FogBlend { eva: 0, evb: 16, ..Default::default() }).alpha, 0., "no fog, the floor as it is");
+    }
+
     /// The test app's part: the weather's resources and its two systems after the field's update, as main.rs has them; the kit's one
     /// material (`Art::world_materials`) is returned.
     pub(in crate) fn add(app: &mut App) -> Handle<StandardMaterial> {
