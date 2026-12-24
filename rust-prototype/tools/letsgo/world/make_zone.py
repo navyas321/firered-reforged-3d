@@ -1244,11 +1244,11 @@ class Pieces:
                     self.low[uri] = low
         return self.made[key][which % len(self.made[key])] if self.made[key] else None
 
-    def part(self, zone, word):
+    def part(self, zone, word, one=False):
         """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
         about its own middle at the height it has there; None where the world or the model holds none."""
         word = word if isinstance(word, str) else tuple(word)
-        key = ('part', zone, word)
+        key = ('part', zone, word, one)
         if key not in self.made:
             self.made[key] = None
             path = os.path.join(self.world, 'zones', zone + '.json')
@@ -1259,6 +1259,8 @@ class Pieces:
             if source:
                 model, materials, texdir = read_source(self.romfs, source, self.work)
                 cut = made_furniture.part_of(model, word)
+                if one:
+                    cut = one_thing(cut)
                 points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
                 if points:
                     low = [min(p[i] for p in points) for i in range(3)]
@@ -1439,6 +1441,47 @@ def triangles(model, origin):
             for t in range(0, len(f) - 2, 3):
                 corners = [at[v] for v in f[t:t + 3]]
                 yield (poly['material'], corners, [cols[3][v][:2] for v in f[t:t + 3]])
+
+
+ONE_THING = 0.25      # cells: a part's triangles no farther apart than this over the ground are one thing
+
+
+def one_thing(model):
+    """The biggest thing alone of a part cut by name: the word may name two signs across a town, or one mesh every shelf of a room, and cut
+    together they were many cells wide and shrunk to a speck. The model given is not changed."""
+    found = []      # [x0, x1, z0, z1, [(group, poly, face corners)]]
+    for g, group in enumerate(model['groups']):
+        mesh = model['meshes'][group['mesh']]
+        _, cols = gf2glb.decoded(mesh)
+        if 0 not in cols or 3 not in cols:
+            continue
+        at = [(x / UNITS, z / UNITS) for x, _, z in stood_all(model['bones'], group['bone'], cols[0])]
+        for k, poly in enumerate(mesh['polys']):
+            for t in range(0, len(poly['faces']) - 2, 3):
+                face = poly['faces'][t:t + 3]
+                xs, zs = [at[v][0] for v in face], [at[v][1] for v in face]
+                box, faces = [min(xs), max(xs), min(zs), max(zs)], [(g, k, list(face))]
+                while True:
+                    near = [o for o in found if o[0] - ONE_THING <= box[1] and box[0] - ONE_THING <= o[1]
+                            and o[2] - ONE_THING <= box[3] and box[2] - ONE_THING <= o[3]]
+                    if not near:
+                        break
+                    for o in near:
+                        found.remove(o)
+                        box = [min(box[0], o[0]), max(box[1], o[1]), min(box[2], o[2]), max(box[3], o[3])]
+                        faces = o[4] + faces
+                found.append(box + [faces])
+    if len(found) < 2:
+        return model
+    kept = {}
+    for g, k, face in max(found, key=lambda o: len(o[4]))[4]:
+        kept.setdefault(g, {}).setdefault(k, []).extend(face)
+    meshes, groups = list(model['meshes']), []
+    for g, polys in sorted(kept.items()):
+        mesh = model['meshes'][model['groups'][g]['mesh']]
+        groups.append(dict(model['groups'][g], mesh=len(meshes)))
+        meshes.append(dict(mesh, polys=[dict(p, faces=polys[k]) for k, p in enumerate(mesh['polys']) if k in polys]))
+    return dict(model, meshes=meshes, groups=groups)
 
 
 # A thing FireRed has in a cell and Let's Go lacks there (R15, the layers' keys): ONE RULE. It is made of Let's Go's own: its model of that
@@ -2851,7 +2894,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
                 stood = pieces.piece(*THINGS[source])
                 made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
             else:
-                made = source and pieces.part(*source)
+                made = source and pieces.part(*source, one=True)      # one cell takes one thing
         if not made:
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
