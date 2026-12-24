@@ -7649,15 +7649,6 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_made_room_s_camera_stops_at_the_side_walls() {
-        // Route 11's east gate, entered by its west door: RED stands on the floor's edge and half the picture was the dark past the wall.
-        let at = |x: f32, west, east| super::held_in_room(Vec3::new(x, 1.15, 7.), west, east, 3.31);
-        assert!((at(2., 2, 11).x - 4.06).abs() < 1e-3, "the west wall stays at the edge of the picture");
-        assert!((at(11., 2, 11).x - 8.94).abs() < 1e-3, "and the east wall");
-        assert_eq!(at(7., 2, 11), Vec3::new(7., 1.15, 7.), "clear of the walls he stays in the middle");
-        assert_eq!(at(3., 3, 6).x, 4.5, "a room narrower than the picture stands in the middle of it");
-    }
 
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
@@ -11653,6 +11644,16 @@ mod solid_camera_tests {
     const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
     fn seen_as(place: &str) -> firered_native_prototype::riding::View {
         firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
+    }
+
+    /// Let's Go's camera in a room stays behind the player up to the side walls, so the wall's cut edge and the dark past it show (a
+    /// picture of Let's Go itself, a Pokemon Center by its right wall). At the floor's west end the line to him runs straight back:
+    /// what stands behind him only further east is not on it. This replaces the stand-in that stopped the picture at the side walls.
+    #[test]
+    fn a_made_room_s_camera_stays_behind_him_at_a_side_wall() {
+        let view = seen_as("a_house");
+        let (pitch, hidden) = room_pitch(&wall(0.6, 20., 13.5, 12.), &[(Cell(0, 10), 0.)], 0, 20, view);
+        assert_eq!((pitch, hidden), (view.pitch, Vec::new()));
     }
 
     /// The four cells where the player was not seen at all, the walls behind him where the room's model has them: (cells south of
