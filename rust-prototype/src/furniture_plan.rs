@@ -1162,7 +1162,7 @@ pub fn built(map: &Map) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cell_kinds::*, stair_lanes::*, open_sky::*, floor_geom::{Rect, Side}};
+    use crate::{cell_kinds::*, stair_lanes::*, open_sky::*, floor_geom::{step_runs, Rect, Side}};
     use crate::World;
 
     /// The owner's find of 2026-12-07 (0.17.3, "pressing just the first switch in LT. SURGE's gym removes all Let's Go assets"): a script's

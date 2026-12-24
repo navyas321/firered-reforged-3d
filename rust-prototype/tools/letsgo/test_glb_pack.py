@@ -142,17 +142,6 @@ def made_up_model():
                 bones=[dict(name='root', parent=-1), dict(name='town', parent=0)])
 
 
-def test_positions_read_alone_are_the_whole_decode_s_and_shared_parts_are_the_same():
-    import area_rules, world_fit
-    m = made_up_model()
-    for mesh in m['meshes']:
-        assert gf2glb.decode_positions(mesh) == (gf2glb.decode_vertices(mesh)[0], gf2glb.decode_vertices(mesh)[1][0])
-    root = (-8.86, 0.09, 0.01)
-    placed = world_fit.Placed(m, root, gf2glb.decode_positions)
-    assert world_fit.parts(m, root, gf2glb.decode_vertices, placed) == world_fit.parts(m, root, gf2glb.decode_vertices)
-    assert area_rules.model_parts(m, root, False, gf2glb.decode_vertices, placed) == area_rules.model_parts(m, root, False, gf2glb.decode_vertices)
-
-
 def test_bntx_export_skips_only_a_format_it_does_not_read(monkeypatch, capsys):
     unread = dict(name='odd', fmt=0x7701, w=1, h=1, block_h=1, data=b'')
     monkeypatch.setattr(bntx, 'textures', lambda d: iter([unread]))

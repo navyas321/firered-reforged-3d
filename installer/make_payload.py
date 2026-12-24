@@ -275,10 +275,8 @@ def firered_stages():
 TOP_IMPORTERS = [*firered_stages(), 'music_patch.py']
 
 
-# The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they
-# shipped, RC-24) was missing from 0.10.5's package: its import of the Let's Go models failed for every player.
-# tile-colours.json: FireRed's colour of each metatile, for the made pieces (tools/make_tile_colours.py; the player's PC has no decomp to read them from).
-ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-released.json', 'tile-colours.json')
+# The released rooms' table as they shipped, RC-24, which lies in rust-prototype itself.
+ROOM_DATA = ('room-plans-released.json',)
 # Every table Setup stages from rust-prototype itself (tools/test_payload_importers.py holds the importers to it).
 # The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
 # constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
@@ -286,16 +284,6 @@ ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-rel
 PROTO_DATA = ('people-models.json', 'master-trainers.json', 'own-scenes.json') + ROOM_DATA
 # The game's made data the importers read from beside them (rust-prototype/data in the staged folder).
 IMPORTER_DATA = ('world.json', 'core.json', 'field.json')
-
-
-def letsgo_released_files():
-    """The importer as released (tools/letsgo_released), which tools/letsgo/import_letsgo_field.py runs for the maps
-    already released: git's list of its files. Without it Setup's scenery import fails on every player's PC."""
-    out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo_released'], capture_output=True, text=True, check=True).stdout
-    files = [PROTO / line for line in out.splitlines() if line]
-    if not any(f.name == 'import_letsgo_field.py' for f in files):
-        raise SystemExit('make_payload: git lists no tools/letsgo_released/import_letsgo_field.py: run from the repository')
-    return sorted(files)
 
 
 def stage_import_tools():
@@ -308,9 +296,6 @@ def stage_import_tools():
     for f in wanted:
         (tools / 'letsgo' / staged_name(f)).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, tools / 'letsgo' / staged_name(f))
-    (tools / 'letsgo_released').mkdir(parents=True)
-    for f in letsgo_released_files():
-        shutil.copy2(f, tools / 'letsgo_released' / f.name)
     # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
     staged = {f.relative_to(tools / 'letsgo').as_posix() for f in (tools / 'letsgo').rglob('*') if f.is_file()}
     lost = sorted(staged_name(f) for f in wanted if staged_name(f) not in staged)
@@ -322,7 +307,6 @@ def stage_import_tools():
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     shutil.copy2(PROTO / 'master-trainers.json', repo / 'rust-prototype' / 'master-trainers.json')
     shutil.copy2(PROTO / 'own-scenes.json', repo / 'rust-prototype' / 'own-scenes.json')
-    # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
     for name in ROOM_DATA:
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'

@@ -893,7 +893,7 @@ mod tests {
             // The removal page, step 6: an indoor FireRed map is drawn by spawn_map_blocks, whatever rooms folder lies beside it.
             if what == "room" {
                 let w = app.world_mut();
-                let stand = |w: &mut World| w.query_filtered::<&Transform, With<Mesh3d>>().iter(w).map(|t| format!("{:.3?} {:.3?}", t.translation, t.scale)).collect::<Vec<_>>();
+                let stand = |w: &mut bevy::ecs::world::World| w.query_filtered::<&Transform, With<Mesh3d>>().iter(w).map(|t| format!("{:.3?} {:.3?}", t.translation, t.scale)).collect::<Vec<_>>();
                 let mut drawn = stand(w);
                 let room = w.resource::<Simulation>().world.map(&map).clone();
                 w.run_system_once(move |mut c: Commands, a: Res<presentation::Art>, mut meshes: ResMut<Assets<Mesh>>, preferences: Res<Preferences>, kit: Res<models::Kit>| {

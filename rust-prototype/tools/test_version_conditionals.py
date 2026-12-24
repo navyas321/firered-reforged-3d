@@ -30,8 +30,7 @@ FILES = {
     'constants/version.inc': (UNREAD, 'sets GAME_VERSION for the assembler: the game has its own version'),
     'include/config.h': (UNREAD, "the C build's GAME_VERSION macro: nothing of the game's data"),
     'src/credits.c': (UNREAD, "the credits' title text: the credits are not in the game"),
-    # changed 12-22: make_tile_colours reads the tileset picture names from it (the title logo's pictures still come from the player's own file)
-    'src/graphics.c': (HONOURED, 'make_tile_colours.py', "re.sub(r'(?ms)^#ifdef LEAFGREEN"),
+    'src/graphics.c': (UNREAD, "the title logo's pictures come from the player's own file (the tile colours' tool that read its names is gone)"),
     'src/data/graphics/pokemon.h': (UNREAD, "DEOXYS's formes' pictures: from the player's own FireRed file (import_battle_art), which is FireRed's ATTACK forme"),
     'src/menu2.c': (UNREAD, "DEOXYS's place in a Hall of Fame / summary picture table: not in the game"),
     'src/mystery_event_script.c': (UNREAD, "MYSTERY EVENT's version mask: the link features are not in the game"),

@@ -1,5 +1,6 @@
 //! A side of a cell and a rectangle of the floor, in cell units: what a thing on the floor is told by.
 use crate::Cell;
+use std::collections::HashSet;
 
 /// The direction a piece's front looks (toward the cell it is used from, FA-7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +56,6 @@ impl Rect {
         [(self.lo[0] + self.hi[0]) / 2., (self.lo[1] + self.hi[1]) / 2.]
     }
 }
-
-use crate::Cell;
 
 /// silph-fountains (BUG-2969836b): how wide a fountain pool's rim is, in cells.
 pub const POOL_RIM: f32 = 0.2;
