@@ -153,7 +153,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let visible = if stage.visible[who] { 1. } else { 0. };
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
-        out.battler_tint[sides[who]] = stage.wash[who];
+        out.battler_tint[sides[who]] = made_wash(stage.wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     out
@@ -361,6 +361,12 @@ pub(super) fn update(
     }
 }
 
+/// The wash a made move's `tint` puts on a Pokemon.
+fn made_wash(w: [f32; 4]) -> [f32; 4] {
+    // Bounded as our own moves' washes are (move_tasks: at most 0.65 of the colour).
+    [w[0], w[1], w[2], w[3].min(0.65)]
+}
+
 fn washed(c: [f32; 4], base: Color) -> (Color, LinearRgba) {
     let b = base.to_linear();
     let a = c[3].clamp(0., 1.);
@@ -537,6 +543,15 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Harden tints its user black at full power: the Pokemon stays a Pokemon, its own colours under the wash.
+    #[test]
+    fn a_made_move_s_black_wash_leaves_the_pokemon_its_shading() {
+        let (colour, _) = washed(made_wash([0., 0., 0., 1.]), Color::WHITE);
+        let c = colour.to_linear();
+        assert!(c.red > 0.3 && c.green > 0.3 && c.blue > 0.3, "not one flat black shape: {c:?}");
+        assert_eq!(made_wash([0.2, 0., 0.8, 0.4]), [0.2, 0., 0.8, 0.4], "a wash under the bound is as the file says");
+    }
 
     #[test]
     fn a_made_moves_clips_go_to_its_two_battlers_and_in_a_double_battle_the_others_are_left_alone() {

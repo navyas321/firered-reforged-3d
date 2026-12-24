@@ -119,6 +119,9 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
     reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
                                        {'picture': 'noise', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
     reading['emitters'][0]['unnamed'] = [(1, 7)]
+    from moves import lg_particles
+    read = lg_particles.read      # a puff that sinks would carry its clear half under the floor
+    monkeypatch.setattr(lg_particles, 'read', lambda data, **kw: [dict(e, fall=[0.0, -0.01, 0.0]) for e in read(data, **kw)])
     reading['bntx'] = (0, 0)
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
 
@@ -137,4 +140,11 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
     assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
     with Image.open(world / 'effects' / e['picture']['file']) as img:
         assert img.convert('RGBA').size == (8, 8)
-        assert img.convert('RGBA').getpixel((5, 5)) == (40, 40, 40, 40)
+        # (Changed with the mist's thinner wisps and soft floor edge: the grain the file names a second time lies over it too, and a
+        # floor puff fades to nothing at its middle, where the floor cuts the card; Let's Go fades it there by depth.)
+        px = lambda y: img.convert('RGBA').getpixel((5, y))
+        assert px(4) == (7, 7, 7, 7), px(4)          # the top of a cell: a fifth of a fifth
+        assert px(5) == (3, 3, 3, 3), px(5)          # half way down to the middle
+        assert px(6) == (0, 0, 0, 0), px(6)          # under the floor
+    assert not e.get('turn_random') and not e.get('spin') and not e.get('spin_random')      # the soft edge stays at the floor
+    assert not e.get('fall'), e.get('fall')

@@ -3208,3 +3208,12 @@ def test_the_gate_house_on_fire_reds_plan_has_a_floor_under_every_way_and_a_wall
     at = lambda model: {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == model}
     assert at('floor.glb') == walk
     assert {(x, z) for z in (1, 6, 7, 9) for x in range(1, 12)} <= at('wall.glb')
+
+
+def test_a_rooms_floor_that_ends_over_water_has_a_quay_face_under_its_edge():
+    """A harbour room's floor stands above its water and nothing closed the step: black gaps between the walkway and the water. The wall's
+    block stands sunk under each floor cell at the water, its top under the floor tile; a floor cell away from the water takes none."""
+    zone = dict(zone='z', kind='room', cells=['...', '...', '~~~'], heights=[[31] * 3, [31] * 3, [0] * 3], width=3, height=3)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    under = sorted((int(r['at'][0]), int(r['at'][2]), r['at'][1]) for r in out if r['model'] == 'wall.glb')
+    assert under == [(x, 1, round(0.31 - 1.22, 4)) for x in range(3)], under
