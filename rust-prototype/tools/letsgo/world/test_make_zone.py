@@ -2956,7 +2956,9 @@ def test_the_ground_kinds_are_read_from_their_donors_to_the_end(tmp_path, monkey
     table = dict(ground_from=dict(sand={'from': 'road020', 'material': 'cliff_sand'}, ice={'from': 'cave01', 'material': 'cliff', 'sheet': True}))
     got = make_zone.kind_ground('romfs', str(tmp_path), str(tmp_path), dict({'from': 'road001'}, floor='grass'), table)
     roles = {role: donor for donor, wear in got for role in wear}
-    assert set(roles) == {'sand', 'ice', 'thin_ice'} and roles['ice'] is roles['thin_ice']
+    assert set(roles) == {'sand', 'ice', 'thin_ice', 'frost'} and roles['ice'] is roles['thin_ice'] is roles['frost']
+    wear = {role: w for _, each in got for role, w in each.items()}
+    assert wear['ice'][2] == 0.25, 'the sheet runs on over four cells'
     assert roles['ice'][0]['materials'][0]['name'] == 'ice_made' and roles['sand'][0]['materials'][0]['name'] == 'cliff_sand'
 
 

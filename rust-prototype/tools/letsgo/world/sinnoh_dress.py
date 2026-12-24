@@ -14,7 +14,7 @@ import tempfile
 import made_buildings
 import made_gates
 import made_ground
-import made_land
+import made_ice
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
@@ -154,13 +154,13 @@ def tiled(zone, pieces, mesh_of):
         flat = len({p[1] for p in quad}) == 1
         ways = [(0, 0)] if flat else [(-0.2, 0), (0.2, 0)] if quad[0][0] == quad[1][0] else [(0, -0.2), (0, 0.2)]
         return any((math.floor(x + dx), math.floor(z + dz)) in drawn for dx, dz in ways)
-    ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the floor's picture, made one (as_model)
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', *ice)]), ('ice', ice), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
+    ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the one made ice (made_ice.py), as the first dress
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', 'frost', *ice)]), ('ice', ice),
+                        ('frost', [r for r in ('frost',) if r in shapes]), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
         if not roles:
             continue
-        material, repeat = worn['floor' if role == 'ice' else role]
-        if role == 'ice':
-            material = dict(material, name='ice_made', iced=True)
+        material, repeat = (dict(name='ice_made', made_ice=True), made_ice.REPEAT) if role == 'ice' else (
+            (dict(name='ice_frost', made_ice=True), 1.0) if role == 'frost' else worn[role])
         positions, normals, uvs, triangles = [], [], [], []
         for quad in (q for r in roles for q in shapes[r] if beside(q)):
             u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
@@ -188,14 +188,31 @@ def as_model(drawn, picture_of, folder):
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
     of = {m['name']: m for m, *_ in drawn}
     cropped = set()
+    ice, ice_settings, ice_pictures = made_ice.material()
+    if any(of[name].get('made_ice') for name in names):
+        made_ice.saved(ice_pictures, folder)
     for name in names:
+        if of[name].get('made_ice'):
+            continue
         picture = picture_of(pictured(of[name]))
         if atlas(picture):      # its straight courses alone, the lower half
             picture = picture.crop((0, picture.height // 2, picture.width, picture.height))
             cropped.add(name)
-        (made_land.iced(picture) if of[name].get('iced') else picture).save(os.path.join(folder, name + '.png'))
-    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={}) for i, n in enumerate(names)]
-    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
+        picture.save(os.path.join(folder, name + '.png'))
+    # the set's own pictures on the plain shader; the made ice as made_ice.py says it, its pictures after theirs
+    textures = [n for n in names if not of[n].get('made_ice')]
+    materials, settings = {}, {}
+    for i, n in enumerate(textures):
+        materials[n] = dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={})
+        settings[n] = dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})])
+    for n in names:
+        if of[n].get('made_ice'):
+            at = [m['name'] for m in ice['materials']].index(n)
+            maps = [(slot, ice['textures'][t]) for slot, t in ice['materials'][at]['maps']]
+            textures += [picture for _, picture in maps if picture not in textures]
+            materials[n] = dict(ice['materials'][at], maps=[(slot, textures.index(picture)) for slot, picture in maps])
+            settings[n] = ice_settings[at]
+    materials, settings = [materials[n] for n in names], [settings[n] for n in names]
     meshes = []
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
     for material, positions, normals, uvs, triangles in drawn:
@@ -203,7 +220,7 @@ def as_model(drawn, picture_of, folder):
         for p, n, (u, v) in zip(positions, normals, uvs):
             data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, u, v * 2 if material['name'] in cropped else v)      # half as high
         meshes.append(dict(polys=[dict(material=names.index(material['name']), faces=[v for t in triangles for v in t])], attrs=attrs, data=bytes(data)))
-    model = dict(textures=names, materials=materials, bones=[made_gates.BONE], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(len(meshes))])
+    model = dict(textures=textures, materials=materials, bones=[made_gates.BONE], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(len(meshes))])
     return model, settings
 
 

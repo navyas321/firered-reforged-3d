@@ -109,14 +109,19 @@ def test_a_ground_kind_wears_the_material_under_the_donors_cells_of_that_kind():
     assert made_land.under_cells(faces, donor, 'ice') is None
 
 
-def test_ice_with_no_sheet_of_its_own_is_made_and_named(tmp_path):
+def test_ice_with_no_sheet_of_its_own_is_made_by_rule_and_named(tmp_path):
+    """No tint of another surface: the rock's first picture was a shading ramp, and the ice read as flat pale plates."""
     from PIL import Image
     Image.new('RGBA', (4, 4), (80, 60, 40, 255)).save(tmp_path / 'rock.png')
-    settings = dict(name='cliff002', maps=[dict(slot='Texture01', picture='rock')])
+    settings = dict(name='cliff002', maps=[dict(slot='ShadowToonTable', picture='rock')])
     lines = []
     model, made, folder = made_land.ice_sheet(settings, str(tmp_path), lines.append)
-    assert len(model['materials']) == 1 == len(made) and made[0]['maps'][0]['picture'] == 'ice_made'
+    assert [m['name'] for m in model['materials']] == ['ice_made', 'ice_frost'] == [m['name'] for m in made]
     with Image.open(folder + '/ice_made.png') as picture:
-        r, g, b = picture.convert('RGB').getpixel((0, 0))
+        rgb = picture.convert('RGB')
+        r, g, b = rgb.resize((1, 1)).getpixel((0, 0))
+        light = [sum(p) / 3 for p in rgb.getdata()]
     assert b > r and min(r, g, b) > 150      # pale, toward blue
+    assert max(light) - min(light) >= 40, 'a sheet with streaks and veins, not one colour'
     assert any('ice sheet is made' in line for line in lines)
+
