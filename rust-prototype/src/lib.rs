@@ -256,6 +256,7 @@ pub mod reach;
 pub mod diploma;
 pub mod weather;
 pub mod card_stars;
+pub mod cell_scene;
 pub mod safari;
 #[cfg(test)]
 mod water_rule;

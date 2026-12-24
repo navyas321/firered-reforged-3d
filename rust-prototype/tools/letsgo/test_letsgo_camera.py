@@ -34,3 +34,11 @@ def test_a_scenes_effects_clips_and_cues_come_with_their_frames_and_places():
         'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0]}],
         'clips': [{'name': 'ev0330_pm0033.gfbanmcfg', 'start': 834, 'track': 5}],
         'cues': [(162, 'Play_EV_cue03')]}
+
+
+def test_the_cell_separators_file_holds_its_one_camera_and_its_scene():
+    seq = struct.pack('<4I', 0, 0, 0, 1353)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0, fps=60, frames=1)
+    got = trade.cell_manifest(seq, lens)
+    assert got == {'frames': 1353, 'camera': {'position': [[1, 2, 3]], 'rotation': [[0, 0, 0, 1]], 'fov': 0.5, 'near': 0.1, 'far': 100.0},
+                   'effects': [], 'clips': [], 'cues': []}

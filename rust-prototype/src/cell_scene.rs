@@ -1,0 +1,157 @@
+//! BILL's cell separator as Let's Go plays it (bin/demo ev0330_masaki), as pure rules over `letsgo_effects/cell/cell.json`
+//! (tools/letsgo/import_letsgo_trade.py `cell_manifest`): the camera at a frame, the effects standing then, the motions begun
+//! and the sound cues passed. FireRed's lines and flags are not here: the field keeps them. CLEFAIRY stands where Let's Go
+//! has its NIDORINO; only the motion is taken.
+use serde::Deserialize;
+
+/// A lens number: one for the whole clip, or one a frame.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PerFrame {
+    One(f32),
+    Each(Vec<f32>),
+}
+
+impl PerFrame {
+    pub fn at(&self, frame: usize) -> f32 {
+        match self {
+            PerFrame::One(v) => *v,
+            PerFrame::Each(all) => all.get(frame).or(all.last()).copied().unwrap_or(0.),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Camera {
+    pub position: Vec<[f32; 3]>,
+    pub rotation: Vec<[f32; 4]>,
+    pub fov: PerFrame,
+    pub near: PerFrame,
+    pub far: PerFrame,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    pub start: u32,
+    pub end: u32,
+    pub at: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Clip {
+    pub name: String,
+    pub start: u32,
+    pub track: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Cell {
+    pub frames: u32,
+    pub camera: Camera,
+    pub effects: Vec<Effect>,
+    pub clips: Vec<Clip>,
+    pub cues: Vec<(u32, String)>,
+}
+
+/// The camera at one moment: its place in the game, its turn, its lens (radians) and how near and far it sees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub pos: [f32; 3],
+    pub turn: [f32; 4],
+    pub fov: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Cell {
+    pub fn parse(text: &str) -> Result<Cell, String> {
+        let cell: Cell = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let c = &cell.camera;
+        if c.position.is_empty() || c.position.len() != c.rotation.len() {
+            return Err("the camera has no whole track".into());
+        }
+        Ok(cell)
+    }
+
+    /// The camera at `frame`, the frames between two kept between; the room's metres laid where the game stands them.
+    pub fn shot(&self, frame: f32) -> Shot {
+        let c = &self.camera;
+        let last = c.position.len() - 1;
+        let f = frame.clamp(0., last as f32);
+        let (i, k) = (f as usize, f.fract());
+        let j = (i + 1).min(last);
+        let pos = std::array::from_fn(|a| c.position[i][a] + (c.position[j][a] - c.position[i][a]) * k);
+        let (a, b) = (c.rotation[i], c.rotation[j]);
+        let way = if a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0. { -1. } else { 1. };
+        let mixed: [f32; 4] = std::array::from_fn(|n| a[n] + (b[n] * way - a[n]) * k);
+        let long = mixed.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+        Shot { pos: crate::world_zone::placed(pos), turn: mixed.map(|v| v / long), fov: c.fov.at(i), near: c.near.at(i), far: c.far.at(i) }
+    }
+
+    /// The effects standing at `frame`, with their places in the game.
+    pub fn effects_at(&self, frame: u32) -> impl Iterator<Item = (&Effect, [f32; 3])> {
+        self.effects.iter().filter(move |e| e.start <= frame && frame < e.end).map(|e| (e, crate::world_zone::placed(e.at)))
+    }
+
+    /// The motion each track was last asked for at `frame`.
+    pub fn clips_at(&self, frame: u32) -> Vec<&Clip> {
+        let mut out: Vec<&Clip> = Vec::new();
+        for clip in self.clips.iter().filter(|c| c.start <= frame) {
+            out.retain(|c| c.track != clip.track);
+            out.push(clip);
+        }
+        out
+    }
+
+    /// The cues passed going from frame `from` to frame `to` (the one at `to` counted, the one at `from` not).
+    pub fn cues_in(&self, from: u32, to: u32) -> impl Iterator<Item = &str> {
+        self.cues.iter().filter(move |(at, _)| *at > from && *at <= to).map(|(_, name)| name.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell() -> Cell {
+        Cell::parse(
+            r#"{"frames":1353,"camera":{"position":[[4.5,0.6,4.9],[5.5,0.6,4.9]],"rotation":[[0,0,0,1],[0,0,0,-1]],"fov":0.5,"near":[0.1,0.2],"far":100.0},
+              "effects":[{"name":"ev0330_PClight.ptcl","start":0,"end":135,"at":[2.95,1.065,5.3],"scale":[2,2,2]},
+                         {"name":"ev0330_blur.ptcl","start":714,"end":834,"at":[0,-0.2,2],"scale":[1,1,1]}],
+              "clips":[{"name":"a.gfbanmcfg","start":0,"track":5},{"name":"b.gfbanmcfg","start":834,"track":5}],
+              "cues":[[85,"Play_01"],[98,"Play_02"]]}"#,
+        )
+        .expect("reads")
+    }
+
+    #[test]
+    fn the_camera_lies_between_its_frames_where_the_room_stands() {
+        let shot = cell().shot(0.5);
+        assert_eq!(shot.pos, crate::world_zone::placed([5.0, 0.6, 4.9]));
+        assert_eq!((shot.turn, shot.fov, shot.near), ([0., 0., 0., 1.], 0.5, 0.1));
+    }
+
+    #[test]
+    fn an_effect_stands_from_its_start_to_before_its_end_at_its_place() {
+        let c = cell();
+        assert_eq!(c.effects_at(134).map(|(e, _)| e.name.as_str()).collect::<Vec<_>>(), ["ev0330_PClight.ptcl"]);
+        assert_eq!(c.effects_at(135).count(), 0);
+        assert_eq!(c.effects_at(0).next().map(|(_, at)| at), Some(crate::world_zone::placed([2.95, 1.065, 5.3])));
+    }
+
+    #[test]
+    fn a_track_plays_the_motion_last_asked_for_and_a_cue_sounds_once() {
+        let c = cell();
+        assert_eq!(c.clips_at(833)[0].name, "a.gfbanmcfg");
+        assert_eq!(c.clips_at(834)[0].name, "b.gfbanmcfg");
+        assert_eq!(c.cues_in(84, 85).collect::<Vec<_>>(), ["Play_01"]);
+        assert_eq!(c.cues_in(85, 97).count(), 0);
+    }
+
+    #[test]
+    fn a_camera_with_no_track_is_refused() {
+        assert!(Cell::parse(r#"{"frames":1,"camera":{"position":[],"rotation":[],"fov":1,"near":1,"far":1},"effects":[],"clips":[],"cues":[]}"#).is_err());
+    }
+}

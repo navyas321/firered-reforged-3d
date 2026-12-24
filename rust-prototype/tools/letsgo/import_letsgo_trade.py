@@ -175,6 +175,16 @@ def convert(model_dir, name, out_path):
         gfpak.read = original
 
 
+CELL = 'sequence/ev0330_masaki.bseq'     # BILL's cell separator
+
+
+def cell_manifest(seq, lens):
+    """cell.json as `cell_scene` reads it, from the cell separator's sequence bytes and its one camera (`camera_of`)."""
+    listed = scene(seq)
+    return dict(frames=struct.unpack_from('<I', seq, 12)[0],
+                camera={k: lens[k] for k in ('position', 'rotation', 'fov', 'near', 'far')}, **listed)
+
+
 def build(romfs, out_dir):
     demo = os.path.join(romfs, DEMO)
     seq = sequence(open(os.path.join(demo, SEQUENCE), 'rb').read())
