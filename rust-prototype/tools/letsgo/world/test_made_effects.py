@@ -148,3 +148,24 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
         assert px(6) == (0, 0, 0, 0), px(6)          # under the floor
     assert not e.get('turn_random') and not e.get('spin') and not e.get('spin_random')      # the soft edge stays at the floor
     assert not e.get('fall'), e.get('fall')
+
+
+def test_a_flat_floor_card_does_not_overwrite_the_faded_picture_of_an_upright_one(tmp_path):
+    """One effect lays flat floor mist and upright puffs from the same two pictures: each has its own composed picture. They
+    shared one name, so the flat card's whole picture was written over the faded one and the floor cut the puffs hard."""
+    from PIL import Image
+    from moves import made
+    out = tmp_path / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out / 'pictures' / 'noise.png')
+    Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out / 'pictures' / 'puffs.png')
+    slots = [{'picture': 'noise', 'file': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+             {'picture': 'puffs', 'file': 'puffs', 'slot': 1, 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}]
+    upright, flat = ({'name': 'mist', 'draw': draw, 'picture': {'file': 'pictures/noise.png'}} for draw in (None, 'flat'))
+    for e in (upright, flat):
+        made_effects.grain(made, e, slots, {}, str(out))
+    assert upright['picture']['file'] != flat['picture']['file'], upright['picture']
+    with Image.open(out / upright['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((1, 3)) == (0, 0, 0, 0)      # under the floor
+    with Image.open(out / flat['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((1, 3))[3] > 0
