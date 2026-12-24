@@ -4475,6 +4475,9 @@ pub(super) fn build_ahead_scenery(
         let lift = scenery.ground(preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32);
         let y = models::ahead_swim_y(world, &scenery, preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32, model, &catalog, 0.025 + lift);
         let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, y, w.at.z));
+        if std::env::var_os("FR3D_LOG_DRAWN").is_some() {
+            eprintln!("neighbour person ahead: {} {} {} at {},{}", w.map, w.key.1, w.graphics, w.at.x, w.at.z);
+        }
         c.entity(entity).try_insert((Geometry, PersonModel(w.key), AheadPerson));
         next.push((w.key, entity));
     }
@@ -6258,6 +6261,9 @@ pub(super) fn rebuild(
             continue;
         }
         sp.people_made += 1;
+        if std::env::var_os("FR3D_LOG_DRAWN").is_some() {
+            eprintln!("neighbour person: {} {} {} at {},{}", p.map, p.local_id, p.graphics, at.x, at.z);
+        }
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
             c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
