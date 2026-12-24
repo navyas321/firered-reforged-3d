@@ -1983,6 +1983,31 @@ mod tests {
         assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN 3".to_owned()), "a person with a picture of their own keeps the name");
     }
 
+    /// The rule for every map, not Viridian's alone: the Trainer Tower's trainers, the Union Room's people, the old man and the rest.
+    #[test]
+    fn no_person_drawn_by_a_variable_is_named_after_it() {
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut seen = 0;
+        let maps: Vec<String> = data.maps.iter().filter(|(_, m)| m.objects.iter().any(|o| o.graphics.starts_with("OBJ_EVENT_GFX_VAR_"))).map(|(id, _)| id.clone()).collect();
+        for id in maps {
+            if !world.maps.iter().any(|m| m.id == id) {
+                continue;
+            }
+            let mut actors = Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.actors.iter_mut().for_each(|a| a.present = true);
+            actors.sync(&mut world, &state);
+            let drawn: Vec<u16> = data.maps[&id].objects.iter().filter(|o| o.graphics.starts_with("OBJ_EVENT_GFX_VAR_")).map(|o| o.local_id).collect();
+            for n in world.map(&id).npcs.iter().filter(|n| drawn.contains(&n.local_id)) {
+                assert_eq!(n.name, "", "{id} local id {}", n.local_id);
+                seen += 1;
+            }
+        }
+        assert!(seen >= 36, "the Trainer Tower's 32, Viridian's old man and the others: {seen}");
+    }
+
     /// 0.21.0 (Victory Road, HandleBoulderActivateVictoryRoadSwitch): a boulder at rest on a floor switch runs the coord event of its cell, once
     /// until it has left and come back; one still walking, or anywhere else, runs nothing; and nothing is pressed while a script holds the field.
     #[test]
