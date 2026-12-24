@@ -3449,3 +3449,15 @@ def test_a_water_plant_never_stands_over_a_walked_cell(tmp_path, monkeypatch):
     assert placed([5.4, -0.5, 2.5]) == [[5.6, -0.5, 2.5]]      # the other side
     assert placed([1.5, -0.5, 2.5]) == [[1.5, -0.5, 2.5]]      # clear of it
     assert placed([2.5, -0.5, 2.5], rows=['~.~..~~'] * 5) == []      # no water wide enough for it: left out
+
+
+def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
+    zone = dict(zone='t', kind='town', width=2, height=2, cells=['..', '..'], heights=[[100, 100], [100, 100]], joins=[], border='tttt', walls=['  ', '  '])
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/tree.glb')
+    placed_, sea = make_zone.carried(zone, set(), 'pieces/floor.glb', {}, dress)
+    trees = [p for p in placed_ if p['model'] == 'pieces/tree.glb']
+    assert any(p['at'] == [-21.5, 1.0, 0.5] for p in trees) and {p['at'][1] for p in trees} == {1.0} and not sea
+    assert not [p for p in trees if 0 < p['at'][0] < 2 and 0 < p['at'][2] < 2]
+    assert any(p['at'] == [-0.5, 1.0, 0.5] and p['model'] == 'pieces/floor.glb' for p in placed_)      # ground under the trees
+    placed_, sea = make_zone.carried(dict(zone, border='~~~~'), set(), 'pieces/floor.glb', {}, dress)
+    assert placed_ == [] and sea == ['north', 'south', 'west', 'east']
