@@ -1817,8 +1817,7 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
         def doorway(self):
             return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
     rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': {}}, Doors())      # under the sky both sides: none (below)
-    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
-                                                             ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
+    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([0.5, 0.6, 3.5], 90, 'isle:door:1')]      # none for a south way (below)
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
 
 
@@ -3051,6 +3050,23 @@ def test_no_doorway_stands_on_a_way_between_two_places_under_the_sky():
             return 'pieces/frame.glb', set(), 0.1
     rows = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='town'), 'cave': dict(kind='cave')}, Doors())[0]
     assert [r['way'] for r in rows] == ['isle:door:1']
+
+
+def test_under_the_sky_no_doorway_stands_on_a_way_that_leads_south():
+    """It opens north, so the camera, which looks north, saw its back: a white block in front of the player at the Safari entrance."""
+    ways = [dict(id='p:door:0', cells=[[3, 6], [4, 6]], dir='south', to='gate'), dict(id='p:door:1', cells=[[3, 1]], dir='north', to='gate')]
+
+    class Doors:
+        def building(self, *wanted):
+            return None
+
+        def doorway(self):
+            return 'pieces/frame.glb', set(), 0.1
+    for kind in ('route', 'town'):
+        zone = dict(zone='p', kind=kind, cells=['.' * 8] * 8, doors=ways)
+        assert [r['way'] for r in make_zone.buildings(zone, {'p': zone, 'gate': dict(kind='room')}, Doors())[0]] == ['p:door:1'], kind
+    zone = dict(zone='p', kind='cave', cells=['.' * 8] * 8, doors=ways)      # under a roof the south ways keep theirs
+    assert len(make_zone.buildings(zone, {'p': zone, 'gate': dict(kind='room')}, Doors())[0]) == 3
 
 
 def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):

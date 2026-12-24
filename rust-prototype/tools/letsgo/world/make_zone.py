@@ -1583,6 +1583,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         if zone.get('kind') in ('town', 'route') and zones.get(door.get('to'), {}).get('kind') in ('town', 'route'):
             continue      # a path out into the next place: no wall stands round a doorway there, and from behind it is a white slab
+        if zone.get('kind') in ('town', 'route') and door['dir'] == 'south':
+            continue      # it opens north: the camera, which looks north, would see only that slab, in front of the player
         found = pieces.doorway()
         if not found:
             log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
