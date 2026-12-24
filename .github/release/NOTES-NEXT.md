@@ -39,6 +39,8 @@ This release goes on with the look of places and moves. The list below is everyt
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
+- The Game Freak room in Celadon has its extra desk again, with what stands on it.
+- The Pokémon Center on One Island and the lobby of the Trainer Tower have their healing machine.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
 - On the Sevii Islands, rock stands as banded cliffs with flat ground on top, not as smooth brown slopes.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
