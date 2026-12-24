@@ -344,6 +344,16 @@ def test_a_person_never_stands_in_let_s_go_s_furniture():
     assert cells["npc:1"] not in ((2, 3), (3, 3), (4, 3)), "a cell another holds is not taken"
 
 
+def test_nobody_stands_in_a_pillar_of_a_wall_that_is_opened():
+    """The Cinnabar Gym's scientist stood in the front wall left of the door: a pillar cell the zone opens, walked, and no floor."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."} | {(3, 3)}
+    furniture = [{"name": "room_base/pillar/concrete/concrete5", "cells": [[3, 3]]}]
+    cells = {"npc:1": (3, 3)}
+    assert anchors.off_furniture(place(npcs=[npc(1, (3, 3))], tiles=[[0] * 8] * 5), cells, walked, grid, furniture, (1, 1)) == ["npc:1"]
+    assert cells["npc:1"] in walked - {(3, 3)}
+
+
 def test_a_guard_firered_puts_behind_a_counter_stands_behind_let_s_go_s():
     behaviors = [0] * 64
     behaviors[3 * 8 + 3] = anchors.COUNTER
