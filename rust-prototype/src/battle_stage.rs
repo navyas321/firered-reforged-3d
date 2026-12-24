@@ -1942,7 +1942,7 @@ pub(super) fn camera(
         battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
             .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
-        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe);
+        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe, &[]);
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
