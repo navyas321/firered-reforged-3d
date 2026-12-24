@@ -60,10 +60,9 @@ def said(block):
     return {name: block[at] for at, name in SAID}
 
 
-# D-1668: a kind of word is drawn once a look at a move of that kind has been seen right: 'colour', 'picture', 'mix', 'add' (how the two colours
-# meet), 'gain', 'cut', 'erode' (how the alpha is made), 'channel' (which channel of each picture), 'join' (how the further pictures
-# join the first), 'trail' (the strip's alpha at its ends) and 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part
-# first). Until then the word is read and changes nothing.
+# The kinds that are drawn (D-1714): 'colour', 'picture', 'mix', 'add' (how the two colours meet), 'gain', 'cut', 'erode' (how the alpha is
+# made), 'channel' (which channel of each picture), 'join' (how the further pictures join the first), 'trail' (the strip's alpha at its ends)
+# and 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first). A kind that is not here is read and changes nothing.
 ON = frozenset(('colour', 'mix', 'add', 'gain', 'channel', 'own', 'join'))
 
 

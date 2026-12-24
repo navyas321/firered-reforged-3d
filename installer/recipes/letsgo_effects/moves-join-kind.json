@@ -1,7 +1,7 @@
 {
   "id": "moves-join-kind",
   "areas": "all",
-  "changes": "A Let's Go move's further pictures join the first as its own file says",
-  "gains": "More moves as Let's Go draws them, Hydro Pump, Hyper Beam and Thunder among them",
+  "changes": "A Let's Go move's pictures, colours and alpha join as its own file says",
+  "gains": "More moves as Let's Go draws them, their colours its own",
   "at": "2.0.3"
 }
