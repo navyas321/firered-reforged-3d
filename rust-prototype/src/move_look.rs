@@ -52,8 +52,9 @@ const MIN_REACH_FRAC: f32 = 0.25;
 /// What lands on the target at the hit covers at least the target's reach across (a radius of this part of it).
 const COVER_PER_REACH: f32 = 0.5;
 /// THE SKIN RULE: a piece that lands on the target's body is laid on the body's camera-facing surface, this part of the target's own
-/// height towards the camera from the joint (a body's half width), so the depth test does not hide it inside the body.
-const SKIN_PER_HEIGHT: f32 = 0.35;
+/// height towards the camera from the joint, so the depth test does not hide it inside the body. A head that stands out further than
+/// half the body is wide (a Caterpie's) cut through a flat piece laid at 0.35 of the height: patches of its face stayed unlit.
+const SKIN_PER_HEIGHT: f32 = 0.6;
 
 /// THE SKIN RULE: how far from a joint of the target's body, towards the camera (flat), a piece is laid.
 fn skin_offset(eye: Vec3, at: Vec3, height: f32) -> Vec3 {
