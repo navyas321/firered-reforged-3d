@@ -15,6 +15,7 @@ RIM = 4      # cells: a run of rock this long or shorter between two heights is 
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
+COURSED = ("course_", "bank_")      # roles whose sides are banded as Let's Go's courses
 WALL_OUT = 0.2      # cells: how far out from its line a town's or a route's side in water stands: the land runs out to the upright wall there
 EDGE = 1e-6
 
@@ -308,9 +309,51 @@ def sides(zone, tops, half=None):
     return out
 
 
-def faces(zone, tops):
+def stack(high, whole, half):
+    """The courses that make a side `high` cells, bottom first: a whole course for each cell of height and a half course for a last half
+    (whole, half: made_edges.profile; either may be None). What is left under a quarter cell is taken up by the courses there are."""
+    if not (whole and half):
+        return [whole or half] * max(1, int(round(high / (whole or half)['high'])))
+    full = int(high + 1e-6)
+    rest = high - full
+    return [whole] * full + ([half] if rest >= 0.25 - 1e-6 or not full else [])
+
+
+def banded(left, right, courses):
+    """The bands of one side of a made ground: `left` and `right` its two upright lines (points from the foot up, x and z leaning as the side
+    does), `courses` the profiles that make its height, bottom first, each its share of it. A row's point stands on the straight line
+    between its course's two ends on that upright line, at the row's share of the height, drawn back by the row's share of the course's own
+    lean: two sides that share a line share every row point. A list of dict(course, band, points (left low, right low, right high, left
+    high), rows (the two profile rows))."""
+    def at(line, y):
+        for a, b in zip(line, line[1:]):
+            if y <= b[1] + EDGE and b[1] - a[1] > EDGE:
+                t = max(0.0, (y - a[1]) / (b[1] - a[1]))
+                return a[0] + (b[0] - a[0]) * t, y, a[2] + (b[2] - a[2]) * t
+        return line[-1]
+    total = sum(c['high'] for c in courses)
+    out, done = [], 0.0
+    for n, course in enumerate(courses):
+        ends = []
+        for line in (left, right):
+            foot, top = line[0][1], line[-1][1]
+            ends.append([at(line, foot + (top - foot) * share / total) for share in (done, done + course['high'])])
+        full = course['rows'][-1]['back'] or 1.0
+        points = []
+        for row in course['rows']:
+            points.append([(round(a[0] + (b[0] - a[0]) * row['back'] / full, 4), round(a[1] + (b[1] - a[1]) * row['up'], 4),
+                            round(a[2] + (b[2] - a[2]) * row['back'] / full, 4)) for a, b in ends])
+        for k in range(len(course['rows']) - 1):
+            out.append(dict(course=n, band=k, points=(points[k][0], points[k][1], points[k + 1][1], points[k + 1][0]),
+                            rows=(course['rows'][k], course['rows'][k + 1])))
+        done += course['high']
+    return out
+
+
+def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
-    that stands in water)."""
+    that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
+    'course_<row>' and, under water's land, 'bank_<row>', each side as its two upright lines (banded())."""
     half = surface(zone, tops)
     out = {}
 
@@ -428,22 +471,44 @@ def faces(zone, tops):
             ends, both = ends[::-1], both[::-1]
         # each end's upright line runs through every height a quarter round that point stands at, leaning as each does: faces beside it
         # share the line, so no gap opens between them
-        lines = []
+        lines, ledges = [], []
         for v, h in zip(ends, both):
             round_ = [(m, n) for m in (v[0] - 1, v[0]) for n in (v[1] - 1, v[1]) if (m, n) in half]
             between = {y for y in (heights[q][ring(*q).index(v)] for q in round_) if rock and min(h) + EDGE < y < max(h) - EDGE}
             beds, _, foot = shore(*v)
             ys = between | set(h)
             over = beds and min(ys) < foot - EDGE and max(ys) > foot + EDGE
-            line = []
+            line, ledge = [], None
             for y in sorted(ys | ({foot} if over else set())):
                 line.append(place(*v, y))
                 if over and abs(y - foot) < EDGE:      # the ledge on the wall's top, back to the line the rock stands on
+                    ledge = len(line)
                     line.append((v[0] / 2, foot, v[1] / 2))
             lines.append(line)
+            ledges.append(ledge)
         left, right = lines
         quad = [left[0], right[0], right[-1], left[-1]]
         role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
+        name = row and zone.get('kind') in ('town', 'route') and role in ('wall', 'shore') and low[1] != 'out' and row(high[1])
+        if name:
+            course, bank = ('bare', name) if name == 'sand' else (name, name)      # Let's Go has no sand cliff
+            if ledges == [None, None]:
+                out.setdefault('bank_' + bank if role == 'shore' else 'course_' + course, []).append((left, right))
+                continue
+            i, j = ledges      # the wall up to the land's height over the water, its ledge, and the courses standing on it
+            upper = [left if i is None else left[i:], right if j is None else right[j:]]
+            if i is not None and j is not None:
+                out.setdefault('bank_' + bank, []).append((left[:i], right[:j]))
+                add('shore', left[i - 1], right[j - 1], right[j], left[i])
+            elif i is not None:      # one end alone stands in the water: the gap under its ledge closes to the other end's foot
+                for k in range(i):
+                    add('shore', left[k], right[0], left[k + 1], left[k + 1])
+            else:
+                for k in range(j):
+                    add('shore', left[0], right[k], right[k + 1], right[k + 1])
+            if any(line[-1][1] - line[0][1] > EDGE for line in upper):
+                out.setdefault('course_' + course, []).append(tuple(upper))
+            continue
         if len(left) == 2 and len(right) == 2:
             if right[0] == right[-1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
                 quad = quad[3:] + quad[:3]
@@ -460,9 +525,59 @@ def faces(zone, tops):
     return out
 
 
+def course_mesh(courses, wear):
+    """The mesh of the banded sides {role: [(left line, right line)]}: the donor course's own sets by row. The first set is the ground's by
+    place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
+    rock), and each corner its row's colour. Normals are smooth over a role's sides."""
+    data, polys, count = bytearray(), {}, 0
+    for role, sides_ in sorted(courses.items()):
+        profiles = wear[role][1]
+        faces_, normals = [], {}
+        for left, right in sides_:
+            if role.startswith('bank'):
+                made = [profiles['wall']]
+            else:
+                high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
+                made = stack(high, profiles.get('whole'), profiles.get('half'))
+            along = 0 if abs(right[0][0] - left[0][0]) >= abs(right[0][2] - left[0][2]) else 2
+            for band in banded(left, right, made):
+                q = band['points']
+                u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
+                n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                if not any(n):
+                    u, v = [q[2][i] - q[0][i] for i in range(3)], [q[3][i] - q[0][i] for i in range(3)]
+                    n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    if not any(n):
+                        continue
+                length = math.sqrt(sum(c * c for c in n))
+                for p in set(q):
+                    have = normals.setdefault(p, [0.0, 0.0, 0.0])
+                    for i in range(3):
+                        have[i] += n[i] / length
+                rows = band['rows']
+                worn = all(r['fringe'] for r in rows)
+                faces_.append((q, rows, worn, along, made[band['course']]))
+        for q, rows, worn, along, profile in faces_:
+            for p, row in zip(q, (rows[0], rows[0], rows[1], rows[1])):
+                n = normals[p]
+                length = math.sqrt(sum(c * c for c in n)) or 1.0
+                s = p[along]
+                fringe = (s * row['fringe'][0], row['fringe'][1]) if worn else (-0.05, 0.9)
+                data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *[c / length for c in n],
+                                    p[0] / 3, -p[2] / 3, s * profile['rate'], row['up_value'], *fringe, *row['colour'])
+            polys.setdefault(profile['material'], []).extend([count, count + 1, count + 2, count, count + 2, count + 3])
+            count += 4
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in (3, 4, 5)] + [dict(type=7, fmt=3, count=4)]
+    return dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))
+
+
 def model_of(shapes, wear, donor):
     """A model (as gfbmdl.load gives one) of `shapes` (faces(), or some of its roles) wearing `wear` {role: (the number of a material of the
-    donor model, {attribute: its two picture rows} for a flat face, or None, and the picture's repeat over a cell)}."""
+    donor model, {attribute: its two picture rows} for a flat face, or None, and the picture's repeat over a cell)}. A role of courses
+    (`course_<row>`, `bank_<row>`) holds sides as their two upright lines, and is worn by the profiles of its row ({'whole', 'half'} or
+    {'wall'}) in place of the picture rows."""
+    courses = {role: shapes[role] for role in shapes if role.startswith(COURSED)}
+    shapes = {role: quads for role, quads in shapes.items() if role not in courses}
     kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {})} | {3})
     data, polys = bytearray(), {}
     for role, quads in sorted(shapes.items()):
@@ -488,5 +603,8 @@ def model_of(shapes, wear, donor):
                 data += struct.pack('<%df' % len(values), *values)
             polys.setdefault(material, []).extend([at, at + 1, at + 2, at, at + 2, at + 3])
     attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)] + [dict(type=k, fmt=0, count=2) for k in kinds]
+    meshes = [dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))] if polys else []
+    if courses:
+        meshes.append(course_mesh(courses, wear))
     return dict(textures=donor['textures'], materials=donor['materials'], bones=[dict(name='ground', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))],
-                groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=[dict(material=m, faces=f) for m, f in sorted(polys.items())], attrs=attrs, data=bytes(data))])
+                groups=[dict(bone=0, mesh=n) for n in range(len(meshes))], meshes=meshes)

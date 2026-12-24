@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 16      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 17      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1901,71 +1901,21 @@ def foot_sink(side, cut, wet):
     return (0.12 + 0.17 * side / cut) / (1 - 0.17 / cut) if wet else FOOT_SINK
 
 
-OPEN = ('town', 'route')      # the zone kinds whose made sides wear Let's Go's courses (cliff_courses)
+OPEN = ('town', 'route')      # the zone kinds whose made sides are Let's Go's courses (made_ground.banded)
 WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
 STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
 
 
 def cliff_cuts(romfs, world, work, asked):
-    """(dress['cliffs'], dress['stairs'], files) cut from Let's Go's own cliffs and stair as dress.json `cliffs` names them: of each row the
-    whole course, the half course and the upright wall, each in lengths of 4, 2, 1 and half a cell, with its outer corner; a row or a part the
-    world or the model lacks is left out."""
-    sources, files, rows, stairs = {}, set(), {}, {}
+    """(dress['stairs'], files) cut from Let's Go's own stair as dress.json `cliffs` names it."""
+    want = asked.get('stair')
+    from_ = want and edge_source(romfs, world, work, {'from': want['from']})
+    stairs, files = {}, set()
 
-    def source(name):
-        if name not in sources:
-            sources[name] = edge_source(romfs, world, work, {'from': name})
-        return sources[name]
-
-    def kept(from_, found, lift=None):
+    def kept(found):
         uri, theirs, own = edge_model(world, from_, found)
         files.update(theirs)
-        return uri, round(own if lift is None else lift, 4)
-    for row, parts in asked.get('rows', {}).items():
-        for part, want in parts.items():
-            from_ = source(want['from'])
-            if not from_:
-                continue
-            model, placed_at, name = from_[0], from_[3], want['material']
-            high = want.get('high', 0.5 if part == 'half' else 1.0)
-            cut = made_edges.upright if part == 'wall' else made_edges.course
-            back = -WALL_OUT if part == 'wall' else (0.5 if part == 'half' else 1.0) / 2 - PROUD      # where courses_on stands its crest line
-            whole_cuts = {length: cut(model, placed_at, name, length, 3, high) for length in (4, 2, 1)}
-            lengths = {}
-            for length, founds in whole_cuts.items():
-                for found in founds:
-                    over = WALL_TALL - found[0]['height'] if part == 'wall' else 0      # the wall's top stands where it is asked for
-                    lengths.setdefault(length, []).append(kept(from_, found, over - found[1][1]))
-            # every row holds a cell and half a cell, cut out of its shortest whole cut where the source gives none of a cell
-            shortest = next((n for n in (1, 2, 4) if whole_cuts[n]), None)
-            for piece, (mx, level, mz) in whole_cuts.get(shortest, []):
-                over = WALL_TALL - piece['height'] if part == 'wall' else 0
-                for wide in ((0.5,) if shortest == 1 else (1, 0.5)):
-                    first = mx - shortest / 2
-                    part_ = made_edges.clipped(piece, made_edges.faced(piece, placed_at, ''), (0, 1), ((0, first, True), (0, first + wide, False)))
-                    lengths.setdefault(wide, []).append(kept(from_, (part_, (first + wide / 2, level, mz)), over - level))
-            if not lengths:
-                continue
-            rows.setdefault(row, {})[part] = lengths
-            if part != 'wall':      # the lengths of a cell and half a cell again, mitred for an inside corner at one end or both
-                for end, ends in (('west', (True, False)), ('east', (False, True)), ('both', (True, True))):
-                    size, founds = next(((n, f) for n in (1, 2, 4) for f in [cut(model, placed_at, name, n, 3, high, ends)] if f), (None, []))
-                    for piece, (mx, level, mz) in founds:
-                        for wide in (1, 0.5):
-                            if wide > size or (end == 'both' and wide != size):
-                                continue
-                            part_, middle = piece, mx
-                            if wide < size:
-                                middle = mx + (size - wide) / 2 * (1 if end == 'east' else -1)
-                                keep = (0, middle - wide / 2, True) if end == 'east' else (0, middle + wide / 2, False)
-                                part_ = made_edges.clipped(piece, made_edges.faced(piece, placed_at, ''), (0, 1), (keep,))
-                            rows[row].setdefault(part + '_inside', {}).setdefault(end, {}).setdefault(wide, []).append(kept(from_, (part_, (middle, level, mz)), -level))
-            found = made_edges.course_corner(model, placed_at, name, high, back, part == 'wall')
-            if found:
-                over = WALL_TALL - found[0]['height'] if part == 'wall' else 0
-                rows[row][part + '_corner'] = kept(from_, found, over - found[1][1])
-    want = asked.get('stair')
-    from_ = want and source(want['from'])
+        return uri, round(own, 4)
     if from_:
         model, placed_at = from_[0], from_[3]
         faces = made_edges.faced(model, placed_at, want['material'])
@@ -1979,10 +1929,47 @@ def cliff_cuts(romfs, world, work, asked):
             for part, (a, b) in (('left', (x0, middle)), ('right', (middle, x1)), ('middle', (middle - 0.5, middle + 0.5)),
                                  ('narrow_left', (x0, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1))):
                 piece = made_edges.clipped(model, faces, (0, 2), ((0, a, True), (0, b, False)))
-                stairs[part] = kept(from_, (piece, ((a + b) / 2, level, mz)))
-    for from_ in sources.values():
+                stairs[part] = kept((piece, ((a + b) / 2, level, mz)))
         let_go(from_)
-    return rows, stairs, files
+    return stairs, files
+
+
+# the heights of the rows of Let's Go's courses over their foot, cells: the whole course, the half course and the wall in water
+CLIFF_ROWS = {'whole': (0.0, 0.17, 0.39, 0.63, 0.88, 1.0), 'half': (0.0, 0.17, 0.35, 0.48), 'wall': (0.0, 0.15, 1.0)}
+
+
+def cliff_profiles(romfs, world, work, asked):
+    """(the wear of the made ground's banded sides, {row: its parts}) from dress.json `cliffs` `rows`: of each row the profiles of the whole
+    course, the half course and the wall, each read from one cut of its donor. Wear as ground_wear(): [(donor, {'course_<row>' | 'bank_<row>':
+    (None, profiles, 1.0)})]."""
+    sources, donors, rows = {}, {}, {}
+    for row, parts in asked.get('rows', {}).items():
+        for part, want in parts.items():
+            name = want['from']
+            if name not in sources:
+                sources[name] = edge_source(romfs, world, work, {'from': name})
+            if not sources[name]:
+                continue
+            model, settings, texdir, placed_at = sources[name]
+            high = want.get('high', 0.5 if part == 'half' else 1.0)
+            heights = CLIFF_ROWS[part] if part != 'wall' or high == 1.0 else (0.0, 0.15 * high, high)
+            got = made_edges.profile(model, placed_at, want['material'], high, heights, part == 'wall')
+            material = got and material_of(model, want['material'])
+            if material is None:
+                continue
+            donors.setdefault(name, (dict(textures=model['textures'], materials=model['materials']), settings, Pictures(world, texdir)))
+            rows.setdefault(row, {})[part] = dict(got, material=material, donor=name)
+    wear = {}      # donor's name -> {role: its wear}
+    for row, parts in rows.items():
+        courses = {part: p for part, p in parts.items() if part != 'wall'}
+        if courses:
+            name = next(iter(courses.values()))['donor']
+            wear.setdefault(name, {})['course_' + row] = None, {part: p for part, p in courses.items() if p['donor'] == name}, 1.0
+        if 'wall' in parts:
+            wear.setdefault(parts['wall']['donor'], {})['bank_' + row] = None, dict(wall=parts['wall']), 1.0
+    for source in sources.values():
+        let_go(source)
+    return [(donors[name], roles) for name, roles in wear.items()], {row: sorted(parts) for row, parts in rows.items()}
 
 
 def cliff_row(role, zone, sets):
@@ -1992,66 +1979,6 @@ def cliff_row(role, zone, sets):
     if role == 'rock':
         return 'bare'
     return sets.get(zone.get('zone')) or sets.get(zone.get('tileset')) or 'grass'
-
-
-def courses_on(sides, zone, dress):
-    """The rows of Let's Go's courses on the made ground's sides `sides` (made_ground.sides): a whole course for each cell of height over the
-    foot, a half course for a last half, never drawn longer or shorter in height; over water the upright wall to the land's own height, the
-    courses standing on its top."""
-    cuts, sets = dress['cliffs'], dress.get('cliff_sets', {})
-    into = {0: (0, -1), 90: (-1, 0), 180: (0, 1), 270: (1, 0)}
-    moved = lambda side, by: round(side['line'] + sum(into[side['turn']]) * by, 4)      # `by` cells into the high ground
-    parts = {}      # (row, part) -> the sides of that course
-    for side in sides:
-        if side['low_role'] in ('out', 'pit') or side['high_role'] == 'waterfall':
-            continue
-        wet = side['low_role'] == 'bed'
-        foot = round(side['low'] + made_ground.BED + added_cells.BANK / made_ground.UNITS if wet else side['low'], 4)
-        row = cliff_row(side['high_role'], zone, sets)
-        beach, row = (row, 'bare') if row == 'sand' else (row, row)      # Let's Go has no sand cliff: the bare rock's courses on the sand's wall
-        have, walls = cuts.get(row) or {}, cuts.get(beach) or {}
-        if wet and side['high'] >= foot - 1e-6 and walls.get('wall'):
-            parts.setdefault((beach, 'wall', 1.0), []).append(dict(side, line=moved(side, -WALL_OUT), edge=side['line'], lean=0, foot=foot, high=foot, low_role='bed'))
-        height = side['high'] - foot
-        whole = int(height + 1e-6) if have.get('whole') else 0
-        half = int((height - whole + 1e-6) / 0.5) if have.get('half') else 0
-        stack = [('whole', foot + n, 1.0) for n in range(whole)] + [('half', foot + whole + 0.5 * n, 0.5) for n in range(half)]
-        for n, (part, base, size) in enumerate(stack):
-            # the courses of one side share its lean, each stepped back onto the crest of the one below
-            share = side['lean'] / len(stack)
-            deep = min(1.0, round(share / (size / 2), 4)) if side['lean'] else 1.0
-            if deep < 0.5 - 1e-6:
-                continue      # drawn steeper than that it is no course: the made slope shows
-            back = side['lean'] and share * (n + 1) - PROUD
-            parts.setdefault((row, part, deep), []).append(dict(side, line=moved(side, back), edge=side['line'], lean=back, foot=round(base, 4),
-                                                              high=round(base + size, 4), low_role='land'))
-    out = []
-    courses = [s for (_, part, _), mine in parts.items() if part != 'wall' for s in mine]
-    for (row, part, deep), mine in sorted(parts.items()):
-        every, corner = cuts[row][part], cuts[row].get(part + '_corner')
-        inside = cuts[row].get(part + '_inside') or {}
-        fitting = [n for n, kept in every.items() if kept]
-        for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(mine, lambda *_: fitting, bool(corner), bool(inside),
-                                                                                   None if part == 'wall' else courses):
-            kept = [corner] if which == 'corner' else every[which]
-            # the piece's own west end is the run's first where it looks south or west, its last where north or east
-            west, east = ends if turn in (0, 270) else ends[::-1]
-            if which != 'corner' and (west or east):
-                kept = (inside.get('both' if west and east else 'west' if west else 'east') or {}).get(which) or kept
-            uri, lift = kept[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(kept)]
-            if which == 'corner':      # by its two crest lines, on the back lines of the cell's two sides, as the lengths beside it
-                two = [s for s in mine if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high]
-                x = next((s['line'] for s in two if s['turn'] in (90, 270)), x)
-                z = next((s['line'] for s in two if s['turn'] in (0, 180)), z)
-            y = foot - WALL_TALL if part == 'wall' else foot
-            sx = int(scale) if scale == 1 else scale
-            out.append(dict(model=uri, at=[x, round(y + lift, 4), z], turn=turn, scale=[sx if which != 'corner' or deep == 1 else deep, 1, int(deep) if deep == 1 else deep], dress='wall'))
-    return out
-
-
-def cliff_courses(zone, dress, under=()):
-    """courses_on() of every side of the made ground of a town or a route."""
-    return courses_on(made_ground.sides(made_ground.laid(zone, under), made_ground.tops_of(dress)), zone, dress)
 
 
 def stair_pieces(zone, cuts):
@@ -2103,7 +2030,7 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     inside = edge.get('inside') or {}
     for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, bool(edge.get('corner')), bool(inside)):
         cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
-        west, east = ends if turn in (0, 270) else ends[::-1]      # the piece's own ends (courses_on)
+        west, east = ends if turn in (0, 270) else ends[::-1]      # the piece's own ends
         if (west or east) and which == 1:
             cuts = fits(inside.get('both' if west and east else 'west' if west else 'east') or [], foot, high, wet) or cuts
         if not cuts:
@@ -2204,8 +2131,6 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
                 h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     if not ground and zone.get('kind') in OPEN:
-        if dress.get('cliffs'):
-            out += cliff_courses(zone, dress, under)
         if dress.get('stairs'):
             out += stair_pieces(made_ground.laid(zone, under), dress['stairs'])
     if ground and zone.get('kind') == 'room':      # a floor that ends over water: the wall's block under it, the quay's face
@@ -2783,14 +2708,16 @@ def kind_dress(romfs, world, work, kind):
             extra['litter'] = made
             files |= theirs
     if not kind.startswith('room'):
+        extra['ground'] = ground_wear(romfs, world, work, entry, table)
         if table.get('cliffs'):
-            made, stairs, theirs = cliff_cuts(romfs, world, work, table['cliffs'])
-            if made:
-                extra.update(cliffs=made, cliff_sets=table.get('cliff_sets', {}))
+            stairs, theirs = cliff_cuts(romfs, world, work, table['cliffs'])
+            wear, rows = cliff_profiles(romfs, world, work, table['cliffs'])
+            if any({'whole', 'half'} & set(parts) and 'wall' in parts for parts in rows.values()):      # a course to lie and a wall under it
+                extra.update(cliffs=rows, cliff_sets=table.get('cliff_sets', {}))
+                extra['ground'] = extra['ground'] + wear
             if stairs:
                 extra['stairs'] = stairs
             files |= theirs
-        extra['ground'] = ground_wear(romfs, world, work, entry, table)
     elif 'rock' in entry or 'wall' in entry:      # D-1665: every made room has its full walls, in its wall's material where no cut is named
         extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or {'from': entry['from'], 'material': entry['wall']})
     return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
@@ -2930,7 +2857,13 @@ def ground_of_place(world, zone, dress, under=()):
     placed_, files = [], set()
     tops = made_ground.tops_of(dress)
     zone = made_ground.laid(zone, under)
-    shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
+    cliffs = dress.get('cliffs') or {}
+
+    def cliff(role):      # the side's row, where its courses and the wall under them were read
+        name = cliff_row(role, zone, dress.get('cliff_sets', {}))
+        course, bank = ('bare', name) if name == 'sand' else (name, name)
+        return name if {'whole', 'half'} & set(cliffs.get(course, ())) and 'wall' in cliffs.get(bank, ()) else None
+    shapes = made_ground.faces(zone, tops, cliff if cliffs else None) if dress.get('ground') else {}
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
@@ -2942,7 +2875,7 @@ def ground_of_place(world, zone, dress, under=()):
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     for donor, wear in by_donor.values():
         piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0]), donor, zone)
-        if set(wear) <= {'wall', 'lid', 'shore', 'pit', 'waterfall'}:      # the place's walls, which a second dress leaves standing
+        if all(role in ('wall', 'lid', 'shore', 'pit', 'waterfall') or role.startswith(made_ground.COURSED) for role in wear):      # the place's walls, which a second dress leaves standing
             piece['dress'] = 'wall'
         placed_.append(piece)
         files |= theirs
