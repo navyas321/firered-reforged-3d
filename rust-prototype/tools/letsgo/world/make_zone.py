@@ -1822,7 +1822,7 @@ def busy_of(world, zone):
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
 
-PROUD = 0.15      # cells a cave's cut stands in front of the made slope behind it
+PROUD, PROUD_CORNER = 0.15, 0.1      # cells a cave's cut (straight, corner) stands in front of the made slope behind it
 RAISE, TALL = 1.25, 2.0      # a face that would draw a cut longer than RAISE takes its raised one (made_edges.raised), TALL cells high
 FITS = (0.75, 2.0)      # a cliff length is stretched no further than this to reach a side's height; else the made face shows
 
@@ -1869,9 +1869,9 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
         if not cuts:
             continue
         uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
-        if which == 'corner':      # it stands on its cell's middle: back with the two sides it covers
-            backs = [(into[s['turn']], s['lean']) for s in sides if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high]
-            x, z = (v + max((d[n] * lean for d, lean in backs), key=abs, default=0) for n, v in enumerate((x, z)))
+        if which == 'corner':      # it stands on its cell's middle and leans from the cell's edges already: only proud of the made slope
+            outs = [into[s['turn']] for s in sides if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high and s['lean']]
+            x, z = (round(v - PROUD_CORNER * max((d[n] for d in outs), key=abs, default=0), 4) for n, v in enumerate((x, z)))
         base, up = stretched(uri, foot, high, wet)
         out.append(dict(model=uri, at=[x, round(base + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress='wall'))
     return out

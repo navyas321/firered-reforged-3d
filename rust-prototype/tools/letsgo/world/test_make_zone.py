@@ -3627,3 +3627,14 @@ def test_a_thing_hung_behind_a_counter_is_lifted_over_it_and_not_over_a_fridge()
     assert make_zone.over_furniture(box(0.91, z=4), 3, 2, 0.43) == 0.43, "nor one out in the room"
     assert make_zone.over_furniture(box(3.0), 3, 2, 0.43) == 0.43, "a shelf to the ceiling leaves no wall above"
     assert make_zone.over_furniture([], 3, 2, 0.43) == 0.43
+
+
+def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
+    """The corner cut leans from its cell's edges to the middle already: moved back with the straight cuts it lay inside the slope, and a one-cell
+    east or west face was the smooth made one."""
+    zone = dict(zone='den', kind='cave', width=3, height=2, cells=['.##', '...'], heights=[[0] * 3] * 2, walls=[' rr', '   '])
+    edge = dict(model='pieces/long.glb', length=2, top=1.0, lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=('pieces/corner.glb', 0.0))
+    dress = dict(floor={'cave': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
+    stood = lambda z: [(p['at'][0], p['at'][2], p['turn']) for p in make_zone.dressed(z, dress, ground=False) if p['model'] == 'pieces/corner.glb' and 0 < p['at'][0] < 2 and p['at'][2] < 1]
+    assert stood(zone) == [(1.4, 0.6, 270)]      # a tenth proud of the slope, as a straight cut is proud
+    assert stood(dict(zone, kind='town')) == [(1.5, 0.5, 270)]
