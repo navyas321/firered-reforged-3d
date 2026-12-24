@@ -306,5 +306,5 @@ def test_a_walk_from_off_the_map_onto_it_is_followed():
     """Cinnabar's Seagallop: a script sets the boat past the map's edge and sails it in toward the shore."""
     parts = {"Made_OnTransition": [("setobjectxyperm", (2, 1), (2, 24), (2, 6)), ("end",)],
              "Made_EventScript_Scene": [move(1, "Made_Movement_Step"), ("end",)], "Made_Movement_Step": [LEFT, LEFT, LEFT, LEFT, LEFT, 0xFE]}
-    here = wide(npcs=[{"local_id": 1, "at": [1, 1], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
-    assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((24, 6), (19, 6))]}
+    here = wide(npcs=[{"local_id": 1, "at": [8, 6], "script": "0x0"}], warps=[{"at": [3, 1], "map": "made_town"}])
+    assert ends_of(here, parts, 1) == {"Made_Movement_Step": [((8, 6), (3, 6)), ((24, 6), (19, 6))]}

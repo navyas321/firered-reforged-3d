@@ -338,6 +338,17 @@ def read(place, field):
             found = {}
             sweep(templates | {k: v for k, v in moved if k != PLAYER}, found, set())
             fill(found)
+    # one it sets past the edge (the boat) sails in from there, whatever the template's place gives him,
+    if own + "OnTransition" in labels:
+        left = []
+        _explore(field, labels[own + "OnTransition"], (0, 0), None, templates, grid, {}, set(), set(), left)
+        for moved in {tuple(sorted(at.items())) for at in left}:
+            out_there = {k: v for k, v in moved if k != PLAYER and not (0 <= v[0] < grid[0] and 0 <= v[1] < grid[1])}
+            if out_there:
+                found = {}
+                sweep(templates | out_there, found, set())
+                for key, walk in walks.items():
+                    walk["ends"] |= {(s, e) for s, e in found.get(key, {"ends": set()})["ends"] if out_there.get(key[0]) == s}
     # and a trainer who saw the player from afar walked up to him before his script spoke.
     for n in place.get("npcs", []):
         way, sight = FACING.get(n.get("movement")), int(n.get("trainer_sight") or 0)
