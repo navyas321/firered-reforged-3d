@@ -34,15 +34,14 @@ This release clears up small faults in caves and gyms: the thin square around ro
 
 **Game**
 
-- HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY, BONE CLUB and CRABHAMMER play as in Let's Go.
 - A move that darkens the scene darkens the ground evenly, without a straight dark line across the screen.
-- SHARPEN shows Let's Go's own cube and glints.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 
 **Maps and story**
 
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
+- The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
 - Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
