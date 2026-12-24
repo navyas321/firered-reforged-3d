@@ -3235,3 +3235,22 @@ def test_a_rooms_floor_that_ends_over_water_has_a_quay_face_under_its_edge():
     out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
     under = sorted((int(r['at'][0]), int(r['at'][2]), r['at'][1]) for r in out if r['model'] == 'wall.glb')
     assert under == [(x, 1, round(0.31 - 1.22, 4)) for x in range(3)], under
+
+
+def test_a_run_that_goes_on_skips_an_added_room_and_an_added_place_that_are_unchanged(tmp_path, monkeypatch):
+    """The numbers of the maker's parts (ROOMS, ADDED) are 0: the records are as before them, so a run over a made world with one added room
+    and one added place makes neither again; a changed number makes its own alone, run to its end."""
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    zone = dict(origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], floor_kinds={'f': 'ground'}, floor=['....', '.ff.', '....'])
+    for name, kind in (('house', 'room'), ('yard', None)):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, zone=name, **(dict(kind=kind) if kind else {}))))
+    run = lambda: make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    assert sorted(run()) == ['house', 'yard']
+    at = lambda: [(tmp_path / 'models' / (name + '.json')).stat().st_mtime_ns for name in ('house', 'yard')]
+    first = at()
+    assert run() == [] and at() == first
+    monkeypatch.setattr(make_zone, 'ROOMS', make_zone.ROOMS + 1)
+    assert run() == ['house'] and at()[1] == first[1]
+    monkeypatch.setattr(make_zone, 'ADDED', make_zone.ADDED + 1)
+    assert sorted(run()) == ['house', 'yard']
