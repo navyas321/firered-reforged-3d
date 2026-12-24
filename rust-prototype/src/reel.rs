@@ -890,6 +890,12 @@ pub(super) const TAKES: [Shot; 19] = [
     },
 ];
 
+/// `--reel-cells <file>`: the shot's places as the made world's layers hand them in, in the place of the table's: {"<shot>": {"start":
+/// [map, x, y], "waypoints": [[map, x, y]], "stand": [x, y], "face": [x, y], "at": [x, y]}}. Every place the shot has is given.
+fn on_made_cells(shot: &'static Shot, _cells: &serde_json::Value) -> Result<&'static Shot, String> {
+    Ok(shot)
+}
+
 /// The shot or take called `name`.
 pub(super) fn shot_named(name: &str) -> Option<&'static Shot> {
     SHOTS.iter().chain(TAKES.iter()).find(|s| s.name == name)
@@ -2720,5 +2726,20 @@ mod tests {
             }
         }
         assert!(others >= 5, "the other trainers were read: {others}");
+    }
+
+    /// A take filmed on the made world stands on the cells the layers hand in, every one of them; a take the file does not hold, or holds
+    /// with a place short, is refused by name.
+    #[test]
+    fn a_take_is_filmed_on_the_made_cells_handed_in() {
+        let walk = shot_named("cerulean-walk").unwrap();
+        let places: Vec<serde_json::Value> = walk.waypoints.iter().enumerate().map(|(n, w)| serde_json::json!([w.0, 40 + n, 50])).collect();
+        let cells = serde_json::json!({"cerulean-walk": {"start": ["cerulean", 10, 17], "waypoints": places}});
+        let made = on_made_cells(walk, &cells).expect("every place given");
+        assert_eq!((made.start, made.waypoints.len(), made.waypoints[0].1), (("cerulean", Cell(10, 17)), walk.waypoints.len(), Cell(40, 50)));
+        assert_eq!((made.name, made.tail, made.cut_seconds), (walk.name, walk.tail, walk.cut_seconds), "nothing else of the take moves");
+        assert!(on_made_cells(walk, &serde_json::json!({})).err().is_some_and(|e| e.contains("cerulean-walk")));
+        let short = serde_json::json!({"cerulean-walk": {"start": ["cerulean", 10, 17], "waypoints": []}});
+        assert!(on_made_cells(walk, &short).err().is_some_and(|e| e.contains("waypoints")));
     }
 }
