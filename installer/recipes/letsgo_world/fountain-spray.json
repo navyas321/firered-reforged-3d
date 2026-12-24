@@ -1,0 +1,16 @@
+{
+  "id": "fountain-spray",
+  "areas": [
+    "r004d0102",
+    "r004d0103",
+    "r010d0101",
+    "r010d0102",
+    "r023d0103",
+    "t011r0401",
+    "town004",
+    "town007"
+  ],
+  "changes": "A splash shows its shapes once over its life, as Let's Go's files order them",
+  "gains": "Cerulean's fountain and the cave waterfalls splash instead of standing as a white lump",
+  "at": "2.0.2"
+}
