@@ -142,8 +142,18 @@ fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String
     })
 }
 /// `unseen` for a scene as it was played: `trail` is every cell each person stood on, `start` the player's cell when the scene began.
-fn not_seen(facts: &[Fact], people: &[(u16, Cell)], player: Cell, _trail: &[(u16, Cell)], _start: Cell) -> Option<String> {
-    unseen(facts, people, player)
+fn not_seen(facts: &[Fact], people: &[(u16, Cell)], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Option<String> {
+    let next_to = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1;
+    let asked: Vec<Fact> = facts.iter().filter(|f| match f.who {
+        Some(n) => {
+            let mut cells = trail.iter().filter(|t| t.0 == n).map(|t| t.1).peekable();
+            let first = cells.peek().copied();
+            let walked = cells.clone().any(|c| Some(c) != first);
+            !(first.is_some() && !walked) && !cells.any(|c| f.cells.contains(&c))
+        }
+        None => !(player == start && f.cells.iter().any(|c| next_to(*c, start))),
+    }).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect();
+    unseen(&asked, people, player)
 }
 
 /// A person's step onto a cell that is not floor, or onto somebody.
@@ -240,6 +250,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
     let mut on_map = String::new();
     let mut stepped = None;
+    let mut trail: Vec<(u16, Cell)> = Vec::new();
     let mut speakers = std::collections::BTreeSet::new();
     let mut battles = Vec::new();
     let mut started = false;
@@ -312,9 +323,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
                 stood.clear();
+                trail.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            trail.extend(here.iter().copied().filter(|p| !trail.contains(p)).collect::<Vec<_>>());
             for &(id, at) in &here {
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
@@ -369,7 +382,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
-            return match tagged.or_else(|| stepped.take()).or_else(|| unseen(facts, &people, sim.game.position)) {
+            return match tagged.or_else(|| stepped.take()).or_else(|| not_seen(facts, &people, sim.game.position, &trail, stood_at.1).map(|why| format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1))) {
                 Some(why) => End::Failed(why),
                 None => End::Ran(Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
             };
