@@ -210,7 +210,7 @@ def cut_from(monkeypatch, donor, parts=('whole',)):
 def test_every_cliff_row_has_a_length_of_one_and_of_a_half(monkeypatch):
     donor = made_donor()
     real = made_edges.course
-    monkeypatch.setattr(made_edges, 'course', lambda m, p, n, length, count, high: real(m, p, n, length, count, high) if length == 2 else [])
+    monkeypatch.setattr(made_edges, 'course', lambda m, p, n, length, count, high, ends=(False, False): real(m, p, n, length, count, high, ends) if length == 2 else [])
     rows, stood = cut_from(monkeypatch, donor)
     lengths = rows['grass']['whole']
     assert {0.5, 1, 2} <= set(lengths)
@@ -264,7 +264,7 @@ def rows_of(half_only=False):
 def courses(cells, heights, **more):
     zone = dict(ground(cells, heights), **more)
     got = make_zone.cliff_courses(zone, dict(cliffs=rows_of(), cliff_sets={}))
-    assert all(r['scale'] == [1, 1, 1] for r in got), got      # never a stretched course, nor a squeezed length
+    assert all(r['scale'][:2] == [1, 1] and 0.5 <= r['scale'][2] <= 1 for r in got), got      # never stretched or squeezed in height or run
     return got
 
 
@@ -347,3 +347,45 @@ def test_two_mitred_lengths_leave_no_wedge():
     for ends, way in (((False, True), 1), ((True, False), -1)):
         cut, (mx, _, _) = made_edges.course(wide, placed, 'cliff03_com', 2, 3, 1.0, ends)[0]
         assert abs(max(way * (p[0] - (mx + way)) + (p[2] - 2.52) for _, p in kept(cut))) <= 0.03, ends
+
+
+def test_courses_stood_back_from_their_lines_still_know_an_inside_corner():
+    """A rock that turns: its south side's courses and its west side's end in a mitre, though each stands back from its own line."""
+    cuts = rows_of()
+    cuts['grass']['whole_inside'] = {end: {n: [('mitre%s%s' % (end, n), 0.0)] for n in (1, 0.5)} for end in ('west', 'east', 'both')}
+    zone = ground(['...', '##.', '.#.'], [[31] * 3, [131, 131, 31], [31, 131, 31]])
+    got = make_zone.courses_on(made_ground.sides(zone, TOPS), zone, dict(cliffs=cuts, cliff_sets={}))
+    assert any(r['model'].startswith('mitre') for r in got), got
+
+
+def tall(high, lean=0.5):
+    """The courses on one side from 0.31 up to `high` with `lean` of rock to stand in."""
+    zone = ground(['.'], [[31]])
+    side = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=1.0, low=0.31, high=high, low_role='grass', high_role='grass', foot=0.31, lean=lean)
+    return sorted(make_zone.courses_on([side], zone, dict(cliffs=rows_of(), cliff_sets={})), key=lambda r: r['at'][1])
+
+
+def test_the_courses_of_a_tall_side_step_back_and_none_hangs():
+    """A side of two courses with half a cell to lean in: each as deep as a quarter cell, the second's foot on the first's crest line."""
+    low, high = tall(2.31)
+    own = 0.5      # the depth of a whole course of one cell
+    assert [r['scale'] for r in (low, high)] == [[1, 1, 0.5]] * 2
+    assert abs(high['at'][2] + own * high['scale'][2] - low['at'][2]) <= 0.02, (low['at'], high['at'])
+    (one,) = tall(1.31)
+    assert one['scale'] == [1, 1, 1] and abs(one['at'][2] - 0.65) < 0.001      # a single course stands where it stood
+
+
+def test_a_course_is_never_drawn_under_half_its_depth():
+    got = tall(3.31)      # three courses would be a third as deep each: none is stood
+    assert not got, got
+    assert [r['scale'][2] for r in tall(1.81)] == [0.5, 1.0]      # a whole and a half share a quarter cell each
+
+
+def test_a_step_with_sand_on_top_wears_the_bare_course_and_the_sand_wall():
+    cuts = rows_of()
+    cuts['bare'] = dict(cuts['grass'], whole={n: [('bare%s' % n, 0.0)] for n in (4, 2, 1, 0.5)}, half={n: [('barehalf%s' % n, 0.0)] for n in (4, 2, 1, 0.5)})
+    zone = ground(['.', '#', '~'], [[131], [131], [0]])
+    zone.update(floor=['s', ' ', ' '], floor_kinds={'s': 'sand'})
+    side = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=1.0, low=-0.4, high=1.31, low_role='bed', high_role='sand', foot=-0.4, lean=0.5)
+    got = sorted(r['model'] for r in make_zone.courses_on([side], zone, dict(cliffs=cuts, cliff_sets={})))
+    assert got == ['bare1', 'sandwall1'], got

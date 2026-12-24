@@ -454,8 +454,22 @@ def shaped(cells, open_, lengths, corner):
     return out
 
 
-def on_sides(sides, lengths, corner):
-    """[(middle, turn, scale, which, foot, high, wet)] of the pieces standing on the upright sides `sides` (made_ground.sides): sides that touch
+# (a run's turn, its first or last end) -> (the turn of a side that goes on from that end toward the low ground, whether it starts there or ends there)
+INSIDE = {(0, 0): (90, 'start'), (0, 1): (270, 'start'), (180, 0): (90, 'end'), (180, 1): (270, 'end'),
+          (90, 0): (0, 'start'), (90, 1): (180, 'start'), (270, 0): (0, 'end'), (270, 1): (180, 'end')}
+
+
+def inside(sides, turn, line, at, end, foot, high):
+    """Whether the run of turn `turn` on `line` meets an inside corner at its end `at` (`end` 0 its first, 1 its last). A side stood back from
+    its cell's line says that line as `edge`."""
+    other, part = INSIDE[turn, end]
+    return any(s['turn'] == other and s['foot'] == foot and s['high'] == high and abs(s.get('edge', s['line']) - at) < 1e-6
+               and abs((s['start'] if part == 'start' else s['start'] + s['length']) - line) < 1e-6 for s in sides)
+
+
+def on_sides(sides, lengths, corner, mitre=False, around=None):
+    """[(middle, turn, scale, which, foot, high, wet, (its first end, its last: whether an inside corner is there))]; with `mitre`, the piece at such an end is at most a cell long (the inside
+    cuts are); `around`: the sides an inside corner is told from, where they are more than `sides`. of the pieces standing on the upright sides `sides` (made_ground.sides): sides that touch
     and share turn, foot and height are one run, covered by the longest of `lengths(foot, high, wet)` that fit; with `corner`, a cell whose two
     whole sides meet at one foot and height takes the corner piece (which: 'corner')."""
     held = {}      # (cell, turn, foot, high, wet) -> [sides]
@@ -472,13 +486,13 @@ def on_sides(sides, lengths, corner):
                     continue
                 if (cell, turn, foot, high, wet) in done or other in done:
                     continue
-                out.append(((cell[0] + 0.5, cell[1] + 0.5), stood, 1.0, 'corner', foot, high, wet))
+                out.append(((cell[0] + 0.5, cell[1] + 0.5), stood, 1.0, 'corner', foot, high, wet, (False, False)))
                 done |= {(cell, turn, foot, high, wet), other}
     lines = {}
     for key, mine in held.items():
         if key not in done:
-            lines.setdefault((key[1], mine[0]['line'], key[2], key[3], key[4]), []).extend((s['start'], s['length']) for s in mine)
-    for (turn, line, foot, high, wet), parts in sorted(lines.items()):
+            lines.setdefault((key[1], mine[0]['line'], key[2], key[3], key[4], mine[0].get('edge', mine[0]['line'])), []).extend((s['start'], s['length']) for s in mine)
+    for (turn, line, foot, high, wet, edge), parts in sorted(lines.items()):
         runs_ = []
         for start, length in sorted(parts):
             if runs_ and abs(runs_[-1][0] + runs_[-1][1] - start) < 1e-6:
@@ -487,11 +501,20 @@ def on_sides(sides, lengths, corner):
                 runs_.append([start, length])
         fitting = lengths(foot, high, wet)
         for start, n in runs_ if fitting else ():
+            first, last = start, start + n
+            among = sides if around is None else around
+            mitred = inside(among, turn, edge, first, 0, foot, high), inside(among, turn, edge, last, 1, foot, high)
             while n > 1e-6:
-                each = max((v for v in fitting if v <= n + 1e-6), default=min(fitting))
+                cap = n
+                if mitre and mitred[0] and abs(start - first) < 1e-6:
+                    cap = min(n, 1)
+                elif mitre and mitred[1]:      # the last cell is kept for the mitred piece
+                    cap = n - 1 if n > 1 + 1e-6 else n
+                each = max((v for v in fitting if v <= cap + 1e-6), default=min(fitting))
                 take = min(each, n)
                 mid = start + take / 2
-                out.append(((mid, line) if turn in (0, 180) else (line, mid), turn, round(take / each, 4), each, foot, high, wet))
+                ends = mitred[0] and abs(start - first) < 1e-6, mitred[1] and abs(start + take - last) < 1e-6
+                out.append(((mid, line) if turn in (0, 180) else (line, mid), turn, round(take / each, 4), each, foot, high, wet, ends))
                 start, n = start + take, n - take
     return out
 
