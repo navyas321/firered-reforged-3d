@@ -665,3 +665,15 @@ def test_the_ring_round_a_person_leaves_out_the_cell_another_stands_on():
     assert close.widen([one]) == []
     shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
     assert not close._touches((3, 0), close._flood(room - shut - {(3, 1)}, {(3, 2)}))
+
+
+def test_two_things_behind_smash_rocks_do_not_share_one_spare_rock():
+    """Cerulean Cave 2F: three items ringed, each taking the same spare rock: only the last kept it, the others' rings stood open there."""
+    room = floor(*["..........."] * 5)
+    for spares in (["npc:1", "npc:3"],):
+        cells = {r: [10, i] for i, r in enumerate(spares)}
+        cells.update({"npc:2": [3, 2], "npc:4": [7, 2]})
+        one = case("smash", room, {"cells": cells}, {"warp:0,0": (0, 0)}, {"npc:2": [], "npc:4": []}, people=spares)
+        assert close.widen([one]) == []
+        shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"][r]) for r in spares}
+        assert not close._flood(room - shut, {(0, 0)}) & {(3, 2), (7, 2)}, spares
