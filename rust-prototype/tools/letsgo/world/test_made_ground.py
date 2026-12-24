@@ -701,3 +701,12 @@ def test_a_closed_pool_s_walls_all_wear_one_row():
 def test_water_that_reaches_the_edge_keeps_each_side_s_own_row():
     shapes = made_ground.faces(_pool('..~..'), {}, lambda role: role)
     assert shapes['bank_grass'] and shapes['bank_sand']
+
+
+def test_a_pool_s_one_row_is_its_water_walls_alone():
+    """The sand above a closed pool's ledge keeps its own rock: the pool's row once dressed the course over it too (grass stripes on the steps)."""
+    zone = _pool('.....')
+    zone['heights'] = [[0] * 5, [0, 0, 0, 0, 131], [0] * 5]      # the sand cell stands a ledge above the water
+    shapes = made_ground.faces(zone, {}, lambda role: role)
+    assert shapes['bank_grass'] and 'bank_sand' not in shapes
+    assert shapes.get('course_bare') and 'course_grass' not in shapes, sorted(shapes)

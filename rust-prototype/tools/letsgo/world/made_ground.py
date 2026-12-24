@@ -674,8 +674,8 @@ def faces(zone, tops, row=None):
         stony = bool(record and record['rock'])
         role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
         name = row and zone.get('kind') in ('town', 'route') and role in ('wall', 'shore') and low[1] != 'out' and row(high[1])
-        name = name and pooled.get((qh, ql), name)
         course, bank = (('bare', name) if name == 'sand' else (name, name)) if name else (None, None)      # Let's Go has no sand cliff
+        bank = name and pooled.get((qh, ql), bank)      # a pool's one row dresses its water walls alone
 
         def face(left, right):
             """A side on two upright lines: banded courses where it has a cliff row, else plain faces."""
