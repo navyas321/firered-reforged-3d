@@ -8545,6 +8545,11 @@ def copy_picture(source, target, how):
         shutil.copy2(source, target)
 
 
+def rows_asked(rows, only, upper):
+    """rooms.json's rows a run makes: those FR3D_ONLY_ROOMS names, if any."""
+    return [r for r in rows if not only or r["map"] in only]
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
@@ -8557,7 +8562,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     work = os.path.join(HERE, "work")
     dest = os.path.join(out, "rooms")
     os.makedirs(dest, exist_ok=True)
-    rows = [r for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
+    rows = rows_asked(rooms_data["rooms"], ONLY, os.environ.get("FR3D_LETSGO_UPPER_ROOMS") == "1")
     # D-1108: an update names the rooms its rows change; the others keep what the game has. Anything it cannot read makes every room.
     named = [n for n in os.environ.get("FR3D_LETSGO_ROOMS", "").split(",") if n]
     old = None

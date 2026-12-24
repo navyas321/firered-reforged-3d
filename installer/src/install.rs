@@ -2420,6 +2420,14 @@ fn without_replaced_field(plan: &mut LetsGoPlan, dir: &Path) -> bool {
     true
 }
 
+/// Whether the game will have a made world: this run makes it, or one stands whole.
+fn world_made(scripts: &[&str], dir: &Path) -> bool {
+    scripts.contains(&WORLD_SCRIPT) || dir.join("assets/letsgo/world/whole").is_file()
+}
+
+/// Tells the rooms importer which rooms the game will read.
+fn upper_rooms_only(_cmd: &mut std::process::Command, _world: bool) {}
+
 /// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
 fn put_letsgo(made: &Path, game: &Path, parts: Option<&[&str]>) -> Result<(), String> {
     match parts {
@@ -4968,6 +4976,15 @@ mod tests {
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let only = &args[args.iter().position(|a| a == "--only").expect("--only") + 1];
         assert!(!only.contains("field") && only.contains("import_letsgo_kit.py") && only.contains("import_letsgo_world.py"), "{only}");
+        // With the world made the game builds old rooms for the Pokemon Centers' upper floors alone: the rooms importer is told so.
+        let told = |world: bool| {
+            let mut cmd = super::letsgo_import_cmd(Path::new("work"), Path::new("romfs"), &plan.scripts, false, &plan);
+            super::upper_rooms_only(&mut cmd, world);
+            cmd.get_envs().find(|(k, _)| *k == std::ffi::OsStr::new("FR3D_LETSGO_UPPER_ROOMS")).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert!(super::world_made(&plan.scripts, &root), "this run makes it");
+        assert_eq!(told(true), Some(Some("1".to_owned())));
+        assert_eq!(told(false), Some(None), "a variable the player's own environment holds must not narrow the rooms");
         // An update that names maps, in a game whose world stands whole: nothing of the field is left to run.
         let mut scenery = group("letsgo_scenery");
         scenery.areas = Some(vec!["route24".into()]);
