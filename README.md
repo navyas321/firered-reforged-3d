@@ -197,9 +197,6 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 
 ## Known problems
 
-**What doesn't work yet?**
-
-
 Seen something wrong? [Report it](SUPPORT.md): press F8 in the game.
 
 ## Credits and legal
