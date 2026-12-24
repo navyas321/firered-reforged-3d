@@ -265,8 +265,9 @@ pub fn push_in(frame: u32) -> f32 {
 }
 
 /// Where the clump of grass that crosses the front of shot 9 is: -1 at the left edge to 1 at the right; None while there is none.
-pub fn tuft(_frame: u32) -> Option<f32> {
-    None
+pub fn tuft(frame: u32) -> Option<f32> {
+    let t = frame.checked_sub(start_of(9) + 16).filter(|&t| t < 49)?;
+    Some(1.4 - 2.9 * t as f32 / 48.)
 }
 
 pub fn replay_due(idle_frames: u32) -> bool {
