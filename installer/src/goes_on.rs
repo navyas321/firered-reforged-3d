@@ -29,12 +29,12 @@ const BD_STAMP: &str = "bd.stamp";
 const REMAKE: &str = ".remake.json";
 
 /// What a kept folder was made for, and the recipe rows of the Setup that made it.
-pub fn stamp(game_files: &str, scripts: &[&str], field_maps: Option<&str>) -> String {
-    stamp_of(&recipes(), game_files, scripts, field_maps)
+pub fn stamp(game_files: &str, scripts: &[&str]) -> String {
+    stamp_of(&recipes(), game_files, scripts)
 }
 
-fn stamp_of(table: &[Recipe], game_files: &str, scripts: &[&str], field_maps: Option<&str>) -> String {
-    format!("game={game_files}\nscripts={}\nmaps={}\nrows={}\n", scripts.join(","), field_maps.unwrap_or("*"), row_ids(table))
+fn stamp_of(table: &[Recipe], game_files: &str, scripts: &[&str]) -> String {
+    format!("game={game_files}\nscripts={}\nrows={}\n", scripts.join(","), row_ids(table))
 }
 
 fn row_ids(table: &[Recipe]) -> serde_json::Value {

@@ -288,16 +288,6 @@ PROTO_DATA = ('people-models.json', 'master-trainers.json', 'own-scenes.json') +
 IMPORTER_DATA = ('world.json', 'core.json', 'field.json')
 
 
-def letsgo_released_files():
-    """The importer as released (tools/letsgo_released), which tools/letsgo/import_letsgo_field.py runs for the maps
-    already released: git's list of its files. Without it Setup's scenery import fails on every player's PC."""
-    out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo_released'], capture_output=True, text=True, check=True).stdout
-    files = [PROTO / line for line in out.splitlines() if line]
-    if not any(f.name == 'import_letsgo_field.py' for f in files):
-        raise SystemExit('make_payload: git lists no tools/letsgo_released/import_letsgo_field.py: run from the repository')
-    return sorted(files)
-
-
 def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
@@ -308,9 +298,6 @@ def stage_import_tools():
     for f in wanted:
         (tools / 'letsgo' / staged_name(f)).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, tools / 'letsgo' / staged_name(f))
-    (tools / 'letsgo_released').mkdir(parents=True)
-    for f in letsgo_released_files():
-        shutil.copy2(f, tools / 'letsgo_released' / f.name)
     # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
     staged = {f.relative_to(tools / 'letsgo').as_posix() for f in (tools / 'letsgo').rglob('*') if f.is_file()}
     lost = sorted(staged_name(f) for f in wanted if staged_name(f) not in staged)

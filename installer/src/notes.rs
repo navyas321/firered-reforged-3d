@@ -418,13 +418,8 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
     let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     let gone = |p: Option<&str>| p.is_some_and(|p| !assets.join(p).is_file());
     match r.group.as_str() {
-        "letsgo_scenery" => manifest("letsgo/scenery.json").is_some_and(|m| {
-            m.as_object().into_iter().flatten().any(|(_, e)| {
-                let scenes = e["scenes"].as_array().into_iter().flatten().any(|s| gone(s["path"].as_str()));
-                let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
-                scenes || ground
-            })
-        }),
+        // A world a stopped run left without its `whole` mark is not read by the game, whatever its note says.
+        "letsgo_world" => assets.join("letsgo/world").is_dir() && !assets.join("letsgo/world/whole").is_file(),
         // Brilliant Diamond's models sit in the same folder and manifest, which Let's Go's Pokémon replace when they are made again: none of
         // its entries left, or a file of one gone, is a group to make again.
         "bdsp_pokemon" => manifest("models/slice-models.json").is_none_or(|m| {
