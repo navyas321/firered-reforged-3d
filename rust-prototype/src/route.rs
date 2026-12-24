@@ -303,6 +303,12 @@ pub fn route_past(world: &World, from: &At, map: &str, cell: Option<Cell>, him: 
     route_by(world, from, map, cell, &round).or_else(|| route(world, from, map, cell))
 }
 
+/// A way for a person a script walks round every one of `people` (cells of the same map); None where there is none.
+pub fn route_round(world: &World, from: &At, map: &str, cell: Option<Cell>, people: &[Cell]) -> Option<Vec<Cell>> {
+    let round = |w: &World, at: &At, d: Cell| step(w, at, d).filter(|next| !(next.map == from.map && people.contains(&next.cell)));
+    route_by(world, from, map, cell, &round)
+}
+
 /// `route` for a player who has SURF: the water is a way (`step_surfing`).
 pub fn route_surfing(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
     route_by(world, from, map, cell, &step_surfing)

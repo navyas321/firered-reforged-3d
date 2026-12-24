@@ -696,3 +696,16 @@ def test_a_barrier_narrower_than_the_made_floor_keeps_the_cell_beside_who_stands
     shut = {tuple(c) for g in gates for c in g["cells"]}
     assert all(g["opens"] == gate["opens"] for g in gates)
     assert (2, 4) not in close._flood(room - shut - {(0, 1), (1, 3)}, {(0, 0)})
+
+
+def test_the_one_cell_between_a_trainer_who_never_leaves_and_a_switch_is_the_door():
+    """Victory Road: a trainer stands right behind the boulder's switch, each walked to from its own end, one cell between them. A switch
+    is no person to ring round, the trainer is still a thing to reach, and the door beside him shuts something."""
+    lane = floor(".......", "######.")
+    gate = {"cells": [[6, 1]], "model": None, "make": "rock_barrier"}
+    one = case("strength", lane, {"gates": [gate], "cells": {"npc:2": [2, 0], "trigger:4,0": [4, 0]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": ["warp:0,0"], "trigger:4,0": ["warp:6,0"]},
+               gate="strength", fixed={(2, 0)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert (3, 0) in shut and not close._touches((2, 0), close._flood(lane - shut - {(2, 0)}, {(6, 0)}))
