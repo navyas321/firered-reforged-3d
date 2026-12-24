@@ -56,6 +56,19 @@ def places(d):
     return out
 
 
+def scene(d):
+    """A demo sequence as a player of it needs it: each effect with its frames, place and size, each motion with the frame it
+    begins, and each sound cue with its frame."""
+    named, at = sequence(d), places(d)
+    def first(track, kind, none):
+        return next((values for _frame, k, values in at.get(track, []) if k == kind), none)
+    base = lambda p: p['path'].split('/')[-1]
+    return {'effects': [{'name': base(p), 'start': p['start'], 'end': p['end'], 'at': first(p['track'], 'at', [0.0, 0.0, 0.0]),
+                         'scale': first(p['track'], 'scale', [1.0, 1.0, 1.0])} for p in named['paths'] if p['path'].endswith('.ptcl')],
+            'clips': [{'name': base(p), 'start': p['start'], 'track': p['track']} for p in named['paths'] if p['path'].endswith('.gfbanmcfg')],
+            'cues': [(c['start'], c['name']) for c in named['cues'] if c['name'].startswith('Play_')]}
+
+
 PATH = re.compile(rb'data:/bin/demo/res/([^\x00]+)')
 NAME = re.compile(rb'(locator[_a-z0-9]*|Play_[A-Za-z0-9_]+)\x00')
 
