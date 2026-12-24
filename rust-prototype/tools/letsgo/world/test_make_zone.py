@@ -1785,7 +1785,7 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
     class Doors:
         def doorway(self):
             return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
-    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='cave')}, Doors())      # under the sky both sides: none (below)
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': {}}, Doors())      # under the sky both sides: none (below)
     assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
                                                              ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
