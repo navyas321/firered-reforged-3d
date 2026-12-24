@@ -1,9 +1,0 @@
-{
-  "id": "ssanne-deck-cuts-what-stands-over-walkable-cells",
-  "areas": [
-    "SSAnne_Deck"
-  ],
-  "changes": "The S.S. Anne deck scene no longer holds any part that stands lower than the player's clearance over a cell FireRed lets him walk on: the bow's hull wall, the east walkway's cabin wall and its lamps, and the cabin wall over the two door cells had been left in place, so he walked through them. Those parts are cut away over the walkable cells; the floor, the hull under it and everything above head height stay",
-  "gains": "the S.S. Anne deck with no wall standing across its walkways or over its doors",
-  "at": "1.0.0"
-}

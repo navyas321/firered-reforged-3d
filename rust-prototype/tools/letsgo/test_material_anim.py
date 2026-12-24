@@ -369,23 +369,6 @@ def test_an_unreadable_pack_file_stops_with_its_name():
             ma.pack_files(t, set(), lambda x: None)
 
 
-def test_the_importer_finds_a_models_own_file_and_a_kit_models_file_only_in_the_pack_by_its_name():
-    import types
-    import import_letsgo_rooms as R
-    with tempfile.TemporaryDirectory() as t:
-        base = os.path.join(t, 'bin', 'field', 'model')
-        os.makedirs(os.path.join(base, 't001r01'))
-        os.makedirs(os.path.join(base, 'anm'))
-        open(os.path.join(base, 't001r01', 't001r0102_00.gfbanm'), 'wb').write(b'x')
-        open(os.path.join(base, 'anm', 'warp01.gfbanm'), 'wb').write(b'x')
-        open(os.path.join(base, 'anm', 'pc_machine_l.gfbanm'), 'wb').write(b'x')
-        mdl = lambda key: types.SimpleNamespace(key=key)
-        assert R.model_anim_file(t, mdl('t001r01/t001r0102_00')) == os.path.join(base, 't001r01', 't001r0102_00.gfbanm')
-        assert R.model_anim_file(t, mdl('t001r01/t001r0101_00')) is None
-        assert R.model_anim_file(t, mdl('buildmodel/warp01')) == os.path.join(base, 'anm', 'warp01.gfbanm')
-        assert R.model_anim_file(t, mdl('buildmodel/pc_machine')) is None    # pc_machine_l is an event clip, never a model's own file
-
-
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
 
 

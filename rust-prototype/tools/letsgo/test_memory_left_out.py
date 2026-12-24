@@ -31,8 +31,7 @@ def test_a_motion_file_read_out_of_memory_is_no_file_that_is_none(monkeypatch):
 
 
 # (file, what the try reads): the broad handlers that made a thing missing
-GUARDED = [('import_letsgo_rooms.py', 'gfbmdl.bone_names'), ('import_letsgo_rooms.py', 'material_anim.decode'), ('import_letsgo_rooms.py', 'model(key)'),
-           ('anim_names.py', 'gfbanm.load'), ('gfbanm.py', 'load(d)'), ('gfbanm.py', 't.tables'), ('eye_steps.py', '_track_at'),
+GUARDED = [('anim_names.py', 'gfbanm.load'), ('gfbanm.py', 'load(d)'), ('gfbanm.py', 't.tables'), ('eye_steps.py', '_track_at'),
            ('import_letsgo_balls.py', 'made_alone(')]
 
 

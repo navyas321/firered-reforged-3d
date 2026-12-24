@@ -46,6 +46,8 @@ pub(super) struct Screen {
     pub caught_nick: Option<String>,
     /// A scripted battle is playing (scripted_battle.rs): a battle the player takes no part in.
     pub demo: Option<super::scripted_battle::Scene>,
+    /// The intro film's fight is on (intro_film_play.rs), and its frame: no box, no button, nothing of the save's.
+    pub film: Option<u32>,
     /// A TEACHY TV battle lesson is playing (teachy_tv_battle.rs): a real battle whose choices the lesson's tables make.
     pub lesson: Option<super::teachy_tv_battle::Playing>,
     /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
@@ -402,6 +404,7 @@ impl Screen {
             after: None,
             caught_nick: None,
             demo: None,
+            film: None,
             lesson: None,
             trainer_pic: None,
             modern: false,
@@ -1987,7 +1990,7 @@ pub(super) fn controls(
     if screen.team.is_none() && screen.summary_of.is_some() {
         screen.summary_of = None;
     }
-    if !screen.active || p.menu || screen.demo.is_some() || screen.lesson.is_some() {
+    if !screen.active || p.menu || screen.demo.is_some() || screen.lesson.is_some() || screen.film.is_some() {
         return;
     }
     // A world battle takes a choice only while its buttons are up (W2: nothing before the opening
@@ -2788,7 +2791,7 @@ pub(super) fn draw(
         return;
     }
     for mut panel in &mut panels {
-        panel.display = if screen.active && !p.menu {
+        panel.display = if screen.active && !p.menu && screen.film.is_none() {
             Display::Flex
         } else {
             Display::None

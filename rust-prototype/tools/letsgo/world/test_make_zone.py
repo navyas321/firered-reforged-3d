@@ -2751,6 +2751,21 @@ def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothin
     assert (mx, mz) == (150 / make_zone.UNITS, 50 / make_zone.UNITS)
 
 
+def test_a_forest_of_one_material_gives_a_whole_tree_its_trunk_with_the_leaves_over_it():
+    """Viridian Forest's tree08_01 holds trunks and leaf clusters, none joined: one leaf cluster alone stood on every shut cell of Berry Forest,
+    a dark half cone with no trunk."""
+    u = make_zone.UNITS
+    trunk = [(0, 0, 0), (0.5 * u, 0, 0), (0, 5 * u, 0)]
+    leaf = lambda x, y: [(x * u, y * u, 0), ((x + 1) * u, y * u, 0), (x * u, y * u, u)]
+    points = trunk + leaf(-0.2, 4.5) + leaf(-0.3, 0.2) + leaf(20, 1) + leaf(30, 1)      # over the trunk; at its foot; two bushes far off
+    data = b''.join(struct.pack('<3f', *p) for p in points)
+    mesh_ = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data, polys=[dict(material=0, faces=list(range(len(points))))])
+    model = dict(textures=[], materials=[dict(name='leaf', maps=[])], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh_])
+    tree, (mx, mz), low = make_zone.one_tree(model, 'leaf', 'leaf')
+    assert tree['meshes'][0]['polys'][0]['faces'] == [0, 1, 2, 3, 4, 5] and low == 0
+    assert (mx, mz) == (0.25, 0)
+
+
 def test_a_tree_alone_is_cut_where_its_crown_stands():
     """The dress took the first trunk of the map and whatever crown was near it: Route 1's first trunks are its far edge's, whose crown is a
     plain hull."""
@@ -3894,3 +3909,22 @@ def test_the_cell_under_the_computer_is_shut_with_nothing_more_drawn():
 
     zone = {'zone': 'made', 'kind': 'room', 'cells': ['..'], 'heights': [[0, 0]]}
     assert make_zone.made_blocked([{'cell': [1, 0], 'what': 'under the computer'}], zone, Fake(), print) == ([], set())
+
+
+def test_the_machine_the_layers_ask_for_stands_with_what_it_says_of_the_heal(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'healer': [5, 2]}), encoding='utf-8')
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert asked == [('healer', [5, 2])]
+
+    class Pieces:
+        def piece(self, name, parts=None):
+            assert (name, parts) == ('pc_machine.gfbmdl', None)
+            return 'pieces/m.glb', ['textures/m.png'], []
+
+        def heal(self):
+            return {'balls': [1]}
+    rows, files = make_zone.make_things(asked, dict(zone='z'), None, None, None, Pieces(), str(tmp_path), None)
+    assert rows == [dict(model='pieces/m.glb', at=[6.0, 0.0, 2.5], turn=0, scale=[1, 1, 1], heal={'balls': [1]})]
+    assert files == {'pieces/m.glb', 'textures/m.png'}
+

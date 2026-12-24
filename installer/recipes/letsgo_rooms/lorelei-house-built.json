@@ -1,9 +1,0 @@
-{
-  "id": "lorelei-house-built",
-  "areas": [
-    "FourIsland_LoreleisHouse"
-  ],
-  "changes": "LORELEI's house on Four Island is built as a room: her dolls rest on her tables and her bookshelf at a doll's size, as an item ball rests on a table, so nobody stands in her furniture and the room no longer waits",
-  "gains": "LORELEI's house with its own furniture, her dolls on her tables and shelf",
-  "at": "1.0.0"
-}

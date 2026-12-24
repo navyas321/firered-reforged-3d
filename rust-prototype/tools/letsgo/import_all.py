@@ -8,12 +8,12 @@ usage: python tools/letsgo/import_all.py <Let's Go RomFS root> [--only stage.py,
 The RomFS root is the folder that contains bin/archive/ (field, pokemon, chara, background),
 extracted from your own copy of Pokemon: Let's Go, Pikachu! or Eevee! (with its update applied).
 Nothing is downloaded. Writes into rust-prototype/assets/:
-  letsgo/            Pallet Town + Route 1 scenery, kit pieces, the rooms' pieces, battle arenas and sky
+  letsgo/            Pallet Town + Route 1 scenery, kit pieces, battle arenas and sky
   models/            Red, every person and thing of the people table, the Pokemon, slice-models.json
   letsgo_effects/    the move effects' pictures and models and their manifest (import_letsgo_effects.py)
 Then copy those folders into the assets/ folder next to the game exe (see README).
 
-Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
+Order matters: the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
 import importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time
@@ -101,9 +101,7 @@ def run(script, *args, started=None, env=None):
 # The stages in the order they run, and the folder each takes as its second argument: True the scenery's (assets/letsgo),
 # False none (the people and the Pokémon write assets/models themselves), 'effects' the move effects' own (assets/letsgo_effects).
 STAGES = [
-    ('import_letsgo_field.py', True),
     ('import_letsgo_kit.py', True),
-    ('import_letsgo_rooms.py', True),
     ('import_letsgo_battle.py', True),
     ('import_letsgo_spawns.py', True),
     ('import_letsgo_trainers.py', False),
@@ -115,19 +113,15 @@ STAGES = [
 
 
 WORLD_STAGE = 'import_letsgo_world.py'
-# What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
-# scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
-# the kit's pieces. The people and the Pokemon both read and write assets/models/slice-models.json: the Pokemon are made beside the
-# people and only their part of the list waits for the people's (PEOPLE_DONE_ENV), so its entries come out in the order they always had.
-# The rooms, the battle arenas, the spawns and the move effects
-# read the RomFS alone and write files of their own.
+# What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The people list the kit's pieces. The people
+# and the Pokemon both read and write assets/models/slice-models.json: the Pokemon are made beside the people and only their part of the list
+# waits for the people's (PEOPLE_DONE_ENV), so its entries come out in the order they always had.
+# The battle arenas, the spawns and the move effects read the RomFS alone and write files of their own.
 AFTER = {
-    'import_letsgo_kit.py': 'import_letsgo_field.py',
     'import_letsgo_trainers.py': 'import_letsgo_kit.py',
 }
 # Set for the Pokemon stage when the people's runs too: the file that is made when the people stage has written its list.
 PEOPLE_DONE_ENV = 'FR3D_IMPORT_PEOPLE_DONE'
-RELEASED_MARK = os.path.join(HERE, 'work', 'field-released.done')    # made by import_letsgo_field.py in its work folder
 def figure_file(script, arguments):
     """The file in a stage's own assets folder that keeps the most one of its units has held (par.MemoryGate: the next run starts from it
     instead of running its first unit alone), or None for a stage that takes no folder."""
@@ -155,9 +149,7 @@ MODULES = ('numpy', 'lz4', 'texture2ddecoder', 'PIL')
 # ('dir'), a file ('file'), or the first of several files that is there ('any': Pikachu's dump has encount_data_p.bin, Eevee's encount_data_e.bin).
 # A dump that lacks one (a partial copy, another tool's folder layout) stops here with the file named, not later in a stage with a raw traceback.
 READS = {
-    'import_letsgo_field.py': [('dir', 'bin/archive/field')],
     'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
-    'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_battle.py': [('dir', 'bin/archive/background'), ('file', 'bin/battle/data_table/wait_camera.prmb'),
                                 ('dir', 'bin/battle/waza/camera/wait'),
                                 ('dir', 'bin/battle/waza/camera/ball'), ('dir', 'bin/battle/waza/camera/toujou'),
@@ -241,22 +233,12 @@ def main(romfs, only=None):
         sys.exit(EXIT_STOPPED)
 
 
-def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
+def run_together(scripts, arguments, runner=None):
     """The stages at once, each as soon as the stage it needs (AFTER) is made, one thread to a stage. A stage that fails ends the others (and
     their helpers), and its error is raised. The stages' gates share one folder of memory claims (par.CLAIMS_ENV: Setup's when it names one), so each
     takes what the others do not claim at that moment.
-    `runner` (default `run`) starts one stage; `mark` is the file the scenery importer makes when the kit may begin."""
+    `runner` (default `run`) starts one stage."""
     runner = runner or run
-    try:
-        os.remove(mark)
-    except OSError:
-        pass
-    free = par.free_memory()
-    # The scenery step's biggest map needs more than its share of this PC's free memory: say so in plain words and go on (par.memory_note).
-    if 'import_letsgo_field.py' in scripts:
-        note = par.memory_note(free, 1.0)
-        if note:
-            print(note, flush=True)
     finished = {s: threading.Event() for s in scripts}
     processes, failures = [], []
     claims = os.environ.get(par.CLAIMS_ENV, '').strip()
@@ -273,10 +255,8 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         if people_dir and script == 'import_letsgo_pokemon.py':
             env[PEOPLE_DONE_ENV] = os.path.join(people_dir, 'done')
         need = AFTER.get(script)
-        if need in finished:
-            # the kit needs only what the scenery importer makes first: wait for that, or for the whole stage
-            while not finished[need].is_set() and not (script == 'import_letsgo_kit.py' and os.path.exists(mark)) and not failures:
-                finished[need].wait(0.5)
+        while need in finished and not finished[need].is_set() and not failures:
+            finished[need].wait(0.5)
         if failures:
             return
         try:

@@ -1,7 +1,0 @@
-{
-  "id": "the-towers-walls-and-four-made-things",
-  "areas": ["PokemonTower_1F", "PokemonTower_2F", "PokemonTower_3F", "PokemonTower_4F", "PokemonTower_5F", "PokemonTower_6F", "PokemonTower_7F", "SSAnne_B1F_Corridor", "PowerPlant", "CeladonCity_Restaurant"],
-  "changes": "The Pokemon Tower's walls are purple; the S.S. Anne's barrel, the Power Plant's rubble and the Celadon restaurant's counter look as FireRed draws them",
-  "gains": "four rooms closer to FireRed",
-  "at": "1.4.0"
-}

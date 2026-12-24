@@ -118,13 +118,13 @@ def test_the_importers_stages_share_one_claims_folder_and_no_fixed_part_of_the_p
         assert os.path.isdir(env['FR3D_IMPORT_CLAIMS'])
         seen.append(env['FR3D_IMPORT_CLAIMS'])
 
-    scripts = ['import_letsgo_field.py', 'import_letsgo_rooms.py']
-    import_all.run_together(scripts, {s: [] for s in scripts}, runner=runner, mark=str(tmp_path / 'mark'))
+    scripts = ['import_letsgo_field.py', 'import_letsgo_battle.py']
+    import_all.run_together(scripts, {s: [] for s in scripts}, runner=runner)
     assert len(seen) == 2 and seen[0] == seen[1] and not os.path.exists(seen[0])
     # Setup's own folder (Brilliant Diamond beside) is the one used, and left to Setup
     monkeypatch.setenv('FR3D_IMPORT_CLAIMS', str(tmp_path))
     seen.clear()
-    import_all.run_together(scripts, {s: [] for s in scripts}, runner=runner, mark=str(tmp_path / 'mark'))
+    import_all.run_together(scripts, {s: [] for s in scripts}, runner=runner)
     assert seen == [str(tmp_path)] * 2 and tmp_path.is_dir()
 
 

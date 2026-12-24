@@ -68,7 +68,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
-        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Both,
+        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
         (End::Unlisted { .. }, Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Unlisted { .. }, Some(_)) => Verdict::Both,
     }
@@ -188,12 +188,16 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
 #[derive(Debug, PartialEq)]
 enum Line {
     Walk(Cell, u32),
+    /// A walk the recipe means to end against something (`bump up 8`: up to eight steps, as far as the way goes).
+    Bump(Cell, u32),
     Face(Cell),
     A,
     Talk,
     Wait(u32),
     /// An item used, as the BAG's USE uses it (`use ITEM_SUPER_ROD`).
     Use(String),
+    /// An item the game must refuse here (`refused ITEM_BICYCLE`: nobody gets off on the Cycling Road).
+    Refused(String),
     Save,
 }
 
@@ -216,9 +220,9 @@ fn run_frame(app: &mut App, press: bool) {
     frame(app, press);
     // (surf_field.rs `drive` is not in the rig: STRENGTH and the surfer are kept by the game's own rule, and the people of the room move a
     // boulder that was pushed, as it does)
-    let world = app.world().resource::<Simulation>().world.clone();
     app.world_mut().resource_scope::<Session, _>(|app_world, session| {
-        firered_native_prototype::surf::keep(&mut app_world.resource_mut::<Simulation>().game, &world, &session.data, &session.state, &|_| true);
+        let sim = &mut *app_world.resource_mut::<Simulation>();
+        firered_native_prototype::surf::keep(&mut sim.game, &sim.world, &session.data, &session.state, &|_| true);
     });
     let pushed = app.world_mut().resource_mut::<Simulation>().game.pending_push.take();
     if let Some((at, way)) = pushed {
@@ -245,7 +249,7 @@ fn said(app: &App) -> Option<&str> {
 /// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
 fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
     let mut game = Game::new_game(&on.world, &on.intro);
-    let session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
+    let mut session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
         Ok(session) => session,
         Err(e) => return Err(End::NotJudged(format!("the state does not load: {e}"))),
     };
@@ -253,6 +257,17 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     // (an arrival stands in its doorway, which is no floor)
     if game.surf.is_none() && !map.terrain_walkable(game.position) && !map.warps.iter().any(|w| w.at == game.position) {
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
+    }
+    // (an egg waiting at the Day Care, check C04: the party's first two are left there and the egg's number drawn, as the game keeps it)
+    if egg_waits(spec) {
+        let data = &session.data;
+        for _ in 0..2 {
+            if let Err(e) = firered_native_prototype::breeding::store(data, &mut session.state, 0) {
+                return Err(End::NotJudged(format!("the Day Care does not take them: {e}")));
+            }
+        }
+        session.state.day_care.offspring = 0x1234;
+        session.state.events.flag_set(firered_native_prototype::breeding::FLAG_PENDING_DAYCARE_EGG);
     }
     // The rig's own app with the scene's world, game and state in it.
     let (mut app, dir) = rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]);
@@ -269,6 +284,13 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     Ok((app, dir))
 }
 
+/// The scene `spec` names (its list, then #its id) asks for an egg waiting at the Day Care (`"egg_waiting": true`).
+fn egg_waits(spec: &str) -> bool {
+    let Some((path, id)) = spec.split_once('#') else { return false };
+    let list: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    list["scenes"][id]["egg_waiting"].as_bool() == Some(true)
+}
+
 fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
     let e = &app.world().resource::<Session>().state.events;
     (e.flags.clone(), e.vars.clone())
@@ -281,6 +303,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    // A scene that pushes a boulder starts with STRENGTH already used (the recipe's badges and moves let the player; the question
+    // at the boulder is not this scene).
+    if about.contains("push the boulder") {
+        app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    }
     let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
@@ -351,10 +378,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             let data = app.world().resource::<Field>().actor_data.maps.get(&at);
             (game.position, line && data.is_some_and(|m| !matches!(m.coord_at(ahead, game.elevation, state), Ok(None))))
         };
-        let world = app.world().resource::<Simulation>().world.clone();
         for _ in 0..64 {
             let input = if talk { Input { direction: None, run: false, interact: true } } else { Input { direction: Some(facing), run: false, interact: false } };
-            app.world_mut().resource_mut::<Simulation>().game.tick(&world, input);
+            tick(&mut app, input);
             run_frame(&mut app, false);
             let game = &app.world().resource::<Simulation>().game;
             let on_box = boxed && game.position == from.offset(facing) && game.motion.is_none() && game.map == at;
@@ -420,12 +446,22 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let press = asked.is_none() && n % 4 == 0 && (screen || waits_for_a_message(&app) || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
         if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
-            speakers.insert(tag.clone());
+            if speakers.insert(tag.clone()) {
+                println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
+            }
+        }
+        // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
+        if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
+            tick(&mut app, Input { direction: None, run: false, interact: true });
+        }
+        // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
+        if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
+            app.world_mut().resource_mut::<super::super::team_screen::Team>().open = false;
+            super::super::team_screen::answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &super::super::team_screen::Effect::Cancelled);
         }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
-            let world = app.world().resource::<Simulation>().world.clone();
-            app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction: None, run: false, interact: false });
+            tick(&mut app, Input { direction: None, run: false, interact: false });
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
@@ -440,6 +476,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
                 let there = sim.world.map(map);
                 let person = field.actors.actors.iter().find(|a| a.present && a.at == ahead).map_or("nobody", |a| a.object.script.as_str());
+                // (what the files cannot show of it: the heights, the step box ahead, the line's own cell to step from, who stands near)
+                let state = &app.world().resource::<Session>().state;
+                let elevation = sim.game.elevation;
+                let data = field.actor_data.maps.get(map.as_str());
+                let boxed = data.map(|m| match m.coord_at(ahead, elevation, state) { Ok(Some(_)) => "one in force", Ok(None) => "none in force", Err(_) => "one the game cannot run" });
+                let line = field.line_map(map).map(|m| m.line_step(*from, *way, elevation, state, &|c| there.terrain_walkable(c)).map_err(|e| e.to_string()));
+                let near: Vec<String> = field.actors.actors.iter().filter(|a| a.present && (a.at.0 - from.0).abs() + (a.at.1 - from.1).abs() <= 3)
+                    .map(|a| format!("{}@{},{}{}", a.object.script, a.at.0, a.at.1, if a.visible { "" } else { " unseen" })).collect();
+                println!("PROOF NOTHING {spec} | heights player {elevation}, from {}, ahead {} | step box ahead: {boxed:?} | line: {line:?} | near: {near:?}", there.elevation(*from), there.elevation(ahead));
                 return End::Failed(format!("nothing started ({map} {},{} facing {},{}; ahead {}, {person}; ended {},{})", from.0, from.1, way.0, way.1,
                     if there.terrain_walkable(ahead) { "floor" } else { "no floor" }, sim.game.position.0, sim.game.position.1));
             }
@@ -486,7 +531,10 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
     let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
-    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next());
+    // (a person with no floor beside them stands behind a counter: two cells off, the counter between)
+    let across = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - 2 * d.0, there.1 - 2 * d.1), d))
+        .filter(|(c, d)| free(*c) && !map.terrain_walkable(Cell(there.0 - d.0, there.1 - d.1)));
+    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next()).or_else(|| across().next());
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -504,7 +552,8 @@ fn steps_are_judged(world: &World) -> bool {
 fn go_to_the_sign(app: &mut App, name: &str) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let map = sim.world.map(&sim.game.map);
-    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)) else { return };
+    // (a machine two cells wide has a sign for each half: CinnabarIsland_Gym_EventScript_Quiz2Left)
+    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)).or_else(|| map.signs.iter().find(|s| s.script.ends_with(&format!("{name}Left")))) else { return };
     let asked = match sign.facing.as_deref() {
         Some("north") => vec![Cell(0, -1)],
         Some("south") => vec![Cell(0, 1)],
@@ -512,7 +561,9 @@ fn go_to_the_sign(app: &mut App, name: &str) {
         Some("east") => vec![Cell(1, 0)],
         _ => vec![Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)],
     };
-    let found = asked.into_iter().map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
+    // (where a made room has no floor on the side FireRed asks, the player stands on another: the game presses a sign from any side)
+    let any = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
+    let found = asked.into_iter().chain(any).map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -579,7 +630,7 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
             line += &format!(" | {d}");
         }
     }
-    if verdict == Verdict::Both && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
+    if verdict == Verdict::Played && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
         line += " | the list's cell is old: FireRed's run moves them the same way";
     }
     line
@@ -650,8 +701,12 @@ fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &st
     scenes.iter().filter(|(id, _)| only.is_none_or(|o| o.contains(*id))).map(|(id, recipe)| {
         let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
         // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
+        println!("PROOF RUN made {spec}"); // (the WALK lines below are this run's)
         let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
-        let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| tried(&spec, about, &[], g));
+        let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| {
+            println!("PROOF RUN firered {spec}");
+            tried(&spec, about, &[], g)
+        });
         let v = verdict(&on_made, beside.as_ref());
         let said = line(id, v, &on_made, beside.as_ref());
         println!("{said}");
@@ -709,10 +764,12 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
-    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old.
+    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
+    // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.
     let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
     let unlisted = End::Unlisted { why: "x".into(), who: vec![5], did: moved(5, (0, 0)) };
-    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Both);
+    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Played);
+    assert!(line("s", Verdict::Played, &unlisted, Some(&End::Ran(moved(5, (0, 0))))).ends_with("moves them the same way"));
     assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (2, 0))))), Verdict::GameFault);
     assert_eq!(verdict(&unlisted, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&unlisted, None), Verdict::GameFault);
@@ -835,6 +892,9 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
     assert!(matches!(talked, End::Ran(_)), "{talked:?}");
     // The man stands in the way: a walk into him is told.
     let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
+    // Meant as far as the way goes, the same walk ends there and the script goes on.
+    let bumped = walk(&spec, &bot_lines(&format!("bump {toward} 2\nwait 1\n")).unwrap(), &on);
+    assert!(matches!(bumped, End::Ran(_)), "{bumped:?}");
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
 }
@@ -856,11 +916,13 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             None | Some("capture" | "log" | "camera") => continue,
             Some("end") => break,
             Some("walk") => Line::Walk(way(words.get(1))?, count(words.get(2))?),
+            Some("bump") => Line::Bump(way(words.get(1))?, count(words.get(2))?),
             Some("face") => Line::Face(way(words.get(1))?),
             Some("a") => Line::A,
             Some("talk") => Line::Talk,
             Some("wait") => Line::Wait(count(words.get(1))?),
             Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
+            Some("refused") => Line::Refused(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
             Some("save") => Line::Save,
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
@@ -868,13 +930,19 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
     Ok(lines)
 }
 
+/// The game's tick on the rig's own world. The world is borrowed, never copied: a copy of its 400 maps each frame made a run of
+/// every scene several times slower.
+fn tick(app: &mut App, input: Input) {
+    let sim = &mut *app.world_mut().resource_mut::<Simulation>();
+    sim.game.tick(&sim.world, input);
+}
+
 /// One tick of the player and one frame of the field; a battle that is open is won.
 fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     if battle_on(app) {
         end_battle(app, 0);
     }
-    let world = app.world().resource::<Simulation>().world.clone();
-    app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction, run: false, interact });
+    tick(app, Input { direction, run: false, interact });
     run_frame(app, press);
 }
 
@@ -926,7 +994,8 @@ fn used(app: &mut App, item: &str) -> Result<(), String> {
     }
     let mut game = sim.game.clone();
     // (the model catalogue, which says how fast a mount goes, is not in the rig: the BICYCLE is one of them)
-    crate::ride_field::answer(&mut game, &sim.world, &party, &session.data, &|_| Some(1.), crate::ride_field::Ask::Bicycle, "refused".into());
+    let on_road = session.state.events.flag_get(firered_native_prototype::riding::FLAG_SYS_ON_CYCLING_ROAD);
+    crate::ride_field::answer_on_road(&mut game, &sim.world, &party, &session.data, &|_| Some(1.), crate::ride_field::Ask::Bicycle, "refused".into(), on_road);
     if game.dialogue.is_some() || game.mount.is_some() == sim.game.mount.is_some() {
         return Err(format!("the BICYCLE is refused at {place}"));
     }
@@ -957,7 +1026,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     settled(&mut app);
     for (number, line) in lines.iter().enumerate() {
         match *line {
-            Line::Walk(way, steps) => {
+            Line::Walk(way, steps) | Line::Bump(way, steps) => {
                 for _ in 0..steps {
                     let from = place(&app);
                     // (the QA bot's own patience, story_bot.rs: a boulder pushed stands him still while it rolls)
@@ -974,6 +1043,9 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         break;
                     }
                     if !moved {
+                        if matches!(line, Line::Bump(..)) {
+                            break;
+                        }
                         let at = place(&app);
                         return End::Failed(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
                     }
@@ -987,6 +1059,11 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Refused(ref item) => {
+                if used(&mut app, item).is_ok() {
+                    return End::Failed(format!("line {}: {item} was not refused", number + 1));
+                }
+            }
             Line::Use(ref item) => {
                 if let Err(why) = used(&mut app, item) {
                     return End::Failed(format!("line {}: {why}", number + 1));
@@ -1324,6 +1401,25 @@ fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
         let _ = std::fs::remove_file(list);
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The owner's checks as scenes: C04, the Day Care man hands over a waiting egg; C19, on the Cycling Road nobody gets off the BICYCLE.
+#[test]
+fn the_owner_s_egg_and_cycling_road_checks_are_scenes() {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-owner-checks-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {
+        "c04-egg": {"about": "four_island: DaycareMan (press A)", "egg_waiting": true, "starter": "CHARMANDER",
+            "party": [{"species": "SPECIES_DITTO", "level": 30}, {"species": "SPECIES_PIDGEY", "level": 30}, {"species": "SPECIES_CHARIZARD", "level": 70}],
+            "place": {"map": "four_island", "cell": [16, 14], "facing": [0, -1]}, "steps": [{"beat": "C04", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]]}]},
+        "c19-cycling-road": {"about": "the Cycling Road", "starter": "CHARMANDER", "party": [{"species": "SPECIES_CHARIZARD", "level": 70}],
+            "place": {"map": "route17", "cell": [12, 20], "facing": [0, 1]},
+            "steps": [{"beat": "C19", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_ON_CYCLING_ROAD", "0x830"]], "items": [["ITEM_BICYCLE", 1]]}]}}}"#).unwrap();
+    let on = ground(None);
+    let egg = play(&format!("{}#c04-egg", list.display()), "four_island: DaycareMan (press A)", &[], &on);
+    let road = walk(&format!("{}#c19-cycling-road", list.display()), &bot_lines("use ITEM_BICYCLE\nwalk down 3\nrefused ITEM_BICYCLE\nwalk up 2\n").unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(egg, End::Ran(_)), "C04: {egg:?}");
+    assert!(matches!(road, End::Ran(_)), "C19: {road:?}");
 }
 
 /// A talk with a thing on the wall (a statue, a computer): the player stands before it, facing it as FireRed asks.

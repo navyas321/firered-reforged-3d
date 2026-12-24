@@ -867,7 +867,9 @@ mod tests {
             let mut turned_true_at = None;
             // Before the place is built at all (the frame the player arrives, before any system has run) the signal is not true for it.
             assert!(!app.world().resource::<SceneryLoaded>().is(&map), "{what} {map}: true before the place is built");
-            for frame in 0..4000 {
+            // (until the scenery is there, however long a loaded PC takes to read it: the minutes only stop a hang)
+            let started = std::time::Instant::now();
+            for frame in (0u64..).take_while(|_| started.elapsed() < std::time::Duration::from_secs(180)) {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 app.update();
                 let w = app.world_mut();
@@ -909,6 +911,13 @@ mod tests {
                 app.update();
             }
         };
+        let until = |app: &mut App, done: &dyn Fn(&mut App) -> bool| {
+            let started = std::time::Instant::now();
+            while !done(app) && started.elapsed() < std::time::Duration::from_secs(180) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
+        };
         assert!(app.world().resource::<Simulation>().went_through, "the warp left the way through to be taken up");
         settle(&mut app);
         assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while the fade has not taken the way through up: {:?}", app.world().resource::<SceneryLoaded>().waiting);
@@ -927,6 +936,7 @@ mod tests {
         assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while a pipeline is compiling: {:?}", app.world().resource::<SceneryLoaded>().waiting);
         app.world_mut().insert_resource(title_gate::PipelinesIdle(true));
         settle(&mut app);
+        until(&mut app, &|app| app.world().resource::<SceneryLoaded>().is(route));
         assert!(app.world().resource::<SceneryLoaded>().is(route), "never true after the way through: {:?}", app.world().resource::<SceneryLoaded>().waiting);
         // An asset that is on its way keeps it false: a handle the server was asked for and has not given yet is waited for, one it has given, one that
         // failed and one made by hand are not.
@@ -937,7 +947,9 @@ mod tests {
         assert!(!in_flight(images, &server, &Handle::default()), "a handle never asked for is not waited for");
         let made = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &made), "a picture made by hand is there");
+        until(&mut app, &|app| !in_flight(app.world().resource::<Assets<Image>>(), &server, &asked));
         settle(&mut app);
+        until(&mut app, &|app| app.world().resource::<SceneryLoaded>().is(route));
         assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &asked), "a picture that failed to load (no reader here) is not waited for for ever");
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }

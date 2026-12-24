@@ -63,6 +63,23 @@ def test_the_world_is_marked_whole_only_when_the_run_went_through(tmp_path):
     assert not os.path.exists(mark)
 
 
+def test_no_layer_of_an_earlier_build_is_left_in_a_world_made_again(tmp_path):
+    """An update keeps the world folder: Route 16's gate kept the layer of the Let's Go room it was laid on before, both claimed the place
+    and the old one won. Every layer is written anew by the two layer steps, so none is kept."""
+    out = game(tmp_path)
+    old = os.path.join(out, 'world', 'layers', 'r016g0101.json')
+    os.makedirs(os.path.dirname(old))
+    open(old, 'w').close()
+    steps = list(fakes([]))
+
+    def lay(world, data):
+        assert not os.path.exists(old), 'gone before the layers are laid'
+        return 'laid'
+    steps[1] = lay
+    stage.make('romfs', out, say=lambda line: None, steps=tuple(steps))
+    assert not os.path.exists(old)
+
+
 def test_a_zone_refused_is_named_as_setup_names_a_stopped_map(tmp_path):
     said = []
     lines = ['world: b refused: ValueError: no floor', 'world: c made (1 files, 0 objects placed)']

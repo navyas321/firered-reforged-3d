@@ -41,3 +41,13 @@ def test_a_cell_already_shut_or_needed_is_left_alone():
     assert centre.under(PC, {(12, 5), (13, 5), (13, 4), (13, 3)}, (), ()) is None, "the only way on"
     assert centre.under(PC, walked, (), [(13, 4)]) is None, "a thing one talks to"
     assert centre.under(PC, {(12, 5), (13, 5), (13, 4)}, (), [(14, 4)]) is None, "the only side a thing is faced from"
+
+
+def test_a_nurse_with_no_machine_of_let_s_go_has_one_stood_at_the_two_cells_on_her_left():
+    """One Island's Center and the Trainer Tower's lobby: FireRed's nurse turns left to the machine."""
+    place, spots = {"npcs": [NURSE]}, zone()["spots"]
+    assert centre.healer(place, spots, {"npc:1": (7, 2)}, {(x, 4) for x in range(3, 9)}) == [5, 2]
+    assert centre.healer(place, spots + [{"kind": "object", "model": "pc_machine.gfbmdl", "cell": (6, 1)}], {"npc:1": (7, 2)}, set()) is None
+    assert centre.healer({"npcs": []}, spots, {}, set()) is None
+    assert centre.healer(place, spots, {"npc:1": (7, 2)}, {(5, 2)}) is None, "nothing stands on a cell one walks"
+
