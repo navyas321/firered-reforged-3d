@@ -35,8 +35,10 @@ class ScriptSongs(unittest.TestCase):
                          f'songs scripts ask for that no file is rendered for, and are not named in NOT_RENDERED_YET: {missing}')
 
     def test_the_songs_the_game_reaches_without_a_script_are_rendered_too(self):
-        """AUDIO-CENSUS rule 2: every song FireRed can reach is rendered: the title (278), the Hall of Fame (286), DEOXYS's battle (339) and the Sevault Canyon school (267)."""
-        for n, why in ((267, 'MUS_SCHOOL'), (278, 'MUS_TITLE'), (286, 'MUS_HALL_OF_FAME'), (339, 'MUS_VS_DEOXYS')):
+        """AUDIO-CENSUS rule 2: every song FireRed can reach is rendered: the title (278), the Hall of Fame (286), DEOXYS's battle (339) and the Sevault Canyon school (267),
+        and the intro film's two (277, 321)."""
+        for n, why in ((267, 'MUS_SCHOOL'), (278, 'MUS_TITLE'), (286, 'MUS_HALL_OF_FAME'), (339, 'MUS_VS_DEOXYS'),
+                       (277, 'MUS_INTRO_FIGHT'), (321, 'MUS_GAME_FREAK')):
             self.assertIn(n, self.rendered, f'{why} ({n}) is not rendered by import_music.py')
 
     def test_a_song_of_a_walked_map_is_always_rendered(self):

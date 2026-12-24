@@ -112,6 +112,8 @@ pub(super) struct Character {
     hit_at: Option<f32>,
     /// The last clip asking of a made move that was taken up (`Player::made_clip`).
     clip_seen: u32,
+    /// The last run of a made move that was taken up (`Player::made_run`).
+    run_seen: u32,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
@@ -3933,12 +3935,18 @@ pub(super) fn update(
                         root.acting = false;
                     }
                 }
+                let (run, secs) = director.player.made_run[i];
+                if directed && run != root.run_seen {
+                    root.run_seen = run;
+                    root.action = Some((2, now + secs));
+                    root.acting = false;
+                }
                 if directed && director.player.gone[i] && !root.acting {
                     root.action = None;
                 }
                 // The follower walking in to its place at a battle's start: its walking clip plays (no ball).
-                if directed && director.player.walking[i] && !root.acting {
-                    root.action = Some((1, now + 0.2));
+                if let Some(clip) = slide_clip(director.player.walking[i], director.player.running[i]).filter(|_| directed && !root.acting) {
+                    root.action = Some((clip, now + 0.2));
                 }
                 // A new Pokemon on this side stands up again.
                 if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
@@ -4646,7 +4654,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, run_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -6300,4 +6308,17 @@ pub(crate) mod mesh_handover_tests {
         assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
     }
 
+}
+
+/// The clip a battle's Pokemon moves to its place with: running (the intro film's two sliding in), or walking (the follower at a start).
+pub(super) fn slide_clip(walking: bool, running: bool) -> Option<usize> {
+    if running { Some(2) } else { walking.then_some(1) }
+}
+
+#[cfg(test)]
+mod film_run_tests {
+    #[test]
+    fn a_pokemon_that_slides_in_at_a_run_plays_its_run() {
+        assert_eq!((super::slide_clip(false, true), super::slide_clip(true, false), super::slide_clip(false, false)), (Some(2), Some(1), None));
+    }
 }
