@@ -11,14 +11,14 @@
 // - honours the importer's alpha-test threshold (`discard`);
 // - draws the sky dome unlit (still through post-lighting processing);
 // - with Settings H (F_ON) adds the material's own rim colour and the overall gain (`tune`);
-// - with `--char-shading letsgo` (hidden, off by default: the owner kept the classic look, D-48),
-//   people and Pokemon (KIND_CHAR) are shaded the Let's Go way instead of with PBR (BL-2946): the lit side is the colour texture, the shaded side the shadow-colour
+// - people are shaded the Let's Go way (letsgo_material::char_flags), and with `--char-shading letsgo` (hidden) Pokemon too,
+//   instead of with PBR (BL-2946): the lit side is the colour texture, the shaded side the shadow-colour
 //   texture (t1), the back the shadow colour times the material's deep-shadow colour, blended by the
 //   material's light table (t3) at the sun's angle and shadow. A material without a shadow-colour
 //   texture (people) gets one derived from its colour: darker and more saturated, by the median
 //   relation of Let's Go's own shadow textures to their colour textures. The rim is the surface's own
 //   colour times the material's rim colour, never plain white.
-// - with `--char-shading classic-colour` (hidden, off by default, BL-2954 / D-49), people and Pokemon
+// - by default (BL-2954 / D-49) Pokemon
 //   keep the classic lighting's brightness at every pixel, so shadows fall exactly as in classic, but
 //   take their colour from their own texture: on the lit side its hue and saturation, on the shaded side
 //   the same hue with the saturation raised as Let's Go's own shadow textures raise it; the rim keeps
@@ -41,6 +41,8 @@
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::PbrInput,
+    pbr_types,
+    pbr_bindings,
     mesh_view_bindings as view_bindings,
     mesh_view_bindings::globals,
     mesh_view_types,
@@ -71,6 +73,7 @@ struct LgParams {
     stripe_edge: vec4<f32>,
     stripe_middle: vec4<f32>,
     gleam: vec4<f32>, // rgb: the highlight's colour (lightColor); w: its strength; 0 none (make_zone `gleam`)
+    mip_bias: f32, // Let's Go's MipMapBias of the material; 0 none (make_zone `mip_bias`)
 }
 
 // TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
@@ -339,7 +342,7 @@ fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSample(t1_tex, t1_smp, uv).rgb;
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -462,9 +465,9 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     var mask = 0.0;
 #ifdef VERTEX_UVS_A
     if (lg.kind == KIND_CLIFF && (lg.flags & F_T3) != 0u) {
-        mask = srgb_encode(textureSample(t3_tex, t3_smp, in.uv).rgb).r;
+        mask = srgb_encode(textureSampleBias(t3_tex, t3_smp, in.uv, lg.mip_bias).rgb).r;
     } else if (lg.kind == 0u && (lg.flags & F_T5) != 0u) {
-        mask = srgb_encode(textureSample(t5_tex, t5_smp, in.uv).rgb).r;
+        mask = srgb_encode(textureSampleBias(t5_tex, t5_smp, in.uv, lg.mip_bias).rgb).r;
     }
 #endif
     let l = char_light(pbr_input);
@@ -474,11 +477,17 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
 // direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
-// object_shading with a flat ramp; the light ramp these name is not drawn here.
+// object_shading with a flat ramp. A rock or a cliff that names a light ramp has it in slot 2 and its light colour in `deep` (black where
+// there is none), added where the ramp says: on faces turned almost straight at the light.
 fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
-    return col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open) * (l.full / lg.light_ref);
+    var high = 0.0;
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u) {
+        high = srgb_encode(textureSampleLevel(t2_tex, t2_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open);
+    return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
@@ -491,7 +500,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSample(t1_tex, t1_smp, uv).rgb;
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -540,23 +549,24 @@ fn own_water_colour(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     var n1 = 0.0;
     var n2 = 0.0;
     if ((lg.flags & F_T0) != 0u) {
-        n1 = textureSample(t0_tex, t0_smp, uv + s1 * t).r;
+        n1 = textureSampleBias(t0_tex, t0_smp, uv + s1 * t, lg.mip_bias).r;
     }
     if ((lg.flags & F_T1) != 0u) {
-        n2 = textureSample(t1_tex, t1_smp, uv + s2 * t).r;
+        n2 = textureSampleBias(t1_tex, t1_smp, uv + s2 * t, lg.mip_bias).r;
     }
     var col = mix(lg.deep.rgb, lg.base.rgb, n1) + vec3<f32>(n1 * lg.scroll_b.z + n2 * lg.scroll_b.w);
     if ((lg.flags & F_T2) != 0u) {
-        let crest = textureSample(t2_tex, t2_smp, uv + s1 * t).r * textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t).r;
+        // The second read at twice the repeat: at one place the two are the net itself, thick lines in large cells; apart, short flecks. A reading.
+        let crest = textureSampleBias(t2_tex, t2_smp, uv + s1 * t, lg.mip_bias).r * textureSampleBias(t2_tex, t2_smp, uv * 2.0 + lg.scroll_b.xy * t, lg.mip_bias).r;
         col = col + lg.rim_color.rgb * smoothstep(lg.rim.x, lg.rim.y, crest) * lg.rim.z;
     }
     if ((lg.flags & F_T3) != 0u) {
         var push = vec2<f32>(0.0);
         if ((lg.flags & F_T4) != 0u) {
-            push = (textureSample(t4_tex, t4_smp, uv + s1 * t).xy * 2.0 - 1.0) * 0.05;
+            push = (textureSampleBias(t4_tex, t4_smp, uv + s1 * t, lg.mip_bias).xy * 2.0 - 1.0) * 0.05;
         }
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        col = mix(col, textureSample(t3_tex, t3_smp, uv + push).rgb, 0.5 * (1.0 - ndv));
+        col = mix(col, textureSampleBias(t3_tex, t3_smp, uv + push, lg.mip_bias).rgb, 0.5 * (1.0 - ndv));
     }
     var vc = vec4<f32>(1.0);
 #ifdef VERTEX_COLORS
@@ -583,10 +593,10 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     var a = 0.5;
     var b = 0.5;
     if ((lg.flags & F_T0) != 0u) {
-        a = textureSample(t0_tex, t0_smp, uv + s1 * t).r;
+        a = textureSampleBias(t0_tex, t0_smp, uv + s1 * t, lg.mip_bias).r;
     }
     if ((lg.flags & F_T1) != 0u) {
-        b = textureSample(t1_tex, t1_smp, uv * 1.7 + s2 * t).r;
+        b = textureSampleBias(t1_tex, t1_smp, uv * 1.7 + s2 * t, lg.mip_bias).r;
     }
     let w = clamp(0.5 * (a + b), 0.0, 1.0);
     var vc = vec4<f32>(1.0);
@@ -621,7 +631,7 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     }
     (*pbr_input).material.base_color = vec4<f32>(col, alpha);
     if ((lg.flags & F_T4) != 0u) {
-        let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;
+        let n = textureSampleBias(t4_tex, t4_smp, uv * 2.0 + s1 * t, lg.mip_bias).xy * 2.0 - 1.0;
         let nb = vec2<f32>(b1 - b2, b1 + b2) * 0.12 * calm;
         (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(n.x * 0.16 * calm + nb.x, 0.0, n.y * 0.16 * calm + nb.y));
     } else {
@@ -639,8 +649,8 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
         let t = globals.time * BAND_RATE;
-        let a1 = textureSample(t0_tex, t0_smp, in.uv + lg.scroll_b.xy * t).a;
-        let a2 = textureSample(t0_tex, t0_smp, in.uv + lg.scroll_b.zw * t).a;
+        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy * t, lg.mip_bias).a;
+        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw * t, lg.mip_bias).a;
         var va = 1.0;
 #ifdef VERTEX_COLORS
         va = in.color.a;
@@ -660,15 +670,15 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
     let t = globals.time;
     var mask = 1.0;
     if ((lg.flags & F_T2) != 0u) {
-        mask = smoothstep(0.1, 0.9, textureSample(t2_tex, t2_smp, uv).r);
+        mask = smoothstep(0.1, 0.9, textureSampleBias(t2_tex, t2_smp, uv, lg.mip_bias).r);
     }
     var a = 0.6;
     var b = 0.6;
     if ((lg.flags & F_T4) != 0u) {
-        a = textureSample(t4_tex, t4_smp, uv * lg.scroll_a.xy + GAS_SPEED_A * t).r;
+        a = textureSampleBias(t4_tex, t4_smp, uv * lg.scroll_a.xy + GAS_SPEED_A * t, lg.mip_bias).r;
     }
     if ((lg.flags & F_T5) != 0u) {
-        b = textureSample(t5_tex, t5_smp, uv * lg.scroll_a.zw + GAS_SPEED_B * t).r;
+        b = textureSampleBias(t5_tex, t5_smp, uv * lg.scroll_a.zw + GAS_SPEED_B * t, lg.mip_bias).r;
     }
     let smoke = saturate(0.5 * (a + b));
     let first = mix(lg.base.rgb, lg.deep.rgb, a);
@@ -697,10 +707,10 @@ fn fire(in: VertexOutput) -> vec4<f32> {
     if ((lg.flags & F_T4) != 0u) {
         // A masked flame: the mesh is Let's Go's FireMask mesh. Its own UV reads the two mask pictures (sliding by scroll_b); the core's pictures are
         // read at the second UV set, the core shell's UV carried onto the mask by the importer, scaled by the core's own scales (scroll_a).
-        let m0 = textureSample(t4_tex, t4_smp, uv + lg.scroll_b.xy * t).r;
+        let m0 = textureSampleBias(t4_tex, t4_smp, uv + lg.scroll_b.xy * t, lg.mip_bias).r;
         var m1 = 1.0;
         if ((lg.flags & F_T5) != 0u) {
-            m1 = textureSample(t5_tex, t5_smp, uv + lg.scroll_b.zw * t).r;
+            m1 = textureSampleBias(t5_tex, t5_smp, uv + lg.scroll_b.zw * t, lg.mip_bias).r;
         }
         if (max(m0, m1) < FLAME_CUT) {
             discard;
@@ -708,21 +718,21 @@ fn fire(in: VertexOutput) -> vec4<f32> {
 #ifdef VERTEX_UVS_B
         cuv = in.uv_b;
 #endif
-        let ha = textureSample(t0_tex, t0_smp, cuv * lg.scroll_a.xy + FIRE_SPEED_A * t).r;
-        let hb = textureSample(t1_tex, t1_smp, cuv * lg.scroll_a.zw + FIRE_SPEED_B * t).r;
+        let ha = textureSampleBias(t0_tex, t0_smp, cuv * lg.scroll_a.xy + FIRE_SPEED_A * t, lg.mip_bias).r;
+        let hb = textureSampleBias(t1_tex, t1_smp, cuv * lg.scroll_a.zw + FIRE_SPEED_B * t, lg.mip_bias).r;
         return vec4<f32>(mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (ha + hb))) * lg.light_ref, 1.0);
     }
     var a = 0.5;
     var b = 0.5;
     var shape = 1.0;
     if ((lg.flags & F_T0) != 0u) {
-        a = textureSample(t0_tex, t0_smp, uv + FIRE_SPEED_A * t).r;
+        a = textureSampleBias(t0_tex, t0_smp, uv + FIRE_SPEED_A * t, lg.mip_bias).r;
     }
     if ((lg.flags & F_T1) != 0u) {
-        b = textureSample(t1_tex, t1_smp, uv + FIRE_SPEED_B * t).r;
+        b = textureSampleBias(t1_tex, t1_smp, uv + FIRE_SPEED_B * t, lg.mip_bias).r;
     }
     if ((lg.flags & F_T2) != 0u) {
-        shape = textureSample(t2_tex, t2_smp, uv).r;
+        shape = textureSampleBias(t2_tex, t2_smp, uv, lg.mip_bias).r;
     }
     let col = mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (a + b)));
     return vec4<f32>(col * lg.light_ref, saturate(shape));
@@ -741,7 +751,7 @@ fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
     let p = in.world_position.xyz;
     let s = vec3<f32>(0.05 * p.x, 0.1 * p.y + 0.001, 0.05 * p.z);
     let uv = vec2<f32>(1.0 + dot(s, right), 1.0 - dot(s, cross(travel, right)));
-    let cloud = srgb_encode(textureSample(cloud_tex, cloud_smp, uv).rgb).r;
+    let cloud = srgb_encode(textureSampleBias(cloud_tex, cloud_smp, uv, lg.mip_bias).rgb).r;
     let l = char_light(pbr_input);
     let sky = dot(view_bindings::lights.ambient_color.rgb, LUMA) * view_bindings::view.exposure / max(dot(l.full, LUMA), 1e-6);
     return (sky + (1.0 - sky) * min(l.open, cloud)) / max(sky + (1.0 - sky) * l.open, 1e-4);
@@ -750,10 +760,25 @@ fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // Let's Go's materials name how much sharper their pictures are read (MipMapBias): the first picture again, at that level.
+#ifndef PREPASS_PIPELINE
+#ifndef BINDLESS
+#ifdef VERTEX_UVS_A
+    if (lg.mip_bias != 0.0 && (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u) {
+        var tint = pbr_bindings::material.base_color;
+#ifdef VERTEX_COLORS
+        tint *= in.color;
+#endif
+        let at = (pbr_bindings::material.uv_transform * vec3<f32>(in.uv, 1.0)).xy;
+        pbr_input.material.base_color = tint * textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, at, view_bindings::view.mip_bias + lg.mip_bias);
+    }
+#endif
+#endif
+#endif
 #ifdef VERTEX_UVS_B
     // An object's second picture (a wall's trim) multiplies its first, as strongly as its alpha says, on the second coordinates from the picture's bottom.
     if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
-        let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
+        let over = textureSampleBias(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias);
         var laid = pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), over.rgb, over.a);
         // A picture of light on black (white.w below zero) is added instead: a gate house's window light, the Mansion carpet's glow.
         if (lg.white.w < -0.5) {
@@ -780,12 +805,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             at = in.uv_b;
         }
 #endif
-        let n = srgb_encode(textureSample(t4_tex, t4_smp, at).rgb).r;
+        let n = srgb_encode(textureSampleBias(t4_tex, t4_smp, at, lg.mip_bias).rgb).r;
         var second: vec3<f32>;
         if (lg.white.w > 1.5 && lg.white.w < 2.5) {
-            second = textureSample(t3_tex, t3_smp, in.uv).rgb;
+            second = textureSampleBias(t3_tex, t3_smp, in.uv, lg.mip_bias).rgb;
         } else {
-            second = textureSample(t1_tex, t1_smp, in.uv).rgb;
+            second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;
         }
         // The first ground is already times the vertex colours; a cliff's top and a battle floor darken by them, so the second is too.
 #ifdef VERTEX_COLORS
@@ -800,13 +825,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A cliff's edge band, a layer of its own (make_zone: `edge`; letsgo_material::edge_says): the ground times BorderTex (slot 5), seen as
     // far as that picture's alpha says. That it is a fringe laid over the edge is our reading.
     if (lg.deep.w > 1.5) {
-        let band = textureSample(t5_tex, t5_smp, in.uv_b);
+        let band = textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias);
         pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * band.rgb, band.a);
     }
     // 2.0.0: Let's Go's object materials lay a second picture over the first by its own alpha, at the second coordinates, counted from the picture's
     // bottom as the first is (white.w 3; make_zone `mix`: the Center counter's gold ball).
     if (lg.kind == 0u && lg.white.w > 2.5) {
-        let over = textureSample(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
+        let over = textureSampleBias(t1_tex, t1_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y), lg.mip_bias);
         var tint = vec3<f32>(1.0);
 #ifdef VERTEX_COLORS
         tint = in.color.rgb;
@@ -817,13 +842,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef VERTEX_UVS_B
     // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
     if (lg.kind == 1u && lg.rim.w > 0.5) {
-        pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;
+        pbr_input.material.base_color.a *= 1.0 - textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias).a;
     }
 #endif
     if ((lg.flags & F_SOIL) != 0u) {
         var n = 0.5;
         if ((lg.flags & F_T4) != 0u) {
-            n = textureSample(t4_tex, t4_smp, in.world_position.xz * SOIL_CLOUD_SCALE).r;
+            n = textureSampleBias(t4_tex, t4_smp, in.world_position.xz * SOIL_CLOUD_SCALE, lg.mip_bias).r;
         }
         let a = pbr_input.material.base_color.a;
         pbr_input.material.base_color.a = smoothstep(SOIL_LO, SOIL_HI, a + (n - 0.5) * SOIL_AMP);
@@ -978,7 +1003,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     } else if (own_water) {
         let water = own_water_colour(in, pbr_input);
-        out.color = vec4<f32>(water.rgb * char_light(pbr_input).full, water.a);
+        // (The same level as every other surface: divided by the scene's white and given the overall gain; without it the sea stood
+        // 1.3 times brighter than its own colours, near its lighter blue.)
+        out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.kind == 0u && lg.rim.w > 1.5) {
@@ -1013,7 +1040,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
         let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
         let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
-        let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
+        // A made object's rim lies between the file's two edges (RimLight_Min, RimLight_Max); outside them it adds nothing.
+        var edge_of = pow(1.0 - ndv, 3.0);
+        if (lg.kind == 0u && lg.rim.y > lg.rim.x && (lg.flags & (F_FOLIAGE | F_LEAVES | F_CARD)) == 0u) {
+            edge_of = smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv);
+        }
+        let rim = lg.rim_color.rgb * edge_of * strength;
         var lit = out.color.rgb;
         var edge = rim;
         // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour

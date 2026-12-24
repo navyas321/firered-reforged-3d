@@ -7230,13 +7230,16 @@ pub(super) fn rebuild(
             continue;
         }
         let pkey = (cur_tag, n.local_id);
-        let spot = cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
+        // Where her layer says she stands off her cell's middle (a keeper behind a counter).
+        let [x, z] = s.world.laid.as_deref().map_or([0.; 2], |laid| laid.off(&m.id, n.local_id));
+        let stands = cell_position(n.at) + Vec3::new(x, 0., z);
+        let spot = stands + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
         // (a model that stood as a neighbour's person until now, or was made ahead: it is this person now)
         let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
         if let Some(entity) = standing {
             claimed.push(entity);
             carry_person(&mut c, &mut roles, entity, n.local_id, spot);
-            character(&mut c, &a, cell_position(n.at), false, n.local_id, Some(entity));
+            character(&mut c, &a, stands, false, n.local_id, Some(entity));
             continue;
         }
         sp.people_made += 1;
@@ -7245,7 +7248,7 @@ pub(super) fn rebuild(
             c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
-        character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
+        character(&mut c, &a, stands, false, n.local_id, model);
     }
     // The models carried over that nobody stands for any more (a person who is gone, or hidden by its flag) go.
     for (_, e) in &kept_people {
@@ -11712,5 +11715,18 @@ mod solid_camera_tests {
         assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
         let cliff = [(Cell(5, 8), 4.)].into();
         assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
+    }
+}
+
+#[cfg(test)]
+mod room_pitch_tests {
+    /// The maker builds a room's walls for the angles its dress file names; the camera holds the same two.
+    #[test]
+    fn the_room_camera_s_angles_are_the_dress_file_s() {
+        let dress: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/dress.json")).unwrap();
+        let degrees = |key: &str| (dress[key].as_f64().unwrap() as f32).to_radians();
+        let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
+        assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
+        assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
     }
 }

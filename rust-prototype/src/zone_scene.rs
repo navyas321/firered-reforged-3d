@@ -228,6 +228,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let heals = firered_native_prototype::world_zone::heals(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its healing machine's heal: {e}");
+                    Vec::new()
+                });
                 let taken = removable(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its removable things: {e}");
                     Vec::new()
@@ -271,6 +275,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         }
                         if let Some(appears) = appears {
                             root.insert(appears);
+                        }
+                        if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
+                            root.insert(ZoneHeal(heal.clone()));
                         }
                         if ship.as_ref() == Some(&p.file) {
                             root.insert(ZoneShip(p.at[0]));
@@ -316,6 +323,16 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let steps = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
                         let steps = (0..steps.len()).map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)))).collect();
                         root.insert(ZoneMachine(steps)).observe(machine_ready);
+                    }
+                    if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
+                        root.insert(ZoneHeal(heal.clone()));
+                        // The screen's clip is bound with the piece; heal_screen.rs holds it at rest and runs it from the jingle.
+                        let screen = heal.screen.as_ref().and_then(|text| {
+                            super::scene_anim::parse(text).map_err(|e| error!("zone {zone}: the heal's screen: {e}")).ok()
+                        });
+                        if let Some(data) = screen.filter(|d| !d.materials.is_empty()) {
+                            root.insert(super::scene_anim::SceneAnimRoot { data: std::sync::Arc::new(data), bound: None, clock_start: None }).observe(super::scene_anim::ready);
+                        }
                     }
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
@@ -604,6 +621,10 @@ fn machine_ready(event: On<bevy::scene::SceneInstanceReady>, machines: Query<&Zo
     }
 }
 
+/// A healing machine's piece with what it says of the heal (world_zone.rs `Heal`): where the balls and the team's cards stand.
+#[derive(Component)]
+pub(super) struct ZoneHeal(pub firered_native_prototype::world_zone::Heal);
+
 /// A healing machine as it stands: its steps.
 #[derive(Component)]
 pub(super) struct ZoneMachine(Vec<Handle<AnimationClip>>);
@@ -622,24 +643,22 @@ pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut 
     *was = heals;
 }
 
-/// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
-const AT_DOOR: f32 = 1.2;
-
-/// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
-/// out of the way.
+/// A door's leaf shuts the doorway but while the player walks in or out through it, as FireRed's door: one with a motion swings or
+/// slides open and back, one without is taken out of the way.
 pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
-    let at = Vec2::new(s.displayed.x, s.displayed.z);
+    use firered_native_prototype::door_anim::Door;
     for (e, leaf, mut visibility) in &mut leaves {
-        let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        let door = s.game.door_moving(&|c| leaf.cells.contains(&c));
+        let opening = matches!(door, Door::Opening(_) | Door::Open);
         let Some(motion) = &leaf.motion else {
-            visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+            visibility.set_if_neq(if door != Door::Closed { Visibility::Hidden } else { Visibility::Inherited });
             continue;
         };
         let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
         for part in children.iter_descendants(e) {
             if let Ok((mut player, node)) = players.get_mut(part) {
-                swing(&mut player, node.0, near, end);
+                swing(&mut player, node.0, opening, end);
             }
         }
     }
@@ -868,17 +887,30 @@ mod tests {
         }
     }
 
+    /// Puts the door at (3, 4) of the drawn map where FireRed's door sequence would have it; None: no sequence is under way.
+    fn walking_through(app: &mut App, door: Option<firered_native_prototype::door_anim::Door>) {
+        use firered_native_prototype::{Cell, DoorExit, door_anim};
+        let game = &mut app.world_mut().resource_mut::<crate::Simulation>().game;
+        game.door_exit = door.map(|door| {
+            let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
+            exiting.door = door;
+            DoorExit { map: game.map.clone(), cell: Cell(3, 4), out: Cell(3, 5), exiting }
+        });
+    }
+
     #[test]
-    fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
+    fn a_doors_leaf_is_out_of_the_way_only_while_he_walks_through() {
         use crate::{Simulation, presentation};
+        use firered_native_prototype::door_anim;
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
             std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/leaf.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}, {"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
         });
         app.add_systems(PostUpdate, open_doors);
-        let mut hidden_with_him_at = |app: &mut App, at: Vec3| {
+        let mut hidden_with_him_at = |app: &mut App, at: Vec3, door: Option<door_anim::Door>| {
             app.world_mut().resource_mut::<Simulation>().displayed = at;
+            walking_through(app, door);
             app.update();
             let w = app.world_mut();
             let mut out: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
@@ -887,17 +919,20 @@ mod tests {
             out.sort();
             out.into_iter().map(|(_, hidden)| hidden).collect::<Vec<_>>()
         };
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "four cells off: the door is shut");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.)), [true, false], "before it: the leaf is out of the way, the tree stands");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.)), [true, false], "in it");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "gone again: shut");
+        use door_anim::Door::{Closing, Open, Opening};
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.), None), [false, false], "four cells off: the door is shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), None), [false, false], "standing before it: still shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), Some(Opening(0))), [true, false], "walking in: the leaf is out of the way, the tree stands");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.), Some(Open)), [true, false], "in it");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.), Some(Closing(0))), [true, false], "not yet shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), None), [false, false], "out and past it: shut");
     }
 
     /// FORM.md: where Let's Go's files hold the leaf's motion, its model has one animation, `open`: the game plays it as the player comes
     /// to the door and back as he goes, and the leaf stays in the picture.
     #[test]
     fn a_leaf_with_a_motion_swings_open_and_shut() {
-        use crate::Simulation;
+        use firered_native_prototype::door_anim;
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::create_dir_all(world.join("pieces")).unwrap();
@@ -918,16 +953,17 @@ mod tests {
         // The player and its motion are what the loaded model brings (no model loads in a test).
         let node = AnimationNodeIndex::new(1);
         let moving = w.spawn((AnimationPlayer::default(), LeafNode(node), ChildOf(leaf))).id();
-        let mut with_him_at = |app: &mut App, at: Vec3| {
-            app.world_mut().resource_mut::<Simulation>().displayed = at;
+        let mut with_the_door = |app: &mut App, door: Option<door_anim::Door>| {
+            walking_through(app, door);
             app.update();
             let w = app.world();
             (w.get::<AnimationPlayer>(moving).unwrap().animation(node).map(|a| a.speed()), *w.get::<Visibility>(leaf).unwrap() == Visibility::Hidden)
         };
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (None, false), "four cells off: nothing has moved");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 5.)), (Some(1.), false), "before it: it opens, and is seen to");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (Some(-1.), false), "gone again: it shuts");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 4.)), (Some(1.), false), "back: it opens again");
+        use door_anim::Door::{Closing, Opening};
+        assert_eq!(with_the_door(&mut app, None), (None, false), "nobody going through: nothing has moved");
+        assert_eq!(with_the_door(&mut app, Some(Opening(0))), (Some(1.), false), "he walks in: it opens, and is seen to");
+        assert_eq!(with_the_door(&mut app, Some(Closing(0))), (Some(-1.), false), "behind him: it shuts");
+        assert_eq!(with_the_door(&mut app, Some(Opening(0))), (Some(1.), false), "out again: it opens again");
         // Run out past its end, then turned round: it goes back from the end.
         let mut run_out = AnimationPlayer::default();
         run_out.play(node).set_seek_time(1.02);
@@ -1010,6 +1046,35 @@ mod tests {
         let heights: Vec<f32> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation.y).collect();
         assert_eq!(heights.len(), 1, "the ball is drawn once");
         assert!((heights[0] - (0.49 + 0.25)).abs() < 0.01, "on the table: {}", heights[0]);
+    }
+
+    /// A keeper stands where her layer says, off her cell's middle: a Center's counter has its middle on the line between two cells.
+    #[test]
+    fn a_keeper_is_drawn_off_her_cell_s_middle_where_her_layer_says() {
+        use bevy::prelude::*;
+        use crate::presentation;
+        use firered_native_prototype::world_zone::{PlaceSource, Zone, ZonePlaces};
+        use firered_native_prototype::{world_layer, Cell, World};
+        let dir = firered_native_prototype::TestPath::new(format!("zone-keeper-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("world").join("models")).unwrap();
+        std::fs::write(dir.join("world").join("models").join("mr.glb"), b"fixture").unwrap();
+        let rows = ["....", "....", "....", "...."];
+        let zone = Zone { zone: "mr".into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() };
+        let zones = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
+        let layers: Vec<world_layer::Layer> = serde_json::from_str(r#"[{"zone": "mr", "firered": "town", "cells": {"npc:1": [2, 1]}, "off": {"npc:1": [-0.5, 0]}}]"#).unwrap();
+        let nurse = serde_json::json!({"local_id": 1, "at": [3, 0], "name": "", "lines": [], "script": "S", "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_NURSE"});
+        let present: World = serde_json::from_value(serde_json::json!({"maps": [{"id": "town", "name": "town", "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0],
+            "behaviors": [0,0,0,0,0,0,0,0,0,0], "encounter_types": [0,0,0,0,0,0,0,0,0,0], "indoor": true, "allow_running": false, "music": 7, "props": [], "npcs": [nurse], "signs": [],
+            "warps": [], "connections": [], "source": "MAP_town", "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []}],
+            "respawns": [{"map": "town", "x": 0, "y": 0}]})).unwrap();
+        let world = world_layer::lay(zones, layers, &present, &Default::default(), &Default::default()).unwrap();
+        let (mut app, _dir) = five_frames_of(world, "town", Default::default(), dir);
+        let w = app.world_mut();
+        let parts: Vec<Vec3> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation).collect();
+        // Her stand-in's parts are placed evenly about her.
+        let (low, high) = parts.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.x), h.max(p.x)));
+        let middle = crate::cell_position(Cell(2, 1)).x;
+        assert!(((low + high) / 2. - (middle - 0.5)).abs() < 0.01, "half a cell west of her cell's middle {middle}: {low} to {high}");
     }
 
     /// The nurse's heal plays the machine's steps (`l`, `r`, `s`) once each time; nothing else moves them.

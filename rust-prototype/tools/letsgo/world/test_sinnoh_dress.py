@@ -1,6 +1,7 @@
 """The second dress of one kind of place, on a made-up Brilliant Diamond room: no game files."""
 import json
 import os
+import struct
 import sys
 
 from PIL import Image
@@ -194,3 +195,71 @@ def test_ice_and_thin_ice_cells_wear_the_floor_s_picture_made_a_sheet_of_ice(tmp
     with Image.open(tmp_path / 'ice_made.png') as sheet:
         r, g, b = sheet.convert('RGB').getpixel((0, 0))
         assert r > 150 and g > 170 and b > 180      # the made-up floor's (90, 80, 70) turned pale blue
+
+
+def test_a_pillar_on_a_shut_cell_of_a_high_floor_stands_on_that_floor():
+    """The free cell is drawn as floor at its height (made_ground): a pillar left at height 0 would be buried under it."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells, heights=[[150] * 7 for _ in cells]), pieces, meshes.__getitem__)
+    stood_ = next(o for o in out if o[0]['name'] == 'm_P_D_004_Piller_01')
+    assert abs(sinnoh_dress.box(stood_[1])[0][1] - 1.5) < 1e-6
+
+
+def test_the_floor_is_drawn_under_a_prop_on_a_free_cell():
+    """The prop does not fill its cell: with no floor under it the cell was a black square."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces, meshes.__getitem__)
+    floor = next(o for o in out if o[0]['name'] == 'm_P_D_004_Floor_01_1F_02')
+    assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in floor[1][i:i + 4]) for i in range(0, len(floor[1]), 4))
+
+
+def test_the_wall_s_top_is_closed_at_its_corners():
+    """A shut cell that touches the room by a corner alone was not drawn: a square hole in the walls' top at every corner."""
+    cells = ['#####', '#...#', '#...#', '#####']
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
+            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
+    assert tops >= {(0, 0), (4, 0), (0, 3), (4, 3)}
+
+
+def test_a_pocket_in_the_walls_top_is_filled():
+    """A shut cell two cells from the room with drawn wall on two sides was a black notch in the top."""
+    cells = ['#######', '#.###.#', '#.###.#', '#.....#', '#######']
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells), [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    tops = {(int(min(q[i][0] for i in range(4))), int(min(q[i][2] for i in range(4))))
+            for o in out for q in (o[1][i:i + 4] for i in range(0, len(o[1]), 4)) if {p[1] for p in q} == {1.2}}
+    assert (3, 1) in tops
+
+
+def test_a_prop_that_stands_on_the_ice_stands_on_ice():
+    """Its own cell is shut and names no floor: it takes the floor around it, or it sat on a dark square in the sheet."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    zone = dict(zone='c', cells=cells, floor=['iiiiiii', 'iiiiiii', 'iii.iii', 'iiiiiii', 'iiiiiii'], floor_kinds={'i': 'ice'})
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    ice = next(o for o in sinnoh_dress.tiled(zone, pieces, meshes.__getitem__) if o[0]['name'] == 'ice_made')
+    assert any(all(3 <= p[0] <= 4 and 2 <= p[2] <= 3 for p in ice[1][i:i + 4]) for i in range(0, len(ice[1]), 4))
+
+
+def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_path):
+    """A set's wall picture laid whole over every top and side showed its corner pieces and their black corner: black wedges over the rooms."""
+    atlas = Image.new('RGBA', (64, 64), (90, 80, 70, 255))
+    atlas.paste((0, 0, 0, 255), (0, 0, 16, 16))
+    atlas.paste((10, 200, 10, 255), (0, 32, 64, 64))      # the straight courses
+    plain = Image.new('RGBA', (64, 64), (90, 80, 70, 255))
+    for name, picture, height, colour in (('atlas', atlas, 32, (10, 200, 10, 255)), ('plain', plain, 64, (90, 80, 70, 255))):
+        drawn = [(dict(name=name, pictures={slot: name for slot in sinnoh_dress.PICTURE}), [(0, 0, 0), (1, 0, 0), (1, 0, 1)], [(0, 1, 0)] * 3,
+                  [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)], [(0, 1, 2)])]
+        (tmp_path / name).mkdir()
+        model, settings = sinnoh_dress.as_model(drawn, lambda p: picture, str(tmp_path / name))
+        with Image.open(tmp_path / name / (name + '.png')) as made:
+            assert made.size == (64, height) and made.getpixel((2, 2)) == colour, name
+        data = model['meshes'][0]['data']
+        assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before

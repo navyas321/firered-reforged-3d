@@ -465,6 +465,17 @@ def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
     assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)
 
 
+def test_one_a_box_walks_never_stands_in_a_pocket_no_way_reaches():
+    """Cerulean's rival: the cell FireRed's offset wants lies in a shut yard; he never gets to the player from there."""
+    grid = ["################", "#..#...........#", "####.###########", "#..............#", "################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (1, 1))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [1, 3]}]
+    cells = {"npc:8": (14, 3), "trigger:1,3": (1, 3)}
+    anchors.by_boxes(fr, cells, walked, grid, [], (6, 3), (), scenes={(1, 3): {8}})
+    assert cells["npc:8"] not in {(1, 1), (2, 1)}, "the yard at the left of the top row has no way out"
+
+
 def test_a_keeper_behind_a_counter_stands_where_let_s_go_s_own_keeper_does():
     """Pewter's Center: Let's Go's nurse stands on the line between two cells, under the emblem; her cell's middle is half a cell right of it."""
     place = {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_NURSE"}, {"local_id": 2, "graphics": "OBJ_EVENT_GFX_CLERK"},
@@ -499,3 +510,14 @@ def test_a_clerk_on_let_s_go_s_own_spot_stays_there_where_only_a_shop_stand_woul
     cells = {"npc:1": (6, 6)}
     got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (6, 6)}], walked, grid, furniture)
     assert got == {} and cells["npc:1"] == (6, 6)
+
+
+def test_one_a_script_walks_stands_where_the_player_talking_to_him_is_seen_past_the_bookshelf():
+    """Oak's lab, the Pokedex scene: the player before him stood behind a bookshelf, only the cap seen; one place to the left is open."""
+    grid = [".....", ".....", ".....", "..###", "....."]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "floor_1", "cells": [[x, y] for x in range(5) for y in range(5)]}, {"name": "obj/woodshelf1", "cells": [[2, 3], [3, 3], [4, 3]]}]
+    fr = place(npcs=[npc(4, (2, 1)), npc(5, (0, 1))])
+    cells = {"npc:4": (2, 1), "npc:5": (4, 1)}
+    assert anchors.unhidden(fr, cells, walked, furniture, {4}) == ["npc:4"]
+    assert cells == {"npc:4": (1, 1), "npc:5": (4, 1)}, "the nearest place left of him; one no script walks stays"

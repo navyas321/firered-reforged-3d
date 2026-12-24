@@ -1,1 +1,5 @@
-{"zone": "t011r0501", "firered": "saffron_dojo", "rows": []}
+{"zone": "t011r0501", "firered": "saffron_dojo", "rows": [
+  {"event": "npc:5", "cell": [7, 5], "why": "the karate master stands between his two signs and behind his step lines, as FireRed has him, not on a side trainer's spot"},
+  {"event": "trigger:5,5", "cell": [6, 5], "why": "the step on one side of the master"},
+  {"event": "trigger:7,5", "cell": [8, 5], "why": "the step on the other side of the master"}
+]}

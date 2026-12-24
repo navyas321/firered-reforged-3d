@@ -10,7 +10,7 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
 
-<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, with two people of the town">
 
 <sub>Cerulean City, your Pokémon beside you</sub>
 
@@ -200,7 +200,7 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 **What doesn't work yet?**
 
 
-The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+Seen something wrong? [Report it](SUPPORT.md): press F8 in the game.
 
 ## Credits and legal
 

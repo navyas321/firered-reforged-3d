@@ -25,6 +25,42 @@ def stair_rise(zone, stairs, x, z):
     return (north - south) / (z1 - z0 + 1)
 
 
+def closed(zone):
+    """`zone` with every walk that rock walls in on all sides made rock too, as high as what stands beside it (FireRed lets cells inside a
+    cliff be walked that nothing comes to): such a cell was a square pit. A walk with a door or a thing in it, or that reaches anything but
+    rock (water, the zone's edge), stays."""
+    cells, walls = zone.get('cells', []), zone.get('walls')
+    if not walls:
+        return zone
+    held = {tuple(s['cell']) for s in zone.get('spots', []) if s.get('cell')} | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    out, letters, high = [list(r) for r in cells], [list(r) for r in walls], [list(r) for r in heights]
+    seen = set()
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c != '.' or (x, z) in seen:
+                continue
+            walk, todo, rock = [], [(x, z)], True
+            seen.add((x, z))
+            while todo:
+                a, b = todo.pop()
+                walk.append((a, b))
+                for m, n in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if not (0 <= n < len(cells) and 0 <= m < len(cells[n])) or cells[n][m] not in '.#':
+                        rock = False
+                    elif cells[n][m] == '.':
+                        if (m, n) not in seen:
+                            seen.add((m, n))
+                            todo.append((m, n))
+                    elif walls[n][m] != 'r':
+                        rock = False
+            if rock and not held.intersection(walk):
+                for a, b in walk:
+                    out[b][a], letters[b][a] = '#', 'r'
+                    high[b][a] = max([heights[b][a]] + [heights[n][m] for m, n in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)) if cells[n][m] == '#'])
+    return dict(zone, cells=[''.join(r) for r in out], walls=[''.join(r) for r in letters], heights=high)
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""

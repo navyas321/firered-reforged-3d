@@ -2,6 +2,9 @@
 import json
 import struct
 
+import import_letsgo_effects
+import lg_particle
+from moves import lg_particles
 from world import made_effects
 
 
@@ -23,7 +26,7 @@ def one_emitter():
     def section(tag, size, child=None, data=0x20):
         none = 0xFFFFFFFF
         return tag.encode() + struct.pack('<IIIIIIHH', size, none if child is None else child, none, none, data, 0, 0, 0)
-    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + 0xa80) + bytearray(0xa80)
+    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + lg_particles.BLOCK) + bytearray(lg_particles.BLOCK)
     d[0:4] = b'VFXB'
     d[0x40 + 0x100 + 0x10:0x40 + 0x100 + 0x14] = b'fire'
     d[0x80 + 0x10:0x80 + 0x14] = b'ring'
@@ -45,3 +48,93 @@ def test_every_effect_a_zone_places_is_read_once(tmp_path):
     out = json.loads((world / 'effects.json').read_text())
     assert list(out['effects']) == ['ef_a'] and [(e['set'], e['name']) for e in out['effects']['ef_a']['emitters']] == [('fire', 'ring')]
     assert out['not_made'] == ['ef_b'] and len(said) == 1
+
+
+def test_each_emitter_holds_what_the_player_bears_particles_by_and_its_picture(tmp_path, monkeypatch):
+    """The game reads the made moves' form: without a life, a count and a size no particle of a placed effect is born; a world effect
+    goes on (`loop`)."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'glow', 'slot': 0}]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        from PIL import Image
+        Image.new('RGBA', (8, 8), (0, 0, 0, 0)).save(out_dir + '/glow.png')
+        return {(name, form): name for name, form in wanted}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert {'delay', 'duration', 'count', 'every', 'life', 'size', 'colour', 'alpha', 'blend', 'loop'} <= set(e)
+    assert e['picture'] == {'file': 'pictures/glow.png', 'across': 1, 'down': 1, 'frames': 1}
+    assert (world / 'effects' / e['picture']['file']).is_file()      # where the game looks: under world/effects
+
+
+def test_a_shaft_s_shape_is_broken_by_the_grain_that_lies_over_it(tmp_path, monkeypatch):
+    """A card whose first picture is a shape drawn once and whose second one tiles (Viridian Forest's light shafts: a blur and a
+    flow of streaks): Let's Go lays the two over each other. The shape alone was drawn, a solid white beam with cut ends."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'blur', 'slot': 0, 'wrap': ['clamp', 'clamp']},
+                                       {'picture': 'flow', 'slot': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        from PIL import Image
+        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/blur.png')
+        Image.new('RGBA', (4, 4), (51, 51, 51, 255)).save(out_dir + '/flow.png')
+        return {(name, form): name for name, form in wanted}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    from PIL import Image
+    with Image.open(world / 'effects' / e['picture']['file']) as img:
+        assert img.convert('RGBA').size == (8, 8)
+        assert img.convert('RGBA').getpixel((3, 3)) == (40, 40, 40, 200)      # a fifth of the light, the shape's own outline
+
+
+def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path, monkeypatch):
+    """A card whose first picture tiles (Pokemon Tower's mist: a soft noise) and whose shapes are a sheet of puffs that lies in
+    another particle file: the puff is what is drawn, broken by the grain. The noise alone was drawn, a slab with straight edges."""
+    from PIL import Image
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    folder = romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a'
+    folder.mkdir(parents=True)
+    (folder / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+                                       {'picture': 'noise', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['emitters'][0]['unnamed'] = [(1, 7)]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out_dir + '/noise.png')
+        return {(name, form): name for name, form in wanted}
+
+    def elsewhere(particles, data, r, out_dir):
+        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/puffs.png')
+        return {0: {'picture': 'puffs', 'slot': 1, 'file': 'puffs', 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}}, {}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    monkeypatch.setattr(made_effects, 'shapes_elsewhere', elsewhere)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
+    with Image.open(world / 'effects' / e['picture']['file']) as img:
+        assert img.convert('RGBA').size == (8, 8)
+        assert img.convert('RGBA').getpixel((5, 5)) == (40, 40, 40, 40)

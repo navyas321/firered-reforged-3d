@@ -204,7 +204,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
-    triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
+    triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges, file["rows"])
     banded = bands.lay(place, zone, made, walked, fr_from, zone_from, ledges)  # a road's check lines cut it wall to wall
     used = {c for line in banded for c in line["cells"]}
     ids = {i for line in banded for i in line["events"]}
@@ -214,6 +214,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                   [c for c, _ in blocked] + list(stands), set(served), walks.addressed(place, field) if field else None):  # before the walks: a walk is from his cell
         made.spot_of.pop(ident, None)
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
+    if data[zone_id].get("kind", "room") == "room":  # a story person is seen by the one who talks to him; a walk is from his cell
+        for ident in anchors.unhidden(place, made.cells, zone["walked"], data[zone_id].get("furniture", ()), {w["actor"] for w in found_walks.walks}):
+            made.spot_of.pop(ident, None)
     laid = walks.lay(found_walks, place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
     ground = data[zone_id]["cells"]
     if part:  # the zone's other place has its own half

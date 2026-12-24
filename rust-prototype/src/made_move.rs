@@ -547,6 +547,8 @@ pub struct Sprite {
     pub erode: Option<[f32; 2]>,
     /// Drawn with no depth test (`through`).
     pub through: bool,
+    /// Its places are the lens's own (x right, y up, z ahead of the camera), not the world's (`before_lens`).
+    pub lens: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
     /// A mesh whose pictures are laid more than once or slide: how each lies now (`laid`).
@@ -1252,13 +1254,21 @@ impl Made {
         self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
+    /// Whether a particle step's effect stands in the lens's own space: a camera file's (`_cam`), which the game puts a hand's
+    /// breadth ahead of the camera, and which no Pokemon's point places.
+    fn before_lens(&self, s: &Step) -> bool {
+        s.file.contains("_cam") && !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "particle_place" | "particle_follow_model"))
+    }
+
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
     pub fn sprites(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
         for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && frame <= s.to.max(s.at)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
+            let lens = self.before_lens(s);
+            let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
-                let (mut world, facing) = self.placed("particle", s.handle, f, &anchor);
+                let (mut world, facing) = if lens { self.placed("particle", s.handle, f, &middle) } else { self.placed("particle", s.handle, f, &anchor) };
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
                 // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
                 // turned by its latest turn.
@@ -1290,12 +1300,14 @@ impl Made {
             };
             // Stopped, it fires no more; what is in the air lives on.
             let last = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map_or(s.to, |p| p.at.min(s.to));
+            let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
                 if last < s.to && last <= s.at + e.delay {
                     continue;
                 }
                 self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
+            out[first..].iter_mut().for_each(|one| one.lens = lens);
         }
         out
     }
@@ -1486,6 +1498,8 @@ impl Made {
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
+            // A card stretched along its flight stands by that flight: only a half turn at birth turns it, end for end.
+            let turn = if e.draw != "stretched" { turn } else if e.rotation.cos() < -0.999 { std::f32::consts::PI } else { 0. };
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
                 "add" => (Combine::Add, true),
@@ -1515,7 +1529,7 @@ impl Made {
             let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, lens: false, strip: Vec::new(), lie: (!e.slide.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| laid(&e.slide, age)) };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -2888,6 +2902,32 @@ mod tests {
         let eroded = of(r#","alpha_erode":4"#);
         assert_eq!(eroded.erode, Some([4., 0.5]));
         assert!((eroded.rgba[3] - 0.25).abs() < 1e-6, "{:?}", eroded.rgba);
+    }
+
+    /// A card stretched along its flight takes no turn of its own but the half turn at birth, which lays its picture end for end.
+    #[test]
+    fn a_stretched_card_takes_the_half_turn_and_no_other_turn() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"draw":"stretched"{more}}}"#)).sprites(0., anchor)[0].turn;
+        assert_eq!(of(""), 0.);
+        assert_eq!(of(r#","turn_random":6.2832"#), 0.);
+        assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
+    }
+
+    /// A camera file's particle that no Pokemon places stands in the lens's own space: so far ahead of the camera, wherever the Pokemon are.
+    #[test]
+    fn a_camera_files_particle_stands_before_the_lens() {
+        let of = |file: &str, how: &str| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"{file}"}},
+                  {{"at":0,"to":0,"do":"{how}","handle":1,"who":1,"node":2,"pos":[0,0,16],"relative":1}}]}},"files":{{"{file}":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.pos)
+        };
+        assert_eq!(of("ew000_cam.ptcl", "particle_move"), (true, [0., 0., 0.16]));
+        assert_eq!(of("ew000_cam_line.ptcl", "particle_move"), (true, [0., 0., 0.16]));
+        assert!(!of("ew000_hit.ptcl", "particle_move").0);
+        assert!(!of("ew000_cam.ptcl", "particle_place").0);
     }
 
     #[test]
