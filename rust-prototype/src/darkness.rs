@@ -254,3 +254,14 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cave_light_tests {
+    /// FireRed's dark caves (FLASH) are a sheet over the finished picture: the cave's own dim light does not reach into them.
+    #[test]
+    fn the_cave_s_light_does_not_touch_flash() {
+        let source = include_str!("darkness.rs");
+        let own = source.split("#[cfg(test)]\nmod cave_light_tests").next().unwrap().split("#[cfg(test)]\r\nmod cave_light_tests").next().unwrap();
+        assert!(!own.contains("light_level") && !own.contains("place_level"));
+    }
+}
