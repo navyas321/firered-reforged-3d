@@ -1,9 +1,0 @@
-{
-  "id": "look-route11-gate-2f-stray-panel-and-bin",
-  "areas": [
-    "route11_gate_2f"
-  ],
-  "changes": "The Route 11 East Gate's upper floor draws its own staircase down instead of the ship's tall rising flight, which stood at the room's edge as a brown panel",
-  "gains": "the Route 11 gate's upper floor with its own stairs going down",
-  "at": "0.20.1"
-}

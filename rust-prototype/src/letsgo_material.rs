@@ -4739,7 +4739,7 @@ mod picture_turn_tests {
         // place is dim: the 89 cave zones (Mt. Moon, Rock Tunnel, Victory Road, the Sevii caves) and every town, route and wood at night;
         // on rocks, objects, trees and grass cards alike. Rooms (the Tower's floors too) are lit evenly and unchanged; a person's rim is theirs.
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);";
+        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));";
         assert!(shader.contains(line), "every rim but a person's goes down with the light of its place");
         assert!(shader.find(line) < shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);"), "before the rim is added");
     }

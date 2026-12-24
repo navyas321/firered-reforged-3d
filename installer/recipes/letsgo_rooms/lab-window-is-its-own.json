@@ -1,9 +1,0 @@
-{
-  "id": "lab-window-is-its-own",
-  "areas": [
-    "PalletTown_ProfessorOaksLab"
-  ],
-  "changes": "Oak's Lab's window is the lab's own window, not the Champion's room's shutter",
-  "gains": "Oak's Lab's window in the lab's own look",
-  "at": "1.2.2"
-}

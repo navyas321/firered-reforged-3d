@@ -1,9 +1,0 @@
-{
-  "id": "five-island-rocket-warehouse-built",
-  "areas": [
-    "FiveIsland_RocketWarehouse"
-  ],
-  "changes": "Five Island's Rocket Warehouse is built as a room, dressed in the stand-in's Let's Go pieces (Silph Co.'s, as for its tileset): its orange tables are two cells deep, the front row with the orange slatted panel being the table's own, where the kind table had named it a railing that no rule lays, so the room had waited unbuilt",
-  "gains": "Five Island's Rocket Warehouse as a built room with its tables, machines, boxes and cupboards",
-  "at": "1.0.0"
-}
