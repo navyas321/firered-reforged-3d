@@ -36,6 +36,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 
 - A target kicked by JUMP KICK slides back and returns, as in the real games.
 - A move that darkens the scene darkens the ground evenly, without a straight dark line across the screen.
+- Gyms, the Rocket Hideout, Silph Co. and other places are seen from Let's Go's own camera for each spot.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 
