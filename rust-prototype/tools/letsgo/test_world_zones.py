@@ -189,3 +189,9 @@ def test_a_door_whose_box_stands_at_the_leafs_hinge_is_the_cell_one_is_set_down_
     where the way back sets one down. RED walked into the wall beside the door."""
     assert zones.door_cells([9.1, 1.5], [0.5, 0.5], on(HINGED), front=(-0.6, 1.0)) == ([[8, 2]], 'north')
     assert zones.door_cells([7.0, 1.5], [0.5, 0.5], on(HINGED), front=(0.0, 1.0)) == ([[7, 2]], 'north'), 'a way back set down on the line moves nothing'
+
+
+def test_a_hinge_box_that_touches_a_cells_middle_by_its_edge_still_takes_the_doorway_beside_it():
+    """Cerulean, Vermilion, the hotel: a box a quarter into its cell held that cell by its edge, while the way back sets one down half a cell west."""
+    assert zones.door_cells([9.25, 1.5], [0.5, 0.5], on(HINGED), front=(-0.5, 1.0)) == ([[8, 2]], 'north')
+    assert zones.door_cells([9.25, 1.5], [0.5, 0.5], on(HINGED), front=(-0.1, 1.0)) == ([[9, 2]], 'north'), 'a two-leaf door is set down in line'
