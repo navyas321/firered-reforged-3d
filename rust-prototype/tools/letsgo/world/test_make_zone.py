@@ -1301,12 +1301,26 @@ def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
     by = {tuple(box_of(tmp_path / p['model'])[1]): p for p in pieces if not p.get('dress')}
-    switch, hole = by[('switch_rim', 'switch_plate')], by[('hole_rim', 'hole_dark')]
+    switch, hole = by[('switch_rim', 'switch_plate')], by[('hole_soft',)]
     assert switch['at'] == [1.5, 0.0, 1.5] and hole['at'] == [2.5, 0.0, 1.5], said
     for piece in (switch, hole):      # flat on the floor, inside its own cell
         box, _ = box_of(tmp_path / piece['model'])
         assert box[3] <= 0.08 and -0.5 <= box[0] and box[1] <= 0.5 and not [line for line in said if 'nothing made' in line]
 
+
+
+def test_a_floor_hole_is_a_soft_dark_opening_with_no_frame():
+    """Seafoam 1F: two flat squares read as a black box in a brown frame where Let's Go's hole is soft and dark."""
+    import made_gates
+    model, settings, folder = made_gates.own('floor_hole', 1)
+    assert [m['name'] for m in model['materials']] == ['hole_soft'] and settings[0]['switches'].get('DiscardEnable')
+    picture = Image.open(os.path.join(folder, 'hole_soft.png')).convert('RGBA')
+    wide = picture.width
+    at = lambda x, y: picture.getpixel((int(x * (wide - 1)), int(y * (wide - 1))))
+    assert [at(x, y)[3] for x in (0, 1) for y in (0, 1)] == [0] * 4 and at(0.04, 0.5)[3] == 0      # round: nothing at the corners or the sides' edge
+    assert max(at(0.5, 0.5)[:3]) <= 20 and at(0.5, 0.5)[3] == 255
+    ring = [max(at(0.5 + d, 0.5)[:3]) for d in (0.0, 0.26, 0.34, 0.39)]
+    assert ring == sorted(ring) and 30 <= ring[-1] <= 90, ring      # the dark goes over into the floor in steps, no bright rim
 
 
 def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_path, monkeypatch):
