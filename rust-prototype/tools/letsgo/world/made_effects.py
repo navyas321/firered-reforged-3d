@@ -8,6 +8,7 @@ from .zones import CELL
 LIST = 9                              # the placement list that holds them
 NONE = 0xcbf29ce484222645             # a row's condition mark when it has none (FNV-1a of no name)
 PARTICLES = 'bin/field/effect/particle'
+BATTLE_PARTICLES = 'bin/battle/waza/particle'
 
 
 def placed(rows, origin):
@@ -145,7 +146,11 @@ def make(romfs, world, log=print):
             files = import_letsgo_effects.export_pictures(data, r, wanted, folder, seen, saved) if wanted and r['bntx'] else {}
             told = [dict(e, slots=[dict(s, file=files.get((s['picture'], import_letsgo_effects.form_of(s)))) for s in e['slots']]) for e in r['emitters']]
             key = name + '.ptcl'
-            lent = made.give_borrowed(os.path.join(romfs, *PARTICLES.split('/')[:-1]), data, out_dir, infos := dict(r['pictures']))
+            # (a picture the file does not hold lies in another field effect's file, or, for a torch's sparks, only in a battle's)
+            infos, lent = dict(r['pictures']), {}
+            for held in (PARTICLES, BATTLE_PARTICLES):
+                for who, picture in made.give_borrowed(os.path.join(romfs, *held.split('/')[:-1]), data, out_dir, infos).items():
+                    lent.setdefault(who, picture)
             laid = made.merge(0, {key: lg_particles.read(data, world=True)}, {key: {'emitters': told}})['files']
             for (i, emitter), picture in lent.items():
                 if i < len(laid[key]) and laid[key][i]['name'] == emitter:

@@ -148,3 +148,30 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
         assert px(6) == (0, 0, 0, 0), px(6)          # under the floor
     assert not e.get('turn_random') and not e.get('spin') and not e.get('spin_random')      # the soft edge stays at the floor
     assert not e.get('fall'), e.get('fall')
+
+
+def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_path, monkeypatch):
+    """A torch's sparks name a picture that only a battle effect's particle file holds: looked for in the field effects alone, they
+    were drawn as flat squares."""
+    from moves import made
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    name = lg_particles.read(one_emitter(), world=True)[0]['name']
+    lent = {'file': 'pictures/far.png', 'across': 1, 'down': 1, 'frames': 1}
+
+    def give(folder, data, out_dir, infos):
+        if folder.replace('\\', '/').endswith('bin/battle/waza'):
+            from pathlib import Path
+            from PIL import Image
+            Path(out_dir, 'pictures').mkdir(parents=True, exist_ok=True)
+            Image.new('RGBA', (8, 8), (0, 0, 0, 0)).save(Path(out_dir, lent['file']))
+            return {(0, name): dict(lent)}
+        return {}
+
+    monkeypatch.setattr(made, 'give_borrowed', give)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert e['picture'] == lent
