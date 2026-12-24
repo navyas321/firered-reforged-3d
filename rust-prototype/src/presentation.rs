@@ -6112,15 +6112,6 @@ pub(super) struct CameraClose(pub bool);
 /// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
 pub(super) const MIN_BOOM: f32 = 2.2;
 
-/// Where a made room's camera looks, `goal` held so the picture stops at the side walls: the floor runs from `west` to `east` (cells) and the
-/// picture is `half` cells to each side of where it looks.
-pub(super) fn held_in_room(goal: Vec3, west: i32, east: i32, half: f32) -> Vec3 {
-    // (the wall itself, and a little past it, may show)
-    const PAST: f32 = 1.25;
-    let (low, high) = (west as f32 - PAST + half, east as f32 + PAST - half);
-    let x = if low <= high { goal.x.clamp(low, high) } else { (west + east) as f32 / 2. };
-    Vec3 { x, ..goal }
-}
 /// How high a made room's walls are drawn, as far as the boom cares.
 const ROOM_WALL: f32 = 2.8;
 /// The eye never drops under this above RED's head (a slope behind him, a short boom).
@@ -6481,13 +6472,12 @@ const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
 
 /// The one angle of a made room, the same wherever he stands in it: its place's own (`view`, Let's Go's camera there), raised only as
 /// far as the line from the camera to RED's middle needs to be clear from every cell he can stand on (`cells`, with each floor's
-/// height; `west` and `east` the floor's ends, as the camera is held between them), at most ROOM_PITCH_MOST. A cell no angle up to
+/// height), at most ROOM_PITCH_MOST. A cell no angle up to
 /// that sees raises nothing, and a measured camera is not raised at all. The distance stays the place's, so he keeps his size. `triangles`: what stands in the room, in the drawn
 /// frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
-pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
+pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
     use firered_native_prototype::riding::CAMERA_TARGET;
     let boom = view.boom;
-    let half = boom * (view.fov / 2.).tan() * 16. / 9.;
     // What stands over each square of the floor.
     let mut over: std::collections::HashMap<Cell, Vec<usize>> = Default::default();
     for (i, t) in triangles.iter().enumerate() {
@@ -6502,7 +6492,7 @@ pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], wes
     let seen = |(cell, floor): (Cell, f32), pitch: f32| {
         let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
         let body = feet + Vec3::Y * 0.6;
-        let eye = held_in_room(feet + Vec3::Y * CAMERA_TARGET, west, east, half) + boom_direction(0., pitch) * boom;
+        let eye = feet + Vec3::Y * CAMERA_TARGET + boom_direction(0., pitch) * boom;
         let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
         let deep = eye.z.ceil() as i32;
         (near..=far).all(|x| (cell.1..=deep).all(|z| over.get(&Cell(x, z)).is_none_or(|list| list.iter().all(|&i| !crosses(body, eye, triangles[i].map(Vec3::from_array))))))
@@ -6542,6 +6532,12 @@ fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
     let v = way.dot(q) / det;
     let along = b.dot(q) / det;
     u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
+}
+
+/// The boom while the way behind RED is `clear()` long: in the open air (D-1561) and in a made room with its one angle (D-1569)
+/// the camera keeps its `distance`.
+pub(super) fn boom_kept(open_air: bool, room: bool, distance: f32, clear: impl FnOnce() -> f32) -> f32 {
+    if open_air || room { distance } else { distance.min(clear().max(MIN_BOOM)) }
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -7311,7 +7307,7 @@ pub(super) fn animate(
     // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
     // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
-    let row = firered_native_prototype::riding::view_of(&s.game.map, made);
+    let row = firered_native_prototype::riding::view_on(&s.game.map, made, s.world.map(&s.game.map).map_type == "MAP_TYPE_UNDERGROUND");
     // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
     let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
     let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);
@@ -7445,16 +7441,6 @@ pub(super) fn animate(
         // FireRed's flat one); a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
-        let goal = match made {
-            Some(true) => {
-                let m = s.world.map(&s.game.map);
-                let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
-                let (west, east) = floor.fold((i32::MAX, i32::MIN), |(w, e), c| (w.min(c.0), e.max(c.0)));
-                let half = frame_boom * (firered_native_prototype::riding::camera_fov(row) / 2.).tan() * 16. / 9.;
-                if west <= east { held_in_room(goal, west, east, half) } else { goal }
-            }
-            _ => goal,
-        };
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
@@ -7488,7 +7474,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = if open_air { distance } else { distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM)) };
+        let distance = boom_kept(open_air, room.is_some(), distance, || clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -7649,15 +7635,6 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_made_room_s_camera_stops_at_the_side_walls() {
-        // Route 11's east gate, entered by its west door: RED stands on the floor's edge and half the picture was the dark past the wall.
-        let at = |x: f32, west, east| super::held_in_room(Vec3::new(x, 1.15, 7.), west, east, 3.31);
-        assert!((at(2., 2, 11).x - 4.06).abs() < 1e-3, "the west wall stays at the edge of the picture");
-        assert!((at(11., 2, 11).x - 8.94).abs() < 1e-3, "and the east wall");
-        assert_eq!(at(7., 2, 11), Vec3::new(7., 1.15, 7.), "clear of the walls he stays in the middle");
-        assert_eq!(at(3., 3, 6).x, 4.5, "a room narrower than the picture stands in the middle of it");
-    }
 
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
@@ -11655,6 +11632,26 @@ mod solid_camera_tests {
         firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
     }
 
+    /// Cerulean's gym: something of the room stands behind RED, and the camera came in from 11.4 cells to 2.2, against the mural, with
+    /// him out of the view. A room's angle is chosen for the whole room, so its distance stays the place's too.
+    #[test]
+    fn a_made_room_keeps_its_distance_whatever_stands_behind_him() {
+        assert_eq!(super::boom_kept(false, true, 11.4, || 0.5), 11.4);
+        assert_eq!(super::boom_kept(true, false, 10.5, || 0.5), 10.5, "the open air too");
+        assert_eq!(super::boom_kept(false, false, 4.6, || 0.5), MIN_BOOM, "anywhere else the boom still comes in");
+        assert_eq!(super::boom_kept(false, false, 4.6, || 3.), 3.);
+    }
+
+    /// Let's Go's camera in a room stays behind the player up to the side walls, so the wall's cut edge and the dark past it show (a
+    /// picture of Let's Go itself, a Pokemon Center by its right wall). At the floor's west end the line to him runs straight back:
+    /// what stands behind him only further east is not on it. This replaces the stand-in that stopped the picture at the side walls.
+    #[test]
+    fn a_made_room_s_camera_stays_behind_him_at_a_side_wall() {
+        let view = seen_as("a_house");
+        let (pitch, hidden) = room_pitch(&wall(0.6, 20., 13.5, 12.), &[(Cell(0, 10), 0.)], view);
+        assert_eq!((pitch, hidden), (view.pitch, Vec::new()));
+    }
+
     /// The four cells where the player was not seen at all, the walls behind him where the room's model has them: (cells south of
     /// him, height) of each face. A measured camera stands as measured; the unmeasured condo is raised until it sees him.
     #[test]
@@ -11668,7 +11665,7 @@ mod solid_camera_tests {
         for (room, walls) in rooms {
             let faces: Vec<_> = walls.iter().flat_map(|&(south, top)| wall(0., 20., 10. + south, top)).collect();
             let view = seen_as(room);
-            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view);
+            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], view);
             assert!(hidden.is_empty(), "{room}: still hidden at {}", pitch.to_degrees());
             if view.measured {
                 assert_eq!(pitch, view.pitch, "{room}");
@@ -11682,7 +11679,7 @@ mod solid_camera_tests {
     #[test]
     fn a_measured_camera_is_not_raised_and_lists_what_it_hides() {
         let view = seen_as("silph_co_11f");
-        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 1.8), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, view);
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 1.8), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], view);
         assert_eq!((pitch, hidden), (view.pitch, vec![Cell(10, 10)]));
     }
 
@@ -11690,7 +11687,7 @@ mod solid_camera_tests {
     #[test]
     fn a_house_keeps_let_s_go_s_angle() {
         let cells: Vec<_> = (2..8).map(|x| (Cell(x, 3), 0.)).collect();
-        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, 0, 10, seen_as("a_house")), (LET_S_GO_S, Vec::new()));
+        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, seen_as("a_house")), (LET_S_GO_S, Vec::new()));
     }
 
     /// One angle for the whole room: the cell that needs the most sets it, so it does not change as he walks.
@@ -11698,16 +11695,16 @@ mod solid_camera_tests {
     fn a_room_s_angle_is_the_whole_room_s() {
         let faces = wall(9.4, 10.6, 11., 1.8);
         let view = seen_as("celadon_condo_1f");
-        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view).0;
+        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], view).0;
         let all: Vec<_> = (4..16).map(|x| (Cell(x, 10), 0.)).collect();
         assert!(one > LET_S_GO_S);
-        assert_eq!(room_pitch(&faces, &all, 0, 20, view).0, one, "the open cells beside it change nothing");
+        assert_eq!(room_pitch(&faces, &all, view).0, one, "the open cells beside it change nothing");
     }
 
     /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's), and it raises nothing.
     #[test]
     fn a_cell_no_angle_under_the_cap_sees_is_listed() {
-        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, seen_as("celadon_condo_1f"));
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], seen_as("celadon_condo_1f"));
         assert_eq!((pitch, hidden), (LET_S_GO_S, vec![Cell(10, 10)]));
     }
 

@@ -264,9 +264,14 @@ def kept_going(e, block):
 
 
 def half_turned(e):
-    """A half turn the player cannot give holds the move: it turns a mesh about the upright only."""
+    """A mesh born half turned is given the player as its whole start turn (`turn3`: about x, y and z); one that also turns by chance
+    at birth holds its move (the two cannot both be said)."""
     if 'rotation' in e and 'mesh' in e:
-        e['unread'] = ['starting half turn']
+        if 'turn_random' in e:
+            e['unread'] = ['starting half turn']
+        else:
+            turn = e.pop('rotation')
+            e['turn3'] = [[0, 0], [0, 0], [turn, turn]]
     return e
 
 

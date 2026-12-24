@@ -72,6 +72,11 @@ def merge(move, records, manifest):
                 if mask:
                     e['picture']['mask'] = mask
                 wear(e, slots)
+                # Further pictures that may be the card's shape (`lay` takes one where the first picture shows at its border).
+                others = [s['file'] for s in slots[1:] if s.get('file') and s.get('wrap') == ['clamp', 'clamp']
+                          and (s.get('across') or 1, s.get('down') or 1) == (1, 1)]
+                if others and not mask and 'mesh' not in e and 'trail' not in e:
+                    e['picture']['shapes'] = others
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -259,11 +264,18 @@ def lay(files, infos, out_dir):
             if mixed:
                 e['combine'] = 'mix'
             mask = picture.pop('mask', None)
+            shapes = picture.pop('shapes', ())
             for one in (picture, picture.get('second')):
                 if one:
                     sampled(one, infos.get(name, {}), out_dir, mixed)
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
+            elif shapes and shows_at_border(name, e, out_dir):
+                for later in shapes:
+                    info = infos.get(name, {}).get(later.split('-')[0])
+                    if not shows_at_border(name, {**e, 'picture': {'file': 'pictures/%s.png' % later}}, out_dir, info):
+                        shape(picture, later, info, out_dir)
+                        break
 
 
 def sampled(one, infos, out_dir, mixed=False):
@@ -319,34 +331,43 @@ def square_ends(files, out_dir):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
 
 
+def shows_at_border(name, e, out_dir, info=None):
+    """Whether the picture of the emitter `e` of the particle file `name` still shows at the border of a cell (as the game samples
+    it, where `info` says how it is stored)."""
+    from PIL import Image, ImageChops
+    picture = e['picture']
+    with Image.open(os.path.join(out_dir, picture['file'])) as img:
+        red, green, blue, alpha = (mapped(img, info['map']) if info and info['map'] != SAME else img.convert('RGBA')).split()
+    # added or taken light: black shows nothing, where the picture's own colour is the one drawn
+    if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
+        alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+    across, down = picture.get('across', 1), picture.get('down', 1)
+    # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
+    if '_cam' in name and alpha.getextrema()[0] >= 250:
+        return False
+    if picture.get('quarter'):                  # its cells are the picture's own, turned
+        across, down = down, across
+    width, height = alpha.width // across, alpha.height // down
+    shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+    sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+    for x in range(across):
+        for y in range(down):
+            cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
+            if any(cell.crop(side).getextrema()[1] > shows for side in sides):
+                return True
+    return False
+
+
 def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
-    from PIL import Image, ImageChops
     for name, emitters in files.items():
         for e in emitters:
             picture = e.get('picture')
             if not picture or 'mesh' in e or 'trail' in e or e.get('draw') == 'stretched':    # a streak's ends are its own shape
                 continue
-            with Image.open(os.path.join(out_dir, picture['file'])) as img:
-                red, green, blue, alpha = img.convert('RGBA').split()
-            # added or taken light: black shows nothing, where the picture's own colour is the one drawn
-            if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
-                alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
-            across, down = picture.get('across', 1), picture.get('down', 1)
-            # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
-            if '_cam' in name and alpha.getextrema()[0] >= 250:
-                continue
-            if picture.get('quarter'):                  # its cells are the picture's own, turned
-                across, down = down, across
-            width, height = alpha.width // across, alpha.height // down
-            shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
-            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
-            for x in range(across):
-                for y in range(down):
-                    cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
-                    if any(cell.crop(side).getextrema()[1] > shows for side in sides):
-                        e['open_card'] = True
+            if shows_at_border(name, e, out_dir):
+                e['open_card'] = True
 
 
 def split(numbers, lets_go_has, diamond_has):

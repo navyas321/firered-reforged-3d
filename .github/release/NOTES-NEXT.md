@@ -10,6 +10,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### What you need
 
+- Caves and rooms that Let's Go never had now have walls like its own: rock that leans and rises in steps, real ladders, and full room walls.
 - A Windows PC.
 - Your own files, all optional:
   - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.
@@ -43,6 +44,11 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - The S.S. Anne lies right against Vermilion's pier.
 - Berry Forest and Pattern Bush have their trees.
 - Water plants no longer hang over Route 24's bridge.
+- Holes in cave floors are dark openings, no longer framed squares.
+- Dirt roads have no straight-edged pale patches.
+- Celadon Gym has no brown box among its hedges.
+- No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
+- The waterfalls on the Sevii Islands are drawn as water, not grass.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.

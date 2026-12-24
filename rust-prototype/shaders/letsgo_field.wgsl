@@ -1126,6 +1126,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 edge = col * (dot(rim, LUMA) / t);
             }
         }
+        // Every rim but a person's is lit at the place's own level: added whole in a cave lit at 0.3 it drew a bright yellow outline
+        // round every rock, and at night it glows on rocks, walls and trees alike.
+        if (lg.kind != KIND_CHAR) {
+            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);
+        }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
     }
     // The models sit in the scene's light (`white.z`, set from the hour by `letsgo_material::dim_models`): the floor that holds them up
