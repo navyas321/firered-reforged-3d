@@ -682,9 +682,11 @@ pub(super) fn setup(
     // UI renders at window resolution so instructions stay readable.
     let image = images.add(super::display::new_scene_image());
     c.insert_resource(super::display::SceneTarget(image.clone()));
+    let depth = images.add(super::scene_depth::new_depth_picture(super::display::MIN_HEIGHT * 16 / 9, super::display::MIN_HEIGHT));
+    c.insert_resource(super::scene_depth::SceneDepth(depth));
     c.spawn((
         SceneCamera,
-        Camera3d::default(),
+        super::scene_depth::lender(),
         Camera {
             target: RenderTarget::Image(image.clone().into()),
             order: -1,
