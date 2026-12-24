@@ -1113,6 +1113,14 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                             break;
                         }
                         let at = place(&app);
+                        // (what stands before him, so that a stop is classed from the line and not guessed)
+                        if stopped_at.is_none() {
+                            let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+                            let (ahead, there) = (at.1.offset(way), sim.world.map(&at.0));
+                            let who = field.actors.actors.iter().find(|a| a.present && a.at == ahead).map_or("nobody", |a| a.object.graphics.as_str());
+                            println!("PROOF STOP {spec} line {} | ahead {},{} floor {} heights {} to {} | {who}", number + 1, ahead.0, ahead.1, there.terrain_walkable(ahead),
+                                there.elevation(at.1), there.elevation(ahead));
+                        }
                         stopped_at.get_or_insert(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
                         break;
                     }
