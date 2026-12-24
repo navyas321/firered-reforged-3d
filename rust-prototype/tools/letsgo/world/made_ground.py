@@ -202,7 +202,7 @@ def faces(zone, tops):
         # the ends run so that the front looks at the lower side
         a, b = {0: ((first, line), (last, line)), 180: ((last, line), (first, line)),
                 90: ((line, last), (line, first)), 270: ((line, first), (line, last))}[s['turn']]
-        role = 'shore' if s['low_role'] == 'bed' else 'stairs' if s['low_role'] == s['high_role'] == 'stairs' else 'wall'
+        role = 'waterfall' if s['high_role'] == 'waterfall' else 'shore' if s['low_role'] == 'bed' else 'stairs' if s['low_role'] == s['high_role'] == 'stairs' else 'wall'
         add(role, (a[0], s['low'], a[1]), (b[0], s['low'], b[1]), (b[0], s['high'], b[1]), (a[0], s['high'], a[1]))
     return out
 
