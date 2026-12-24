@@ -30,12 +30,19 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>
 
+**Game**
+
+- THUNDERBOLT and ten other moves show both of their colors.
+
 **Maps and story**
 
 - Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
 - Shores and steps on the Sevii Islands are whole: no loose pieces of bank on the grass, and the steps have closed sides.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
+- Victory Road's torches burn in flames, not in stacks of orange squares.
+- Mist no longer ends in hard edges where it meets a floor.
+- Shaded walls and roofs are no longer too light.
 
 **Setup**
 
