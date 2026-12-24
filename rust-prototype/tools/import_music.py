@@ -119,7 +119,10 @@ MAP_SONGS+=[346]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
-SCENE_SONGS={272,276,302,305,315,316,342,282,346}
+# The intro film (D-1662): MUS_GAME_FREAK (321, the star's jingle) and MUS_INTRO_FIGHT (277); neither has a repeat mark, and each plays once.
+MAP_SONGS+=[321,277]
+PLAYS_ONCE={321,277}
+SCENE_SONGS={272,276,302,305,315,316,342,282,346,321}
 SONGS+=[(n,f'song-{n}',None,1 if n in SCENE_SONGS else 10) for n in MAP_SONGS]
 for index,name,symbol,shortest in SONGS:
     if symbol is not None:
@@ -155,6 +158,8 @@ for index,name,symbol,shortest in SONGS:
         first,second=level(a,max(0,2*once-twice),once),level(a,once,twice)
         assert second>50 and 0.5<first/second<2,(name,'the second pass is not the first again',first,second)
         loop_path.write_text(json.dumps({'repeat_start':once,'repeat_end':twice,'sample_rate':MP2K_SAMPLE_RATE}))
+    elif index in PLAYS_ONCE:
+        loop_path.write_text(json.dumps({'once':True}))
     elif loop_path.exists():
         loop_path.unlink()
     with wave.open(str(path),'rb') as w:

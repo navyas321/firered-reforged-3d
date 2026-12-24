@@ -22,13 +22,15 @@ pub(super) struct Song {
     pub repeat: Range<usize>,
 }
 
-/// Reads a .wav file's bytes and the mark Setup wrote beside it (`repeat_start`, `repeat_end` in frames). A song
+/// Reads a .wav file's bytes and the mark Setup wrote beside it (`repeat_start`, `repeat_end` in frames, or `once`). A song
 /// without a mark, or whose mark does not fit the file, is played over from its start. None for anything that is
 /// not plain 16-bit PCM.
 pub(super) fn read_song(bytes: &[u8], mark: Option<&str>) -> Option<Song> {
     let clip = Clip::from_wav(bytes)?;
     let frames = clip.frames();
-    let repeat = mark.and_then(|m| marked_repeat(&clip, m)).unwrap_or(0..frames);
+    let once = mark.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()).is_some_and(|m| m["once"] == true);
+    // (an empty stretch is the mixer's "plays once")
+    let repeat = if once { 0..0 } else { mark.and_then(|m| marked_repeat(&clip, m)).unwrap_or(0..frames) };
     Some(Song { clip: Arc::new(clip), repeat })
 }
 
