@@ -246,7 +246,6 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         os.remove(mark)
     except OSError:
         pass
-    free = par.free_memory()
     finished = {s: threading.Event() for s in scripts}
     processes, failures = [], []
     claims = os.environ.get(par.CLAIMS_ENV, '').strip()
