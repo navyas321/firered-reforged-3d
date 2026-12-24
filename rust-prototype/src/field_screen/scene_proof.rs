@@ -295,6 +295,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         sim.game.position.0, sim.game.position.1, field.waiting_on()))
 }
 
+/// What a box that asks is answered with, `before` boxes having been answered in this scene.
+fn answered(asked: &super::super::choice_list::Request, before: u32) -> u16 {
+    let _ = (asked, before);
+    0
+}
+
 /// `play`, a panic of the game being that scene's failure and not the run's end.
 fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(spec, about, facts, on))).unwrap_or_else(|p| {
@@ -596,4 +602,13 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
         let beside = firered.as_ref().filter(|_| !matches!(on_made, End::NotJudged(_))).map(run);
         println!("{}", line(&id, verdict(&on_made, beside.as_ref()), &on_made, beside.as_ref()));
     }
+}
+
+/// A box that asks is answered: yes, or the first row; one asked over and over is closed, so the scene ends.
+#[test]
+fn a_box_that_asks_is_answered() {
+    let yes = super::super::choice_list::Request::YesNo { left: 20, top: 8 };
+    let list = super::super::choice_list::Request::ListMenu { id: 1 };
+    assert_eq!((answered(&yes, 0), answered(&yes, 2), answered(&yes, 3)), (1, 1, 0));
+    assert_eq!((answered(&list, 0), answered(&list, 3)), (0, 127));
 }
