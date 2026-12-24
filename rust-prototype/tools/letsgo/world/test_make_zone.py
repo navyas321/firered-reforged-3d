@@ -3020,3 +3020,21 @@ def test_no_doorway_stands_on_a_way_between_two_places_under_the_sky():
             return 'pieces/frame.glb', set(), 0.1
     rows = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='town'), 'cave': dict(kind='cave')}, Doors())[0]
     assert [r['way'] for r in rows] == ['isle:door:1']
+
+
+def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
+    """FireRed lets the front of its furniture be walked: a thing laid over those cells stood round the player."""
+    table = {'furnished': {'a_room': [{'cells': [1, 1, 2, 3], 'from': 'r', 'part': 'desk'}, {'cells': [4, 2, 1, 1], 'from': 'r', 'part': 'desk'},
+                                      {'cells': [0, 2, 1, 2], 'from': 'r', 'part': 'desk'}]}}
+    (tmp_path / 'dress.json').write_text(json.dumps(table))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+
+    class Desks(make_zone.Pieces):
+        def part(self, zone, part):
+            self.size['desk'] = [2.0, 3.0]
+            return 'desk', set(), 0, True
+    cells = ['......', '.##...', '.##...', '......', '......']
+    rows, _, taken = make_zone.furnished(dict(zone='a_room', width=6, height=5, cells=cells), Desks('', str(tmp_path), str(tmp_path)), print)
+    assert rows[0]['at'] == [2.0, 0.0, 2.0] and rows[0]['scale'] == [1.0, 1, round(2 / 3, 4)] and taken == {(1, 1), (2, 1), (1, 2), (2, 2)}
+    assert rows[1]['at'] == [4.5, 0.0, 2.5]      # one that stands wholly on walked floor stays where it is named
+    assert rows[2]['at'] == [0.5, 0.0, 3.0]      # and so does one with no shut cells behind (a stair, a seat)
