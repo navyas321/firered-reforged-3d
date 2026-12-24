@@ -69,3 +69,13 @@ def test_the_maker_writes_the_cell_separators_file_from_a_made_up_sequence(tmp_p
     assert got['files'] == {'light.ptcl': [{'name': 'x', 'picture': {'file': 'pictures/glow.png', 'across': 4, 'down': 1, 'frames': 1}}]}
     assert got['effects'][0]['name'] == 'light.ptcl' and got['models'] == ['bg01'] and [(a[1], a[3]) for a in seen] == [('bg', 'room')]
     assert json.loads((tmp_path / 'out' / 'cell.json').read_text()) == json.loads(json.dumps(got))
+
+
+def test_the_cell_separator_is_made_beside_the_trade_where_the_game_has_it(tmp_path, monkeypatch):
+    made = []
+    monkeypatch.setattr(trade, 'build_cell', lambda romfs, out: made.append(out))
+    assert trade.build_if_present(str(tmp_path), str(tmp_path / 'fx' / 'trade')) is None and made == []
+    (tmp_path / 'bin' / 'demo' / 'sequence').mkdir(parents=True)
+    (tmp_path / 'bin' / 'demo' / 'sequence' / 'ev0330_masaki.bseq').write_bytes(b'')
+    assert trade.build_if_present(str(tmp_path), str(tmp_path / 'fx' / 'trade')) is None
+    assert made == [str(tmp_path / 'fx' / 'cell')]

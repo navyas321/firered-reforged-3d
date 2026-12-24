@@ -274,6 +274,8 @@ def build(romfs, out_dir):
 def build_if_present(romfs, out_dir):
     """build(), or None when this Let's Go file has no trade scene (then the game plays the plain one). A scene that is there and cannot be made
     raises: the caller must not go on as if it had been made (Setup would record the recipe and never try again)."""
+    if os.path.isfile(os.path.join(romfs, DEMO, CELL)):     # BILL's cell separator stands beside the trade's folder
+        build_cell(romfs, os.path.join(os.path.dirname(out_dir), 'cell'))
     if not os.path.isfile(os.path.join(romfs, DEMO, SEQUENCE)):
         return None
     return build(romfs, out_dir)
