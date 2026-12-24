@@ -41,6 +41,7 @@ import made_land  # noqa: E402
 import made_water  # noqa: E402
 import made_ground  # noqa: E402
 import made_rooms  # noqa: E402
+import par  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
@@ -1394,9 +1395,16 @@ def screen_tracks(romfs):
 
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + '.part', 'wb') as f:
+    part = '%s.%d.part' % (path, os.getpid())      # places are made side by side: each writer its own
+    with open(part, 'wb') as f:
         f.write(data)
-    os.replace(path + '.part', path)
+    try:
+        os.replace(part, path)
+    except PermissionError:      # another worker holds it open: the same name, the same bytes
+        with open(path, 'rb') as f:
+            if f.read() != data:
+                raise
+        os.remove(part)
 
 
 def worn(data):
@@ -3114,31 +3122,32 @@ def forget_kept(world, name):
             os.remove(os.path.join(models, file))
 
 
-def make_world(romfs, world, work, log=print, only=None, tick=None):
-    """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
-    pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
-    Returns the zones made now; a zone that
-    cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
-    layers have run, so FireRed's cells are known."""
-    stood.stand(world, log)
-    zones = zones_of(world)
-    asked = {name: asked_of(world, name) for name in zones}
-    held = {name: hashlib.sha256(json.dumps([MADE, zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
-    sources = {}
-    for name, zone in zones.items():
-        source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
-        sources.setdefault(source, {})[name] = (*zone['origin'], zone['width'], zone['height'])
-    unknown = sorted(set(only or ()) - set(zones))
-    if unknown:
-        raise ValueError('no such zone: %s' % ', '.join(unknown))
-    made, pieces, dresses, waters, lakes = [], Pieces(romfs, world, work), {}, {}, {}
-    total, passed = len(only) if only is not None else len(zones), []
-
-    def count():      # `tick(places passed, of how many)`: Setup's bar
-        passed.append(None)
-        if tick:
-            tick(len(passed), total)
+def by_area(sources, zones):
+    """The sources in units that share no place: an area's zones read one another's cells (walk_of, owners_ground) and its water packs, so one
+    worker makes them, in their order."""
+    units = []      # [(areas, [(key, boxes)])]
     for key, boxes in sources.items():
+        areas = {zones[name].get('area') or name for name in boxes}
+        joined = [u for u in units if u[0] & areas]
+        for u in joined:
+            units.remove(u)
+        units.append((areas.union(*[u[0] for u in joined]), [each for u in joined for each in u[1]] + [(key, boxes)]))
+    return [unit for _, unit in units]
+
+
+class Maker:
+    """What one process holds while it makes places: the pieces, dresses and waters its places share."""
+
+    def __init__(self, romfs, world, work, asked, held, only, zones=None):
+        self.romfs, self.world, self.work, self.asked, self.held, self.only = romfs, world, work, asked, held, only
+        self.zones = zones_of(world) if zones is None else zones
+        self.pieces, self.dresses, self.waters, self.lakes = Pieces(romfs, world, work), {}, {}, {}
+
+    def source(self, key, boxes, log, count):
+        """Makes the places of one source (`key`: its JSON, None for one Let's Go lacks); returns those made now."""
+        romfs, world, work, asked, held, only = self.romfs, self.world, self.work, self.asked, self.held, self.only
+        zones, pieces, dresses, waters, lakes = self.zones, self.pieces, self.dresses, self.waters, self.lakes
+        made = []
         left = []
         for name in boxes:
             if only is not None and name not in only:
@@ -3157,7 +3166,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zones[name], cells=rows)).encode())
                 count()
         if not left:
-            continue
+            return made
         try:
             if key:
                 model, materials, texdir = read_source(romfs, json.loads(key), work)
@@ -3169,7 +3178,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
                 bare(world, name, zones[name], log)
                 count()
-            continue
+            return made
         for name in left:
             shut_rows, ice_rows = None, []
             try:
@@ -3325,7 +3334,67 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 if not os.path.isfile(os.path.join(world, 'models', name + '.glb')):
                     bare(world, name, zones[name], log)
             count()
-    return made
+        return made
+
+
+MAKER = None      # a worker's own
+
+
+def _start_maker(held_of, setup):
+    global MAKER
+    if setup:
+        setup()
+    romfs, world, work, asked, held, only = held_of
+    work = os.path.join(work, str(os.getpid()))      # what a worker unpacks is its own
+    os.makedirs(work, exist_ok=True)
+    MAKER = Maker(romfs, world, work, asked, held, only)
+
+
+def _make_unit(unit):
+    said, passed = [], []
+    made = [name for key, boxes in unit for name in MAKER.source(key, boxes, said.append, lambda: passed.append(None))]
+    return made, said, len(passed)
+
+
+def make_world(romfs, world, work, log=print, only=None, tick=None, workers=1, setup=None):
+    """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
+    pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
+    Returns the zones made now; a zone that
+    cannot be made is named in a line ('refused', with its cause) and the rest go on. Let's Go's own Pokemon are stood first (stood.py): the
+    layers have run, so FireRed's cells are known."""
+    stood.stand(world, log)
+    zones = zones_of(world)
+    asked = {name: asked_of(world, name) for name in zones}
+    held = {name: hashlib.sha256(json.dumps([MADE, zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
+    sources = {}
+    for name, zone in zones.items():
+        source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
+        sources.setdefault(source, {})[name] = (*zone['origin'], zone['width'], zone['height'])
+    unknown = sorted(set(only or ()) - set(zones))
+    if unknown:
+        raise ValueError('no such zone: %s' % ', '.join(unknown))
+    total, passed = len(only) if only is not None else len(zones), []
+
+    def count():      # `tick(places passed, of how many)`: Setup's bar
+        passed.append(None)
+        if tick:
+            tick(len(passed), total)
+    units = [unit for unit in by_area(sources, zones) if only is None or any(name in only for _, boxes in unit for name in boxes)]
+    held_of = (romfs, world, work, asked, held, only)
+    n = par.workers(len(units)) if workers is None else workers
+    if n <= 1 or len(units) <= 1:
+        state = Maker(*held_of, zones)
+        return [name for unit in units for key, boxes in unit for name in state.source(key, boxes, log, count)]
+
+    def done(i, unit, got):      # a unit's lines and its places, as it comes back
+        for line in got[1]:
+            log(line)
+        for _ in range(got[2]):
+            count()
+    got = par.run_ordered(_make_unit, units, n=n, initializer=_start_maker, initargs=(held_of, setup), memory=True, gate='world', finished=done,
+                          longest_first=lambda unit: sum(box[2] * box[3] for _, boxes in unit for box in boxes.values()),
+                          unit_key=lambda unit: 'world:' + next(iter(unit[0][1])), again_alone=True)
+    return [name for made, _, _ in got for name in made]
 
 
 def main(argv):
