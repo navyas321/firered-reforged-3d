@@ -145,12 +145,7 @@ fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String
 fn not_seen(facts: &[Fact], people: &[(u16, Cell)], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Option<String> {
     let next_to = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1;
     let asked: Vec<Fact> = facts.iter().filter(|f| match f.who {
-        Some(n) => {
-            let mut cells = trail.iter().filter(|t| t.0 == n).map(|t| t.1).peekable();
-            let first = cells.peek().copied();
-            let walked = cells.clone().any(|c| Some(c) != first);
-            !(first.is_some() && !walked) && !cells.any(|c| f.cells.contains(&c))
-        }
+        Some(n) => !trail.iter().any(|t| t.0 == n && f.cells.contains(&t.1)),
         None => !(player == start && f.cells.iter().any(|c| next_to(*c, start))),
     }).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect();
     unseen(&asked, people, player)
@@ -838,9 +833,9 @@ fn a_list_s_places_are_read_along_the_way_not_at_the_end_alone() {
     let start = Cell(12, 14);
     // He passed the listed cell and stands elsewhere now; the player was walked back one step.
     assert_eq!(not_seen(facts, &[(3, Cell(16, 16))], start, &[(3, Cell(16, 10)), (3, Cell(16, 13)), (3, Cell(16, 16))], start), None);
-    // One who never left his own cell is not asked about; the player's place still is.
-    assert_eq!(not_seen(facts, &[(3, Cell(38, 21))], Cell(12, 15), &[(3, Cell(38, 21))], start), None);
-    assert!(not_seen(facts, &[(3, Cell(38, 21))], Cell(1, 1), &[(3, Cell(38, 21))], start).expect("player off").contains("the player"));
+    // One the list walks who never left his own cell is still a fault: that is what the player is here to find.
+    assert!(not_seen(facts, &[(3, Cell(38, 21))], Cell(12, 15), &[(3, Cell(38, 21))], start).expect("never walked").contains("person 3"));
+    assert!(not_seen(facts, &[(3, Cell(16, 13))], Cell(1, 1), &[], start).expect("player off").contains("the player"));
     // One who walked, and never by the listed cell.
     assert!(not_seen(facts, &[(3, Cell(2, 2))], Cell(12, 15), &[(3, Cell(2, 1)), (3, Cell(2, 2))], start).expect("far off").contains("person 3"));
     // Two steps off the listed cell is no walk back.
