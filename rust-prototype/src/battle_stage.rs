@@ -1884,6 +1884,20 @@ pub(super) fn camera(
     if !on || p.menu {
         return;
     }
+    // The intro film's own shots; at its end the eye goes half the way in on the two.
+    if let Some(frame) = screen.film {
+        use firered_native_prototype::intro_film as film;
+        let push = film::push_in(frame);
+        let shot = film::camera(frame, true).map(|(eye, look, fov)| (STAGE + Vec3::from(eye), STAGE + Vec3::from(look), fov.to_radians())).or_else(|| {
+            let aim = STAGE + Vec3::new(0., 0.8, -0.5);
+            (push > 0.).then(|| ((STAGE + MAIN_EYE).lerp(aim, 0.5 * push), aim, CATCH_FOV_DEGREES.to_radians()))
+        });
+        if let Some((eye, look, fov)) = shot {
+            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
+            return;
+        }
+    }
     // A catch cuts to a close shot of the ball on the ground, from its landing through the rocks and the click or the break-out
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {

@@ -236,9 +236,32 @@ pub fn slid(frame: u32) -> (f32, f32) {
     }
 }
 
-/// The film's own camera for a frame, in the stage's metres: (eye, look, lens degrees). None: the battle's own view.
-pub fn camera(_frame: u32, _stage: bool) -> Option<([f32; 3], [f32; 3], f32)> {
-    None
+/// The film's own camera for a frame, in the stage's metres: (eye, look, lens degrees). None: the battle's own view, and every frame
+/// where there is no stage.
+pub fn camera(frame: u32, stage: bool) -> Option<([f32; 3], [f32; 3], f32)> {
+    let (grass, wide, close, come) = (start_of(6), start_of(7), start_of(8), start_of(9));
+    if !stage || frame < grass || frame >= come {
+        None
+    } else if frame < wide {
+        // Low among the grass, pushing in over 8 frames from the 20th.
+        let push = (frame.saturating_sub(grass + 20) as f32 / 8.).min(1.);
+        Some(([0., 0.3, 4.5 - 1.5 * push], [0., 0.3, -8.], 35.))
+    } else if frame < close {
+        // From the side, GENGAR at the left; the eye trucks so that the trees slide behind them.
+        let z = -1.1 + 1.6 * (frame - wide) as f32 / 60.;
+        Some(([7.5, 0.9, z], [0., 0.7, z], 30.))
+    } else if frame < close + 30 {
+        let up = 0.15 * (frame - close) as f32 / 30.;
+        Some(([0., 1. + up, -0.4], [0., 0.9 + up, 1.6], 30.))
+    } else {
+        let down = 0.15 * (frame - close - 30) as f32 / 30.;
+        Some(([0., 0.8 - down, -0.2], [0., 0.7 - down, -2.2], 30.))
+    }
+}
+
+/// How far in the eye has pushed at the end (0 to 1, over 8 frames).
+pub fn push_in(frame: u32) -> f32 {
+    (frame.saturating_sub(cue_frame(Cue::Grow)) as f32 / 8.).min(1.)
 }
 
 pub fn replay_due(idle_frames: u32) -> bool {

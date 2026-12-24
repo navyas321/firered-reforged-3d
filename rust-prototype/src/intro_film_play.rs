@@ -83,12 +83,16 @@ pub(super) enum Part {
     Bar(bool),
     White,
     Black,
+    /// Without a stage: the two flat pictures.
+    Flat(usize),
 }
 
 /// The flat cards of shots 1 to 5, over the hidden launcher and under the loading screen; the bars stay to the end.
 pub(super) fn cards(
     mut c: Commands,
     film: Res<Film>,
+    screen: Res<Screen>,
+    server: Res<AssetServer>,
     fonts: Option<Res<t::Fonts>>,
     mut images: ResMut<Assets<Image>>,
     mut parts: Query<(Entity, &Part, &mut Node, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut ImageNode>)>,
@@ -122,6 +126,10 @@ pub(super) fn cards(
             p.spawn(centre).with_children(|p| {
                 p.spawn((Part::Notice, Node { max_width: percent(60.), ..default() }, Text::new(NOTICE), TextLayout::new_with_justify(bevy::text::Justify::Center), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
             });
+            // Where there is no stage, FireRed's own two battle pictures, as Setup made them from the player's file.
+            for (i, name, foe) in [(0, "gengar", false), (1, "nidorino", true)] {
+                p.spawn((Part::Flat(i), Node { display: Display::None, ..at.clone() }, ImageNode::new(server.load(super::battle_screen::sprite_path(name, foe)))));
+            }
             p.spawn((Part::White, full.clone(), BackgroundColor(Color::NONE)));
             p.spawn((Part::Black, full.clone(), BackgroundColor(Color::NONE)));
             for top in [true, false] {
@@ -150,7 +158,13 @@ pub(super) fn cards(
     let faded = |colour: Color, a: f32| colour.with_alpha(a);
     for (_, part, mut node, ground, text, image) in &mut parts {
         match *part {
-            Part::Ground => node.display = if frame < numbers::start_of(6) { Display::Flex } else { Display::None },
+            // (the ground stays where no fight is drawn over it)
+            Part::Ground => node.display = if screen.film.is_none() { Display::Flex } else { Display::None },
+            Part::Flat(i) => {
+                let (slid, (toward, up)) = (numbers::slid(frame), numbers::nidorino_off(frame));
+                let spot = if i == 0 { (72. + slid.0, 96.) } else { (168. + slid.1 - toward, 72. - up) };
+                place(&mut node, (screen.film.is_none() && frame >= numbers::start_of(7)).then_some(spot), 64.);
+            }
             Part::Notice => {
                 if let Some(mut colour) = text {
                     colour.0 = faded(t::PAPER, numbers::notice_alpha(frame));
@@ -226,7 +240,18 @@ pub(super) fn fight(
     p: Res<super::Preferences>,
     stages: Res<super::battle_stage::Stages>,
     catalog: Option<Res<super::models::Catalog>>,
+    mut sound: Option<ResMut<super::sound_device::SoundPlayer>>,
+    mut before: Local<u32>,
 ) {
+    // Without a stage no battle plays: the cry is the one thing of it left to sound.
+    let now = film.frame().unwrap_or(0);
+    let cry = numbers::cue_frame(numbers::Cue::Cry);
+    if screen.film.is_none() && (*before..now).contains(&cry) {
+        if let (Some(sound), Ok(species)) = (sound.as_mut(), session.data.id("SPECIES_NIDORINO")) {
+            sound.sounds.cry(species, firered_native_prototype::sound::CryMode::Doubles, 63);
+        }
+    }
+    *before = now;
     let Some(frame) = film.frame().filter(|&f| f >= numbers::start_of(6)) else {
         if screen.film.is_some() {
             (screen.film, screen.active) = (None, false);
