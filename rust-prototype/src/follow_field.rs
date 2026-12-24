@@ -77,6 +77,14 @@ pub(super) fn look(trail: &mut Trail, world: &World, game: &Game, head: [f32; 2]
         trail.through_door(&game.map, head, [game.facing.0 as f32, game.facing.1 as f32]);
         return;
     }
+    // Set down otherwise (a game just loaded, a jump on the same map): a free cell behind him or beside him, never his own.
+    if seam.is_none() && trail.jumps(head) {
+        let map = world.map(&game.map);
+        let free = |x, z| map.terrain_walkable(firered_native_prototype::Cell(x, z)) && !map.water(firered_native_prototype::Cell(x, z));
+        let at = follower::set_down(head, [game.facing.0 as f32, game.facing.1 as f32], free);
+        trail.seed(&game.map, at, head);
+        return;
+    }
     trail.observe(&game.map, head, game.motion.as_ref().is_some_and(|m| m.jump), seam);
 }
 

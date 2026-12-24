@@ -273,9 +273,14 @@ def widen_one(case):
     stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
     cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
-    at_ways = set().union(*cells) if cells else set()
+    # two joins of different sides that touch on the plan: no other cell parts them, so their seam is no way's to keep
+    joins = set().union(set(), *(stood[w] for w in ways if w.startswith("the ")))
+    seam = {c for i, mine in enumerate(cells) for c in mine & joins if any((c[0] + dx, c[1] + dy) in apart[i] & joins for dx, dy in STEPS)}
+    at_ways = (set().union(*cells) if cells else set()) - seam
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
-    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | set(case.get("steps", ()))
+    steps = {tuple(c) for c in case.get("steps", ())}
+    # a doorstep takes no wall; one who goes with the beat may stand on it, as FireRed's guard before a door does
+    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | (steps if take or held_by_nothing else set())
     shut_for_good = case.get("fr_shut", lambda c: None)
     if held_by_nothing:
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
@@ -368,7 +373,7 @@ def widen_one(case):
     elif held_by_nothing:  # walled for good
         stood = {c: shut_for_good(c) or "wall" for c in more}
     elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
-        stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
+        stood = {c: case.get("fr_shut", lambda c: None)(c) or ("wall" if seam & {c, *((c[0] + dx, c[1] + dy) for dx, dy in STEPS)} else None) for c in more}  # a seam is nobody's to stand in
         gaps = sorted(c for c, what in stood.items() if not what)
         if len(gaps) > len(case["people"]) + WALLED:
             return left + ["a gap of %d cells and %d to stand in it" % (len(gaps), len(case["people"]))]
@@ -393,7 +398,8 @@ def widen_one(case):
         read = [[i for i, g in enumerate(members) if set(g) & reaching] for ident, reaching in case["things"].items() if ident.startswith(("sign:", "hidden:"))]
         both = [own for own in read if len(own) > 1]
         hangs = lambda held: all(any(all(_touches(w, sides[i]) for i in own) for w in set(gaps) - set(held)) for own in both)
-        fitting = [list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)]  # nearest first
+        doorsteps = {c for c in gaps if c in steps}  # a person's cell, never a wall's
+        fitting = [list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if doorsteps <= set(h) and keeps(h)]  # nearest first
         held = next((h for h in fitting if hangs(h)), fitting[0] if fitting else None)
         if held is None:
             return cannot
