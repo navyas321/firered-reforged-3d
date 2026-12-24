@@ -278,8 +278,11 @@ pub fn puffs(frame: u32) -> Vec<(u32, f32)> {
 }
 
 /// How far up GENGAR's bob has it, FireRed px: once each 30 frames from shot 9, held while it swipes.
-pub fn bob(_frame: u32) -> f32 {
-    0.
+pub fn bob(frame: u32) -> f32 {
+    match frame.checked_sub(start_of(9)) {
+        Some(t) if !(start_of(11)..start_of(12)).contains(&frame) => 2. * (t as f32 * std::f32::consts::PI / 30.).sin().abs(),
+        _ => 0.,
+    }
 }
 
 pub fn replay_due(idle_frames: u32) -> bool {

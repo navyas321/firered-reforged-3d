@@ -298,5 +298,6 @@ pub(super) fn fight(
     director.player.slide[0] = Vec3::new(slid.0 * own, 0., 0.);
     director.player.slide[1] = Vec3::new(slid.1 * foe, 0., 0.);
     director.player.body[1] = Vec3::new(0., up * foe, toward * foe);
+    director.player.body[0] = Vec3::new(0., numbers::bob(frame) * own, 0.);
     director.player.running = [slid.0 != 0., slid.1 != 0., false, false];
 }
