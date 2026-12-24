@@ -29,6 +29,17 @@ def lay(place, zone, plan):
     return {"cell": cell, "from": (cell[0], row)} if cell in zone["walked"] and (cell[0], row) in zone["walked"] else None
 
 
+def healer(place, spots, cells, walked):
+    """Where Let's Go's healing machine is to be stood for a nurse whose zone has none: the two cells on her left (the nurse's script turns her
+    left, to the machine; the game's own rule for such a room), as their west cell; None with no nurse, with a machine in the zone, or where
+    one walks."""
+    nurse = next(("npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("graphics") == "OBJ_EVENT_GFX_NURSE"), None)
+    if nurse not in cells or any(s.get("model") == "pc_machine.gfbmdl" for s in spots):
+        return None
+    x, z = cells[nurse]
+    return None if (x - 1, z) in walked or (x - 2, z) in walked else [x - 2, z]
+
+
 def under(pc, walked, held, faced):
     """The cell east of the PC's, to be shut under its desk (the desk is nearly two cells wide), or None: FireRed shuts it already, something is
     there (`held`), or a walk needs it: everything reached from `from` is still reached, and every thing faced (`faced`) still from some side."""

@@ -1724,6 +1724,7 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
+    pc += [('healer', layer['healer'])] if layer.get('healer') else []
     doors = [('door', d['cell']) for d in layer.get('doors_made', []) if d.get('mark', True)]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
@@ -3546,6 +3547,14 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
                 continue
             out += stood[0]
             files.update(stood[1])
+            continue
+        if what == 'healer':      # Let's Go's healing machine over two cells, with what it says of the heal (where the balls and screens go)
+            made = pieces.piece('pc_machine.gfbmdl', None)
+            if made is None:
+                log('world: no model pc_machine.gfbmdl for the healer at %s' % (cell,))
+                continue
+            out.append(dict(model=made[0], at=[x + 1.0, floor, z + 0.5], turn=0, scale=[1, 1, 1], heal=pieces.heal()))
+            files.update([made[0]], made[1])
             continue
         if what == 'stand':
             found = None

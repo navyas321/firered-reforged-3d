@@ -1,0 +1,7 @@
+{
+  "id": "healing-machine-in-made-rooms",
+  "areas": ["one_island_center", "trainer_tower_lobby"],
+  "changes": "A nurse whose room has no healing machine of its own has Let's Go's on her left",
+  "gains": "A healing machine in One Island's Center and the Trainer Tower's lobby",
+  "at": "2.1.0"
+}
