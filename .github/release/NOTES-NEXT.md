@@ -52,3 +52,4 @@ This release clears up small faults in caves and gyms: the thin square around ro
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
 - Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
 - Nobody stands inside a pillar or a wall any more, as the scientist by the door of Cinnabar Gym did.
+- On the Sevii Islands and in the Safari Zone, rock that nobody walks on is one brown rock face with a flat top, as FireRed draws it, not a stair of little lawns.

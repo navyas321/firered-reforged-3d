@@ -3538,6 +3538,11 @@ def shore_place(**more):
     return dict(zone='p', kind='town', cells=['...', '###', '~~~'], walls=['   ', 'rrr', '   '], heights=[[131] * 3, [131] * 3, [0] * 3], **more)
 
 
+def topped_shore():
+    """shore_place() with its rock a flat top a course over a walk at 0.31: the only rock that still has a side."""
+    return dict(shore_place(), tops=['   ', 'TTT', '   '], heights=[[31] * 3, [31] * 3, [0] * 3])
+
+
 SHORE_DRESS = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
 
 
@@ -3553,7 +3558,7 @@ def test_a_bank_takes_no_rock_its_ground_does_not_raise():
 
 
 def test_a_bank_s_rock_covers_the_whole_bank_and_sinks_its_fringe_under_the_sea():
-    rows = rock_rows(shore_place(), turn=0)
+    rows = rock_rows(topped_shore(), turn=0)
     assert rows
     for foot, top, stretch in rows:
         assert foot < 0 and top == round(1.31 - make_zone.TOP_UNDER, 3), (foot, top)
@@ -3568,7 +3573,7 @@ def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
     """One Island's pier: a 1.71 face wore a 1.0 cliff stretched 1.7 times, and its two lips read as rows of long dark teeth."""
     edge = dict(SHORE_DRESS['edges']['r'], raised={'cliff': ('raised', -1)}, heights={'cliff': 1.0, 'raised': 2.0})
     dress = dict(SHORE_DRESS, edges={'r': edge})
-    rows = [r for r in make_zone.dressed(shore_place(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
+    rows = [r for r in make_zone.dressed(topped_shore(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
     assert rows and {r['model'] for r in rows} == {'raised'}
     assert all(0.75 <= r['scale'][1] <= make_zone.RAISE for r in rows)
 
