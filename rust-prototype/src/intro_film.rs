@@ -187,6 +187,27 @@ pub fn sparkles(frame: u32) -> Vec<(f32, f32, f32)> {
     out
 }
 
+/// The white over the picture: the grass comes out of it, cuts to it at its 30th frame, and the two wide come out of it.
+pub fn white(_frame: u32) -> f32 {
+    0.
+}
+/// The black the film ends in.
+pub fn black(_frame: u32) -> f32 {
+    0.
+}
+/// How white the sky behind the two has turned, while NIDORINO leaps.
+pub fn behind_white(_frame: u32) -> f32 {
+    0.
+}
+/// How far NIDORINO stands from its place, FireRed px: (toward GENGAR, up).
+pub fn nidorino_off(_frame: u32) -> (f32, f32) {
+    (0., 0.)
+}
+/// How far to the right of their places the two stand while they come in: (GENGAR, NIDORINO), FireRed px.
+pub fn slid(_frame: u32) -> (f32, f32) {
+    (0., 0.)
+}
+
 pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
@@ -262,6 +283,19 @@ mod tests {
         assert_eq!((notice_alpha(0), notice_alpha(100), notice_alpha(start_of(2))), (0., 1., 0.));
         assert_eq!((bar(0), bar(start_of(3))), (0.5, 0.2));
         assert!(!sparkles(start_of(3) + 10).is_empty() && !sparkles(start_of(3) + 90).is_empty() && sparkles(start_of(6)).is_empty());
+    }
+
+    #[test]
+    fn the_fight_comes_out_of_white_and_ends_in_black_with_the_two_where_fire_red_has_them() {
+        let (grass, wide, come) = (start_of(6), start_of(7), start_of(9));
+        assert_eq!((white(grass), white(grass + 9), white(grass + 30), white(wide), white(wide + 9)), (1., 0., 1., 1., 0.));
+        assert_eq!((black(cue_frame(Cue::Black)), black(cue_frame(Cue::Black) + 5), black(LENGTH - 1)), (0., 1., 1.));
+        assert_eq!(slid(come), (215., -180.));
+        assert_eq!((slid(come + 58), slid(wide)), ((0., 0.), (0., 0.)));
+        assert_eq!(nidorino_off(start_of(12)), (0., 0.));
+        assert_eq!(nidorino_off(start_of(13)), (-24., 0.), "two hops back");
+        assert_eq!(nidorino_off(cue_frame(Cue::Leap) + 61), (40., 48.), "and it hangs at the leap's top");
+        assert_eq!((behind_white(cue_frame(Cue::Leap)), behind_white(cue_frame(Cue::Black))), (0., 1.));
     }
 
     #[test]

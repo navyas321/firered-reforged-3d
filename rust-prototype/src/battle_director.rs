@@ -3216,6 +3216,14 @@ pub(super) fn release_times(catalog: &super::models::Catalog, screen: &battle_sc
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
 /// battle has a model, both only on the 3D stage; a double battle's second foe person when its model is there.
 /// The lesson (`lesson`: Some, with the old man's model key if he has one) puts the old man where RED stands.
+/// What the intro film's fight starts with, once, as its own cues have it (intro_film.rs): the cry, the swipe, the hit, the leap.
+pub(super) fn film_beats() -> Vec<Beat> {
+    vec![Beat::Choose]
+}
+/// Who stands behind the Pokemon: the player's side, the foe, the foe's second.
+pub(super) fn trainer_places(_film: bool, stage: bool, own: bool, foe: bool, second: bool) -> [bool; 3] {
+    [stage && own, foe, foe && second]
+}
 fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, screen: &battle_screen::Screen, lesson: Option<Option<&str>>) -> [bool; 3] {
     let stage = super::battle_stage::enabled(p, stages);
     let own = match lesson {
@@ -3258,6 +3266,15 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_s_battle_has_nobody_behind_the_two_and_no_box() {
+        assert_eq!(trainer_places(true, true, true, true, true), [false; 3]);
+        assert_eq!(trainer_places(false, true, true, true, false), [true, true, false]);
+        let beats = film_beats();
+        assert!(!beats.iter().any(|b| matches!(b, Beat::Line(_) | Beat::Message(..) | Beat::Page(..) | Beat::LineOut(..) | Beat::Choose | Beat::Return)), "{beats:?}");
+        assert!(beats.iter().any(|b| matches!(b, Beat::Cry(1, _))) && beats.iter().any(|b| matches!(b, Beat::MoveLook { side: 0, .. })) && beats.iter().any(|b| matches!(b, Beat::Act(Act::Hit { side: 1 }))));
+    }
 
     /// The wipe and the white's fade reveal the arena: neither begins while its files are not in.
     #[test]

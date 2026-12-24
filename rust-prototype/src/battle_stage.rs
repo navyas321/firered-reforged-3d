@@ -964,6 +964,24 @@ pub(super) fn update(
     }
 }
 
+/// The arena a battle stands in: the intro film's is the grass, whatever the save's place.
+pub(super) fn arena_named(_film: bool, otherwise: Option<String>) -> Option<String> {
+    otherwise
+}
+
+#[cfg(test)]
+mod film_arena_tests {
+    use super::arena_named;
+
+    #[test]
+    fn a_film_fights_on_the_grass_arena_whatever_the_map() {
+        let cave = Some("btl_N_cave".to_string());
+        assert_eq!(arena_named(true, cave.clone()).as_deref(), Some("btl_N_grass"));
+        assert_eq!(arena_named(true, None).as_deref(), Some("btl_N_grass"));
+        assert_eq!(arena_named(false, cave.clone()), cave);
+    }
+}
+
 /// FireRed's own picture of the unidentified GHOST (gGhostFrontPic: `battle/ghost_front.png`, made by Setup from the player's file) on
 /// the foe's spot of the stage: a flat picture facing the player's side, as FireRed draws every Pokemon. Let's Go has no model of
 /// this GHOST (Setup makes none), so the picture is what stands there.
