@@ -700,8 +700,32 @@ pub(super) struct ZonesAhead {
 }
 
 /// Asks for the models and pieces of the zones a walk over the nearest border would bring into view.
-pub(super) fn ask_zones_ahead(mut ahead: ResMut<ZonesAhead>) {
-    ahead.held.clear();
+pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
+    mut at: Local<Option<(String, i32, i32)>>) {
+    let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
+    let cell = s.game.position;
+    let state = (s.game.map.clone(), cell.0, cell.1);
+    if at.as_ref() == Some(&state) {
+        return;
+    }
+    *at = Some(state);
+    let map = s.world.map(&s.game.map);
+    let held_via = ahead.of.as_ref().map(|of| of.1.as_str());
+    let via = (!map.indoor && !map.heights.is_empty()).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via)).flatten();
+    let of = via.map(|via| (map.id.clone(), via));
+    if of == ahead.of {
+        return;
+    }
+    let laid = s.world.laid.as_deref();
+    let drawn = |id: &str, from: Cell| shown(s.world.map(id), laid, from).into_iter().map(|(zone, _)| zone).collect::<std::collections::BTreeSet<_>>();
+    let files: std::collections::BTreeSet<String> = of.as_ref().map(|(here, via)| {
+        drawn(via, Cell::default()).difference(&drawn(here, cell))
+            .flat_map(|zone| drawing(folder, zone, Cell::default()).unwrap_or_default())
+            .map(|p| format!("{name}/{}", p.file)).collect()
+    }).unwrap_or_default();
+    // (the same paths `spawn` asks, so what has landed is what it draws)
+    ahead.held = files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
+    ahead.of = of;
 }
 
 #[cfg(test)]
