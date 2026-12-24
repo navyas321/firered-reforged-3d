@@ -6,7 +6,7 @@ name: Build
 #   uploaded as an artifact (kept 30 days); nothing is published. This is the Setup that gets tested.
 # - A tag v<VERSION>: publish the GitHub release for that tag with the candidate's own Setup file, the bytes that were tested.
 #   The game is not built again (owner 12-14): .github/release/find-tested-setup.ps1 finds the newest successful candidate run
-#   whose commit has the tag commit's source tree. Only when there is none does the tag run build, and its summary says so.
+#   whose commit differs from the tag's only in files that never go into Setup. Only when there is none does the tag run build, and its summary says so.
 # - Run by hand on any other branch: the same build, stamped <VERSION>-dev.<run>, Setup uploaded as an artifact, no release.
 # No tests run here.
 
@@ -86,9 +86,9 @@ jobs:
           $found | Where-Object { $_ -match '^(run|head)=' } >> $env:GITHUB_OUTPUT
           $run = ($found | Where-Object { $_ -match '^run=' }) -replace '^run=', ''
           if ($run) {
-            "Publishing the Setup of release candidate run $run (same source tree): no build here." >> $env:GITHUB_STEP_SUMMARY
+            "Publishing the Setup of release candidate run $run (same files in Setup): no build here." >> $env:GITHUB_STEP_SUMMARY
           } else {
-            "No successful release candidate run (release/$version) has this source tree: building here." >> $env:GITHUB_STEP_SUMMARY
+            "No successful release candidate run (release/$version) has these files: building here." >> $env:GITHUB_STEP_SUMMARY
           }
 
       - name: Python packages for the importers
