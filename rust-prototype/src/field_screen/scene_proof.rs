@@ -223,10 +223,16 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut started = false;
     let mut boxes = 0;
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
+    let came = {
+        let game = &app.world().resource::<Simulation>().game;
+        (game.map.clone(), game.position)
+    };
     for n in 0..6000u32 {
         let press = waits_for_a_message(&app) && n % 4 == 0;
         run_frame(&mut app, press);
-        started |= said(&app).is_some();
+        // A line said, or the player moved with no input: a script of the map's entry has him (it may say nothing).
+        let game = &app.world().resource::<Simulation>().game;
+        started |= said(&app).is_some() || (game.map.clone(), game.position) != came;
         if n > 4 && quiet(&app) {
             break;
         }
