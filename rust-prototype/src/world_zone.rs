@@ -195,7 +195,27 @@ fn parsed<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
 
 /// A made world's json file, parsed once and kept while the file stays as it is (its length and time).
 pub fn kept_json(path: &Path) -> Result<std::sync::Arc<serde_json::Value>, String> {
-    parsed(path).map(std::sync::Arc::new)
+    type Kept = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, std::sync::Arc<serde_json::Value>)>;
+    static KEPT: std::sync::LazyLock<std::sync::Mutex<Kept>> = std::sync::LazyLock::new(Default::default);
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let now = std::fs::metadata(path).and_then(|m| Ok((m.modified()?, m.len()))).map_err(|e| failed(&e))?;
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((when, long, json)) = kept.get(path) && (*when, *long) == now {
+        return Ok(json.clone());
+    }
+    let json = std::sync::Arc::new(parsed::<serde_json::Value>(path)?);
+    // (the zones round the player are a few files: what is far behind is let go rather than held for the whole play)
+    if kept.len() >= KEPT_FILES {
+        kept.clear();
+    }
+    kept.insert(path.to_owned(), (now.0, now.1, json.clone()));
+    Ok(json)
+}
+const KEPT_FILES: usize = 64;
+
+/// `kept_json` read as `T`.
+fn kept<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    T::deserialize(&*kept_json(path)?).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -616,11 +636,11 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
     if !list.is_file() {
         return Ok(Vec::new());
     }
-    let pieces: Listed = parsed(&list)?;
+    let pieces: Listed = kept(&list)?;
     if pieces.pieces.iter().all(|p| p.door.is_none()) {
         return Ok(Vec::new());
     }
-    let doors: Doors = parsed(&folder.join("zones").join(format!("{zone}.json")))?;
+    let doors: Doors = kept(&folder.join("zones").join(format!("{zone}.json")))?;
     Ok(pieces.pieces.into_iter().filter_map(|p| {
         let door = doors.doors.iter().find(|d| Some(&d.id) == p.door.as_ref())?;
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
@@ -645,7 +665,7 @@ pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32;
     if !list.is_file() {
         return Ok(Vec::new());
     }
-    let pieces: Listed = parsed(&list)?;
+    let pieces: Listed = kept(&list)?;
     Ok(pieces.pieces.into_iter().filter(|p| !p.gate.is_empty()).map(|p| {
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
         (at, p.gate.iter().map(|c| c.offset(offset)).collect())
@@ -721,8 +741,7 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
     }
     let list = folder.join("models").join(format!("{zone}.json"));
     if list.is_file() {
-        let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
-        let pieces: Pieces = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", list.display()))?;
+        let pieces: Pieces = kept(&list)?;
         out.extend(pieces.pieces.into_iter().chain(pieces.shown).map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
     }
     Ok(out)
@@ -735,7 +754,7 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
     if !list.is_file() {
         return Ok(Vec::new());
     }
-    let pieces: Pieces = parsed(&list)?;
+    let pieces: Pieces = kept(&list)?;
     Ok(pieces.pieces.into_iter().filter_map(|p| {
         let cell = p.removable?.offset(offset);
         Some((placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), cell))
@@ -748,7 +767,7 @@ pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String,
     if !list.is_file() {
         return Ok(Vec::new());
     }
-    let pieces: Pieces = parsed(&list)?;
+    let pieces: Pieces = kept(&list)?;
     Ok(pieces.shown.into_iter().map(|p| {
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
         (p.model, at, p.shown_when.into_iter().map(|w| When { cell: w.cell.map(|c| c.offset(offset)), ..w }).collect())
@@ -863,24 +882,20 @@ pub fn target(zones: &[Zone], id: &str) -> Option<(String, Cell)> {
 
 /// FORM.md's `sea` of `models/<zone>.json`: the sides of the zone that end in water with nothing past them.
 pub fn sea(folder: &Path, zone: &str) -> Vec<Side> {
-    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
-    let json: Option<serde_json::Value> = text.and_then(|text| serde_json::from_str(&text).ok());
-    json.and_then(|json| serde_json::from_value(json.get("sea")?.clone()).ok()).unwrap_or_default()
+    kept_json(&folder.join("models").join(format!("{zone}.json"))).ok().and_then(|json| serde_json::from_value(json.get("sea")?.clone()).ok()).unwrap_or_default()
 }
 
 /// The top of what stands in the shut cell `cell`, in tiles: `tops` of `models/<zone>.json`, the one the maker writes. None where the
 /// zone says none for it.
 pub fn top(folder: &Path, zone: &str, cell: Cell) -> Option<f32> {
-    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let json = kept_json(&folder.join("models").join(format!("{zone}.json"))).ok()?;
     let said = json["tops"].as_array()?.iter().find(|t| t[0].as_i64() == Some(cell.0.into()) && t[1].as_i64() == Some(cell.1.into()))?;
     Some(said[2].as_f64()? as f32 / 100.)
 }
 
 /// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
 pub fn light_level(folder: &Path, zone: &str) -> Option<f32> {
-    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
-    serde_json::from_str::<serde_json::Value>(&text).ok()?["light_level"].as_f64().map(|level| level as f32)
+    kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?["light_level"].as_f64().map(|level| level as f32)
 }
 
 /// FORM.md's `fog` of `zones/<zone>.json`: the colour, the distances from the eye it grows over, and the box it fills (zone cells and height).
@@ -909,8 +924,7 @@ impl Fog {
 
 /// The zone's fog, None where it says none.
 pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
-    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
-    serde_json::from_value(serde_json::from_str::<serde_json::Value>(&text).ok()?.get("fog")?.clone()).ok()
+    serde_json::from_value(kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?.get("fog")?.clone()).ok()
 }
 
 #[cfg(test)]
@@ -934,23 +948,20 @@ mod fog_tests {
 
 /// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
 pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
-    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let json = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?;
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
 }
 
 /// A room that lies in a town's own area (`area09`, where a house or a gym has an area of its own): the harbour, open to the sky though
 /// both games call it a room.
 pub fn open_air(folder: &Path, zone: &str) -> bool {
-    let Some(json) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()) else { return false };
+    let Some(json) = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok() else { return false };
     json["kind"].as_str() == Some("room") && json["area"].as_str().is_some_and(|area| area.starts_with("area"))
 }
 
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
 pub fn light(folder: &Path, zone: &str) -> Option<String> {
-    let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let json = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?;
     json["light"].as_str().map(str::to_owned)
 }
 
@@ -999,7 +1010,7 @@ pub fn sounds(folder: &Path, zone: &str) -> Vec<Heard> {
         volume: f32,
         curve: Vec<[f32; 2]>,
     }
-    let read = |path: PathBuf| -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok() };
+    let read = |path: PathBuf| kept_json(&path).ok();
     let points: Vec<Point> = read(folder.join("zones").join(format!("{zone}.json"))).and_then(|j| serde_json::from_value(j["sounds"].clone()).ok()).unwrap_or_default();
     if points.is_empty() {
         return Vec::new();
@@ -1010,8 +1021,7 @@ pub fn sounds(folder: &Path, zone: &str) -> Vec<Heard> {
 
 /// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
 pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
-    let json = || -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?).ok() };
-    let spots = json().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
+    let spots = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
     spots.iter().filter(|s| s["model"] == "pc_machine.gfbmdl").filter_map(|s| serde_json::from_value::<[f32; 3]>(s["at"].clone()).ok())
         .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
 }
@@ -1054,7 +1064,7 @@ pub fn heals(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Heal>, Strin
     if !list.is_file() {
         return Ok(Vec::new());
     }
-    let listed: Listed = parsed(&list)?;
+    let listed: Listed = kept(&list)?;
     Ok(listed.pieces.into_iter().filter_map(|row| {
         let said = row.heal?;
         let at = [row.at[0] + offset.0 as f32, row.at[1], row.at[2] + offset.1 as f32];
@@ -1158,8 +1168,7 @@ pub fn solid(folder: &Path, drawn: &[(String, Cell)], form: Option<&str>) -> std
     let mut tops = std::collections::HashMap::new();
     for (zone, by) in drawn {
         let said = |name: String| -> Option<Vec<(i32, i32, f32)>> {
-            let text = std::fs::read_to_string(folder.join("models").join(name)).ok()?;
-            serde_json::from_value(serde_json::from_str::<serde_json::Value>(&text).ok()?.get("solid")?.clone()).ok()
+            serde_json::from_value(kept_json(&folder.join("models").join(name)).ok()?.get("solid")?.clone()).ok()
         };
         let cells = match form.and_then(|form| said(format!("{zone}@{form}.json"))).or_else(|| said(format!("{zone}.json"))) {
             Some(said) => said.into_iter().map(|(x, z, h)| (Cell(x, z).offset(*by), h / 100.)).collect(),
@@ -1219,9 +1228,9 @@ pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap
 /// FORM.md's `water` of `models/<zone>.json`: the zone's model holds a sheet over every one of its water cells.
 pub fn holds_water(folder: &Path, zone: &str, form: Option<&str>) -> bool {
     // (a layout with a model of its own says for itself, as `solid` reads it)
-    let read = |name: String| std::fs::read_to_string(folder.join("models").join(name)).ok();
-    let text = form.and_then(|form| read(format!("{zone}@{form}.json"))).or_else(|| read(format!("{zone}.json")));
-    text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|json| json["water"].as_u64() == Some(1))
+    let path = |name: String| folder.join("models").join(name);
+    let said = form.map(|form| path(format!("{zone}@{form}.json"))).filter(|p| p.is_file()).unwrap_or_else(|| path(format!("{zone}.json")));
+    kept_json(&said).ok().is_some_and(|json| json["water"].as_u64() == Some(1))
 }
 
 /// Whether a GLB holds a motion of its own.
