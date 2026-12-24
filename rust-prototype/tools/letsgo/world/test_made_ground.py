@@ -369,3 +369,31 @@ def test_an_open_air_side_is_courses_and_a_cave_s_is_a_wall():
     assert 'wall' in plain and not any(role.startswith(('course_', 'bank_')) for role in plain)
     cave = made_ground.faces(dict(zone, kind='cave'), {'r': 1.0}, lambda role: 'grass')
     assert 'wall' in cave and not any(role.startswith(('course_', 'bank_')) for role in cave)
+
+
+def test_a_side_passes_through_every_point_of_its_upright_line():
+    """Three heights meet at one corner: the line there bends. A course that went straight past the bend left a wedge of sky."""
+    bent = [(0, 0.0, 2.0), (-0.4, 0.75, 1.6), (0.5, 1.0, 1.5)]
+    bands = made_ground.banded(bent, [(1, 0.0, 2.0), (1, 1.0, 1.5)], [a_profile()], straight=(True, False))
+    points = rows_of(bands)
+    assert {(-0.4, 0.75, 1.6), (0.0, 0.0, 2.0), (0.5, 1.0, 1.5)} <= points
+    for x, y, z in points:
+        if x < 0.75:      # on the bent line, not beside it
+            a, b = (bent[0], bent[1]) if y <= 0.75 else (bent[1], bent[2])
+            t = (y - a[1]) / (b[1] - a[1])
+            assert abs(x - (a[0] + (b[0] - a[0]) * t)) < 1e-3 and abs(z - (a[2] + (b[2] - a[2]) * t)) < 1e-3, (x, y, z)
+
+
+def test_only_a_line_that_two_sides_share_whole_takes_the_course_s_shape():
+    run = [([(n, 0.0, 2.0), (n, 1.0, 1.5)], [(n + 1, 0.0, 2.0), (n + 1, 1.0, 1.5)]) for n in (0, 1)]
+    short = ([(2, 0.5, 1.75), (2, 1.0, 1.5)], [(3, 0.5, 1.75), (3, 1.0, 1.5)])
+    assert made_ground.shared_whole(run) == {tuple(run[0][1])}
+    assert made_ground.shared_whole(run + [short]) == {tuple(run[0][1])}
+    assert made_ground.shared_whole([run[0], (run[0][1], [(2, 0.0, 2.0), (2, 1.0, 1.5)]), (run[0][1], [(1, 0.5, 0.0), (1, 1.0, 0.0)])]) == {tuple(run[0][1])}
+    assert made_ground.shared_whole(run[:1] + [(short[0], [(1, 0.0, 2.0), (1, 0.5, 1.75)])]) == set()
+
+
+def test_a_wall_s_rows_stand_upright_whatever_its_donor_s_hair_of_a_lean():
+    wall = a_profile(backs=(0.0, 0.009, -0.003), ups=(0.0, 0.15, 1.0))
+    bands = made_ground.banded([(0, 0.0, 2.0), (0, 1.0, 1.5)], [(1, 0.0, 2.0), (1, 1.0, 1.5)], [wall])
+    assert {p[2] for p in rows_of(bands) if p[1] == 0.15} == {1.925}
