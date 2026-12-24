@@ -142,6 +142,9 @@ enum Line {
     A,
     Talk,
     Wait(u32),
+    /// An item used, as the BAG's USE uses it (`use ITEM_SUPER_ROD`).
+    Use(String),
+    Save,
 }
 
 
@@ -610,6 +613,8 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("a") => Line::A,
             Some("talk") => Line::Talk,
             Some("wait") => Line::Wait(count(words.get(1))?),
+            Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
+            Some("save") => Line::Save,
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
     }
@@ -681,6 +686,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Use(_) | Line::Save => {}
         }
     }
     if !settled(&mut app) {
@@ -717,6 +723,25 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
         let beside = firered.as_ref().filter(|_| !matches!(on_made, End::NotJudged(_))).map(run);
         println!("{}", line(&id, verdict(&on_made, beside.as_ref()), &on_made, beside.as_ref()));
     }
+}
+
+/// The BAG's USE and SAVE, with no screen: what is refused is told, and a girl's save stays hers.
+#[test]
+fn the_bot_uses_the_bicycle_and_a_rod_and_saves() {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-menus-{}.json", std::process::id()));
+    let scene = |name: &str, map: &str, x: i32, y: i32, facing: &str| format!(r#""{name}": {{"about": "a test", "girl": true, "starter": "CHARMANDER", "place": {{"map": "{map}", "cell": [{x}, {y}], "facing": {facing}}}, "steps": [{{"beat": "girl", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]], "items": [["ITEM_BICYCLE", 1], ["ITEM_SUPER_ROD", 1]]}}]}}"#);
+    std::fs::write(&list, format!(r#"{{"scenes": {{{}, {}, {}}}}}"#, scene("shore", "pallet", 8, 17, "[-1, 0]"), scene("road", "route1", 9, 30, "[0, -1]"), scene("indoors", "viridian_center", 7, 5, "[0, -1]"))).unwrap();
+    let on = ground(None);
+    let run = |name: &str, lines: &str| match walk(&format!("{}#{name}", list.display()), &bot_lines(lines).unwrap(), &on) {
+        End::Ran(_) => "ran".to_owned(),
+        End::Failed(why) | End::NotJudged(why) => why,
+    };
+    assert_eq!(run("shore", "use ITEM_SUPER_ROD\nsave\n"), "ran");
+    assert_eq!(run("road", "use ITEM_BICYCLE\nwalk up 1\nuse ITEM_BICYCLE\n"), "ran");
+    assert_eq!(run("road", "use ITEM_SUPER_ROD\n"), "line 1: the rod is refused at route1 9,30");
+    assert!(run("indoors", "use ITEM_BICYCLE\n").starts_with("line 1: the BICYCLE is refused at viridian_center"));
+    assert_eq!(run("road", "use ITEM_OLD_ROD\n"), "line 1: ITEM_OLD_ROD is not in the bag");
+    let _ = std::fs::remove_file(list);
 }
 
 /// A box that asks is answered: yes, or the first row; one asked over and over is closed, so the scene ends.
