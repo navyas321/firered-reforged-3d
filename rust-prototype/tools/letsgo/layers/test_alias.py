@@ -36,7 +36,7 @@ def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert all(table.files[table.zone_of[name]]["from"] in table.zone_of for name in six), "wave 0's six say where they are entered from"
-    assert len(table.zone_of) == 227, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways)"
+    assert len(table.zone_of) == 226, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways); not Route 16's gate house, made of FireRed's cells as an added place"
 
 
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
