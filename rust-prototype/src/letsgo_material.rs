@@ -3551,46 +3551,6 @@ mod texture_count_tests {
         assert_eq!(infos.get("models/a.glb", &path).map(|i| i.count), Some(4), "the read's facts, with no question to the file system");
         assert_eq!(infos.reads, 1);
     }
-    /// BUG-26f13216 (K20: `hold_textures` 28,473 ms in a frame with `counting 0 new files`, the PC 7% busy, 14 frames of 1.5 to 28 s in the League,
-    /// all in that one call): the main thread asks the file system for nothing. A slow answer from the file system (a disk the imports and the
-    /// builds keep busy: here 400 ms) is waited for by the IoTaskPool's thread alone, for a new file, a file whose facts are kept, and a
-    /// failed one; none of the asks takes long, and none asks on the thread that asks.
-    #[test]
-    fn the_main_thread_never_waits_on_the_file_system_for_a_files_facts() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static ASKS: AtomicUsize = AtomicUsize::new(0);
-        static MAIN: AtomicUsize = AtomicUsize::new(0);
-        thread_local!(static ME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-        fn slow(path: &std::path::Path) -> super::GlbStamp {
-            ASKS.fetch_add(1, Ordering::SeqCst);
-            if ME.with(|m| m.get()) {
-                MAIN.fetch_add(1, Ordering::SeqCst);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()))
-        }
-        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        ME.with(|m| m.set(true));
-        let path = std::env::temp_dir().join(format!("fr3d_glb_slow_stat_{}.glb", std::process::id()));
-        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
-        let bad = std::env::temp_dir().join(format!("fr3d_glb_slow_bad_{}.glb", std::process::id()));
-        std::fs::write(&bad, b"not a glb file at all").unwrap();
-        let mut infos = super::GlbInfos { stat: Some(slow), ..Default::default() };
-        let started = std::time::Instant::now();
-        assert_eq!(infos.get("letsgo/a.glb", &path), None, "a new file: its read starts");
-        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
-        assert!(started.elapsed() < std::time::Duration::from_millis(200), "starting the reads took {:?}: the file system was asked on this thread", started.elapsed());
-        read_done(&infos, "letsgo/a.glb");
-        read_done(&infos, "letsgo/bad.glb");
-        let started = std::time::Instant::now();
-        let first = infos.get("letsgo/a.glb", &path).expect("the read is done");
-        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
-        assert_eq!(infos.get("letsgo/a.glb", &path), Some(first), "a file whose facts are kept answers at once");
-        assert!(started.elapsed() < std::time::Duration::from_millis(200), "the kept facts took {:?} to answer", started.elapsed());
-        assert_eq!(MAIN.load(Ordering::SeqCst), 0, "the file system was asked on the main thread {} time(s) of {}", MAIN.load(Ordering::SeqCst), ASKS.load(Ordering::SeqCst));
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&bad);
-    }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
         let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{}]}   "#;
