@@ -71,3 +71,10 @@ def test_a_zone_whose_water_cannot_be_made_does_not_say_water(tmp_path, monkeypa
     water = sea(tmp_path, [('rock', 'FieldRockShader')])
     said, _ = made(tmp_path, monkeypatch, POND, {json.dumps({'pack': 'area02/sea_00'}, sort_keys=True): water})
     assert 'water' not in said
+
+
+def test_a_hot_spring_s_sheet_lies_over_the_floor_one_walks_on():
+    # A body's own level lies SINK under its land; a spa's cells are land, so its sheet's level is given.
+    zone = {'cells': ['..', '..'], 'heights': [[100, 100], [100, 100]]}
+    sheet, _ = made_water.shapes(zone, {(0, 0)}, {(0, 0): 1.05})
+    assert {c[0][1] for c in sheet} == {1.05}

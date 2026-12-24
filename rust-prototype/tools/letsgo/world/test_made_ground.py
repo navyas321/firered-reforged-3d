@@ -73,16 +73,24 @@ def test_a_wall_faces_the_lower_side_and_the_ground_faces_up():
         assert not before or before[0][1] <= min(p[1] for p in q) + 1e-9, (role, q)
 
 
-def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_states(tmp_path):
+def test_a_ladder_cell_has_let_s_go_s_ladder_and_thin_ice_its_states(tmp_path, monkeypatch):
     import make_zone
-    zone = dict(zone='z', cells=['...'], heights=[[0, 50, 0]], floor=['lon'], floor_kinds={'l': 'ladder', 'o': 'pit', 'n': 'thin_ice'})
+    zone = dict(zone='z', kind='cave', cells=['...'], heights=[[0, 50, 0]], floor=['lon'], floor_kinds={'l': 'ladder', 'o': 'pit', 'n': 'thin_ice'})
     pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
+    asked = []
+
+    def ladder(donor):
+        asked.append(donor)
+        if donor != make_zone.LADDER_FROM:
+            return None      # the kind's donor has none: Victory Road's
+        pieces.low['pieces/ladder.glb'], pieces.size['pieces/ladder.glb'] = -1.0, (0.6, 0.4)
+        return 'pieces/ladder.glb', {'pieces/ladder.png'}, 0.6, False
+    monkeypatch.setattr(pieces, 'ladder', ladder)
     placed_, shown, files = make_zone.cell_things(zone, pieces)
-    assert [p['at'] for p in placed_] == [[0.5, 0.0, 0.5], [1.5, 0.5, 0.5]] and placed_[0]['model'] != placed_[1]['model']
+    assert asked == ['r010d0101', 'r023d0101'] and placed_[0] == dict(model='pieces/ladder.glb', at=[0.5, 0.0, 0.2], turn=0, scale=[1, 1, 1])
+    assert placed_[1]['at'] == [1.5, 0.5, 0.5] and placed_[0]['model'] != placed_[1]['model']
     assert [r['shown_when'] for r in shown] == [[dict(cell=[2, 0], ice=state)] for state in ('cracked', 'broken')]
-    assert len({r['model'] for r in shown}) == 2 and {p['model'] for p in placed_ + shown} <= files
-    corners = [c for _, three in make_zone.made_triangles((tmp_path / placed_[0]['model']).read_bytes()) for c in three]
-    assert max(c[1] for c in corners) >= 0.7 and max(c[2] for c in corners) <= 0.0 + 1e-6      # the ladder stands, on the cell's north part
+    assert len({r['model'] for r in shown}) == 2 and {p['model'] for p in placed_ + shown} | {'pieces/ladder.png'} <= files
 
 
 def test_a_walked_cell_walled_in_by_rock_is_rock():
@@ -165,3 +173,101 @@ def test_the_sides_are_the_walls_the_ground_draws():
     listed = [(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})]
     drawn = [(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(made_ground.faces(zone, {'r': 1.0}))]
     assert sorted(listed) == sorted(drawn)
+
+
+def test_a_flight_of_stairs_is_drawn_with_the_edge_of_each_step():
+    """One Island's pier: two treads of one rock under flat light read as a plain tan box where FireRed draws a flight."""
+    zone = dict(kind='town', cells=['...'] * 3, walls=['   '] * 3, floor=['ggg', 'gxg', 'ggg'], floor_kinds={'g': 'grass', 'x': 'stairs'},
+                heights=[[131] * 3, [131, 81, 131], [31] * 3])
+    noses = made_ground.faces(zone, {'r': 1.0})['nose']
+    assert len(noses) == 4
+    at = sorted((round(max(p[2] for p in q), 3), q[0][1]) for q in noses)
+    assert [z for z, _ in at] == [1.25, 1.5, 1.75, 2.0]
+    assert at[0][1] == at[1][1] > at[2][1] == at[3][1]      # on the two treads, the north one higher
+    assert all(max(p[2] for p in q) - min(p[2] for p in q) < 0.08 for q in noses)
+    assert 'nose' not in made_ground.faces(dict(zone, floor=['ggg'] * 3), {'r': 1.0})
+
+
+def test_a_waterfall_is_drawn_as_water_on_its_top_and_down_its_drop():
+    zone = dict(kind='route', cells=['~', '.', '~'], walls=[' '] * 3, floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
+                heights=[[31], [31], [0]])
+    faces = made_ground.faces(zone, {'r': 1.0})
+    assert 'waterfall' in faces and 'ground' not in faces and 'grass' not in faces
+    assert any(max(p[1] for p in q) - min(p[1] for p in q) > 0.3 for q in faces['waterfall']), 'the drop into the lower pool'
+
+
+def _cave(*cells, **more):
+    return dict(zone='z', kind='cave', width=len(cells[0]), height=len(cells), cells=list(cells), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in cells], **more)
+
+
+def test_a_cave_s_mass_rises_in_three_courses_from_the_walk():
+    """D-1665: one course beside the walk, a second at three steps, the third from four on, as Let's Go builds it."""
+    half = made_ground.surface(_cave('.######', '.######', '.######'), TOPS)
+    assert [half[2 * x, 2][0] for x in range(1, 7)] == [1.0, 1.0, 2.0, 3.0, 3.0, 3.0]
+
+
+def test_a_cave_s_top_is_carried_past_the_grid_and_a_town_s_is_not():
+    cells = ('.######', '.######', '.######')
+    got = made_ground.faces(_cave(*cells), TOPS)
+    assert any(max(p[0] for p in q) > 7 and {p[1] for p in q} == {3.0} for q in got['lid'])
+    assert not [q for q in got['wall'] if {p[0] for p in q} == {7}]
+    assert min(p[0] for q in got['lid'] for p in q) >= 0      # nothing past the open edge cell
+    town = made_ground.faces(dict(_cave(*cells), kind='town'), TOPS)
+    assert max(p[0] for qs in town.values() for q in qs for p in q) == 7
+
+
+def test_a_cave_s_wall_leans_back_half_a_cell():
+    got = made_ground.faces(_cave('..', '##', '##', '##'), TOPS)
+    across = [q for q in got['wall'] if 0 <= min(p[0] for p in q) < max(p[0] for p in q) <= 2]      # the faces along the side, in the grid
+    slopes = [q for q in across if min(p[2] for p in q) == 1.0 and max(p[2] for p in q) == 1.5]
+    assert slopes and all({(p[2], p[1]) for p in q} == {(1.0, 0.0), (1.5, 1.0)} for q in slopes)
+    assert not [q for q in got['wall'] if {p[2] for p in q} == {1.0} and 0 <= min(p[0] for p in q) and max(p[0] for p in q) <= 2]
+
+
+def test_a_cave_s_hips_and_ends_leave_no_gap():
+    got = made_ground.faces(_cave('.##', '###', '###'), TOPS)
+    edges = {}
+    for quads in got.values():
+        for q in quads:
+            ring = [p for n, p in enumerate(q) if p != q[n - 1]]
+            ring = [m for n, p in enumerate(ring) for r in [ring[(n + 1) % len(ring)]] for m in
+                    ([p, tuple((a + b) / 2 for a, b in zip(p, r))] if max(abs(p[0] - r[0]), abs(p[2] - r[2])) > 0.75 else [p])]      # a whole cell's side is two halves
+            for n, p in enumerate(ring):
+                edge = frozenset((ring[n - 1], p))
+                edges[edge] = edges.get(edge, 0) + 1
+    inside = [e for e, n in edges.items() if all(0 < p[0] < 3 and 0 < p[2] < 3 for p in e) and n != 2]
+    assert not inside, inside[:4]
+
+
+def test_a_cave_s_ladder_cell_is_a_pit_one_cell_deep():
+    zone = _cave('...', '...', floor=['glg', 'ggg'], floor_kinds={'g': 'ground', 'l': 'ladder'})
+    got = made_ground.faces(zone, TOPS)
+    floor = [q for q in got['pit'] if {p[1] for p in q} == {-1.0}]
+    assert floor and min(p[0] for q in floor for p in q) == 1 and max(p[2] for q in floor for p in q) == 0.5
+    sides = [q for q in got['pit'] if len({p[1] for p in q}) > 1]
+    assert {(min(p[0] for p in q) == max(p[0] for p in q)) for q in sides} == {True, False} and len(sides) >= 4
+
+
+def test_a_cave_s_flight_is_a_slope_of_the_floor_without_treads():
+    zone = _cave('.', '.', '.', '.', heights=[[100], [75], [25], [0]], floor=['g', 'x', 'x', 'g'], floor_kinds={'g': 'ground', 'x': 'stairs'})
+    got = made_ground.faces(zone, TOPS)
+    assert 'nose' not in got and 'stairs' not in got and not [q for q in got['wall'] if len({p[2] for p in q}) == 1 and 0 < q[0][2] < 4]      # no riser
+    assert {(p[2], p[1]) for q in got['cave'] for p in q} >= {(1.0, 1.0), (2.0, 0.5), (3.0, 0.0)}
+
+
+def test_a_slope_s_picture_runs_along_the_side_it_looks_to():
+    """A hip's first edge may run across its face: the picture was drawn out into one pale streak."""
+    quad = [(1.0, 0.0, 0.0), (1.5, 1.0, 0.0), (1.5, 1.0, 0.5), (1.0, 0.0, 0.5)]      # looks west: the picture runs along z
+    model = made_ground.model_of({'wall': [quad]}, {'wall': (0, None, 1.0)}, dict(textures=[], materials=[]))
+    mesh = model['meshes'][0]
+    us = [struct.unpack_from('<2f', mesh['data'], n * 32 + 24)[0] for n in range(4)]
+    assert us == [0.0, 0.0, 0.5, 0.5]
+
+
+def test_a_pier_that_runs_into_a_house_front_is_planked_to_it():
+    """One Island: the harbour house's front, below a south door, lay as a strip of lawn with bushes across the pier."""
+    zone = dict(zone='z', kind='town', cells=['~...~', '~###~'], walls=['     ', ' hhh '], heights=[[31] * 5, [31] * 5], floor=['gkkkg', 'ggggg'],
+                floor_kinds={'g': 'grass', 'k': 'plank'})
+    half = made_ground.surface(zone, TOPS)
+    assert {half[2 * x, 2][1] for x in (1, 2, 3)} == {'plank'}
+    assert made_ground.surface(dict(zone, floor=['ggggg'] * 2), TOPS)[4, 2][1] == 'grass'      # no pier: the ground as it was

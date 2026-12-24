@@ -240,3 +240,11 @@ def test_cells_that_lie_together_in_firered_move_together():
     assert [n for n in got if n[1] == 21] == [[20, 21, 7, 22], [21, 21, 8, 22]] and got[-1] == [3, 3, 9, 9] and got[:2] == named[:2]
     two = [[1, 1, 4, 4], [2, 1, 9, 9]]
     assert walks.together(two) == two, "with no offset the most of them share, each keeps its own"
+
+
+def test_who_the_transition_script_posts_while_a_flag_is_unset():
+    """Cerulean: the policeman is set on the robbed house's step until the S.S. ticket."""
+    parts = {"Made_OnTransition": [("checkflag", (2, 0x234)), ("call_if", (1, 0), (4, "Made_EventScript_Block")), ("end",)],
+             "Made_EventScript_Block": [("setobjectxyperm", (2, 7), (2, 30), (2, 12)), ("return",)]}
+    assert walks.posted(build(parts), "Made_OnTransition") == {7: (30, 12)}
+    assert walks.posted(build(parts), "Other_OnTransition") == {}

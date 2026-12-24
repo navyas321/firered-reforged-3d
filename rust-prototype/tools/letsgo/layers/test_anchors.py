@@ -533,3 +533,22 @@ def test_one_a_script_walks_stands_where_the_player_talking_to_him_is_seen_past_
     cells = {"npc:4": (2, 1), "npc:5": (4, 1)}
     assert anchors.unhidden(fr, cells, walked, furniture, {4}) == ["npc:4"]
     assert cells == {"npc:4": (1, 1), "npc:5": (4, 1)}, "the nearest place left of him; one no script walks stays"
+
+
+def test_a_gym_leader_on_a_spot_by_the_door_goes_to_the_one_at_the_back():
+    """Celadon: the gym's two south-facing person spots are at the back and by the entrance; Erika was left standing by the entrance."""
+    spots = [{"id": "z:person:0", "kind": "person", "cell": [4, 1], "facing": "south"}, {"id": "z:person:1", "kind": "person", "cell": [4, 8], "facing": "south"}]
+    floor = {(x, y) for x in range(1, 7) for y in range(1, 10)}
+    fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_ERIKA")], tiles=[[0] * 8] * 11)
+    cells = {"npc:1": (4, 8)}
+    assert anchors.leaders(fr, cells, spots, floor) == {"npc:1": "z:person:0"} and cells["npc:1"] == (4, 1)
+
+
+def test_a_clipboard_that_is_a_letter_on_the_table_lies_on_let_s_go_s_paper():
+    """BUG-893e1a13, Saffron's house: FireRed's letter is a clipboard object on a sign's cell; ours stood as a lit tablet on the bare floor."""
+    fr = place(npcs=[dict(npc(4, (5, 4), graphics="OBJ_EVENT_GFX_CLIPBOARD"), script="0x0")], signs=[{"at": [5, 4]}], tiles=[[0] * 8] * 6)
+    spots = [{"id": "z:object:0", "kind": "object", "cell": [7, 5], "at": [7.32, 0.65, 5.2], "model": "obj_paper01.gfbmdl"}]
+    cells = {"npc:4": (4, 5)}
+    assert anchors.papers(fr, cells, spots) == {"npc:4": [7.32, 0.65, 5.2]} and cells["npc:4"] == (7, 5)
+    cells = {"npc:4": (4, 5)}
+    assert anchors.papers(fr, cells, []) == {} and cells["npc:4"] == (4, 5), "a room with no paper keeps it where it was"

@@ -665,3 +665,27 @@ def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     assert not shaded([part('Tex01WRAP', 'LightTableTex')])
     move = {'unread': [], 'steps': []}
     assert made.lacks(move, {}, {}, unshaded=True) == ['a lit part whose shade table is not read']
+
+
+def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_held(tmp_path):
+    """moves-held-kinds (68 moves, 34 by this alone): the first picture shows at its card's border and a later picture of the same
+    emitter, clamped, of one cell and clear at its border, is the shape. One that is solid at its border is no shape."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    def save(name, edge, inner=255):
+        img = Image.new('RGBA', (8, 8), (255, 255, 255, edge))
+        img.paste((255, 255, 255, inner), (2, 2, 6, 6))
+        img.save(tmp_path / 'pictures' / (name + '.png'))
+    save('grain', 200)
+    save('round', 0)
+    save('solid', 255)
+    slot = lambda n, name, wrap='clamp': {'slot': n, 'file': name, 'wrap': [wrap, wrap], 'across': 1, 'down': 1}
+    emitters = [{'name': 'a'}, {'name': 'b'}]
+    told = [{'name': 'a', 'slots': [slot(0, 'grain'), slot(1, 'round')]}, {'name': 'b', 'slots': [slot(0, 'grain'), slot(1, 'solid')]}]
+    files = made.merge({}, {'p': emitters}, {'x/p': {'emitters': told}})['files']
+    made.lay(files, {}, str(tmp_path))
+    made.open_cards(files, str(tmp_path))
+    cut, held = files['p']
+    assert cut['picture']['file'] == 'made/pictures/grain-by-round.png' and 'open_card' not in cut
+    assert held['picture']['file'] == 'pictures/grain.png' and held.get('open_card') is True
+    assert not any('shapes' in e['picture'] for e in files['p'])

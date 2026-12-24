@@ -76,3 +76,9 @@ def test_a_shut_cell_takes_the_walked_level_and_a_rock_in_the_sea_the_water_s():
     assert got[1] == got[2] == got[0] > got[3], got
     got = added_cells.table(place(['    '], {}), zone(['.~#~']))['heights'][0]
     assert got[2] == got[1] == got[3] < got[0], got
+
+
+def test_a_waterfall_s_cells_are_falling_water_not_lawn():
+    """Cape Brink: FireRed's nine waterfall cells were made as walked grass between the two pools."""
+    got = added_cells.table(place(['...', '...', '...'], {(x, 1): 0x13 for x in range(3)}), zone(['~~~', '...', '~~~']))
+    assert [kind_of(got, x, 1) for x in range(3)] == ['waterfall'] * 3

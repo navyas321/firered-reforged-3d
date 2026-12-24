@@ -68,3 +68,10 @@ def test_route_10s_pocket_behind_the_power_plant_is_walked_into():
     ledge shut the pocket, and the MAX ETHER hidden in it, for good: the corridor is its only way in.)"""
     rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
     assert not [row for row in rows if "ledge" in row]
+
+
+def test_silph_7fs_rival_stands_a_step_from_the_line_he_walks_up_to():
+    """FireRed has him two cells below the step line, on the player's side of the shutter; laid seven off, his one step up went into a wall."""
+    rows = alias.read(alias.ROWS).files["t011r0407"]["rows"]
+    assert {"event": "npc:1", "cell": [6, 8]} in rows
+    assert {"event": "npc:2", "cell": [4, 9]} in rows  # the LAPRAS giver, two left of him as in FireRed, not behind the shutter

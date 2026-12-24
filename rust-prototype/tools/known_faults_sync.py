@@ -86,22 +86,25 @@ def entries_closed_with(record, still_open):
 
 
 def drop_entries(path, drop):
-    """Takes the entries `drop` out of the known-faults file at `path` (its text kept as it was, one entry a line); returns the ids dropped."""
+    """Takes the entries `drop` out of the known-faults file at `path` (the rest of its text and its line ends kept as they were, whether an entry is one line or
+    many); returns the ids dropped."""
     p = pathlib.Path(path)
-    lines = p.read_text(encoding='utf-8').split('\n')
+    text = p.read_bytes().decode('utf-8')
+    spans = []
     gone = []
-    keep = []
-    for line in lines:
-        m = re.match(r'\s*\{"id": "([^"]+)"', line)
-        if m and m.group(1) in drop:
-            gone.append(m.group(1))
+    for m in re.finditer(r'\{\s*"id":\s*"([^"]+)"', text):
+        if m.group(1) not in drop:
             continue
-        keep.append(line)
-    text = '\n'.join(keep)
+        end = json.JSONDecoder().raw_decode(text, m.start())[1]
+        start = text.rfind('\n', 0, m.start()) + 1
+        spans.append((start, re.compile(r',?[ \t]*\r?\n?').match(text, end).end()))
+        gone.append(m.group(1))
+    for start, end in reversed(spans):
+        text = text[:start] + text[end:]
     # the last entry has no comma after it: a dropped last entry leaves a comma after the one before it
     text = re.sub(r',(\s*\n\s*\])', r'\1', text)
     json.loads(text)
-    p.write_text(text, encoding='utf-8', newline='')
+    p.write_bytes(text.encode('utf-8'))
     return gone
 
 

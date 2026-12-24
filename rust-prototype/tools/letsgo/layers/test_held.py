@@ -392,3 +392,42 @@ def test_a_house_s_way_out_takes_no_wall():
     cases = []
     held.leaks(maps, zones, layers, {}, cases)
     assert (3, 1) in cases[0]["steps"]
+
+
+def test_a_house_with_a_door_on_each_side_joins_the_two_sides():
+    maps = {"a": place("a", ["..#..", "..#.."], warps=[{"at": [1, 0], "map": "h", "to": [0, 0]}, {"at": [3, 0], "map": "h", "to": [2, 0]}]),
+            "h": place("h", ["..."])}
+    assert held.round_ways(maps["a"], maps, set()) == {"warp:1,0": {"warp:3,0"}, "warp:3,0": {"warp:1,0"}}
+
+
+def test_who_holds_a_door_stands_on_its_step_until_his_flag():
+    police = dict(thing(1, 0, 1), script="CeruleanCity_EventScript_Policeman", posted=[1, 1])
+    maps = {"a": place("a", ["..#..", "..#.."], npcs=[police], warps=[{"at": [1, 0], "map": "h", "to": [0, 0]}, {"at": [3, 0], "map": "h", "to": [2, 0]}]),
+            "h": place("h", ["..."])}
+    assert held.round_ways(maps["a"], maps, set()) == {}
+    assert held.round_ways(maps["a"], maps, {"ticket"})
+    assert (1, 1) not in held.fr_world(maps, {}, set())[0]["a"][0] and (0, 1) in held.fr_world(maps, {}, set())[0]["a"][0]
+    assert (1, 1) in held.fr_world(maps, {}, {"ticket"})[0]["a"][0]
+
+
+def test_who_stands_for_good_is_no_floor_to_meet_the_next_one_from():
+    """Route 12: the camper behind the cut trees was met from the cell of another who stands beside him on the plan."""
+    other, camper = thing(1, 1, 0), thing(2, 3, 0)
+    maps = {"a": place("a", ["...."], npcs=[other, camper, thing(3, 2, 0, "OBJ_EVENT_GFX_CUT_TREE")], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", ["....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [3, 0], "npc:2": [4, 0], "npc:3": [2, 0]}}]
+    zones["z"]["cells"] = [".....", "#####"]
+    layers[0]["cells"]["npc:3"] = [1, 1]
+    assert held.leaks(maps, zones, layers, {}) == {}
+    maps["a"]["npcs"][0]["movement"] = "MOVEMENT_TYPE_WANDER_AROUND"
+    assert held.leaks(maps, zones, layers, {}) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}, "who wanders off leaves his cell walked"
+
+
+def test_a_gate_from_before_cut_is_judged_with_the_tree_standing():
+    """Cerulean: the S.S. ticket's case was judged with CUT held, so FireRed's two sides read as joined by the tree and nothing was parted."""
+    police = dict(thing(1, 0, 1), script="CeruleanCity_EventScript_Policeman")
+    maps = {"a": place("a", [".....", ".####"], npcs=[police, thing(2, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(3, 4, 0)],
+                       warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [0, 1], "npc:2": [2, 0], "npc:3": [4, 0]}, "trees": []}]
+    assert ("a", "ticket") in held.leaks(maps, zones, layers, {})

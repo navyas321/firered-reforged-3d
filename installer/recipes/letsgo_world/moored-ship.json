@@ -1,0 +1,9 @@
+{
+  "id": "moored-ship",
+  "areas": [
+    "t006r0301"
+  ],
+  "changes": "The S.S. Anne lies against Vermilion's pier",
+  "gains": "No strip of water between the pier and the ship",
+  "at": "2.0.2"
+}

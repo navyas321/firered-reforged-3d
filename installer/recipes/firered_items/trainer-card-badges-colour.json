@@ -1,0 +1,7 @@
+{
+  "id": "trainer-card-badges-colour",
+  "areas": "all",
+  "changes": "The Trainer Card's badges are painted in their colours",
+  "gains": "the eight badges in colour on the Trainer Card",
+  "at": "2.0.2"
+}

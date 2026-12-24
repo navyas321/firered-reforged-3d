@@ -214,7 +214,7 @@ const F_OWN_WATER: u32 = 128u;
 // Let's Go's scroll speeds (letsgo_material::WATER_RATE and BAND_RATE, readings): the sheet's as cells a second, its picture over
 // six cells; the white band's as picture widths a second.
 const WATER_RATE: f32 = 0.16666667;
-const BAND_RATE: f32 = 1.0;
+const BAND_RATE: f32 = 0.25;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -438,21 +438,27 @@ fn dark_keep(flags: u32, col: vec3<f32>) -> f32 {
 // 2.0.0: Let's Go's object shading (FieldObjectShader, make_zone `toon`): the picture as bright as the scene's sun-lit white, taken toward the
 // material's shadow colour where its shadow ramp (slot 3, read by how much the face is turned to the light) or a cast shadow says, plus its light
 // colour where its light ramp (slot 4) says. No falloff and no dark side.
+// The share of an object's own light on a face: its shadow table at the face's turn (all of it where it names none), and no more than a
+// cast shadow leaves.
+fn object_lit(l: CharLight) -> f32 {
+    var lit = 1.0;
+    if ((lg.flags & F_T3) != 0u) {
+        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    return min(lit, l.open);
+}
+
 fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
     let h = clamp(1.0 - l.turn, 0.002, 0.998);
-    var lit = 1.0;
     var high = 0.0;
-    if ((lg.flags & F_T3) != 0u) {
-        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
-    }
     if ((lg.flags & F_T4) != 0u) {
         high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
     }
     // Let's Go multiplies Shadow_Color into the picture's values as they stand; ours is linear light, so the colour is taken there first.
     let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));
-    let base = col * mix(shade, vec3<f32>(1.0), min(lit, l.open));
+    let base = col * mix(shade, vec3<f32>(1.0), object_lit(l));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
@@ -647,8 +653,8 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
-// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer sliding by its
-// own speed (one along the shore, one across it), white, at the stronger layer's alpha times the vertex's. A material without the
+// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer laid where its own
+// offset says and slid along the shore at Let's Go's one speed (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the stronger layer's alpha times the vertex's. A material without the
 // picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let c = (*pbr_input).material.base_color;
@@ -656,8 +662,8 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
         let t = globals.time * BAND_RATE;
-        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy * t, lg.mip_bias).a;
-        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw * t, lg.mip_bias).a;
+        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0), lg.mip_bias).a;
+        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0), lg.mip_bias).a;
         var va = 1.0;
 #ifdef VERTEX_COLORS
         va = in.color.a;
@@ -1064,6 +1070,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) || plant) {
             edge = rim * pbr_input.material.base_color.rgb;
         }
+        // An object's rim is lit as its face is. A reading from three measured houses (a wood wall, a shop's roof, a brick wall): Let's Go's
+        // shaded sides read its shade colour with nothing added, and ours read lighter by each material's own rim colour.
+        if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {
+            edge = rim * object_lit(char_light(pbr_input));
+        }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded
@@ -1073,6 +1084,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (t > 1e-4) {
                 edge = col * (dot(rim, LUMA) / t);
             }
+        }
+        // Every rim but a person's is lit at the place's own level: added whole in a cave lit at 0.3 it drew a bright yellow outline
+        // round every rock, and at night it glows on rocks, walls and trees alike.
+        if (lg.kind != KIND_CHAR) {
+            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
     }

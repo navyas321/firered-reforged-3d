@@ -265,3 +265,39 @@ def test_a_leaning_cut_is_stood_by_the_line_of_its_top():
                  meshes=[dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)])
     found = made_edges.straight(model, at_cells(model), 'cliff0', 2)
     assert found[1][2] == 2.0, found[1]
+
+
+def test_a_raised_cut_is_the_whole_course_with_its_lip_and_foot_at_their_own_size():
+    """Let's Go's cliff is two courses of half a cell, each with its own lip: a tall face takes the lower one, which runs the whole length, its
+    rock alone drawn longer."""
+    attrs = [dict(type=0, fmt=0, count=3)]
+    lower = [(0, 1.0, 0.3), (1, 1.0, 0.3), (0, 1.15, 0.25), (0, 1.17, 0.25), (1, 1.35, 0.1), (1, 1.33, 0.1), (0, 1.48, -0.05), (1, 1.48, -0.05), (0, 1.4, 0.0)]
+    upper = [(0, 1.5, -0.1), (0.6, 1.5, -0.1), (0, 1.98, -0.35)]
+
+    def shape(low, high):
+        data = b''.join(struct.pack('<3f', x * 100, y * 100, z * 100) for x, y, z in low + high)
+        return dict(materials=[dict(name='cliff')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                    meshes=[dict(polys=[dict(material=0, faces=list(range(len(low + high))))], attrs=attrs, data=data)])
+    placed = lambda bone, v, direction=False: tuple(c / 100 for c in v)
+    got = made_edges.raised(shape(lower, upper), placed, 1.0, 0.98, 2.0, 0.0)
+    kept = got['meshes'][0]['polys'][0]['faces']
+    points = [tuple(c / 100 for c in struct.unpack_from('<3f', got['meshes'][0]['data'], 12 * v)) for v in kept]
+    assert len(points) == len(lower) and got['height'] == 2.0
+    ys = [round(p[1], 3) for p in points]
+    assert min(ys) == 1.0 and max(ys) == 3.0
+    assert ys[2] == 1.15 and ys[6] == 3.0 and ys[8] == 2.92      # the foot and the lip at their own size
+    assert min(p[2] for p in points if p[1] > 2.99) > 0.0      # all of it in front of the face
+    assert made_edges.raised(shape(lower, upper), placed, 1.0, 0.4, 2.0, 0.0) is None      # one course: nothing to leave out
+    short = [(x * 0.5, y, z) for x, y, z in lower]
+    assert made_edges.raised(shape(short, [(1, 1.5, 0), (0, 1.5, 0), (1, 1.98, 0)]), placed, 1.0, 0.98, 2.0, 0.0) is None
+
+
+def test_the_half_of_a_side_no_neighbour_lies_beside_is_carried_on():
+    """Three Island (3,32) and Two Island (13,6): sky past the edge. The neighbour covered half the side, so the whole side counted as closed."""
+    import skirt
+    zone = dict(zone='z', kind='town', width=4, height=4, cells=['....'] * 4, joins=[dict(to='n', side='west', offset=[-9, 0])])
+    zones = dict(n=dict(width=9, height=2))
+    cells, _ = skirt.skirt(zone, skirt.open_sides(zone, set(), zones), zones=zones)
+    past = {(x, z) for x, z, _ in cells if x < 0}
+    assert {(-1, 2), (-1, 3)} <= past and not {(-1, 0), (-1, 1)} & past
+    assert 'west' not in skirt.open_sides(dict(zone, joins=[dict(to='n', side='west', offset=[-9, 0])]), set(), dict(n=dict(width=9, height=4)))

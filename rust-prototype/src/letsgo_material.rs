@@ -1759,11 +1759,12 @@ pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_c
     [lit(0), lit(1), lit(2), vertex[3]]
 }
 
-/// Where the white band's picture is read `t` seconds on: its two layers, each by its own speed.
+/// Where the white band's picture is read `t` seconds on: its two layers, each laid where its own offset says (`at`: u, v, u, v) and both
+/// slid along the strip at `BAND_RATE`; across the strip nothing moves (BUG-da3d236c).
 #[allow(dead_code)]
-pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    let at = |u: f32, v: f32| [uv[0] + u * t * BAND_RATE, uv[1] + v * t * BAND_RATE];
-    (at(speeds[0], speeds[1]), at(speeds[2], speeds[3]))
+pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
+    let at = |u: f32, v: f32| [uv[0] + u + t * BAND_RATE, uv[1] + v];
+    (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
 /// The white band's see-through: the stronger of its two layers, times the vertex's own.
@@ -1775,8 +1776,8 @@ pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
 /// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
 /// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
 const WATER_RATE: f32 = 1. / 6.;
-/// The same for the white band's two speeds, taken as picture widths a second (0.25: a wave passes in four seconds). A reading.
-const BAND_RATE: f32 = 1.0;
+/// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
+const BAND_RATE: f32 = 0.25;
 
 /// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
 /// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
@@ -2871,11 +2872,22 @@ mod tests {
         assert_eq!([r, g, b, a], teal);
     }
 
+    /// BUG-da3d236c (was the_band_slides_by_its_two_speeds): the V of a translate pair is where the layer lies on the strip, not a speed.
+    /// Read as a speed it carried the white of the picture across the strip and up onto a sea rock, a tan band for part of the time.
     #[test]
-    fn the_band_slides_by_its_two_speeds() {
-        let (along, across) = super::band_uv([0.1, 0.5], [0.25, 0., 0., -0.1], 4.);
-        assert!((along[0] - 1.1).abs() < 1e-5 && (along[1] - 0.5).abs() < 1e-5 && (across[0] - 0.1).abs() < 1e-5 && (across[1] - 0.1).abs() < 1e-5,
-                "{along:?} {across:?}");
+    fn the_band_slides_along_its_strip_and_never_across_it() {
+        let road020 = [3.883, -0.04, 3.633, -0.041];
+        for t in [0., 4., 25.] {
+            let (one, two) = super::band_uv([0.1, 0.85], road020, t);
+            assert!((one[1] - 0.81).abs() < 1e-5 && (two[1] - 0.809).abs() < 1e-5, "{t}: {one:?} {two:?}");
+            // Let's Go's own clip of the band (t006r0306, t011r0401, sub_050: Tex01/Tex02_Translate_U) runs both layers 0.25 pictures a
+            // second; the material's U is where the clip stood when the area was made (0.25 apart), not a speed.
+            assert!((one[0] - (0.1 + 3.883 + 0.25 * t)).abs() < 1e-4 && (two[0] - (0.1 + 3.633 + 0.25 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        for read in ["in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0)", "in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0)", "BAND_RATE: f32 = 0.25;"] {
+            assert!(shader.contains(read), "the foam reads {read}");
+        }
     }
 
     #[test]
@@ -4635,6 +4647,16 @@ mod picture_turn_tests {
     /// material-parts (a): `lg.rim` is the file's (RimLight_Min, RimLight_Max, RimLight_Strength; strength 0 with the RimLight switch off).
     /// The strength is the third. A person's or a Pokemon's triple is ours (char2glb.py) and keeps its first.
     #[test]
+    fn a_shaded_face_takes_no_more_of_its_rim_than_of_its_light() {
+        // A reading from three measured houses: Let's Go's shaded walls and roof read the shade colour with nothing added on them.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
+        assert!(block.contains("if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {") && block.contains("edge = rim * object_lit(char_light(pbr_input));"), "the rim times the lit share: {block}");
+        // (the shade colour is the one taken to linear light since the wall shade rule)
+        assert!(shader.contains("let base = col * mix(shade, vec3<f32>(1.0), object_lit(l));"), "the same share the surface is shaded by");
+    }
+
+    #[test]
     fn the_rims_strength_is_the_files_strength_setting_not_its_lowest_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);"), "the strength setting, but for people and Pokemon");
@@ -4658,7 +4680,8 @@ mod picture_turn_tests {
     fn a_wall_s_shade_colour_multiplies_the_picture_s_own_values() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn object_shading(").nth(1).expect("object_shading").split("\n}\n").next().unwrap();
-        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), min(lit, l.open))"), "{body}");
+        // (the lit share is object_lit since the rim rule)
+        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), object_lit(l))"), "{body}");
     }
 
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
@@ -4732,6 +4755,17 @@ mod picture_turn_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "trees too");
         assert!(shader.contains("let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));\n        let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));"), "a leaf's turn to the eye is absolute");
+    }
+
+    #[test]
+    fn a_rocks_rim_is_lit_at_the_places_own_level() {
+        // Mt. Moon: every rock wore a bright yellow outline: the rim was added whole in a cave lit at 0.3. The same rim glows wherever a
+        // place is dim: the 89 cave zones (Mt. Moon, Rock Tunnel, Victory Road, the Sevii caves) and every town, route and wood at night;
+        // on rocks, objects, trees and grass cards alike. Rooms (the Tower's floors too) are lit evenly and unchanged; a person's rim is theirs.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = "if (lg.kind != KIND_CHAR) {\n            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);";
+        assert!(shader.contains(line), "every rim but a person's goes down with the light of its place");
+        assert!(shader.find(line) < shader.find("out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);"), "before the rim is added");
     }
 
     #[test]
