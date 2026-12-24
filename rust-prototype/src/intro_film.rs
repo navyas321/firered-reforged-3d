@@ -34,17 +34,120 @@ pub enum Cue {
     Black,
 }
 
-pub const LENGTH: u32 = 0;
-pub fn shot_at(_frame: u32) -> Option<usize> { None }
-pub fn song_at(_frame: u32) -> Option<u16> { None }
-pub fn cue_frame(_cue: Cue) -> u32 { 0 }
-pub fn cues_at(_frame: u32) -> Option<Cue> { None }
-pub fn nidorino_enters(_frame: u32) -> f32 { 0. }
-pub fn gengar_enters(_frame: u32) -> f32 { 0. }
-pub fn leap(_frame: u32) -> (f32, f32) { (0., 0.) }
-pub fn star(_frame: u32) -> Option<(f32, f32)> { None }
-pub fn replay_due(_idle_frames: u32) -> bool { false }
-pub fn plays_at_start(_seen: bool, _test_run: bool, _launcher_flag: bool) -> bool { false }
+pub const LENGTH: u32 = {
+    let (mut n, mut k) = (0, 0);
+    while k < SHOTS.len() {
+        n += SHOTS[k].frames;
+        k += 1;
+    }
+    n
+};
+
+/// The first frame of shot `n` (1 to 14).
+fn start_of(n: usize) -> u32 {
+    SHOTS[..n - 1].iter().map(|s| s.frames).sum()
+}
+
+/// The shot shown at `frame`, 1 to 14; None once the film is over.
+pub fn shot_at(frame: u32) -> Option<usize> {
+    (1..=SHOTS.len()).find(|&n| frame < start_of(n) + SHOTS[n - 1].frames)
+}
+
+/// The song the film has asked for by `frame`: each start ends the one before it (both are on FireRed's one music player).
+pub fn song_at(frame: u32) -> Option<u16> {
+    if frame >= LENGTH || frame < start_of(3) {
+        None
+    } else if frame < start_of(6) + WHITE_GOES {
+        Some(MUS_GAME_FREAK)
+    } else {
+        Some(MUS_INTRO_FIGHT)
+    }
+}
+
+const CUES: [Cue; 7] = [Cue::Cry, Cue::Recoil, Cue::Swipe, Cue::HopBack, Cue::Leap, Cue::Grow, Cue::Black];
+
+pub fn cue_frame(cue: Cue) -> u32 {
+    match cue {
+        Cue::Cry => start_of(10) + 41,
+        // The swipe's flag stands at the 14th frame of GENGAR's pause (16 back, then this), the claws 6 frames after it.
+        Cue::Recoil => start_of(11) + 30,
+        Cue::Swipe => start_of(11) + 36,
+        Cue::HopBack => start_of(12) + 17,
+        // 18 frames of shaking, 40 held in the crouch.
+        Cue::Leap => start_of(13) + 58,
+        Cue::Grow => start_of(14) + 12,
+        Cue::Black => start_of(14) + 29,
+    }
+}
+
+/// What happens at exactly `frame`.
+pub fn cues_at(frame: u32) -> Option<Cue> {
+    CUES.into_iter().find(|&c| cue_frame(c) == frame)
+}
+
+/// NIDORINO's x in shot 9: sixteenths of a pixel, one slower each frame from the 40th (intro.c 2393, 2405).
+pub fn nidorino_enters(frame: u32) -> f32 {
+    let (mut x, mut speed) = (0u32, (180u32 << 4) / 52);
+    for t in 1..=frame {
+        if t >= 40 && speed > 1 {
+            speed -= 1;
+        }
+        x += speed;
+        if x >> 4 >= 180 {
+            return 180.;
+        }
+    }
+    (x >> 4) as f32
+}
+
+/// The scroll of GENGAR's picture in shot 9, px: 4 a frame, a sixteenth less each frame from the 40th move (intro.c 2249).
+pub fn gengar_enters(frame: u32) -> f32 {
+    let (mut scroll, mut speed) = (0x1800u32, 0x400u32);
+    for moves in 1..=frame {
+        if moves >= 40 && speed > 16 {
+            speed -= 16;
+        }
+        scroll += speed;
+        if scroll >= 0xEF00 {
+            return 239.;
+        }
+    }
+    scroll as f32 / 256.
+}
+
+/// The leap's (px toward GENGAR, px up), `frame`s after NIDORINO leaves the ground (intro.c 2752): slowing, and ending at the arc's top.
+pub fn leap(frame: u32) -> (f32, f32) {
+    let (mut t, mut speed) = (0u32, 36u32);
+    for _ in 0..frame {
+        t += speed;
+        if speed > 12 {
+            speed -= 1;
+        }
+        if t >> 4 > 63 {
+            return (64., 48.);
+        }
+    }
+    let along = t >> 4;
+    // (gSineTable is 256 to the circle and 256 high; the jump's height is 3/16 of it)
+    let up = ((along as f32 * std::f32::consts::TAU / 256.).sin() * 256.).floor() * 3. / 16.;
+    (along as f32, up.floor())
+}
+
+/// The star's place in shot 3, FireRed's screen px; None once it is past the left edge (intro.c 2282).
+pub fn star(frame: u32) -> Option<(f32, f32)> {
+    let x = 248. - 6. * frame as f32;
+    let wave = ((frame * 48 / 16 + 64) as f32 * std::f32::consts::TAU / 256.).sin() * 8.;
+    (x >= -8.).then_some((x, 55. + frame as f32 + wave.floor()))
+}
+
+pub fn replay_due(idle_frames: u32) -> bool {
+    idle_frames >= REPLAY_AFTER
+}
+
+/// An install's first start opens on the film; a test run, and a run that asks for the title (`--launcher`), never does.
+pub fn plays_at_start(seen: bool, test_run: bool, launcher_flag: bool) -> bool {
+    !seen && !test_run && !launcher_flag
+}
 
 #[cfg(test)]
 mod tests {
