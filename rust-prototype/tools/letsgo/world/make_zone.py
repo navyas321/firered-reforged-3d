@@ -59,7 +59,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 0      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 1      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1732,7 +1732,49 @@ def busy_of(world, zone):
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
 
-def dressed(zone, dress, taken=(), busy=(), ground=True):
+FITS = (0.75, 2.0)      # a cliff length is stretched no further than this to reach a side's height; else the made face shows
+
+
+def foot_sink(side, cut, wet):
+    """Cells a cliff length of height `cut` stands under the low side of a face `side` high: over water far enough that its grass fringe (0.17
+    of the cut), stretched with it, lies under the sea's sheet, 0.12 under the ground."""
+    return (0.12 + 0.17 * side / cut) / (1 - 0.17 / cut) if wet else FOOT_SINK
+
+
+def rock_on_sides(zone, dress, edge, letter, letters, under):
+    """The rows of an edge's lengths on the upright sides of the made ground whose high cell is its letter (`letters` {cell: letter})."""
+    laid = made_ground.laid(zone, under)
+
+    def ours(s):
+        x, z = s['cell']
+        if not (0 <= z < len(laid['cells']) and 0 <= x < len(laid['cells'][z])) or s['low_role'] == 'out' or laid['cells'][z][x] != '#':
+            return False
+        return (letters.get((x, z)) if zone['cells'][z][x] == '#' else 'r') == letter and ('faces' not in edge or s['turn'] in edge['faces'])
+    heights = edge.get('heights', {})
+    every = edge.get('lengths') or {edge['length']: [(edge['model'], edge.get('lift', 0))]}
+
+    def stretched(uri, foot, high, wet):
+        cut = heights.get(uri, edge['top'])
+        low = foot + made_ground.BED if wet else foot      # a face in water drops to the bed; the cut stands on the water's own height
+        sink = foot_sink(high - low, cut, wet)
+        return low - sink, (high - TOP_UNDER - low + sink) / cut
+
+    def fits(cuts, foot, high, wet):
+        return [(uri, lift) for uri, lift in cuts if FITS[0] - 1e-6 <= stretched(uri, foot, high, wet)[1] <= FITS[1] + 1e-6]
+    sides = [s for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
+    lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
+    out = []
+    for (x, z), turn, scale, which, foot, high, wet in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):
+        cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
+        if not cuts:
+            continue
+        uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
+        base, up = stretched(uri, foot, high, wet)
+        out.append(dict(model=uri, at=[x, round(base + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
+    return out
+
+
+def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
     `busy`: cells where something stands or answers, which take no litter (`litter`). Without `ground` the place wears a made ground
@@ -1784,10 +1826,22 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
         low = every - set(mine) if edge['top'] else open_ | wet
         if not edge['model'] or edge.get('lengths') == {}:      # no cut of this cliff fits the side: the made wall shows
             continue
-        if edge.get('lengths'):      # the run's shape chooses: corners, and the longest length that fits, a different cut from place to place
+        if not ground and edge['top'] and 'foot' not in edge and not edge.get('line'):      # rock only where the made ground has a side
+            out += rock_on_sides(zone, dress, edge, letter, worn_as, under)
+            continue
+        heights, lengths, corner_ = edge.get('heights', {}), edge.get('lengths'), edge.get('corner')
+        rises = {}
+        if heights and edge['top'] and 'foot' not in edge:      # a kind with no made ground: a mass 1 high, the cuts near its height
+            near = lambda uri: 0.75 * edge['top'] - 1e-6 <= heights.get(uri, 0) <= 1.25 * edge['top'] + 1e-6
+            rises = {uri: edge['top'] / h for uri, h in heights.items() if h}
+            lengths = lengths and {n: kept for n, cuts in lengths.items() if (kept := [c for c in cuts if near(c[0])])}
+            corner_ = corner_ if corner_ and near(corner_[0]) else None
+            if edge.get('lengths') and not lengths:
+                continue
+        if lengths:      # the run's shape chooses: corners, and the longest length that fits, a different cut from place to place
             stood = []
-            for (x, z), turn, scale, which in made_edges.shaped(mine, low, list(edge['lengths']), bool(edge.get('corner'))):
-                cuts = [edge['corner']] if which == 'corner' else edge['lengths'][which]
+            for (x, z), turn, scale, which in made_edges.shaped(mine, low, list(lengths), bool(corner_)):
+                cuts = [corner_] if which == 'corner' else lengths[which]
                 uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
                 stood.append(((x, z), turn, scale, uri, lift))
         else:
@@ -1797,9 +1851,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             if 'faces' in edge and turn not in edge['faces']:
                 continue
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
-            up = edge.get('rises', {}).get(uri, 1)
+            up = rises.get(uri, 1)
             dx, dz = next(side for side, t in made_edges.SIDES if t == turn)
-            sink = SEA_SINK if (math.floor(x + 0.5 * dx), math.floor(z + 0.5 * dz)) in wet else FOOT_SINK
+            sink = foot_sink(edge['top'], edge['top'] or 1.0, True) if (math.floor(x + 0.5 * dx), math.floor(z + 0.5 * dz)) in wet and edge['top'] else FOOT_SINK
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
                 h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
@@ -2016,7 +2070,6 @@ def carried(zone, under, tile, zones=None):
 STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
 
 
-SEA_SINK = 0.36      # and over water: the grass fringe at its foot (0.17) lies under the sea's sheet, 0.12 under the ground
 FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
 
 
@@ -2389,7 +2442,8 @@ def kind_ground(romfs, world, work, entry, table):
             said = made_land.sample(model, lambda m, wanted=model['materials'][found]['name']: m['name'] == wanted)
             donor, material, repeat = worn_of(world, model, settings, texdir, found)
             worn_ = material, said and said[1], repeat
-            out.append((donor, {role: worn_ for role in ((kind, 'thin_ice') if sheet else (kind,))}))
+            roles = (kind, 'thin_ice') if sheet else (kind, 'stairs') if kind == 'rock' else (kind,)      # steps wear the bare rock
+            out.append((donor, {role: worn_ for role in roles}))
             let_go(source)
             break
     return out
@@ -2450,12 +2504,8 @@ def made_piece(world, model, donor, zone):
 def ground_of_place(world, zone, dress, under=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
     placed_, files = [], set()
-    tops = {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
-    zone = made_ground.closed(zone)
-    if under:      # a building stands on those cells: floor under it, no mass whose top shows inside its arch
-        cells = zone['cells']      # a hall may reach over water or past the zone: its shut cells alone
-        shut = {(x, z) for x, z in under if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
-        zone = dict(zone, cells=floored(cells, shut))
+    tops = made_ground.tops_of(dress)
+    zone = made_ground.laid(zone, under)
     shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
@@ -2584,37 +2634,30 @@ def edge_shapes(romfs, world, work, asked):
     each length from different places, and the outer corner; (None, set()) where the world or the model has no length at all."""
     source = edge_source(romfs, world, work, asked)
     lengths, files, corner = {}, set(), None
-    spare, rises, tall = {}, {}, None      # every cut, fitting or not (a wall the layers shut wears one); uri -> its stretch to the side; a wall's height
-
-    def fits(cut, uri):
-        top = asked.get('top')
-        if not top or asked.get('foot') is not None:      # a room's wall, a lip at the ground: no side to fit
-            return True
-        high = cut['height']
-        if not (high and 0.75 * top - 1e-6 <= high and (high <= 1.25 * top + 1e-6)):
-            return False
-        rises[uri] = round(top / high, 4)
-        return True
+    heights, tall = {}, None      # uri -> the cut's height in cells, where a side is fitted to it; a wall's height
+    sided = bool(asked.get('top')) and asked.get('foot') is None      # a room's wall, a lip at the ground: no side to fit
     for length in asked['lengths'] if source else []:
         material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
         for found in made_edges.straights(source[0], source[3], material, length, asked.get('variants', 1), asked.get('tall', 1.2), asked.get('foot')):
             uri, theirs, lift = edge_model(world, source, found)
-            spare.setdefault(length, []).append((uri, lift))
+            lengths.setdefault(length, []).append((uri, lift))
             tall = tall or found[0].get('height')
-            if fits(found[0], uri):
-                lengths.setdefault(length, []).append((uri, lift))
+            if sided and found[0].get('height'):
+                heights[uri] = round(found[0]['height'], 4)
             files |= theirs
-    if not spare:
+    if not lengths:
         let_go(source)
         return None, set()
     found = asked.get('corner') and made_edges.corner(source[0], source[3], asked['material'])
     if found:
         uri, theirs, lift = edge_model(world, source, found)
-        corner = (uri, lift) if fits(found[0], uri) else None
+        corner = (uri, lift)
+        if sided and found[0].get('height'):      # corner() says its highest point: its height is above its own level
+            heights[uri] = round(found[0]['height'] - found[1][1], 4)
         files |= theirs
     let_go(source)
-    model, lift = spare[max(spare)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(spare), lengths=lengths, corner=corner, rises=rises, **({'tall': tall} if tall else {})), files
+    model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'heights': heights} if heights else {}), **({'tall': tall} if tall else {})), files
 
 
 def footprint(model):
@@ -3329,7 +3372,7 @@ class Maker:
                         laid = dict(zone, cells=floored(cells, filled))
                         base, theirs = ground_of_place(world, laid, dress, under=housed)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
-                        return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base), theirs | their_walls
+                        return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'])
                         files |= theirs

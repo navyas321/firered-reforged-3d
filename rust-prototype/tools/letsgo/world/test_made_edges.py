@@ -251,3 +251,17 @@ def test_a_bush_is_taken_whole_not_cut_at_the_cell_s_bounds():
     kept = [i for m in cut['meshes'] for p in m['polys'] for i in p['faces']]
     assert sorted(kept) == list(range(18)) and (round(mx, 2), low, round(mz, 2)) == (3.0, 0, 5.0) and cut['height'] == 1
     assert made_edges.clump(model, at_cells(model), 'nothing') is None
+
+
+def test_a_leaning_cut_is_stood_by_the_line_of_its_top():
+    def quad(a, b, c, d, n):
+        return [(p, n) for p in (a, b, c, a, c, d)]
+    corners = []
+    for i in range(2):
+        corners += quad((i, 0, 2.4), (i + 1, 0, 2.4), (i + 1, 1, 2.0), (i, 1, 2.0), (0, 0, 1))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in corners)
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                 meshes=[dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)])
+    found = made_edges.straight(model, at_cells(model), 'cliff0', 2)
+    assert found[1][2] == 2.0, found[1]

@@ -177,15 +177,18 @@ def table(place, zone):
         for body in _bodies(wet):
             shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet]
             heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
-    ring = set(heights)
-    while ring:      # outwards, a ring at a time
-        found = {}
-        for a in ring:
-            for c in _around(a):
-                if 0 <= c[0] < width and 0 <= c[1] < height and c not in heights:
-                    found[c] = max(found.get(c, 0), heights[a])
-        heights.update(found)
-        ring = set(found)
+    walls = zone.get('walls')
+    # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
+    for ring, reaches in ((set(heights) - wet, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):
+        ring = set(heights) if ring is None else ring
+        while ring:
+            found = {}
+            for a in ring:
+                for c in _around(a):
+                    if 0 <= c[0] < width and 0 <= c[1] < height and c not in heights and reaches(c):
+                        found[c] = max(found.get(c, 0), heights[a])
+            heights.update(found)
+            ring = set(found)
     plain = PLAIN.get(zone.get('kind'), 'ground')
     letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
     used = {c for row in letters for c in row} - {' '}
