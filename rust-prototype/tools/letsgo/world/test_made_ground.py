@@ -262,3 +262,12 @@ def test_a_slope_s_picture_runs_along_the_side_it_looks_to():
     mesh = model['meshes'][0]
     us = [struct.unpack_from('<2f', mesh['data'], n * 32 + 24)[0] for n in range(4)]
     assert us == [0.0, 0.0, 0.5, 0.5]
+
+
+def test_a_pier_that_runs_into_a_house_front_is_planked_to_it():
+    """One Island: the harbour house's front, below a south door, lay as a strip of lawn with bushes across the pier."""
+    zone = dict(zone='z', kind='town', cells=['~...~', '~###~'], walls=['     ', ' hhh '], heights=[[31] * 5, [31] * 5], floor=['gkkkg', 'ggggg'],
+                floor_kinds={'g': 'grass', 'k': 'plank'})
+    half = made_ground.surface(zone, TOPS)
+    assert {half[2 * x, 2][1] for x in (1, 2, 3)} == {'plank'}
+    assert made_ground.surface(dict(zone, floor=['ggggg'] * 2), TOPS)[4, 2][1] == 'grass'      # no pier: the ground as it was
