@@ -68,7 +68,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
-        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Both,
+        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
         (End::Unlisted { .. }, Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Unlisted { .. }, Some(_)) => Verdict::Both,
     }
@@ -613,7 +613,7 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
             line += &format!(" | {d}");
         }
     }
-    if verdict == Verdict::Both && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
+    if verdict == Verdict::Played && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
         line += " | the list's cell is old: FireRed's run moves them the same way";
     }
     line
@@ -747,10 +747,12 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
-    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old.
+    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
+    // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.
     let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
     let unlisted = End::Unlisted { why: "x".into(), who: vec![5], did: moved(5, (0, 0)) };
-    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Both);
+    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Played);
+    assert!(line("s", Verdict::Played, &unlisted, Some(&End::Ran(moved(5, (0, 0))))).ends_with("moves them the same way"));
     assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (2, 0))))), Verdict::GameFault);
     assert_eq!(verdict(&unlisted, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&unlisted, None), Verdict::GameFault);
