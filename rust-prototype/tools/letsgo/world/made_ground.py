@@ -61,6 +61,8 @@ def closed(zone):
     return dict(zone, cells=[''.join(r) for r in out], walls=[''.join(r) for r in letters], heights=high)
 
 
+BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
@@ -81,6 +83,8 @@ def surface(zone, tops):
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
                 top = tops.get(letter, 0)
+                if z + 1 < len(cells) and cells[z + 1][x] == '~' and heights[z][x] - heights[z + 1][x] >= BANK * 100:
+                    top = 0      # a bank a step above the water is that cell's face already: no block stands on it
                 here = [(h + top, 'lid') if top else (h, plain)] * 2
             elif (x, z) in stairs:      # two treads, the north one higher; the cell's middle height between them
                 quarter = stair_rise(zone, stairs, x, z) / 4
