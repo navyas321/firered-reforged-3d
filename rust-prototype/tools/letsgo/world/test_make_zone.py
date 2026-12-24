@@ -3646,3 +3646,15 @@ def test_no_bush_stands_on_a_house_front_at_a_pier_s_head():
     dress = dict(floor={'grass': 'pieces/floor.glb'}, wall='pieces/bush.glb')
     assert not [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'pieces/bush.glb']
     assert [p for p in make_zone.dressed(dict(zone, floor=['ggggg'] * 2), dress, ground=False) if p['model'] == 'pieces/bush.glb']
+
+
+def test_a_thing_hung_behind_a_tall_shelf_goes_to_the_nearest_free_column_of_the_same_wall():
+    """BUG-893e1a13: behind a fridge or a full-height shelf the map was still inside it."""
+    box = lambda top, x: [[(x, 0.0, 2), (x + 1, top, 2), (x + 1, top, 3)]]
+    cells = ['#####', '#####', '#...#']
+    tall = box(3.0, 2) + box(3.0, 1)
+    assert make_zone.hung_place(tall, cells, 2, 2, 0.43) == (3, 0.43), "the nearest column with nothing tall"
+    assert make_zone.hung_place(tall + box(0.91, 3), cells, 2, 2, 0.43) == (3, 0.91), "over a counter there"
+    assert make_zone.hung_place(tall, cells, 2, 2, 0.43, taken={3}) == (0, 0.43), "not where another hangs"
+    assert make_zone.hung_place(box(0.91, 2), cells, 2, 2, 0.43) == (2, 0.91), "where FireRed has it when the wall above is free"
+    assert make_zone.hung_place(sum((box(3.0, c) for c in range(5)), []), cells, 2, 2, 0.43) == (2, 0.43), "nowhere free: it stays"
