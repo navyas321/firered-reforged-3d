@@ -3362,3 +3362,27 @@ def test_a_moored_thing_is_stood_against_the_last_walked_cell_of_its_pier(tmp_pa
     for width, near in ((8.0, -0.4), (8.0, -3.0), (1.0, -1.8)):      # under the deck already, far off it on purpose, and a small thing
         monkeypatch.setattr(make_zone, 'made_triangles', hull(3.0 if width == 1.0 else -1.0, 4.0 if width == 1.0 else 7.0, near, 1.0))
         assert make_zone.place(zone, Pieces(), print)[0][0]['at'] == [0.5, -0.5, 7.5], (width, near)
+
+
+def test_a_water_plant_never_stands_over_a_walked_cell(tmp_path, monkeypatch):
+    """Route 24: Let's Go's tall water plant stood beside its own bridge; FireRed's is a column nearer, and the clump hung over the rail."""
+    cells = ['~~~..~~'] * 5
+
+    def clump(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):      # 1.2 cells across, about its middle
+        return [('p', [(at[0] - 0.6, 1.0, at[2] - 0.6), (at[0] + 0.6, 1.0, at[2] - 0.6), (at[0], -2.0, at[2] + 0.6)])]
+    monkeypatch.setattr(make_zone, 'made_triangles', clump)
+
+    class Pieces:
+        world = str(tmp_path)
+
+        def piece(self, model, opens=False):
+            (tmp_path / 'plant').write_bytes(b'')
+            return 'plant', set(), []
+
+    def placed(*spots, rows=cells):
+        zone = dict(zone='z', cells=rows, spots=[dict(id='p%d' % n, kind='plant', model='g', cell=[int(at[0]), int(at[2])], at=at) for n, at in enumerate(spots)])
+        return [p['at'] for p in make_zone.place(zone, Pieces(), print)[0]]
+    assert placed([2.6, -0.5, 2.5]) == [[2.4, -0.5, 2.5]]      # 0.2 over column 3: that far back
+    assert placed([5.4, -0.5, 2.5]) == [[5.6, -0.5, 2.5]]      # the other side
+    assert placed([1.5, -0.5, 2.5]) == [[1.5, -0.5, 2.5]]      # clear of it
+    assert placed([2.5, -0.5, 2.5], rows=['~.~..~~'] * 5) == []      # no water wide enough for it: left out

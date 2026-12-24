@@ -3133,6 +3133,37 @@ def moored(cells, spot, path):
     return [round(c - way * gap, 4) if i == axis else c for i, c in enumerate(at)]
 
 
+def afloat(cells, spot, path):
+    """Where a water plant (its `spot`, its made piece at `path`) stands: never over a walked cell. It is moved off one by as much as it reaches
+    over it, the shorter way; None where no water near holds it."""
+    at, (cx, cz) = spot['at'], spot.get('cell') or (-1, -1)
+    if not (0 <= cz < len(cells) and 0 <= cx < len(cells[cz]) and cells[cz][cx] == '~' and os.path.isfile(path)):
+        return at
+    with open(path, 'rb') as f:
+        points = [c for _, three in made_triangles(f.read(), at, spot.get('turn', 0), spot.get('scale', [1, 1, 1])) for c in three]
+    if not points:
+        return at
+    box = [[min(p[i] for p in points), max(p[i] for p in points)] for i in (0, 2)]
+    walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~']
+    best = None      # (how far, axis)
+    for i in (0, 1):
+        for way in (1, -1):
+            m = 0.0
+            while abs(m) <= 1.5:
+                here = [[box[k][0] + (m if k == i else 0), box[k][1] + (m if k == i else 0)] for k in (0, 1)]
+                over = [(x, z) for x, z in walked if all(min(here[k][1], (x, z)[k] + 1) - max(here[k][0], (x, z)[k]) > 0.01 for k in (0, 1))]
+                if not over:
+                    if best is None or abs(m) < abs(best[0]):
+                        best = m, i
+                    break
+                ends = [c[i] + (1 if way > 0 else 0) for c in over]
+                m = (max(ends) - box[i][0]) if way > 0 else (min(ends) - box[i][1])
+    if best is None:
+        return None
+    m, i = best
+    return [round(at[0] + (m if i == 0 else 0), 4), at[1], round(at[2] + (m if i == 1 else 0), 4)]
+
+
 def place(zone, pieces, log, shut=None, taken=None, idle=()):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
@@ -3148,6 +3179,8 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
             log('world: %s names picture(s) its files do not hold: %s' % (spot['model'], ', '.join(missing)))
         files.update([uri], pictures)
         at = [moored(zone.get('cells', []), spot, os.path.join(pieces.world, uri)) if spot.get('kind') == 'object' else spot['at']]
+        if spot.get('kind') == 'plant' and not spot.get('cells'):
+            at = [a for a in [afloat(zone.get('cells', []), spot, os.path.join(pieces.world, uri))] if a]
         if spot.get('cells'):      # a patch of tall grass: the clump on every cell of it, once, on that cell's floor
             cells = [tuple(c) for c in spot['cells'] if (spot['model'], *c) not in stood]
             stood.update((spot['model'], *c) for c in cells)
