@@ -119,7 +119,9 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
     reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
                                        {'picture': 'noise', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
     reading['emitters'][0]['unnamed'] = [(1, 7)]
-    reading['emitters'][0]['fall'] = [0.0, -0.01, 0.0]      # a puff that sinks would carry its clear half under the floor
+    from moves import lg_particles
+    read = lg_particles.read      # a puff that sinks would carry its clear half under the floor
+    monkeypatch.setattr(lg_particles, 'read', lambda data, **kw: [dict(e, fall=[0.0, -0.01, 0.0]) for e in read(data, **kw)])
     reading['bntx'] = (0, 0)
     monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
 
