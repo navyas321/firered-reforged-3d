@@ -237,3 +237,12 @@ def test_steps_that_touch_in_firered_and_part_nothing_lie_together():
     got = lines.lay(fr, zone([]), plan, room(), (0, 7), (0, 7))
     assert got == [{"events": ["trigger:2,3", "trigger:2,4"], "cells": [(1, 2), (1, 3)]}], "beside the one by the man he walks to"
     assert (plan.cells["trigger:2,3"], plan.cells["trigger:2,4"]) == ((1, 2), (1, 3))
+
+
+def test_a_row_s_boulder_stays_where_the_row_puts_it():
+    """Victory Road 2F: the row's boulder was moved off its narrow place, and the world's log then said it shut none of the three."""
+    fr = place(npcs=[npc(1, (6, 0), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(2, (5, 0), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")])
+    z = zone([], walked={(x, 0) for x in range(8)} | {(3, 1), (3, 2)})
+    plan = anchors.Anchored({"npc:1": (1, 0), "npc:2": (7, 0)}, {}, [])
+    lines.lay(fr, z, plan, {(x, 0) for x in range(7)}, (0, 0), (0, 0), rows=[{"event": "npc:2", "cell": [7, 0]}])
+    assert plan.cells["npc:2"] == (7, 0)
