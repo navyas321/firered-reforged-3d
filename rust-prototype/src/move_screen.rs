@@ -62,6 +62,12 @@ pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f3
 #[derive(Component)]
 pub(super) struct TintFloor;
 
+/// What marks the ground's veil. Its mesh is laid anew wherever the camera goes, and the box Bevy culls a mesh by is taken once, from the
+/// first one: past the first cut the veil was culled by a box left behind, and the ground stayed light up to the standing veil's edge.
+fn on_the_ground() -> (TintFloor, bevy::camera::visibility::NoFrustumCulling) {
+    (TintFloor, bevy::camera::visibility::NoFrustumCulling)
+}
+
 /// Where the veil of the backdrop lies on the ground: the standing veil meets the ground in a straight line, and the ground nearer
 /// than that line stayed light, so its lower edge showed across the view. This one covers the ground from under the camera to that
 /// line. It lies along the ground from the near battler's feet `near` to the far one's `far` (a sloped route), and ends exactly where
@@ -336,7 +342,7 @@ pub(super) fn update(
         c.spawn((TintQuad, Mesh3d(quad), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden));
         // The ground's veil has a mesh of its own: it is laid over the ground corner by corner (`draped`).
         let lying = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
-        c.spawn((TintQuad, TintFloor, Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        c.spawn((TintQuad, on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
     }
     // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
     let size = 6. / TINT_DISTANCE * tint_at;
@@ -640,6 +646,18 @@ mod tests {
         assert_eq!(hurt_stood_down(3, true), [false, false, false, true]);
         assert_eq!(hurt_stood_down(3, false), [false; 4]);
     }
+    #[test]
+    fn the_grounds_veil_is_never_culled_by_the_box_of_its_first_place() {
+        use bevy::camera::{primitives::Aabb, visibility::{calculate_bounds, NoFrustumCulling}};
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default()).init_asset::<Mesh>().add_systems(Update, calculate_bounds);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+        let veil = app.world_mut().spawn((on_the_ground(), Mesh3d(mesh))).id();
+        app.update();
+        assert!(app.world().get::<NoFrustumCulling>(veil).is_some());
+        assert!(app.world().get::<Aabb>(veil).is_none(), "no box of its first place is kept");
+    }
+
     #[test]
     fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
         let (pos, forward, at) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
