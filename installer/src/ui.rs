@@ -1047,7 +1047,7 @@ impl App {
         ui.label("This sets up FireRed Reforged 3D: Pokémon FireRed remade from scratch as a 3D game for your PC. Play with a keyboard and mouse or an Xbox or PlayStation controller, in a window or fullscreen.");
         ui.add_space(14.0);
         card(ui, |ui| {
-            ui.label(RichText::new("It takes about a minute, or an hour or more with Let's Go").strong());
+            ui.label(RichText::new("It takes about a minute, or half an hour or more with Let's Go").strong());
             ui.label("1.  Choose where to install it.");
             ui.label("2.  Optionally, point setup to your own copies of the games. They unlock the battle sprites, music and sounds, and the Pokémon: Let's Go look.");
             ui.label("3.  Play.");

@@ -1081,7 +1081,7 @@ pub(crate) fn letsgo_note(program: u64) -> String {
     let gb = letsgo_peak(program, false).div_ceil(1 << 30);
     // (what stays: the unpacked game, kept in the install, and what is made of it)
     let kept = (program + letsgo_made(&LETSGO_SCRIPTS)).div_ceil(1 << 30);
-    format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks and is made. Afterwards it uses about {kept} GB.")
+    format!("Unpacking the game and building its models takes half an hour or more, and needs about {gb} GB of free space while it unpacks and is made. Afterwards it uses about {kept} GB.")
 }
 
 /// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
@@ -2384,7 +2384,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         std::fs::write(switch.join("title.keys"), keys).map_err(|e| e.to_string())?;
 
         cx.mark("Let's Go: unpacking begins");
-        cx.activity("Unpacking Let's Go (with its models, an hour or more)", Some(0.0));
+        cx.activity("Unpacking Let's Go (with its models, half an hour or more)", Some(0.0));
         // The unpacked game is about the size of the program files copied out of the NSPs, so
         // progress is the data written so far against that (held just below 100% until done).
         let expected = lg.game.program.size.max(1);

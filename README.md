@@ -38,7 +38,7 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 2. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. (The file isn't signed with a paid certificate.)
 3. Click **Next**, keep the suggested folder or choose another, and click **Next** again.
 4. On **Your game files**, click **Browse…** next to each game you own. All are optional.
-5. Click **Install**. It takes about a minute; with Let's Go added, an hour or more while Setup unpacks it and builds its models.
+5. Click **Install**. It takes about a minute; with Let's Go added, half an hour or more while Setup unpacks it and builds its models.
 6. Click **Play now**. Next time, use the Start menu or the desktop shortcut.
 
 Setup and the game work entirely offline.
