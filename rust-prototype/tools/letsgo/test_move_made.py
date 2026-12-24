@@ -814,6 +814,25 @@ def test_a_lets_go_pictures_alpha_comes_from_the_channel_its_block_names(tmp_pat
     assert lg_laid(tmp_path / 'own', {'_AlphaTexture0Channel': 0})[0]['picture']['file'] == 'pictures/p.png'
 
 
+def test_a_second_picture_lies_once_on_each_cell_of_the_first(tmp_path):
+    """The card shows one cell of the first picture's sheet and the whole of the second over it: laid once over the sheet it was
+    stretched across the cells, and a soft spot showed cut at every card's edge (Thunderbolt's sparks)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name, alphas in (('p', (100, 100, 100, 100)), ('q', (100, 0))):
+        img = Image.new('RGBA', (len(alphas), 1))
+        for x, alpha in enumerate(alphas):
+            img.putpixel((x, 0), (100, 100, 100, alpha))
+        img.save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name, across: {'file': 'pictures/%s.png' % name, 'across': across, 'down': 1, 'frames': across}
+    for cells, expected in ((2, [200, 100, 200, 100]), (1, [209, 179, 121, 100])):     # one cell: stretched over it, as before
+        e = {'name': 'a', 'said': {'_AlphaTexture1BlendType': 1}, 'picture': one('p', cells), 'pictures': {1: one('q', 1)}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        out = Image.open(tmp_path / e['picture']['file']).convert('RGBA')
+        assert [out.getpixel((x, 0))[3] for x in range(4)] == expected, cells
+
+
 def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
     """D-1668: 0x8fa and 0x8fd say how the second picture joins the first (multiplied, added, taken away), 0x8fb and 0x8fe the third."""
     first, second = ((100, 100, 100, 100),) * 2, ('q', ((100, 100, 100, 100),) * 2)

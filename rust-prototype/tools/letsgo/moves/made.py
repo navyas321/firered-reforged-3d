@@ -313,8 +313,10 @@ def bake(e, words, further, infos, out_dir):
                 e['sliding_join'] = True
             continue
         other, more, layer = held(one, k)
-        layers.append((layer, (one['across'], one['down']), *(min(b, 2) for b in blends)))
-        told.append('%s%s:%d%d' % (other, more, *blends))
+        # once on each card: a card shows one cell of the first sheet, so the further picture lies as many times as that sheet has cells
+        times = (picture.get('across', 1) / one['across'], picture.get('down', 1) / one['down'])
+        layers.append((layer, times, *(min(b, 2) for b in blends)))
+        told.append('%s%s:%d%d' % (other, more, *blends) + ('@%g,%g' % times if times != (1, 1) else ''))
     if not ends and not layers:
         return
     if layers:
