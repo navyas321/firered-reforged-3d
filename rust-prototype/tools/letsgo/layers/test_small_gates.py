@@ -25,6 +25,8 @@ def walked(text, x0, y0, zone, start, held):
     marked = ledges.marked(grid, [{"cell": [r["ledge"][0], r["ledge"][1]], "way": r["way"]} for r in rows if "ledge" in r])
     made = zone_form.zone({"cells": [line.ljust(x0 + len(text[0])) for line in marked], "spots": [], "doors": [], "joins": [], "grass": [], "zone": zone, "width": x0 + len(text[0]), "height": len(marked)})
     shut = {tuple(c) for r in rows if "block" in r and not (held and r.get("with")) for c in r["block"]}
+    trees = set() if held else {r["with"] for r in rows if r.get("with")}
+    shut |= {tuple(r["cell"]) for r in rows if r.get("event") in trees}  # the tree itself, where a row puts it
     return set(anchors.distances(made["walked"] - shut, start, made["ledges"]))
 
 
@@ -61,6 +63,17 @@ ROUTE12 = ["##~~~~~~..",
 def test_route_12_the_cell_one_takes_the_rare_candy_from_is_behind_a_cut_tree():
     assert (10, 99) not in walked(ROUTE12, 6, 96, "road012", (9, 101), held=False)
     assert (10, 99) in walked(ROUTE12, 6, 96, "road012", (9, 101), held=True)
+
+
+def test_route_12_the_iron_and_the_camper_stand_behind_that_tree_on_land():
+    """With no tree on the bridge they are walled here: FireRed keeps both behind one Cut tree."""
+    rows = rows_of("road012")
+    cells = {r["event"]: tuple(r["cell"]) for r in rows if "event" in r}
+    closed = walked(ROUTE12, 6, 96, "road012", (9, 101), held=False)
+    opened = walked(ROUTE12, 6, 96, "road012", (9, 101), held=True)
+    for who in ("npc:7", "npc:11"):
+        assert cells[who] not in closed and cells[who] in opened, who
+    assert cells["npc:9"] == (8, 100), "the pocket's own tree stands beside the others, off the pier"
 
 
 def test_four_island_no_surfer_lands_above_the_rock_that_keeps_the_star_piece():

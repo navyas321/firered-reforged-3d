@@ -21,7 +21,7 @@ struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: v
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
-// The scene's depth, copied ahead of the see-through pass (scene_depth.rs).
+// The scene's depth, copied after the see-through pass and read the frame after (scene_depth.rs).
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.

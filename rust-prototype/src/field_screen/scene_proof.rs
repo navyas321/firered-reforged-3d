@@ -1165,14 +1165,13 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                     if !moved {
                         let sim = app.world().resource::<Simulation>();
                         let there = sim.world.map(&from.0);
-                        // (SURF is asked for at the water's edge: A, yes, and he is on it, which is the recipe's one press)
+                        // (SURF at the water's edge: the rig has no model catalogue to choose who carries him, so the party's own Blastoise takes him on;
+                        // the jump onto the water is the recipe's one press)
                         if matches!(line, Line::Walk(..)) && at_the_water(there.elevation(from.1), there.elevation(ahead), sim.game.mount.is_some()) {
-                            key(&mut app, None, true, false);
-                            let asked_for = app.world().resource::<Field>().active() || app.world().resource::<Simulation>().game.dialogue.is_some();
-                            settled(&mut app);
-                            println!("PROOF SURF {spec} line {} | the A asked {asked_for} | mounted {} | now {:?}", number + 1,
-                                app.world().resource::<Simulation>().game.mount.is_some(), place(&app).1);
-                            if place(&app) != from {
+                            let mut sim = app.world_mut().resource_mut::<Simulation>();
+                            let sim = &mut *sim;
+                            if sim.game.start_surf(&sim.world, firered_native_prototype::surf::Surfer { species: 9, slot: 0, pid: 0 }) {
+                                settled(&mut app);
                                 continue;
                             }
                         }

@@ -1,0 +1,10 @@
+{
+  "id": "sign-board-off-planter",
+  "areas": [
+    "town002",
+    "town005"
+  ],
+  "changes": "A sign board is not stood in a flower box while the same sign has a clear cell beside it",
+  "gains": "No sign stands inside the flower box by the Viridian Pokemon Center",
+  "at": "2.1.1"
+}

@@ -669,7 +669,7 @@ def leaks(maps, zones, layers, gates, cases=None, later=False):
                 rows = zones[zone]["cells"]
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
-                    "round": rounds, "fixed": fixed, "fr_ground": fr_ground, "ledges": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in "<>^v"}, "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]) | {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == zone and zones[zone].get("kind") in ("town", "route")},
+                    "round": rounds, "fixed": fixed, "fr_ground": fr_ground, "ledges": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in "<>^v"}, "bare": zone_form.bare(zones[zone]), "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]) | {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == zone and zones[zone].get("kind") in ("town", "route")},
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down

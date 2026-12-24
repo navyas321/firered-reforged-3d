@@ -81,10 +81,11 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
             open_sides = sum((c[0] + dx, c[1] + dy) in zone["walked"] for dx, dy in anchors.STEPS)
             return (open_sides, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])
 
-        near = sorted(zone["walked"] - taken, key=narrow)
+        grows = zone.get("bare", set()) if block["kind"] == "cut_tree" else set()  # no tree on water or a bridge
+        near = sorted(zone["walked"] - taken - grows, key=narrow)
         cells = [next((c for c in near if parts(c)), None)]
         if parted and cells[0] is None and block["kind"] == "cut_tree":  # a way wider than one: more trees across it
-            cells = _narrowest(zone["walked"], parted, there, tuple(zone_entrance), here, set(doors), zone.get("ledges"))
+            cells = _narrowest(zone["walked"], parted, there, tuple(zone_entrance), here, set(doors) | grows, zone.get("ledges"))
         def beyond(cell):  # what a blocker on `cell` shuts that FireRed's did not
             return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) - parted
 

@@ -480,3 +480,15 @@ def test_a_zone_padded_past_its_east_join_still_has_its_way_out():
     zones = {"z": dict(zone("z", [".....  ", ".....  "]), joins=[{"to": "y", "side": "east", "offset": [4, 0]}])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0]}}]
     assert held.leaks(maps, zones, layers, {}) == {("a", "cut"): ["the east join reaches warp:0,0", "warp:0,0 reaches the east join"]}
+
+
+def test_no_cut_tree_grows_on_the_sea_or_on_a_bridge():
+    """Route 12: rings of trees stood in the water and across the pier."""
+    tree = thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE")
+    maps = {"a": place("a", ["....."], npcs=[tree, thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": dict(zone("z", [".....", "....."]), floor=["gbbbg", "gbbgg"], floor_kinds={"g": "grass", "b": "bridge"})}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}
+    cases = []
+    held.leaks(maps, zones, [layer], {}, cases)
+    close.widen(cases)
+    assert not [c for c in layer.get("trees", []) if zones["z"]["floor"][c[1]][c[0]] == "b"], layer.get("trees")

@@ -1,0 +1,9 @@
+{
+  "id": "paving-mask-below-zero",
+  "areas": [
+    "town005"
+  ],
+  "changes": "Paving whose stone mask coordinates are below zero lays its stones",
+  "gains": "Lavender Town has its side path of stones past the west house again",
+  "at": "2.1.1"
+}
