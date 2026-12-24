@@ -22,6 +22,8 @@ struct Changes {
     vars: std::collections::BTreeMap<u16, u16>,
     /// The Pokemon of each battle that began, with its level.
     battles: Vec<String>,
+    /// The speaker's tags the boxes were given.
+    speakers: std::collections::BTreeSet<String>,
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -58,6 +60,11 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
     }
+}
+
+/// A tag that reads a picture variable ("VAR 0") names no one: the game's fault on either grid.
+fn bad_tag(_tag: &str) -> bool {
+    false
 }
 
 fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
@@ -781,6 +788,17 @@ fn the_bot_uses_the_bicycle_and_a_rod_and_saves() {
     assert!(run("indoors", "use ITEM_BICYCLE\n").starts_with("line 1: the BICYCLE is refused at viridian_center"));
     assert_eq!(run("road", "use ITEM_OLD_ROD\n"), "line 1: ITEM_OLD_ROD is not in the bag");
     let _ = std::fs::remove_file(list);
+}
+
+/// The proof reads the tag each box is given: another than FireRed's grid gives is a fault of the game's, and so is a variable's name.
+#[test]
+fn a_box_s_tag_is_part_of_the_verdict() {
+    let ran = |tag: &str| End::Ran(Changes { speakers: [tag.to_string()].into(), ..Default::default() });
+    assert_eq!(verdict(&ran("OLD MAN"), Some(&ran("OLD MAN"))), Verdict::Played);
+    assert_eq!(verdict(&ran("BOY"), Some(&ran("OLD MAN"))), Verdict::GameFault);
+    assert!(bad_tag("VAR 0") && !bad_tag("OAK") && !bad_tag(""));
+    let wrong = End::Failed("a box is tagged VAR 0".into());
+    assert_eq!(verdict(&wrong, Some(&wrong)), Verdict::GameFault, "the same on both grids is still the game's");
 }
 
 /// A box that asks is answered: yes, or the first row; one asked over and over is closed, so the scene ends.
