@@ -238,6 +238,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let heals = firered_native_prototype::world_zone::heals(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its healing machine's heal: {e}");
+                    Vec::new()
+                });
                 let taken = removable(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its removable things: {e}");
                     Vec::new()
@@ -281,6 +285,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         }
                         if let Some(appears) = appears {
                             root.insert(appears);
+                        }
+                        if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
+                            root.insert(ZoneHeal(heal.clone()));
                         }
                         if ship.as_ref() == Some(&p.file) {
                             root.insert(ZoneShip(p.at[0]));
@@ -326,6 +333,16 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let steps = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
                         let steps = (0..steps.len()).map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)))).collect();
                         root.insert(ZoneMachine(steps)).observe(machine_ready);
+                    }
+                    if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
+                        root.insert(ZoneHeal(heal.clone()));
+                        // The screen's clip is bound with the piece; heal_screen.rs holds it at rest and runs it from the jingle.
+                        let screen = heal.screen.as_ref().and_then(|text| {
+                            super::scene_anim::parse(text).map_err(|e| error!("zone {zone}: the heal's screen: {e}")).ok()
+                        });
+                        if let Some(data) = screen.filter(|d| !d.materials.is_empty()) {
+                            root.insert(super::scene_anim::SceneAnimRoot { data: std::sync::Arc::new(data), bound: None, clock_start: None }).observe(super::scene_anim::ready);
+                        }
                     }
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
@@ -613,6 +630,10 @@ fn machine_ready(event: On<bevy::scene::SceneInstanceReady>, machines: Query<&Zo
         c.entity(part).try_insert((AnimationGraphHandle(graphs.add(graph)), MachineNodes(nodes)));
     }
 }
+
+/// A healing machine's piece with what it says of the heal (world_zone.rs `Heal`): where the balls and the team's cards stand.
+#[derive(Component)]
+pub(super) struct ZoneHeal(pub firered_native_prototype::world_zone::Heal);
 
 /// A healing machine as it stands: its steps.
 #[derive(Component)]

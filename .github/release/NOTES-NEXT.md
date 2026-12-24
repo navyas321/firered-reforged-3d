@@ -29,24 +29,3 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
 ### What's new in <version>
-
-**Maps and rooms**
-
-- Kanto's towns and routes are Let's Go's own ground, houses, cliffs and trees, with FireRed's people, items and story laid on them.
-- Houses, Marts, Pokémon Centers, Gyms, gates and the League are Let's Go's own rooms.
-- Rooms and Gyms are seen from Let's Go's own camera, and nothing turns see-through any more.
-- You walk from one outdoor place into the next with no loading screen.
-- The S.S. ANNE sails from Vermilion City's harbor.
-
-**You and the people**
-
-- You can play the whole story as the girl: a new game asks, and she has her own model in the field, in battle, on your TRAINER CARD and on a mount.
-- People blink.
-
-**Battles**
-
-- Battles on the new maps take place in Let's Go's own arenas, chosen by the ground you stand on.
-- The camera moves as Let's Go's does while you choose, at a send-out and when a legendary Pokémon arrives.
-- Many more moves play Let's Go's or Brilliant Diamond's own effects and sounds.
-- A double battle no longer stops when a side's second Pokémon faints.
-- A game saved where a trainer can see you no longer closes when you load it.

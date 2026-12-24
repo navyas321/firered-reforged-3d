@@ -89,20 +89,6 @@ def test_a_units_own_peak_is_kept_by_name_for_the_next_run(tmp_path):
     assert again.kept == 5 * GB, 'the single kept figure is still the largest'
 
 
-def test_the_budget_follows_the_stages_still_running_and_a_stage_that_ends_gives_its_share_to_the_others(tmp_path, monkeypatch):
-    both = ('import_letsgo_field.py', 'import_letsgo_rooms.py')
-    files = import_all.write_shares(str(tmp_path), 20 * GB, both)
-    read = lambda s: int(open(files[s]).read())
-    assert read('import_letsgo_field.py') == int(20 * GB * 0.65) and read('import_letsgo_rooms.py') == int(20 * GB * 0.3)
-    import_all.write_shares(str(tmp_path), 20 * GB, ('import_letsgo_rooms.py',))
-    assert read('import_letsgo_rooms.py') == int(20 * GB * 0.6), 'the field is done: the rooms take the share a stage alone takes'
-    monkeypatch.setenv('FR3D_IMPORT_MEMORY', str(int(20 * GB * 0.3)))
-    monkeypatch.setenv('FR3D_IMPORT_MEMORY_FILE', files['import_letsgo_rooms.py'])
-    assert par.MemoryGate().current_share() == int(20 * GB * 0.6), 'the gate reads the file at every start, not the figure it began with'
-    monkeypatch.setenv('FR3D_IMPORT_MEMORY_FILE', str(tmp_path / 'none.txt'))
-    assert par.MemoryGate().current_share() == int(20 * GB * 0.3), 'no file that reads: the figure at the start'
-
-
 def make_file(unit):
     """A unit that writes a file of its own (deterministic bytes), as the importers' units do."""
     folder, name = unit

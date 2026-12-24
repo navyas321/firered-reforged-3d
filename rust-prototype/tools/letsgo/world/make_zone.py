@@ -56,7 +56,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 54
+MADE = 55
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -1333,6 +1333,22 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         return uri, worn(data), []
 
+    def heal(self):
+        """What the healing machine's piece says of the heal, from the piece's own origin in cells: the six places its model names for the balls
+        (bones `poke01_posi` to `poke06_posi`), where each of the six cards of `pc_poke`'s own clips ends up before the screen, and the screen's
+        slides (screen_tracks)."""
+        found = self.source[0]('pc_machine.gfbmdl')
+        bones = found[0]['bones'] if found else []
+        at = {b['name']: placed(bones, i, (0, 0, 0)) for i, b in enumerate(bones)}
+        balls = [[round(c / UNITS, 2) for c in at[n]] for n in ('poke%02d_posi' % k for k in range(1, 7)) if n in at]
+        cards = []
+        motions = motions_of(self.romfs, 'pc_poke.gfbmdl')
+        for k in range(1, 7):
+            keys = (motions.get('%02d' % k, {}).get('bones', {}).get('joint%d' % k) or {}).get('trans')
+            if keys:
+                cards.append([round(c / UNITS, 2) for c in keys[-1][1]])
+        return dict(balls=balls, cards=cards, screen=screen_tracks(self.romfs))
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
@@ -1362,6 +1378,18 @@ class Pieces:
         write(os.path.join(self.world, uri), data)
         self.made[key] = uri, worn(data), missing
         return self.made[key]
+
+
+def screen_tracks(romfs):
+    """The heal's screen: of the healing machine's clip `_s`, the slides of the first pictures across (`Tex01_Translate_U`), as the game plays a
+    material's clip (scene_anim.rs): {frames, fps, materials}; None where the files hold no such clip."""
+    path = os.path.join(romfs, 'bin', 'field', 'model', 'anm', 'pc_machine_s.gfbanm')
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        read = material_anim.decode(f.read())
+    kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
 def write(path, data):
@@ -1555,6 +1583,8 @@ def buildings(zone, zones, pieces, log=print, warps=()):
             continue
         if zone.get('kind') in ('town', 'route') and zones.get(door.get('to'), {}).get('kind') in ('town', 'route'):
             continue      # a path out into the next place: no wall stands round a doorway there, and from behind it is a white slab
+        if door['dir'] == 'south':
+            continue      # it opens north: the camera, which looks north, would see only that slab, in front of the player
         found = pieces.doorway()
         if not found:
             log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
@@ -1685,8 +1715,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
                 continue
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             up = edge.get('rises', {}).get(uri, 1)
+            dx, dz = next(side for side, t in made_edges.SIDES if t == turn)
+            sink = SEA_SINK if (math.floor(x + 0.5 * dx), math.floor(z + 0.5 * dz)) in wet else FOOT_SINK
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
-                h, up = h - FOOT_SINK, up * (edge['top'] + FOOT_SINK) / edge['top']
+                h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -1895,7 +1927,11 @@ def carried(zone, under, tile, zones=None):
 STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
 
 
+SEA_SINK = 0.36      # and over water: the grass fringe at its foot (0.17) lies under the sea's sheet, 0.12 under the ground
 FOOT_SINK = 0.2      # cells a cliff length stands under its floor: the sea's sheet lies 0.12 under the ground
+
+
+TOP_UNDER = 0.005      # cells a cliff length's top stays under the ground laid on the rock: at one height the two fought
 
 
 def ground_tile(own, materials, pictures, world):
@@ -2322,11 +2358,15 @@ def made_piece(world, model, donor, zone):
     return dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=True), {uri, *worn(data)}
 
 
-def ground_of_place(world, zone, dress):
+def ground_of_place(world, zone, dress, under=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
     placed_, files = [], set()
     tops = {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
     zone = made_ground.closed(zone)
+    if under:      # a building stands on those cells: floor under it, no mass whose top shows inside its arch
+        cells = zone['cells']      # a hall may reach over water or past the zone: its shut cells alone
+        shut = {(x, z) for x, z in under if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
+        zone = dict(zone, cells=floored(cells, shut))
     shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
@@ -2726,11 +2766,35 @@ def furnished_cells(zone):
     return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
 
 
+THIN_ICE = (0x26, 0x27)      # FireRed's thin and cracked ice (metatile behaviours)
+
+
+def plain_wall(faces, x, z, floor):
+    """Whether a room's model (`faces`: (material's name, three corners in the zone's cells)) draws a plain wall on the north edge of cell
+    (x, z), where a made door's leaf stands: a wall's face at that edge, and nothing else from a little behind it to half a cell before it."""
+    wall = False
+    for name, (a, b, c) in faces:
+        u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+        nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+        deep = (a[2] + b[2] + c[2]) / 3 - z
+        if not nz or abs(nz) < 3 * max(abs(nx), abs(ny)) or not -0.3 <= deep <= 0.6:      # only what stands there and faces the room
+            continue
+        for px, py in ((px, py) for px in (x + 0.25, x + 0.5, x + 0.75) for py in (floor + 0.6, floor + 1.2)):
+            sides = [(q[0] - p[0]) * (py - p[1]) - (q[1] - p[1]) * (px - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+            if all(s >= 0 for s in sides) or all(s <= 0 for s in sides):
+                if not name.startswith('wall') or deep > 0.15:
+                    return False
+                wall = wall or (px == x + 0.5 and abs(deep) <= 0.15)
+    return wall
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+        if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
+            continue
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
@@ -2814,6 +2878,10 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             rows = zone.get('cells', [])
             if what == 'door' and 0 < z <= len(rows) - 1 and rows[z - 1][x] in '.~':      # no wall to stand in: the way is walked onto, unmarked
                 continue
+            if what == 'door' and model and zone.get('kind') == 'room':      # nor in a room whose model draws no plain wall there
+                names = [each['name'] for each in model['materials']]
+                if not plain_wall([(names[n], corners) for n, corners, _ in triangles(model, zone['origin'])], x, z, floor):
+                    continue
             name, parts = THINGS[what]
             made = pieces.piece(name, parts)
             if made is None:
@@ -2903,7 +2971,8 @@ def place(zone, pieces, log, shut=None, taken=None, idle=()):
         gate = (shut or {}).get(spot.get('id'))
         gone = (taken or {}).get(spot.get('id'))
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {}),
-                     **({'removable': gone} if gone else {})) for a in at]
+                     **({'removable': gone} if gone else {}),
+                     **({'heal': pieces.heal()} if spot['model'] == 'pc_machine.gfbmdl' else {})) for a in at]
     for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)
@@ -2984,12 +3053,10 @@ def ground_drawn(model, origin):
 
 
 def never_shown(world, name, zone):
-    """A zone the game leaves out (no walked cell, none its layer could open) that holds no place of FireRed's (no layers file): Let's Go's GO
-    Park pens. Nothing of it is made. A world with no layers folder is made whole."""
+    """A zone that holds no place of FireRed's (no layers file): Let's Go's GO Park pens and meadow. The player is never there, so nothing of it
+    is made, walked ground or not. A zone with no cells (a model alone) and a world with no layers folder are made."""
     layers = os.path.join(world, 'layers')
-    cells = zone.get('cells')
-    return (bool(cells) and not any('.' in row for row in cells) and not zone.get('shut')
-            and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json')))
+    return bool(zone.get('cells')) and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json'))
 
 
 def zones_of(world):
@@ -3151,6 +3218,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
                     houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
+                    housed = set(taken)
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     room, room_files, filled = furnished(zone, pieces, log)
                     rocks, rock_files, mounded = mounds(zone, kind, pieces, log)
@@ -3162,7 +3230,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     walled_in = lift_dress(romfs, world, work, name, zones, dress)
                     def whole(cells):      # the place's pieces over one layout of its cells: the dress's, on the made ground or between the made walls
                         laid = dict(zone, cells=floored(cells, filled))
-                        base, theirs = ground_of_place(world, laid, dress)
+                        base, theirs = ground_of_place(world, laid, dress, under=housed)
                         walls_, their_walls, walled = room_walls(world, laid, walled_in, laid['cells'])
                         return base + walls_ + dressed(laid, dress, set(taken) | walled, busy, ground=not base), theirs | their_walls
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json

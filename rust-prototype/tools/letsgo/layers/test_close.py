@@ -526,3 +526,15 @@ def test_a_gate_house_s_two_corridors_stay_two_though_the_way_through_one_is_che
     shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]}
     walked = close._flood(room - shut, {(0, 0)})
     assert (5, 0) in walked and (0, 2) not in walked and (5, 2) not in walked
+
+
+def test_a_ledge_hopped_one_way_does_not_open_the_way_back():
+    """Cerulean: FireRed walks from the south to the north by the house and never back; the plan hopped down a ledge."""
+    room = {(x, z) for x in (0, 1, 2) for z in (0, 2)}
+    pads = [((0, 0), (0, 2)), ((1, 2), (1, 0))]  # the ledge down, the house's way up
+    one = case("cut", room, {"trees": [[9, 9]], "cells": {}}, {"warp:2,0": (2, 0), "warp:2,2": (2, 2)}, {},
+               connected={"warp:2,0": {"warp:2,0"}, "warp:2,2": {"warp:2,2", "warp:2,0"}}, pads=pads, ledges={(0, 1)})
+    assert close.widen([one]) == []
+    left = room - {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert not close._walk(left, {(2, 0)}, {(2, 2)}, (), pads), "down the ledge is shut"
+    assert close._walk(left, {(2, 2)}, {(2, 0)}, (), pads), "the way FireRed has stays"

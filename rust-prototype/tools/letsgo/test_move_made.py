@@ -519,6 +519,18 @@ def test_a_card_whose_picture_still_shows_at_its_border_holds_its_move(tmp_path)
     assert 'a card open at its edge' not in made.lacks(move, {'a': emitters[1:3]}, {})
 
 
+def test_a_camera_files_solid_card_is_a_tint_over_the_whole_view(tmp_path):
+    """LEER's two dark cards: a solid picture a camera file lays before the lens covers the view, so no edge of it is seen."""
+    from PIL import Image
+    (tmp_path / 'pictures').mkdir()
+    Image.new('RGBA', (8, 8), (255, 255, 255, 255)).save(tmp_path / 'pictures' / 'solid.png')
+    Image.new('RGBA', (8, 8), (255, 255, 255, 120)).save(tmp_path / 'pictures' / 'half.png')
+    solid, half = {'file': 'pictures/solid.png'}, {'file': 'pictures/half.png'}
+    files = {'ew000_cam.ptcl': [{'picture': solid}, {'picture': half}], 'ew000_hit.ptcl': [{'picture': solid}]}
+    made.open_cards(files, str(tmp_path))
+    assert [bool(e.get('open_card')) for es in files.values() for e in es] == [False, True, True]
+
+
 def test_a_mesh_that_slides_wears_its_two_pictures_each_as_it_lies(tmp_path):
     from PIL import Image
     slot = lambda n, stem, wrap, repeat: {'slot': n, 'picture': stem, 'file': stem, 'across': 1, 'down': 1, 'frames': 1,
