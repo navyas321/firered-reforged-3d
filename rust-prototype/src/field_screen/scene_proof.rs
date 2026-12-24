@@ -1,0 +1,236 @@
+//! Every story scene played without the game window: the scene's own start (`--scene`), the field's own path, A on messages, YES to a
+//! question and NO to a nickname, until the field is quiet again or the frame cap. One verdict line a scene. By hand:
+//! FR3D_PROOF names the scene lists (`;` between them), FR3D_WORLD_ZONES the made world (FireRed's own maps are played beside it,
+//! so a scene that fails on both is told apart; FR3D_PROOF_BOTH=0 turns that off), FR3D_PROOF_ONLY names a file of scene ids.
+//! No way is searched: a scene starts on its cell.
+use super::*;
+use super::tower_tests::{battle_on, end_battle, frame, idle, quiet, rig_unentered};
+use crate::state_maker;
+use firered_native_prototype::{intro::Intro, world_zone, Cell, Game, Input, World};
+
+/// Frames a scene may take (the field's own frames, never seconds).
+const CAP: u32 = 30_000;
+
+#[derive(Debug, PartialEq)]
+enum End {
+    /// The script started, ended, and the field is quiet.
+    Ran,
+    /// A precondition failed before the first key.
+    NotJudged(String),
+    Failed(String),
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Verdict {
+    Played,
+    GameFault,
+    Both,
+    NotJudged,
+}
+
+/// `firered` is the same scene on FireRed's own maps, where it was played.
+fn verdict(made: &End, firered: Option<&End>) -> Verdict {
+    match (made, firered) {
+        (End::Ran, _) => Verdict::Played,
+        (End::NotJudged(_), _) => Verdict::NotJudged,
+        (End::Failed(_), Some(End::Ran) | None) => Verdict::GameFault,
+        (End::Failed(_), Some(_)) => Verdict::Both,
+    }
+}
+
+struct Ground {
+    world: World,
+    intro: Intro,
+}
+
+fn ground(zones: Option<std::path::PathBuf>) -> Ground {
+    let data = firered_native_prototype::game_data("world.json");
+    let world = match zones {
+        Some(folder) => world_zone::places(Some(&folder), &data, &|_, n| n.always_there()).unwrap(),
+        None => World::load(&data).unwrap(),
+    };
+    Ground { world, intro: Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap() }
+}
+
+fn run_frame(app: &mut App, press: bool) {
+    frame(app, press);
+    // (there is no sound device here: the sound player's clock is advanced by hand)
+    app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
+}
+
+fn waits_for_a_message(app: &App) -> bool {
+    matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton))
+}
+
+fn said(app: &App) -> Option<&str> {
+    app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at)).map(String::as_str)
+}
+
+/// The start of `spec` played to its end on `on`. `about` is the recipe's own line.
+fn play(spec: &str, about: &str, on: &Ground) -> End {
+    return End::Failed("not written".into());
+    #[allow(unreachable_code)]
+    {}
+    let mut game = Game::new_game(&on.world, &on.intro);
+    let session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
+        Ok(session) => session,
+        Err(e) => return End::NotJudged(format!("the state does not load: {e}")),
+    };
+    let Some(map) = on.world.maps.iter().find(|m| m.id == game.map) else { return End::NotJudged(format!("no map {}", game.map)) };
+    if game.surf.is_none() && !map.terrain_walkable(game.position) {
+        return End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1));
+    }
+    let talk = about.contains(" (press A)");
+    let line = !talk && state_maker::walks_into_line(spec);
+    let (facing, at) = (game.facing, game.map.clone());
+
+    // The rig's own app with the scene's world, game and state in it.
+    let (mut app, _dir) = rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]);
+    app.insert_resource(session);
+    app.insert_resource(Field::new(0).on(&on.world));
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.free = firered_native_prototype::free::Controller::new(&game);
+        sim.world = on.world.clone();
+        sim.game = game;
+    }
+    let mut started = false;
+    // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
+    for n in 0..6000u32 {
+        let press = waits_for_a_message(&app) && n % 4 == 0;
+        run_frame(&mut app, press);
+        started |= said(&app).is_some();
+        if n > 4 && quiet(&app) {
+            break;
+        }
+    }
+    if quiet(&app) && (talk || line) {
+        let world = app.world().resource::<Simulation>().world.clone();
+        for _ in 0..64 {
+            let input = if talk { Input { direction: None, run: false, interact: true } } else { Input { direction: Some(facing), run: false, interact: false } };
+            app.world_mut().resource_mut::<Simulation>().game.tick(&world, input);
+            run_frame(&mut app, false);
+            if !idle(&app) || app.world().resource::<Simulation>().game.map != at {
+                break;
+            }
+        }
+    }
+    for n in 0..CAP {
+        started |= !idle(&app) || battle_on(&app);
+        if battle_on(&app) {
+            // The battle is not what is proven here: the player wins it.
+            end_battle(&mut app, 0);
+        }
+        let field = app.world().resource::<Field>();
+        let asked = matches!(field.waiting, Some(Host::Choice(_))) && field.choice.as_ref().is_some_and(ChoiceList::is_open);
+        if asked && n % 4 == 0 && said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")) {
+            app.world_mut().resource_mut::<Field>().answer_choice(0, true);
+        }
+        let press = !asked && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some()
+            || (asked && n % 4 == 0 && !said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")));
+        run_frame(&mut app, press);
+        // (a walk the script gave the player is moved by the game's own ticks)
+        if app.world().resource::<Simulation>().game.motion.is_some() {
+            let world = app.world().resource::<Simulation>().world.clone();
+            app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction: None, run: false, interact: false });
+        }
+        if n > 8 && quiet(&app) && !battle_on(&app) {
+            return if started { End::Ran } else { End::Failed("nothing started".into()) };
+        }
+    }
+    let field = app.world().resource::<Field>();
+    let sim = app.world().resource::<Simulation>();
+    End::Failed(format!("did not end: {} at {} {},{} waiting on {}", if started { "started" } else { "not started" }, sim.game.map,
+        sim.game.position.0, sim.game.position.1, field.waiting_on()))
+}
+
+/// `play`, a panic of the game being that scene's failure and not the run's end.
+fn tried(spec: &str, about: &str, on: &Ground) -> End {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(spec, about, on))).unwrap_or_else(|p| {
+        let what = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+        End::Failed(format!("the game panicked: {}", what.lines().next().unwrap_or("")))
+    })
+}
+
+fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String {
+    let name = match verdict {
+        Verdict::Played => "PLAYED",
+        Verdict::GameFault => "GAME FAULT",
+        Verdict::Both => "BOTH",
+        Verdict::NotJudged => "NOT JUDGED",
+    };
+    let why = |end: &End| match end {
+        End::Ran => "ran".to_owned(),
+        End::NotJudged(w) | End::Failed(w) => w.clone(),
+    };
+    let mut line = format!("PROOF {name} {id}");
+    if *made != End::Ran {
+        line += &format!(" | made: {}", why(made));
+    }
+    if let Some(f) = firered.filter(|f| **f != End::Ran) {
+        line += &format!(" | firered: {}", why(f));
+    }
+    line
+}
+
+/// Every scene of `list` on the two grids: its id and verdict line.
+fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, made: &Ground, firered: Option<&Ground>) -> Vec<(Verdict, String)> {
+    let text = std::fs::read_to_string(list).unwrap_or_else(|e| panic!("{list}: {e}"));
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{list}: {e}"));
+    let scenes = value["scenes"].as_object().unwrap_or_else(|| panic!("{list}: no scenes"));
+    scenes.iter().filter(|(id, _)| only.is_none_or(|o| o.contains(*id))).map(|(id, recipe)| {
+        let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
+        let on_made = tried(&spec, about, made);
+        let beside = firered.filter(|_| on_made != End::Ran).map(|g| tried(&spec, about, g));
+        let v = verdict(&on_made, beside.as_ref());
+        let said = line(id, v, &on_made, beside.as_ref());
+        println!("{said}");
+        (v, said)
+    }).collect()
+}
+
+#[test]
+fn the_story_is_played_scene_by_scene() {
+    let Ok(lists) = std::env::var("FR3D_PROOF") else { return };
+    let zones = world_zone::setting(std::env::var_os(world_zone::SETTING));
+    let both = zones.is_some() && std::env::var("FR3D_PROOF_BOTH").map_or(true, |v| v != "0");
+    let made = ground(zones);
+    let firered = both.then(|| ground(None));
+    let only = std::env::var("FR3D_PROOF_ONLY").ok().map(|f| std::fs::read_to_string(f).unwrap().split_whitespace().map(str::to_owned).collect());
+    let mut counts = [0usize; 4];
+    for list in lists.split(';').filter(|l| !l.is_empty()) {
+        for (v, _) in prove(list, only.as_ref(), &made, firered.as_ref()) {
+            counts[v as usize] += 1;
+        }
+    }
+    println!("PROOF TOTAL played {} game-fault {} both {} not-judged {}", counts[0], counts[1], counts[2], counts[3]);
+}
+
+#[test]
+fn a_scene_s_verdict_is_told_from_both_grids() {
+    let (ran, failed, out) = (End::Ran, End::Failed("x".into()), End::NotJudged("y".into()));
+    assert_eq!(verdict(&ran, None), Verdict::Played);
+    assert_eq!(verdict(&out, Some(&ran)), Verdict::NotJudged);
+    assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
+    assert_eq!(verdict(&failed, None), Verdict::GameFault);
+    assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
+}
+
+/// On a made-up list over FireRed's own maps: a person talked to plays to the end, and a start whose cell is not walked is not judged.
+#[test]
+fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
+    let on = ground(None);
+    let data = actors::Data::source();
+    let fat = data.maps["pallet"].objects.iter().find(|o| o.script.ends_with("FatMan")).expect("Pallet's fat man").clone();
+    let pallet = on.world.map("pallet");
+    let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| fat.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).unwrap();
+    let list = std::env::temp_dir().join(format!("fr3d-proof-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"talk": {{"about": "pallet: FatMan (press A), a test", "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}}},
+"wall": {{"about": "a test", "place": {{"map": "pallet", "cell": [0, 0], "facing": [0, -1]}}}}}}}}"#, beside.0, beside.1)).unwrap();
+    let lines = prove(&list.display().to_string(), None, &on, None);
+    std::fs::remove_file(&list).unwrap();
+    let of = |id: &str| lines.iter().find(|(_, l)| l.split(' ').any(|w| w == id)).map(|(v, l)| (*v, l.clone())).unwrap();
+    assert_eq!(of("talk").0, Verdict::Played, "{}", of("talk").1);
+    assert_eq!(of("wall").0, Verdict::NotJudged, "{}", of("wall").1);
+}
