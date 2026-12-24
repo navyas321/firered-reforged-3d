@@ -138,6 +138,8 @@ pub(super) struct Last {
     ground_key: Option<[f32; 3]>,
     /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
     clips: [Option<usize>; 2],
+    /// The step of the run the made move asked of its user last.
+    ran: Option<usize>,
 }
 
 /// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
@@ -240,6 +242,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         last.charging = look.charging;
         last.ends_hidden = move_tasks::ends_hidden(&look.move_id, turn, &ctx);
         last.clips = [None; 2];
+        last.ran = None;
     }
     // A charge turn begins with its user on the stage; every other look begins gone only for a user the engine says is away.
     let held = !look.charging && player.held_gone[look.side];
@@ -265,6 +268,11 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         }
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
+        if let Some((step, secs)) = m.run(look.turn, frame).filter(|&(step, _)| last.ran != Some(step)) {
+            last.ran = Some(step);
+            let (count, _) = player.made_run[look.side];
+            player.made_run[look.side] = (count.wrapping_add(1), secs);
+        }
     }
     player.mon_pose = out.pose;
     player.boxes_hidden = out.boxes_hidden;
