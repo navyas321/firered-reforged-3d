@@ -178,133 +178,11 @@ def test_the_water_wall_is_a_face_not_a_box():
     assert max(zs) - min(zs) <= 0.2 and abs(at[2] - 2.0) < 0.01 and cut['height'] == 1.0
 
 
-def test_a_course_corner_covers_its_own_cell():
-    cut, (x, level, z) = made_edges.course_corner(made_donor(), placed, 'cliff03_com', 1.0)
-    pts = [p for _, p in kept(cut)]
-    assert (x, level) == (6.0, 1.0) and abs(z - 2.0) < 0.02
-    assert min(p[0] for p in pts) >= x - 1 - 1e-6 and max(p[0] for p in pts) <= 6.6 + 1e-6
-    assert min(p[2] for p in pts) >= z - 1 - 1e-6 and max(p[2] for p in pts) <= 2.6 + 1e-6
-    assert not [p for p in pts if p[0] < x - 0.011 and p[2] < z - 0.011]      # nothing behind both crest lines
-
-
-def test_a_course_corner_holds_no_level_face():
-    cut, _ = made_edges.course_corner(made_donor(), placed, 'cliff03_com', 1.0)
-    assert not level_ones(cut)
-
-
-def cut_from(monkeypatch, donor, parts=('whole',)):
-    """(make_zone.cliff_cuts of the made-up `donor`, {path: (cut, the point it is stood by)})."""
-    stood = {}
-
-    def model(world, source, found):
-        uri = 'p%d' % len(stood)
-        stood[uri] = found
-        return uri, set(), -found[1][1]
-    monkeypatch.setattr(make_zone, 'edge_source', lambda *_: (donor, None, None, placed))
-    monkeypatch.setattr(make_zone, 'edge_model', model)
-    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
-    asked = dict(rows=dict(grass={part: {'from': 'x', 'material': 'cliff03_com'} for part in parts}))
-    return make_zone.cliff_cuts(None, None, None, asked)[0], stood
-
-
-def test_every_cliff_row_has_a_length_of_one_and_of_a_half(monkeypatch):
-    donor = made_donor()
-    real = made_edges.course
-    monkeypatch.setattr(made_edges, 'course', lambda m, p, n, length, count, high, ends=(False, False): real(m, p, n, length, count, high, ends) if length == 2 else [])
-    rows, stood = cut_from(monkeypatch, donor)
-    lengths = rows['grass']['whole']
-    assert {0.5, 1, 2} <= set(lengths)
-    for length, pieces in lengths.items():
-        xs = [p[0] for _, p in kept(stood[pieces[0][0]][0])]
-        assert abs(max(xs) - min(xs) - length) < 0.03, length
-
-
-def test_a_cut_with_a_skirt_stands_at_the_level_of_one_without(monkeypatch):
-    lifts = []
-    for skirt_ in (0.12, 0.0):
-        with monkeypatch.context() as m:
-            rows, _ = cut_from(m, made_donor(skirt=skirt_))
-            lifts.append(rows['grass']['whole'][2][0][1])
-    assert lifts == [-1.0, -1.0]
-
-
-def test_a_corner_s_foot_stands_where_its_lengths_feet_stand(monkeypatch):
-    rows, stood = cut_from(monkeypatch, made_donor())
-    zone = ground(['...', '.#.', '...'], [[31, 31, 31], [31, 131, 31], [31, 31, 31]])
-    got = make_zone.cliff_courses(zone, dict(cliffs=rows, cliff_sets={}))
-
-    def world(row):
-        cut, (ox, oy, oz) = stood[row['model']]
-        turn = row['turn']
-        rot = {0: lambda x, z: (x, z), 90: lambda x, z: (z, -x), 180: lambda x, z: (-x, -z), 270: lambda x, z: (-z, x)}[turn]
-        return [tuple(a + b for a, b in zip(row['at'], (rot(p[0] - ox, p[2] - oz)[0], p[1] + row['at'][1] * 0 - oy, rot(p[0] - ox, p[2] - oz)[1])))
-                for _, p in kept(cut)]
-    corners = [r for r in got if stood[r['model']][1][0] == 6.0 and len({p[0] for _, p in kept(stood[r['model']][0])}) > 2 and r['turn'] == 0]
-    assert corners, got
-    south = max(p[2] for r in got if r['turn'] == 0 for p in world(r))
-    assert abs(max(p[2] for r in corners for p in world(r)) - south) <= 0.05
-
-
-def test_no_course_row_is_squeezed_along_its_run():
-    for halves in (1, 3, 5, 6):
-        zone = ground(['.' * 4, '.' * 4], [[81] * 4, [31] * 4])
-        sides = [dict(cell=(n // 2, 0), turn=0, line=1.0, start=n / 2, length=0.5, low=0.31, high=0.81, low_role='grass', high_role='grass',
-                      foot=0.31, lean=0) for n in range(halves)]
-        got = make_zone.courses_on(sides, zone, dict(cliffs=rows_of(), cliff_sets={}))
-        assert all(r['scale'] == [1, 1, 1] for r in got) and sum(float(r['model'][4:]) for r in got) == halves / 2, got
-
-
-def rows_of(half_only=False):
-    """A made-up set of cuts: each names its row, its part and its length."""
-    cuts = lambda part: {n: [('%s%s' % (part, n), 0.0)] for n in (4, 2, 1, 0.5)}
-    grass = dict(whole=cuts('whole'), half=cuts('half'), wall=cuts('wall'), whole_corner=('whole_c', 0.0), half_corner=('half_c', 0.0), wall_corner=('wall_c', 0.0))
-    return dict(grass=grass, sand=dict(half=cuts('sand'), wall=cuts('sandwall')))
-
-
-def courses(cells, heights, **more):
-    zone = dict(ground(cells, heights), **more)
-    got = make_zone.cliff_courses(zone, dict(cliffs=rows_of(), cliff_sets={}))
-    assert all(r['scale'][:2] == [1, 1] and 0.5 <= r['scale'][2] <= 1 for r in got), got      # never stretched or squeezed in height or run
-    return got
-
-
 def test_the_cliff_row_is_by_the_ground_on_top_then_the_tileset():
     sets = {'sevii_islands_67': 'bare', 'mt_ember_exterior': 'bare'}
     row = lambda role, tileset, zone='z': make_zone.cliff_row(role, dict(zone=zone, tileset=tileset), sets)
     assert [row('sand', 'sevii_islands_67'), row('rock', 'fuchsia_city'), row('lid', 'sevii_islands_67'), row('grass', 'sevii_islands_123'),
             row('lid', 'sevii_islands_123', 'mt_ember_exterior')] == ['sand', 'bare', 'bare', 'grass', 'bare']
-
-
-def test_a_side_wears_whole_courses_and_never_a_stretched_one():
-    for height, want in ((0.5, [('half', 31)]), (1.0, [('whole', 31)]), (1.5, [('whole', 31), ('half', 131)]), (2.0, [('whole', 31), ('whole', 131)])):
-        top = 31 + int(height * 100)
-        got = courses(['.', '#', '.'], [[top], [top], [31]])
-        assert sorted((r['model'].rstrip('1'), round(r['at'][1] * 100)) for r in got if r['turn'] == 0) == sorted(want), height
-
-
-def test_no_course_stands_in_water():
-    got = courses(['.#~'], [[131, 131, 0]])
-    east = sorted((r['model'], r['at'][1], r['at'][0]) for r in got if r['turn'] == 90)
-    assert east == [('wall1', -0.69, 2.2), ('whole1', 0.31, 1.65)], east      # the upright wall's top on the land's height, 0.2 out; a course on it
-
-
-def test_half_a_cell_of_run_takes_a_cut_length():
-    zone = ground(['.', '.'], [[81], [31]])
-    half = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=0.5, low=0.31, high=0.81, low_role='grass', high_role='grass', foot=0.31, lean=0)
-    got = make_zone.courses_on([half], zone, dict(cliffs=rows_of(), cliff_sets={}))
-    assert [(r['model'], r['scale']) for r in got] == [('half0.5', [1, 1, 1])]
-
-
-def test_a_ledge_wears_one_half_course():
-    got = courses(['..', '..'], [[81, 81], [31, 31]])
-    assert [(r['model'], r['at'], r['turn']) for r in got] == [('half2', [1.0, 0.31, 1.0], 0)]
-
-
-def test_the_waterfall_s_side_has_no_course_behind_it():
-    zone = ground(['.', '.', '~'], [[231], [131], [0]])
-    zone.update(floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'})
-    got = make_zone.cliff_courses(zone, dict(cliffs=rows_of(), cliff_sets={}))
-    assert not [r for r in got if r['turn'] == 0 and r['at'][2] == 2.0]
 
 
 def test_a_flight_wears_let_s_go_s_stair_a_cell():
@@ -349,48 +227,6 @@ def test_two_mitred_lengths_leave_no_wedge():
         assert abs(max(way * (p[0] - (mx + way)) + (p[2] - 2.52) for _, p in kept(cut))) <= 0.03, ends
 
 
-def test_courses_stood_back_from_their_lines_still_know_an_inside_corner():
-    """A rock that turns: its south side's courses and its west side's end in a mitre, though each stands back from its own line."""
-    cuts = rows_of()
-    cuts['grass']['whole_inside'] = {end: {n: [('mitre%s%s' % (end, n), 0.0)] for n in (1, 0.5)} for end in ('west', 'east', 'both')}
-    zone = ground(['...', '##.', '.#.'], [[31] * 3, [131, 131, 31], [31, 131, 31]])
-    got = make_zone.courses_on(made_ground.sides(zone, TOPS), zone, dict(cliffs=cuts, cliff_sets={}))
-    assert any(r['model'].startswith('mitre') for r in got), got
-
-
-def tall(high, lean=0.5):
-    """The courses on one side from 0.31 up to `high` with `lean` of rock to stand in."""
-    zone = ground(['.'], [[31]])
-    side = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=1.0, low=0.31, high=high, low_role='grass', high_role='grass', foot=0.31, lean=lean)
-    return sorted(make_zone.courses_on([side], zone, dict(cliffs=rows_of(), cliff_sets={})), key=lambda r: r['at'][1])
-
-
-def test_the_courses_of_a_tall_side_step_back_and_none_hangs():
-    """A side of two courses with half a cell to lean in: each as deep as a quarter cell, the second's foot on the first's crest line."""
-    low, high = tall(2.31)
-    own = 0.5      # the depth of a whole course of one cell
-    assert [r['scale'] for r in (low, high)] == [[1, 1, 0.5]] * 2
-    assert abs(high['at'][2] + own * high['scale'][2] - low['at'][2]) <= 0.02, (low['at'], high['at'])
-    (one,) = tall(1.31)
-    assert one['scale'] == [1, 1, 1] and abs(one['at'][2] - 0.65) < 0.001      # a single course stands where it stood
-
-
-def test_a_course_is_never_drawn_under_half_its_depth():
-    got = tall(3.31)      # three courses would be a third as deep each: none is stood
-    assert not got, got
-    assert [r['scale'][2] for r in tall(1.81)] == [0.5, 1.0]      # a whole and a half share a quarter cell each
-
-
-def test_a_step_with_sand_on_top_wears_the_bare_course_and_the_sand_wall():
-    cuts = rows_of()
-    cuts['bare'] = dict(cuts['grass'], whole={n: [('bare%s' % n, 0.0)] for n in (4, 2, 1, 0.5)}, half={n: [('barehalf%s' % n, 0.0)] for n in (4, 2, 1, 0.5)})
-    zone = ground(['.', '#', '~'], [[131], [131], [0]])
-    zone.update(floor=['s', ' ', ' '], floor_kinds={'s': 'sand'})
-    side = dict(cell=(0, 0), turn=0, line=1.0, start=0.0, length=1.0, low=-0.4, high=1.31, low_role='bed', high_role='sand', foot=-0.4, lean=0.5)
-    got = sorted(r['model'] for r in make_zone.courses_on([side], zone, dict(cliffs=cuts, cliff_sets={})))
-    assert got == ['bare1', 'sandwall1'], got
-
-
 def test_a_cave_s_length_can_be_mitred_at_an_inside_corner():
     """A cave's course is cut whole-height (no `high`): with an end marked, its crest runs a lean past it, on the diagonal."""
     wide = made_donor(south=range(-2, 6))
@@ -408,3 +244,45 @@ def test_a_cave_s_wall_takes_the_mitred_cut_at_an_inside_corner():
     edge = dict(lengths={2: cuts('two'), 1: cuts('one')}, top=1.0, inside={end: cuts('mitre_' + end) for end in ('west', 'east', 'both')})
     got = make_zone.rock_on_sides(zone, {'edges': {'r': edge}}, edge, 'r', {(x, z): 'r' for z, row in enumerate(zone['walls']) for x, c in enumerate(row) if c == 'r'}, ())
     assert any(r['model'].startswith('mitre') for r in got), [(r['model'], r['at'], r['turn']) for r in got]
+
+
+def made_wear():
+    """(dress for ground_of_place) with made-up profiles of the grass, bare and sand rows on donors of one triangle material each."""
+    def profile(material, high, wall=False):
+        ups = (0.0, 0.15, 1.0) if wall else (0.0, 0.5, 1.0)
+        return dict(high=high, rate=0.5, material=material, donor='d', rows=[dict(up=u, back=0.0 if wall else u * 0.4, up_value=u, fringe=None if wall else (0.5, 0.9),
+                                                                                  colour=(255,) * 4) for u in ups])
+    donor = (dict(textures=[], materials=[dict(name=n) for n in ('ground', 'grass_course', 'bare_course', 'wall', 'sand_wall')]), [], None)
+    wear = {'ground': (0, None, 1.0), 'lid': (0, None, 1.0), 'shore': (0, None, 1.0), 'wall': (0, None, 1.0), 'bed': (0, None, 1.0), 'sand': (0, None, 1.0)}
+    for row, course, wall in (('grass', 1, 3), ('bare', 2, 3), ('sand', None, 4)):
+        if course is not None:
+            wear['course_' + row] = None, dict(whole=profile(course, 1.0), half=profile(course, 0.5)), 1.0
+        wear['bank_' + row] = None, dict(wall=profile(wall, 1.0, True)), 1.0
+    return dict(ground=[(donor, wear)], cliffs={'grass': ['half', 'wall', 'whole'], 'bare': ['half', 'wall', 'whole'], 'sand': ['wall']},
+                cliff_sets={}, edges={}, stairs={}, floor={'grass': 'f'}, wall='w')
+
+
+def worn_materials(monkeypatch, zone_):
+    seen = []
+
+    def piece(world, model, donor, zone):
+        for mesh in model['meshes']:
+            seen.extend(donor[0]['materials'][p['material']]['name'] for p in mesh['polys'])
+        return dict(model='made'), set()
+    monkeypatch.setattr(make_zone, 'made_piece', piece)
+    make_zone.ground_of_place(None, zone_, made_wear())
+    return set(seen)
+
+
+def test_a_town_s_sides_stand_no_course_piece():
+    zone_ = dict(ground(['...', '.#.', '...'], [[31] * 3, [31, 131, 31], [31] * 3]), zone='z')
+    rows = make_zone.dressed(zone_, made_wear())
+    assert not [r for r in rows if r.get('dress') == 'wall']
+
+
+def test_the_made_ground_wears_the_course_its_edge_layer_and_its_top(monkeypatch):
+    zone_ = dict(ground(['...', '.#.', '...'], [[31] * 3, [31, 131, 31], [31] * 3]), zone='z')
+    assert 'grass_course' in worn_materials(monkeypatch, zone_)
+    wet = dict(ground(['.', '.', '~'], [[131], [131], [0]]), zone='z')
+    wet.update(floor=['s', 's', ' '], floor_kinds={'s': 'sand'})
+    assert {'bare_course', 'sand_wall'} <= worn_materials(monkeypatch, wet)      # Let's Go has no sand cliff

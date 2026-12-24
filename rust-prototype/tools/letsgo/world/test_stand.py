@@ -65,22 +65,26 @@ def thing(width, bones):
     return model, settings
 
 
-def test_a_pc_is_lets_go_s_own_on_the_cell_s_floor_shrunk_to_it_and_a_tree_row_stands_nothing(tmp_path, monkeypatch):
+def test_a_pc_is_the_computer_of_a_room_of_let_s_go_s_and_a_tree_row_stands_nothing(tmp_path, monkeypatch):
     # `trees` are cut tree OBJECTS the game stands itself (world_layer.rs more_trees): a piece of the maker's would stay after CUT
-    models = {'iaigiri_tree01.gfbmdl': thing(1, ['tree']), 'pc_machine.gfbmdl': thing(4, ['com_pc_display_01', 'ball_01', 'box'])}
+    models = {'iaigiri_tree01.gfbmdl': thing(1, ['tree'])}
+    model, settings = thing(2, ['bm_desk01', 'bm_pc01', 'pclight2', 'bm_bed01'])
     tex = folder(tmp_path / 'tex', wood=(120, 80, 40, 255))
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (models.get, tex))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
     world = tmp_path / 'world'
     (world / 'zones').mkdir(parents=True)
     (world / 'layers').mkdir()
     heights = [[0, 0], [50, 0]]
     (world / 'zones' / 'center.json').write_text(json.dumps(dict(origin=[0, 0], width=2, height=2, heights=heights)))
+    (world / 'zones' / 't011r0102.json').write_text(json.dumps(dict(origin=[0, 0], width=1, height=1, source=dict(room='a/house'))))
     (world / 'layers' / 'center.json').write_text(json.dumps(dict(trees=[[1, 0]], pc=dict(cell=[0, 1], **{'from': [0, 2]}))))
-    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['center']
-    (pc,) = json.loads((world / 'models' / 'center.json').read_text())['pieces']
-    assert (pc['at'], pc['scale']) == ([0.5, 0.5, 1.5], [0.25, 0.25, 0.25])
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['center', 't011r0102']
+    pieces = {zone: json.loads((world / 'models' / (zone + '.json')).read_text())['pieces'] for zone in ('center', 't011r0102') if (world / 'models' / (zone + '.json')).is_file()}
+    (pc,) = pieces['center']
+    assert (pc['at'], pc['scale']) == ([0.5, 0.5, 1.5], [1, 1, 1])
     j, _ = read((world / pc['model']).read_bytes())
-    assert [n['name'] for n in j['nodes']] == ['com_pc_display_01']      # not the healing balls, not the wall
+    assert [n['name'] for n in j['nodes']] == ['bm_desk01', 'bm_pc01', 'pclight2']      # not the bed beside them
 
 
 def test_a_way_lets_go_has_no_door_for_gets_its_own_door_in_the_wall_north_of_the_cell(tmp_path, monkeypatch):

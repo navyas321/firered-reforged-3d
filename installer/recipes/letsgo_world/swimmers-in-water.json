@@ -1,0 +1,11 @@
+{
+ "id": "swimmers-in-water",
+ "areas": [
+  "road019",
+  "road021",
+  "t004gym01"
+ ],
+ "changes": "Swimmers stand in the water, in Cerulean Gym's pool and on the sea routes",
+ "gains": "No swimmer stands on a wall or a bank",
+ "at": "2.0.3"
+}

@@ -415,7 +415,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
                 e.pop(k, None)
             if worn(e, (material or {}).get('_dissolve_keys') or ()):
                 unread.discard('combiner ' + combiner)
-                e.update(second)
+                if float((material or {}).get('_ColorTextureExpression', 0)) == 2:    # the only mode that draws the second
+                    e.update(second)
                 if 'colour_2' in e:
                     e['combine'], e['mix'] = 'mix', True
     renderer_said(e, renderer or {})

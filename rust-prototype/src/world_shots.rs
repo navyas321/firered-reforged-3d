@@ -123,10 +123,19 @@ pub(super) struct Shot {
     pub card: bool,
     /// The row said no `x` and `z`: where he stands and looks is read from the place (`stand`); `look` NaN until then.
     pub auto: bool,
+    /// The row names a pitch of its own, or a boom: its picture is not how play sees the place.
+    pub not_play: bool,
     /// The quarter of the place a census row stands in: 0 north-west, 1 north-east, 2 south-west, 3 south-east.
     pub quarter: Option<u8>,
     /// Pixels of the picture (0,0 its top left) whose ray is cast against every mesh drawn: the hits go into the still's camera line (`pick.rs`).
     pub pick: Vec<[f32; 2]>,
+}
+
+impl Shot {
+    /// The name its files take.
+    fn file_stem(&self) -> String {
+        format!("{}{}", self.name, if self.not_play { "-not-play-view" } else { "" })
+    }
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -304,7 +313,8 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 x: if auto { 0. } else { num("x")? },
                 z: if auto { 0. } else { num("z")? },
                 look: if auto { s["look"].as_f64().map_or(f32::NAN, |v| v as f32) } else { num("look")? },
-                pitch: if auto { s["pitch"].as_f64().map_or(if quarters { 0.9 } else { 0.42 }, |v| v as f32) } else { num("pitch")? },
+                pitch: if auto { s["pitch"].as_f64().map_or(if quarters { 0.9 } else { 0.42 }, |v| v as f32) } else { s["pitch"].as_f64().map_or(firered_native_prototype::riding::CAMERA_PITCH, |v| v as f32) },
+                not_play: s["pitch"].as_f64().is_some_and(|v| (v as f32 - firered_native_prototype::riding::CAMERA_PITCH).abs() > 0.005) || s["boom"].as_f64().is_some(),
                 auto,
                 quarter: quarters.then_some(0),
                 boom: s["boom"].as_f64().map(|v| v as f32).or(quarters.then_some(9.)),
@@ -704,7 +714,7 @@ pub(super) fn drive(
     // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
     // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
     let people_pending = people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s);
-    let file = dir.join(format!("{}.png", shot.name));
+    let file = dir.join(format!("{}.png", shot.file_stem()));
     let waiting = waiting_for(&ShotWait {
         map: &s.game.map,
         verdict_map: &loaded.map,
@@ -754,7 +764,7 @@ pub(super) fn drive(
         match &view.seen {
             Some(cam) => {
                 let record = camera_record(&shot.name, &s.game.map, s.game.position, cam);
-                let path = dir.join(format!("{}.camera.json", shot.name));
+                let path = dir.join(format!("{}.camera.json", shot.file_stem()));
                 if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&record).unwrap_or_default()) {
                     eprintln!("world shots: {}: the camera record {} was not written: {e}", shot.name, path.display());
                 } else if !shot.pick.is_empty() {
@@ -783,6 +793,16 @@ mod tests {
 
     fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
         ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// A row with no pitch is taken as play sees the place; one that names a pitch of its own, or a boom, says so in its picture's name.
+    #[test]
+    fn a_row_that_names_the_view_says_so_in_its_picture_s_name() {
+        let row = |name: &str, more: &str| format!(r#"{{"name": "{name}", "map": "pallet", "x": 5, "z": 5, "look": 0{more}}}"#);
+        let rows = [row("a", ""), row("b", r#", "pitch": 0.559"#), row("c", r#", "pitch": 0.42"#), row("d", r#", "boom": 9"#)].join(",");
+        let rows = parse(&format!("[{rows}]")).expect("a row need not name a pitch");
+        assert_eq!(rows[0].pitch, firered_native_prototype::riding::CAMERA_PITCH);
+        assert_eq!(rows.iter().map(Shot::file_stem).collect::<Vec<_>>(), ["a", "b-not-play-view", "c", "d-not-play-view"]);
     }
 
     /// A run that left a shot out ends as failed; one that took them all ends as its pictures say.

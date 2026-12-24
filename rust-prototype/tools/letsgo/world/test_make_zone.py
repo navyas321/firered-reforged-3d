@@ -16,7 +16,7 @@ import gf2glb
 import make_zone
 import made_land
 import made_gates
-from test_door_leaves import clip as door_clip, fixed_trans, rot_track, trans_track
+from door_motion_made import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
 
@@ -1155,15 +1155,15 @@ def test_an_outdoor_place_s_own_triangles_are_walked_once(tmp_path, monkeypatch)
     assert len(walked) == 1, len(walked)
 
 
-def test_a_sign_is_pallet_s_signboard_and_a_telephone_is_made_by_rule(tmp_path, monkeypatch):
+def test_a_sign_is_let_s_go_s_notice_board_and_a_telephone_is_made_by_rule(tmp_path, monkeypatch):
     maps = [('Texture01', 0)]
     shape = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],
-                 groups=[dict(bone=1, mesh=0)], bones=[part(), dict(part(), name='signboard_town001', parent=0)], meshes=[mesh(((100, 100), (300, 100), (100, 300)))])
+                 groups=[dict(bone=1, mesh=0)], bones=[part(), dict(part(), name='signboard_keiziban_001', parent=0)], meshes=[mesh(((100, 100), (300, 100), (100, 300)))])
     settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (shape, settings, folder(tmp_path / 'tex', wood=(90, 60, 30, 255))))
     (tmp_path / 'zones').mkdir()
     (tmp_path / 'layers').mkdir()
-    (tmp_path / 'zones' / 'town001.json').write_text(json.dumps(dict(zone='town001', origin=[0, 0], width=4, height=4, source=dict(pack='made/up'))))
+    (tmp_path / 'zones' / 'r004d0101.json').write_text(json.dumps(dict(zone='r004d0101', origin=[0, 0], width=4, height=4, source=dict(pack='made/up'))))
     (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'], spots=[])))
     signs = [dict(cell=[x, 0], behavior=b) for x, b in zip(range(4), (0x87, 0x88, 0x91, 0x92))]
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=signs + [dict(cell=[0, 1], behavior=0x96)])))
@@ -1916,20 +1916,56 @@ def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
 
 
-def test_firered_s_computer_is_let_s_go_s_computer_not_the_room_s_whole_object_set():
-    """BUG-af651ff9: a word that begins every part of a room cut the whole set, shrunk to a black square in the floor."""
+def test_firered_s_computer_is_let_s_go_s_desk_monitor_and_screen_at_their_own_size():
+    """OWNER 12-24: "pc in pkm crnter is missing screen and sinks to the ground". The computer was cut from the Center's healing machine
+    (four cells wide, shrunk to one: a thin frame at the floor). Let's Go's own is a room's desk, the monitor on it and the screen's picture,
+    never shrunk to a cell."""
     class Fake:
-        wide, low = {make_zone.THINGS['pc']: 2.0}, {}
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, word, one=False):
+            assert zone == 't011r0102' and {'bm_desk01', 'bm_pc01', 'pclight2'} <= set(word.split('|')) and not one, (zone, word)
+            return 'computer', ['pictures/screen.png'], 1.89, False
 
         def piece(self, name, parts=None):
-            return 'pieces/pc.glb', [], 0
+            raise AssertionError('cut from a placed model: %s' % name)
 
-        def part(self, zone, word):
-            raise AssertionError('cut from a room: %s %s' % (zone, word))
+    zone = {'zone': 'made', 'cells': ['###', '#.#', '...'], 'heights': [[50] * 3] * 3}
+    for asked in [('act', {'cell': [1, 0], 'behavior': 0x83})], [('pc', [1, 0])]:
+        out, files = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
+        assert [(p['model'], p['at'], p['scale']) for p in out] == [('computer', [1.5, 0.5, 0.5], [1, 1, 1])]
+        assert {'computer', 'pictures/screen.png'} <= set(files)
 
-    zone = {'zone': 'made', 'cells': ['###', '#.#', '...']}
-    out, _ = make_zone.make_things([('act', {'cell': [1, 0], 'behavior': 0x83})], zone, None, None, None, Fake(), 'nowhere', print)
-    assert [(p['model'], p['scale'][0], p['at'][2]) for p in out] == [('pieces/pc.glb', 0.5, 0.5)]
+
+def test_a_computer_stands_clear_of_the_counter_beside_it():
+    """The checker saw the Center's desk inside the counter (BUG-eda610d3): Let's Go's counter is drawn into the PC's cell. A desk that only
+    overhangs goes to the free side; where the counter takes more, the monitor stands on a narrow cabinet beside it."""
+    class Fake:
+        low, size = {}, {}
+
+        def part(self, zone, word, one=False):
+            if 'bm_desk01' in word:
+                return 'desk', [], 1.89, False
+            return ('monitor', [], 1.28, False) if 'bm_pc01' in word else ('stand', [], 0.76, False)
+
+    def lay(left, right):
+        return {p['model']: p['at'] for p in make_zone.computer(Fake(), 12, 4, 0.0, 0, (left, right))[0]}
+
+    assert lay(9.0, 16.0) == {'desk': [12.5, 0.0, 4.5]}                          # free on both sides
+    assert lay(12.0, 16.0) == {'desk': [12.945, 0.0, 4.5]}                       # a wall at the left: the overhang goes right
+    assert lay(9.0, 13.0) == {'desk': [12.055, 0.0, 4.5]}
+    center = lay(12.43, 15.0)                                                    # Viridian's counter reaches 12.43
+    assert set(center) == {'stand', 'monitor'}
+    assert center['stand'][0] - 0.38 >= 12.43 - 1e-6 and center['monitor'][0] - 0.64 >= 12.43 - 1e-6
+    assert center['monitor'][0] - 12.5 < 0.7 and center['monitor'][1] == 0.12      # by the PC's cell, on the cabinet's top
+
+
+def test_a_part_is_cut_by_any_of_its_names():
+    from world import made_furniture
+    bones = [dict(name='root', parent=-1), dict(name='a_obj/bm_pc01', parent=0), dict(name='a_trans/pclight2', parent=0),
+             dict(name='a_trans/pclight1', parent=0)]
+    got = made_furniture.part_of(dict(bones=bones, groups=[dict(bone=k) for k in (1, 2, 3)]), 'bm_pc01|pclight2')
+    assert [g['bone'] for g in got['groups']] == [1, 2]
 
 
 def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
@@ -3483,20 +3519,20 @@ def test_a_run_that_goes_on_skips_an_added_room_and_an_added_place_that_are_unch
 
 
 def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_path, monkeypatch):
-    """Pallet's model holds two signs far apart and the word names both: cut together they were 9 cells wide, shrunk to a ninth to fit a
+    """A model holds two signs far apart and the word names both: cut together they were 9 cells wide, shrunk to a ninth to fit a
     cell, and every sign by rule was a white speck on the road."""
     corners = [(0, 0, 0), (100, 0, 0), (0, 80, 20), (100, 80, 20), (900, 0, 700), (1000, 0, 700), (900, 80, 700)]
     data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
     model = dict(textures=['wood'], materials=[dict(name='sign', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                  groups=[dict(bone=0, mesh=0), dict(bone=1, mesh=1)],
-                 bones=[dict(part(), name='signboard01'), dict(part(), name='signboard_town001')],
+                 bones=[dict(part(), name='signboard_keiziban_001'), dict(part(), name='signboard_keiziban_002')],
                  meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])], attrs=attrs, data=data),
                          dict(polys=[dict(material=0, faces=[4, 5, 6])], attrs=attrs, data=data)])
     settings = [dict(name='sign', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
     monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', wood=(120, 80, 40, 255))))
     (tmp_path / 'zones').mkdir()
-    (tmp_path / 'zones' / 'town001.json').write_text(json.dumps(dict(source=dict(town='town001'))))
+    (tmp_path / 'zones' / 'r004d0101.json').write_text(json.dumps(dict(source=dict(town='r004d0101'))))
     zone = dict(zone='B', cells=['...', '...'])
     pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
     out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x87))], zone, None, None, None, pieces, str(tmp_path), lambda *a: None)
@@ -3559,10 +3595,10 @@ def test_a_moored_thing_is_stood_against_the_last_walked_cell_of_its_pier(tmp_pa
     zone = dict(zone='h', cells=cells, spots=[dict(id='o', kind='object', model='ship', cell=[1, 7], at=[0.5, -0.5, 7.5])])
     monkeypatch.setattr(make_zone, 'made_triangles', hull(-1.0, 7.0, -1.8, 1.0))      # its end at z 5.7, the pier's at 5
     placed, _ = make_zone.place(zone, Pieces(), print)
-    assert placed[0]['at'] == [0.5, -0.5, 6.8]
+    assert placed[0]['at'] == [0.5, -1.5, 6.8], 'and its underside is under the water'
     for width, near in ((8.0, -0.4), (8.0, -3.0), (1.0, -1.8)):      # under the deck already, far off it on purpose, and a small thing
         monkeypatch.setattr(make_zone, 'made_triangles', hull(3.0 if width == 1.0 else -1.0, 4.0 if width == 1.0 else 7.0, near, 1.0))
-        assert make_zone.place(zone, Pieces(), print)[0][0]['at'] == [0.5, -0.5, 7.5], (width, near)
+        assert make_zone.place(zone, Pieces(), print)[0][0]['at'] == [0.5, -1.5 if width >= make_zone.MOORED else -0.5, 7.5], (width, near)
 
 
 def test_a_water_plant_never_stands_over_a_walked_cell(tmp_path, monkeypatch):
@@ -3798,3 +3834,18 @@ def test_a_sheet_of_ground_that_is_one_layer_keeps_its_own_pictures(tmp_path):
     assert not [m['name'] for m in made if m['name'].endswith('_under')]
     assert [m['extras']['lg']['mix'] for m in made] == [6, 6]
     assert made[0]['extras']['lg']['tex'] != made[1]['extras']['lg']['tex']
+
+
+# the widths (cells, the wider ground extent) of the donors made_furniture.FROM names, as pieces.part() measured them in Let's Go's rooms
+DONOR_WIDTHS = {('t008r0101', 'shelf06'): 1.24, ('t008r0201', 'showcase_01'): 1.02, ('r003pc01', 'com_pc_map_01'): 1.52, ('t001r0301', 'whiteboard'): 2.23,
+                ('t001r0201', 'bm_picture01'): 0.79, ('r005r0101', 'machine05_01'): 0.59, ('t003r0101', 'display_screen'): 0.56, ('t007r0401', 'poster02'): 0.99,
+                ('r012r0101', 'teaset01_01'): 0.3, ('r002g0101', 'dustbox01'): 0.45, ('r002r0101', 'cup01_01'): 0.3, ('r025r0101', 'toolbox_bottom'): 0.49,
+                ('r012r0101', 'cutting_board'): 0.42, ('t009gym01', 'tv01'): 1.14, ('r012r0101', 'kitchenset'): 0.34, ('r004d0101', 'signboard_keiziban'): 0.95}
+AWAITING_A_PICK = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: no Let's Go piece of the kind fits
+
+
+def test_no_piece_of_firered_s_furniture_is_shrunk_under_eight_tenths_of_its_size():
+    """A donor over 1.25 cells wide was scaled to 1 over its width: a showcase at a third, a shelf at a quarter (the owner's sunk PC was one)."""
+    from world import made_furniture
+    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AWAITING_A_PICK and DONOR_WIDTHS.get(v, 9) > 1.25}
+    assert wide == {}

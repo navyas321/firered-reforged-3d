@@ -331,51 +331,50 @@ def upright(model, placed, name, length, count, high):
     return straights(model, placed, (name, 'edge_' + name), length, count, high=high, upright=True)
 
 
-def course_corner(model, placed, name, high, back=0.0, upright=False):
-    """(the outer corner of one course, (the x of its east arm's crest line, its level, the z of its south arm's)) of the cliff `name` and its
-    `edge_` layer: its two arms by the same tests as a length, each bounded to the one cell from its crest line out to the foot lines. `back`:
-    how far back from the cell's edge its crest line will be stood, so that an arm ends at the cell's far edge. None where the source has no
-    whole corner."""
-    tilt = WALL_TILT if upright else TILT
-    faces = faced(model, placed, (name, 'edge_' + name))
-    held = {}      # (cell x, cell z, level) -> [the faces looking south, those looking east] near that cell's two outer edges
-    for f in faces:
-        (x, _, z), level = f[3], math.floor(f[4] + 0.25)
-        if looks(f, 'south', tilt):
-            held.setdefault((math.floor(x), math.floor(z - 0.25), level), ([], []))[0].append(f)
-        elif looks(f, 'east', tilt):
-            held.setdefault((math.floor(x - 0.25), math.floor(z), level), ([], []))[1].append(f)
-    for (cx, cz, band), (south, east) in sorted(held.items(), key=lambda i: (-min(len(i[1][0]), len(i[1][1])), i[0])):
-        if not south or not east or held.get((cx + 1, cz, band), ([], []))[0] or held.get((cx, cz + 1, band), ([], []))[1]:
-            continue      # an outer corner: neither arm goes on past it
-        near = [f for f in faces if cx - 1.5 <= f[3][0] < cx + 2 and cz - 1.5 <= f[3][2] < cz + 2 and band - 0.25 <= f[3][1]]
-        arms = [[f for f in near if looks(f, way, tilt)] for way in ('south', 'east')]
-        level = level_of([f for f in south + east])
-        if level is None:
+def profile(model, placed, name, high, heights, standing=False):
+    """The rows of one course `high` cells of the cliff `name`, read from one complete cut of it, at the row `heights` (cells over its foot):
+    dict(high, rate (its pictures' run a cell), rows: [dict(up, back (cells behind the foot), up_value (the second set's height), fringe
+    ((the third set's run a cell, its height) or None on the bare rock), colour)]). None where the source has no whole cut."""
+    cut_of = upright if standing else course
+    found = next((f for n in (2, 1, 4) for f in [cut_of(model, placed, name, n, 3, high)] if f), None)
+    if not found:
+        return None
+    cut, (mx, level, _) = found[0]
+    points = {}      # (mesh, vertex) -> (x, height over the foot, z, second set, third set, colour)
+    read = {}
+    for f in faced(cut, placed, name):
+        if min(p[1] for p in f[6]) - level < -0.02:      # a skirt under the foot: not a row of the course
             continue
-        top = level + high
-        rise = [(1, level - SKIRT_UNDER, True), (1, top, False)]
-        around = rise + [(0, cx - 1, True), (0, cx + 1.75, False), (2, cz - 1, True), (2, cz + 1.75, False)]
-        points = [[p for f in arm for tri in fanned(boxed(f[6], around)) for _, p in tri] for arm in arms]
-        foot = [max((p[axis] for p in pts if p[1] <= level + 0.02), default=None) for pts, axis in zip(points, (2, 0))]
-        crest = [[p[axis] for p in pts if p[1] >= top - 0.05] for pts, axis in zip(points, (2, 0))]
-        if None in foot or not all(crest):
-            continue
-        (foot_z, foot_x), (crest_z, crest_x) = foot, [sum(c) / len(c) for c in crest]
-        if upright:      # a wall stands by the line of its own faces
-            foot_z, foot_x = crest_z, crest_x = [sum(p[axis] for p in pts) / len(pts) for pts, axis in zip(points, (2, 0))]
-        behind = (DEPTH, DEPTH) if upright else (0, 0)
-        bounds = [rise + [(0, crest_x - (1 - back), True), (0, foot_x + DEPTH, False), (2, crest_z - behind[0], True), (2, foot_z + DEPTH, False)],
-                  rise + [(2, crest_z - (1 - back), True), (2, foot_z + DEPTH, False), (0, crest_x - behind[1], True), (0, foot_x + DEPTH, False)]]
-        pieces = [[(f, boxed(f[6], of)) for f in arm] for arm, of in zip(arms, bounds)]
-        shapes = [[tri for _, s in arm for tri in fanned(s)] for arm in pieces]
-        if not all(shapes) or any(min(p[1] for s in arm for _, p in s) > level + 0.02 or max(p[1] for s in arm for _, p in s) < top - 0.02
-                                  for arm in shapes):
-            continue
-        cut = built(model, [(f, [w for w, _ in s]) for arm in pieces for f, s in arm if fanned(s)])
-        cut['height'] = round(cut['height'] - level, 3)
-        return cut, (round(crest_x, 3), level, round(crest_z, 3))
-    return None
+        mesh = cut['meshes'][f[0]]
+        if f[0] not in read:
+            form = '<' + ''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in mesh['attrs'])
+            read[f[0]] = list(struct.iter_unpack(form, bytes(mesh['data'])))
+        for vertex, p in zip(f[2], f[6]):
+            values, at = {}, 0
+            for a in mesh['attrs']:
+                values[a['type']] = read[f[0]][vertex][at:at + a['count']]
+                at += a['count']
+            points[f[0], vertex] = (p[0] - mx, p[1] - level, p[2], values.get(4, (0.0, 0.0)), values.get(5, (-0.05, 0.0)),
+                                    values.get(7, (255, 255, 255, 255)))
+    def slope(pairs):
+        if len({a for a, _ in pairs}) < 2:
+            return 0.0
+        ax, ay = (sum(v[i] for v in pairs) / len(pairs) for i in (0, 1))
+        return sum((a - ax) * (b - ay) for a, b in pairs) / sum((a - ax) ** 2 for a, _ in pairs)
+    rows = []
+    for h in heights:
+        near = min(abs(v[1] - h) for v in points.values())
+        mine = [v for v in points.values() if abs(v[1] - h) <= near + 0.045]
+        mean = lambda of: sum(map(of, mine)) / len(mine)
+        worn = [v for v in mine if v[4][0] > -0.04]
+        fringe = (round(abs(slope([(v[0], v[4][0]) for v in worn])), 3), round(sum(v[4][1] for v in worn) / len(worn), 3)) if worn else None      # a row between a fringed band and a bare one holds both
+        rows.append(dict(up=round(h / high, 4) if h < high else 1.0, z=mean(lambda v: v[2]), up_value=round(mean(lambda v: v[3][1]), 3), fringe=fringe,
+                         colour=tuple(int(round(mean(lambda v, i=i: v[5][i]))) for i in range(4))))
+    rows[-1]['up'] = 1.0      # the last row is the crest, on the land
+    foot = rows[0]['z']
+    for row in rows:
+        row['back'] = round(foot - row.pop('z'), 3)
+    return dict(high=high, rate=round(abs(slope([(v[0], v[3][0]) for v in points.values()])), 3), rows=rows)
 
 
 def straight(model, placed, prefix, length, tall=1.2):
