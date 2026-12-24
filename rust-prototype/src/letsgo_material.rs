@@ -4652,6 +4652,15 @@ mod picture_turn_tests {
         }
     }
 
+    /// Beside Let's Go a house's wall turned from the sun is its lit colour times Shadow_Color in the picture's own values (nearly
+    /// black); multiplied in linear light ours stayed two thirds as light as the front.
+    #[test]
+    fn a_wall_s_shade_colour_multiplies_the_picture_s_own_values() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn object_shading(").nth(1).expect("object_shading").split("\n}\n").next().unwrap();
+        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), min(lit, l.open))"), "{body}");
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]
