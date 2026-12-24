@@ -28,21 +28,12 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Viridian Forest's light beams fade into the ground
+### What's new in <version>: FireRed's opening film plays when the game starts
 
-This release goes on with the look of places and moves. The list below is everything that changed since 2.0.3.
+The opening film is back: it plays when the game starts, and any button skips it. The list below is everything that changed since 2.1.0.
 
 **Game**
 
-- Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
+- The opening film plays when the game starts and a button skips it.
 
 **Maps and story**
-
-- Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
-- Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
-- On the Sevii Islands, rock stands as banded cliffs with flat ground on top, not as smooth brown slopes.
-- The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
-- Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
-- On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
-- Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
-- Nobody stands inside a pillar or a wall any more, as the scientist by the door of Cinnabar Gym did.

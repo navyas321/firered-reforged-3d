@@ -884,7 +884,8 @@ pub(super) fn update(
     server: Res<AssetServer>,
 ) {
     // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
-    let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
+    // (nor behind the intro film's two once the sky there has turned white)
+    let versus = screen.active && (director.player.view == Some(super::battle_director::View::Versus) || screen.film.is_some_and(|f| firered_native_prototype::intro_film::behind_white(f) >= 1.));
     for mut visibility in &mut part_vis {
         let want = if versus { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != want {
@@ -938,13 +939,14 @@ pub(super) fn update(
     if want && !state.spawned {
         // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
         let map = s.world.maps.iter().find(|m| m.id == s.game.map);
-        let set = map.map_or(FarSet::Outdoor, far_set);
+        let set = if screen.film.is_some() { FarSet::Outdoor } else { map.map_or(FarSet::Outdoor, far_set) };
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
         let arena = match map {
             Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
+        let arena = arena_named(screen.film.is_some(), arena);
         state.wait_walls = arena.as_ref().filter(|_| state.world.is_none()).and_then(|name| stages.files.get(name)).map_or_else(Vec::new, |file| firered_native_prototype::world_zone::model_faces(&super::models::asset_root().join(file)));
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
@@ -969,6 +971,24 @@ pub(super) fn update(
     if want && director.player.shake_serial != state.shake_seen {
         state.shake_seen = director.player.shake_serial;
         state.shake = time.elapsed_secs();
+    }
+}
+
+/// The arena a battle stands in: the intro film's is the grass, whatever the save's place.
+pub(super) fn arena_named(film: bool, otherwise: Option<String>) -> Option<String> {
+    if film { Some("btl_N_grass".into()) } else { otherwise }
+}
+
+#[cfg(test)]
+mod film_arena_tests {
+    use super::arena_named;
+
+    #[test]
+    fn a_film_fights_on_the_grass_arena_whatever_the_map() {
+        let cave = Some("btl_N_cave".to_string());
+        assert_eq!(arena_named(true, cave.clone()).as_deref(), Some("btl_N_grass"));
+        assert_eq!(arena_named(true, None).as_deref(), Some("btl_N_grass"));
+        assert_eq!(arena_named(false, cave.clone()), cave);
     }
 }
 
@@ -1895,6 +1915,20 @@ pub(super) fn camera(
     if !on || p.menu {
         return;
     }
+    // The intro film's own shots; at its end the eye goes half the way in on the two.
+    if let Some(frame) = screen.film {
+        use firered_native_prototype::intro_film as film;
+        let push = film::push_in(frame);
+        let shot = film::camera(frame, true).map(|(eye, look, fov)| (STAGE + Vec3::from(eye), STAGE + Vec3::from(look), fov.to_radians())).or_else(|| {
+            let aim = STAGE + Vec3::new(0., 0.8, -0.5);
+            (push > 0.).then(|| ((STAGE + MAIN_EYE).lerp(aim, 0.5 * push), aim, CATCH_FOV_DEGREES.to_radians()))
+        });
+        if let Some((eye, look, fov)) = shot {
+            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
+            return;
+        }
+    }
     // A catch cuts to a close shot of the ball on the ground, from its landing through the rocks and the click or the break-out
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
@@ -2375,7 +2409,7 @@ fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, scree
 /// solid scenery; None when the place is not outdoors or no turn fits (the far stage then, BS-3).
 pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field) -> Option<Frame> {
     use firered_native_prototype::Cell;
-    if screen.demo.is_some() {
+    if screen.demo.is_some() || screen.film.is_some() {
         return None;
     }
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no

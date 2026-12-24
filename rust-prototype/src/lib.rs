@@ -181,6 +181,7 @@ pub mod gym_beams;
 pub mod gym_gates;
 pub mod held_items;
 pub mod mail;
+pub mod intro_film;
 pub mod item_picture;
 pub mod intro;
 pub mod item_use;
@@ -1232,6 +1233,7 @@ impl Map {
     /// rule. A cell outside the map is left as it is.
     /// Shuts or opens each held gate's cell by the save: open where any of its conditions is true.
     pub fn open_held(&mut self, events: &crate::core::Events) {
+        use crate::world_layer::BLOCKED;
         for (i, opens) in &self.held {
             let shut = if opens.iter().any(|o| o.holds(events)) { 0 } else { BLOCKED };
             self.cells[*i] = (self.cells[*i] & !BLOCKED) | shut;

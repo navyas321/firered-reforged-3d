@@ -675,7 +675,7 @@ fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
 }
 
 /// A cell's collision bit (bits 10 and 11 of its word).
-const BLOCKED: u16 = 0x0400;
+pub(crate) const BLOCKED: u16 = 0x0400;
 /// A cell no zone holds (world_zone.rs writes a blank the same).
 const BLANK: u16 = ((crate::surf::LAND as u16) << 12) | BLOCKED;
 

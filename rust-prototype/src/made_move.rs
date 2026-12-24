@@ -12,6 +12,8 @@ const UNIT: f32 = 0.01;
 const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
+/// The games' number read as a Pokemon's run clip.
+const RUN_MOTION: u32 = 8;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
 const MOST: usize = 200;
 
@@ -153,9 +155,21 @@ pub struct Picture {
     pub second: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
+    /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
+    #[serde(default)]
+    pub join: String,
 }
 
 impl Picture {
+    /// How the shader joins the second picture's alpha to the first's: 0 multiplied, 1 added, 2 taken away.
+    pub fn joined(&self) -> f32 {
+        match self.join.as_str() {
+            "add" => 1.,
+            "subtract" => 2.,
+            _ => 0.,
+        }
+    }
+
     /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
     /// has it, 1 mirrored, 2 repeated, 3 the edge drawn out.
     pub fn wraps(&self) -> [f32; 4] {
@@ -828,6 +842,15 @@ impl Made {
             out[s.who.min(1)] = Some((n, hurt));
         }
         out
+    }
+
+    /// The run the move has asked of its user by a frame of hit `turn`, as (which step, seconds until the last of the user's moves
+    /// from there ends). The game's motion 8 is read as the run: only Take Down asks it, ahead of its dash.
+    pub fn run(&self, turn: u8, frame: f32) -> Option<(usize, f32)> {
+        let (from, to) = self.span(turn);
+        let (n, asked) = self.steps.iter().enumerate().rfind(|(_, s)| s.what == "motion" && s.who == 0 && s.motion == RUN_MOTION && s.at >= from && s.at <= frame)?;
+        let end = self.steps.iter().filter(|s| s.what == "move_to" && s.who == 0 && s.at >= asked.at && s.at <= to).fold(asked.at, |end, s| end.max(s.to));
+        Some((n, (end - asked.at) / self.rate))
     }
 
     /// Whether the move itself shows the target hurt, so the battle's own hurt clip and blink stand down.
@@ -2280,6 +2303,27 @@ mod tests {
         assert!((m.hit_secs(0) - 0.3).abs() < 1e-5);
         let none = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
         assert!(!none.hurts_target(0));
+    }
+
+    /// The user's motion 8 (Take Down's, ahead of its dash) is its run, until its last move from there ends. That 8 is the run is a
+    /// reading of the number.
+    #[test]
+    fn the_users_motion_8_runs_it_until_its_dash_is_over() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":130,"steps":[
+                {"at":6,"to":6,"do":"motion","who":0,"motion":8},
+                {"at":9,"to":23,"do":"move_to","who":0},
+                {"at":30,"to":48,"do":"move_to","who":0},
+                {"at":50,"to":60,"do":"move_to","who":1},
+                {"at":90,"to":90,"do":"motion","who":1,"motion":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.run(0, 3.), None);
+        // (which step, and for how many seconds)
+        assert_eq!(m.run(0, 6.), Some((0, 0.7)));
+        assert_eq!(m.run(0, 100.), Some((0, 0.7)));
+        // It is no hurt and no wait.
+        assert_eq!(m.clips(0, 100.), [None, None]);
     }
 
     #[test]
