@@ -431,7 +431,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor, &others);
                     if stepped.is_some() {
-                        println!("{}", bump_line(&sim.game.map, id, at, &here, sim.game.position));
+                        let ground = sim.world.maps.iter().find(|m| m.id == sim.game.map);
+                        let tile = ground.and_then(|m| m.tiles.get(at.1 as usize)?.chars().nth(at.0 as usize));
+                        println!("{} | tile {tile:?} elevation {:?}", bump_line(&sim.game.map, id, at, &here, sim.game.position), ground.map(|m| m.elevation(at)));
                     }
                 }
             }
