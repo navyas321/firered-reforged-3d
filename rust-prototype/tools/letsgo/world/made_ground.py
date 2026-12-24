@@ -172,7 +172,9 @@ def rock_field(zone):
             return tops[x, z], 'rock'
         if not (0 <= z < len(cells) and 0 <= x < len(cells[z])) or cells[z][x] in '#~ ' or (x, z) in falls:
             return None
-        return round(heights[z][x] / 100, 4), plain if (x, z) in stairs or not floor else kinds.get(floor[z][x], plain)
+        if (x, z) in stairs:      # a flight hands on its top level: its middle stood a step beside it that neither end of it has
+            return round(heights[z][x] / 100 + abs(stairs[x, z][1]) / 2, 4), plain
+        return round(heights[z][x] / 100, 4), plain if not floor else kinds.get(floor[z][x], plain)
 
     def water(x, z):      # the height of the water's land beside, which keeps a patch from being a lump of one height
         if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~':
@@ -294,14 +296,25 @@ def land_over(low, low_role):
     return round(low + BED + added_cells.BANK / UNITS, 4) if low_role == 'bed' else low
 
 
-def runs_of(sides_, slopes):
+def runs_of(sides_, slopes, stairs=(), half=()):
     """The sides of a town's or a route's rock that lie on one line, face one way, touch end to end and stand under one flat are a run: it has
-    one lean (half its greatest height, at most LEAN) and, beside a slope, one foot (its lowest), so its crest is one straight line and its
-    courses one stack. Sets `lean` and `foot` of each side marked `rock`."""
+    one lean, so its crest is one straight line and its courses one stack. The lean is half its smallest rise, at most LEAN, and at most a
+    quarter of the rock behind it (`half`: the half cells counted back from each side to lower ground, the least along the run). A run with a
+    side beside one of `stairs` stands upright, those sides from the flight's low end: a stair comes up level with its flank. A run beside any
+    other slope (`slopes`) leans by its lowest foot, and has that one foot. Sets `lean` and `foot` of each side marked `rock`."""
     lines = {}
     for s in sides_:
         if s['rock']:
             lines.setdefault((s['turn'], s['line'], s['high']), []).append(s)
+
+    def behind(m):      # how many half cells of rock lie back from this side before lower ground; past the grid the rock goes on
+        step = m['hi'][0] - m['lo'][0], m['hi'][1] - m['lo'][1]
+        q, n = m['hi'], 0
+        while q in half:
+            if half[q][0] < m['high'] - EDGE:
+                return n
+            q, n = (q[0] + step[0], q[1] + step[1]), n + 1
+        return 10 ** 6
     for members in lines.values():
         members.sort(key=lambda s: s['start'])
         run = [members[0]]
@@ -309,12 +322,18 @@ def runs_of(sides_, slopes):
             if s is not None and s['start'] - run[-1]['start'] - run[-1]['length'] < EDGE:
                 run.append(s)
                 continue
+            cell = lambda m: (m['lo'][0] // 2, m['lo'][1] // 2)
             foot = min(land_over(m['low'], m['low_role']) for m in run)
-            lean = max(0.0, min(LEAN, round((run[0]['high'] - foot) / 2, 4)))
-            sloping = any(m['lo'][0] // 2 == c[0] and m['lo'][1] // 2 == c[1] for m in run for c in [(m['lo'][0] // 2, m['lo'][1] // 2)] if c in slopes)
+            flank = [m for m in run if cell(m) in stairs]
+            sloping = any(cell(m) in slopes for m in run)
+            rise = run[0]['high'] - foot if sloping else min(m['high'] - land_over(m['low'], m['low_role']) for m in run)
+            lean = 0 if flank else max(0.0, min(LEAN, round(rise / 2, 4), min(behind(m) for m in run) / 8))
             for m in run:
                 m['lean'] = lean
-                if sloping and m['low_role'] != 'bed':
+                if m in flank:
+                    middle, climbs = stairs[cell(m)]
+                    m['foot'] = round(middle - abs(climbs) / 2, 4)
+                elif sloping and m['low_role'] != 'bed':
                     m['foot'] = foot
             run = [s]
 
@@ -358,7 +377,7 @@ def sides(zone, tops, half=None):
                         stony = True
                 out.append(dict(cell=(hi[0] // 2, hi[1] // 2), turn=turn, line=z1 if along_x else x1, start=x0 if along_x else z0, length=0.5,
                                 low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0], lean=lean, hi=hi, lo=lo, rock=stony))
-    runs_of(out, slopes)
+    runs_of(out, slopes, flights(zone), half)
     return out
 
 
@@ -731,15 +750,34 @@ def faces(zone, tops, row=None):
     return out
 
 
+def cut_wall(profile, high):
+    """A wall's profile cut to `high` cells from its top down, at its own measure: the top row keeps its values, the foot's are the donor's at
+    `high` under its top (straight between its rows), and what would lie under that is cut off. Pressed to the height instead, a sand
+    wall's fade into rock lay over the little that showed."""
+    low = 1 - high / profile['high']      # the share of the donor's height where the cut foot lies
+    rows = profile['rows']
+    for a, b in zip(rows, rows[1:]):
+        if a['up'] - EDGE <= low <= b['up'] + EDGE:
+            t = (low - a['up']) / (b['up'] - a['up'])
+            mix = lambda m, n: m + (n - m) * t
+            foot = dict(a, up=0.0, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
+                        fringe=a['fringe'] and b['fringe'] and (a['fringe'][0], mix(a['fringe'][1], b['fringe'][1])),
+                        colour=tuple(int(round(mix(m, n))) for m, n in zip(a['colour'], b['colour'])))
+            break
+    above = [dict(r, up=round((r['up'] - low) / (1 - low), 6)) for r in rows if r['up'] > low + EDGE]
+    return dict(profile, high=high, rows=[foot] + above)
+
+
 def course_mesh(courses, wear):
     """The mesh of the banded sides {role: [(left line, right line)]}: the donor course's own sets by row. The first set is the ground's by
     place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
     rock), and each corner its row's colour. Normals are smooth over a role's sides."""
     data, polys, count = bytearray(), {}, 0
     def stacked(role, left, right):
-        if role.startswith('bank'):
-            return [courses_wear[role]['wall']]
         high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
+        if role.startswith('bank'):
+            wall = courses_wear[role]['wall']
+            return [cut_wall(wall, round(high, 4)) if EDGE < high < wall['high'] - EDGE else wall]
         return stack(high, courses_wear[role].get('whole'), courses_wear[role].get('half'))
     courses_wear = {role: wear[role][1] for role in courses}
     heights_of = {}      # an upright line -> the row heights of each side that stands on it
