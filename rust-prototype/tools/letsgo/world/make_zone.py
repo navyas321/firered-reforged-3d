@@ -1884,10 +1884,13 @@ def carried(zone, under, tile, zones=None):
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
 
+STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
+
+
 def ground_tile(own, materials, pictures, world):
     """(the piece's path, its files) of one cell of the zone's own ground, about its middle; (None, set()) where it has none."""
     flat = dict(cells=['...'] * 3, heights=[[0] * 3] * 3)
-    model = made_land.islet(own, [(1, 1)], flat)
+    model = made_land.islet(own, [(1, 1)], flat, deep=STEP_FACE)
     if not model:
         return None, set()
     data, _ = zone_glb(model, materials, pictures, 'piece', {'piece': (1.5, 1.5, 1, 1)})
@@ -2311,6 +2314,7 @@ def ground_of_place(world, zone, dress):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none."""
     placed_, files = [], set()
     tops = {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
+    zone = made_ground.closed(zone)
     shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
     chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
@@ -2424,7 +2428,8 @@ def edge_piece(romfs, world, work, asked):
     """(the piece's path, its files, the level it was cut at) of the straight length `asked` (a row of dress.json's `edges`) cut from its zone
     (made_edges.straight), its middle at the piece's own; None where the world or the model has none."""
     source = edge_source(romfs, world, work, asked)
-    found = source and made_edges.straight(source[0], source[3], asked['material'], asked['length'])
+    found = source and (made_edges.clump(source[0], source[3], asked['material']) if asked.get('whole')      # a round bush is not cut
+                        else made_edges.straight(source[0], source[3], asked['material'], asked['length']))
     if not found:
         let_go(source)
         return None

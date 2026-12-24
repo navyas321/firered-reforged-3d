@@ -81,3 +81,15 @@ def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_three_states
     assert len({r['model'] for r in shown}) == 3 and {p['model'] for p in placed_ + shown} <= files
     corners = [c for _, three in make_zone.made_triangles((tmp_path / placed_[0]['model']).read_bytes()) for c in three]
     assert max(c[1] for c in corners) >= 0.7 and max(c[2] for c in corners) <= 0.0 + 1e-6      # the ladder stands, on the cell's north part
+
+
+def test_a_walked_cell_walled_in_by_rock_is_rock():
+    """FireRed lets some cells inside a cliff be walked though nothing comes to them: drawn as ground they were square pits."""
+    zone = {'kind': 'route', 'cells': ['#####', '#.###', '#.###', '###.#', '###..'], 'walls': ['rrrrr', 'r rrr', 'r rrr', 'rrr r', 'rrr  '],
+            'heights': [[31] * 5, [31, 31, 131, 31, 31], [31] * 5, [31] * 5, [31] * 5], 'doors': [], 'spots': []}
+    got = made_ground.closed(zone)
+    assert got['cells'][1:3] == ['#####', '#####'] and got['walls'][1:3] == ['rrrrr', 'rrrrr']
+    assert got['heights'][1][1] == 131 and got['heights'][2][1] == 31      # as high as what is beside it
+    assert got['cells'][3:] == ['###.#', '###..'] and zone['cells'][1] == '#.###'      # a walk to the zone's edge is a walk; the given zone stays
+    for held in ({'spots': [{'cell': [1, 2]}]}, {'doors': [{'cells': [[1, 1]]}]}):
+        assert made_ground.closed(dict(zone, **held))['cells'] == zone['cells']

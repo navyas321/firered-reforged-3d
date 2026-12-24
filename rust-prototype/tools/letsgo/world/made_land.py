@@ -90,7 +90,7 @@ def sand_of(source):
     return 'sand' in (source.get('name') or '').lower()
 
 
-def islet(model, cells, zone):
+def islet(model, cells, zone, deep=0.0):
     """A model (as gfbmdl.load gives one) of the made land over `cells`, in the zone's own cells; None where the zone's model has no ground to wear."""
     ground = sample(model, ground_of)
     if not ground:
@@ -137,6 +137,11 @@ def islet(model, cells, zone):
                 continue
             out = lambda r: (r[0] + dx * REACH, low, r[2] + dz * REACH)
             tris[1] += [(p, q, out(q)), (p, out(q), out(p))]
+        if deep:      # straight faces of the ground hanging from the cell's four sides, its picture folded down over the edge
+            for i, (dx, dz) in enumerate(((-1, 0), (0, 1), (1, 0), (0, -1))):
+                p, q = [(x + cx, top, z + cz) for cx, cz, _, _ in (corners[i], corners[(i + 1) % 4])]
+                low_p, low_q = [(c[0], top - deep, c[2], c[0] + dx * deep, c[2] + dz * deep) for c in (p, q)]
+                tris[0] += [(p, low_q, q), (p, low_p, low_q)]
 
     kinds = sorted(set(ground[1]) | set(sand[1]))
     data, polys = bytearray(), []
@@ -153,7 +158,8 @@ def islet(model, cells, zone):
                 values = [corner[0] * UNITS, corner[1] * UNITS, corner[2] * UNITS, *[i / length for i in n]]
                 for kind in kinds:
                     row = rows.get(kind) or next(iter(rows.values()))
-                    values += [r[0] * corner[0] + r[1] * corner[2] + r[2] for r in row]
+                    u_x, u_z = corner[3:] or (corner[0], corner[2])
+                    values += [r[0] * u_x + r[1] * u_z + r[2] for r in row]
                 data += struct.pack('<%df' % len(values), *values)
                 faces.append(at)
         if faces:

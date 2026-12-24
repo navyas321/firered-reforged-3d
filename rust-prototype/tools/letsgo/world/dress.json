@@ -414,7 +414,7 @@
   "edges": {
     "r": {"from": "road003", "material": "cliff0", "length": 4, "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0},
     "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
-    "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true},
+    "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true, "whole": true},
     "f": {"from": "town001", "material": "fence01", "length": 2, "top": 0, "line": true},
     "l": {"from": "road001", "material": "cliff01", "length": 1, "top": 0},
     "c": {"from": "r004d0101", "material": "cliff001_02_r004d01_grd004_02", "lengths": [1], "tall": 0.5, "foot": 1, "top": 0},

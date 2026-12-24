@@ -279,3 +279,12 @@ def test_a_door_to_a_place_let_s_go_has_leads_to_its_zone(tmp_path):
     make.retarget(str(tmp_path), ["r"])
     got = json.loads((tmp_path / "zones" / "r.json").read_text())["doors"][0]
     assert (got["to"], got["arrive"]) == ("town007", [1, 0])
+
+
+def test_thin_ice_on_an_added_place_is_named_to_the_game():
+    """Icefall Cave 1F: a made cell has no behaviour, so its thin ice never gave way and no fall led to the pocket with HM07."""
+    behaviors = list(BEHAVIORS)
+    behaviors[2 * W + 3], behaviors[3 * W + 3] = 0x26, 0x27  # thin ice, cracked ice
+    place = dict(PLACE, behaviors=behaviors)
+    layer = make.layer(place, make.zone(place, {"floor": "woodenfloor", "light": "room"}))
+    assert layer["acts"] == [{"cell": [3, 2], "behavior": 0x26}, {"cell": [3, 3], "behavior": 0x27}]

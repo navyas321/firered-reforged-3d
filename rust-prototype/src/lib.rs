@@ -779,6 +779,10 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(|n| keep(&m.id, n));
             for n in &mut m.npcs {
+                // A person drawn by a variable has no name of his own (the import named him after it): no speaker's tag.
+                if n.graphics.starts_with("OBJ_EVENT_GFX_VAR_") {
+                    n.name.clear();
+                }
                 n.graphics = people_models::table().on_map(&m.id, &n.graphics);
             }
         }
@@ -5875,5 +5879,24 @@ mod door_moving_tests {
         assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.facing), ("pallet", step, false, SOUTH), "out, before the door");
         assert!(shown.contains(&door_anim::Door::Open), "the door opens to let him out: {shown:?}");
         assert_eq!(g.door_sounds.len(), 1, "one door sound coming out");
+    }
+}
+
+#[cfg(test)]
+mod speaker_tag_tests {
+    use super::*;
+
+    /// A person drawn by a variable (FireRed's `OBJ_EVENT_GFX_VAR_0` and on) has no name of his own: the speaker's tag over the old
+    /// man's lines in Viridian read the variable's name.
+    #[test]
+    fn a_person_drawn_by_a_variable_gives_no_speaker_s_tag() {
+        let world = World::load(&game_data("world.json")).unwrap();
+        let named: Vec<&str> = world.maps.iter().flat_map(|m| &m.npcs).map(|n| n.name.as_str()).filter(|n| n.starts_with("Var ")).collect();
+        assert!(named.is_empty(), "{named:?}");
+        let old = world.map("viridian").npcs.iter().find(|n| n.script == "ViridianCity_EventScript_TutorialOldMan").expect("the old man").clone();
+        let mut game = Game::new(&world, "viridian");
+        game.field_scripts = true;
+        game.interact_at(&world, old.at);
+        assert_eq!(game.pending_script, Some((old.script.clone(), String::new())), "no tag, not the variable's name");
     }
 }
