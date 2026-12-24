@@ -1,0 +1,7 @@
+{
+ "id": "dock-truck-unblocked",
+ "areas": ["t006r0301"],
+ "changes": "No block is drawn where the dock's truck stands",
+ "gains": "The truck at the S.S. ANNE's dock is no longer a flat pale box",
+ "at": "2.1.0"
+}
