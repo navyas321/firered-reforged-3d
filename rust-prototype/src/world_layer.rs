@@ -2457,7 +2457,7 @@ mod tests {
         let mut data = actors::Data::source();
         laid.lay_actors(&mut data);
         let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
-        let scripts = crate::field::Scripts::source();
+        let scripts = crate::field::Data::source();
         for tag in 1..=5 {
             assert_eq!(data.table(&scripts, "safari_meadow", tag, &state), Ok(None), "table {tag}");
         }
