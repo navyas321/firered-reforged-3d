@@ -186,7 +186,7 @@ pub(super) fn update(
     field: Res<Field>,
     sound: Res<SoundPlayer>,
     session: Res<Session>,
-    (s, p, rooms, catalog, time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
+    (s, catalog, time): (Res<Simulation>, Res<models::Catalog>, Res<Time>),
     (mut meshes, mut materials, mut exhibit, windows): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
@@ -236,21 +236,6 @@ pub(super) fn update(
                 None => heal_scene::machine(map, nurse.at),
             };
             if let Some(machine) = machine {
-                let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
-                let art = built.as_ref().and_then(|(look, _)| look.pieces.get("healing machine"));
-                // A built Center with no machine piece (its nurse's counter stands on the machine's cells) rests the balls on the piece
-                // that stands there, at its own measured top and in its own frame: never on the floor under it.
-                let under = built.as_ref().and_then(|(look, plan)| {
-                    let piece = heal_scene::piece_under(plan, &machine)?;
-                    Some((look.pieces.get(&piece.kind).filter(|a| a.scene.is_some())?, Machine { rect: piece.rect, front: piece.front }))
-                });
-                let (art, surface) = match (art, &under) {
-                    (Some(a), _) => (Some(a), machine.clone()),
-                    (None, Some((a, piece))) => (Some(*a), piece.clone()),
-                    (None, None) => (None, machine.clone()),
-                };
-                let drawn = art.map(|a| if under.is_some() { a.rest.unwrap_or(a.size.y + a.bottom) } else { a.size.y });
-                let tops = art.and_then(|a| a.tops.as_ref());
                 let keys = ball_models(&team, &|k| catalog.has(k));
                 let timeline = Timeline::new(team.len());
                 let spots = match &said {
@@ -261,9 +246,9 @@ pub(super) fn update(
                 // highest point only where its surface is not known (an import from before).
                 let levels = match &said {
                     Some(h) => h.balls.iter().take(spots.len()).map(|b| b[1] - LIFT).collect(),
-                    None => heal_scene::heights(&surface, tops, &spots, drawn.unwrap_or(FLAT_TOP)),
+                    None => heal_scene::heights(&machine, None, &spots, FLAT_TOP),
                 };
-                let top = if levels.is_empty() { drawn.unwrap_or(FLAT_TOP) } else { levels.iter().sum::<f32>() / levels.len() as f32 };
+                let top = if levels.is_empty() { FLAT_TOP } else { levels.iter().sum::<f32>() / levels.len() as f32 };
                 heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let [cx, cz] = machine.rect.centre();
                 let [w, d] = machine.rect.size();
@@ -302,7 +287,7 @@ pub(super) fn update(
                     }
                 }
                 let pad_material = glow_material(&mut materials);
-                let (tilt, pad_at) = pad_lie(&surface, tops, top);
+                let (tilt, pad_at) = pad_lie(&machine, None, top);
                 let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, pad_at + 0.006, cz).with_rotation(tilt).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
                 let light = c
                     .spawn((
@@ -312,7 +297,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, close: said.is_none() && drawn.is_some(), top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, close: false, top, spots, balls, pad, pad_material, light });
             }
         }
     }
