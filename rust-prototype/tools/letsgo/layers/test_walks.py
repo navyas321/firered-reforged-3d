@@ -279,3 +279,13 @@ def test_one_who_comes_to_the_player_ends_on_floor_beside_him_in_the_made_room()
     laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
     side = laid.walks[0]["beside"]
     assert (9 + side[0], 5 + side[1]) in walked and side == [0, 1], "the side he comes from"
+
+
+def test_a_row_may_say_where_a_named_cell_lies_on_the_zone():
+    """BILL steps out of a machine: a script names FireRed's door cell, and Let's Go's door lies elsewhere in the made cottage."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)}, "spots": []}
+    found = walks.Found([], [(3, 3), (5, 3)])
+    assert walks.lay(found, fr, zone, plan).named == [[3, 3, 1, 1], [5, 3, 3, 1]]
+    assert walks.lay(found, fr, zone, plan, rows=[{"named": [3, 3], "to": [6, 4]}]).named == [[3, 3, 6, 4], [5, 3, 3, 1]]
