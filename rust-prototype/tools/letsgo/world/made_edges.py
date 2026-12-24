@@ -126,7 +126,7 @@ def clipped(model, faces, axes, bounds):
     return out
 
 
-def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
+def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=None, upright=False):
     """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
     fullest first: [(the model with only that length, cut at its ends, its `height` above its lowest y; (middle x, lowest y, line z) in cells)].
     A cliff is taken over its whole height; a room's wall (`foot` given) over `tall`. Fullest: a face in the most of its half cells,
@@ -158,15 +158,44 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
         top = level + tall if foot is not None else math.inf
         mine = [f for f in faces if max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6
                 and level - 0.25 <= f[3][1] < top and abs(f[3][2] - z_at) <= REACH]
-        if foot is None:      # a cliff leans: it is stood by the line of its top, so all of it lies in front of the face it dresses
+        if high is not None:      # one course: the faces from its own foot to `high` above it, nothing of a course over it
+            level = min(p[1] for f in mine if f[5] == 'south' for p in f[6])
+            mine = [f for f in mine if min(p[1] for p in f[6]) >= level - 0.02 and max(p[1] for p in f[6]) <= level + high + 0.02]
+            if not mine:
+                continue
+        if upright:      # a wall that stands: by the line of its own faces
+            corners = [p[2] for f in mine if f[5] == 'south' for p in f[6]]
+            z_at = sum(corners) / len(corners)
+        elif foot is None:      # a cliff leans: it is stood by the line of its top, so all of it lies in front of the face it dresses
             corners = [p for f in mine if f[5] == 'south' for p in f[6]]
-            high = max(p[1] for p in corners)
-            crest = [p[2] for p in corners if p[1] >= high - 0.05]
+            top_ = max(p[1] for p in corners)
+            crest = [p[2] for p in corners if p[1] >= top_ - 0.05]
             z_at = sum(crest) / len(crest)
         cut = clipped(model, mine, (0, 1), ((0, x0, True), (0, x0 + length, False)) + (((1, top, False),) if foot is not None else ()))
         cut['height'] = round(cut['height'] - level, 3)
         out.append((cut, (x0 + length / 2, level, round(z_at, 3))))
     return out
+
+
+def course(model, placed, name, length, count, high):
+    """straights() of one course of the cliff `name` and its `edge_` layer: the faces from a level to `high` above it, stood by the top line."""
+    return [(bare_of_flats(cut, placed, at[1], high), at) for cut, at in straights(model, placed, (name, 'edge_' + name), length, count, high=high)]
+
+
+def bare_of_flats(cut, placed, level, high):
+    """`cut` (a course from `level`, `high` cells) without the faces lying flat at its foot or its top (the donor's ground under and on the
+    cliff, painted with the cliff's own material): stacked, on a step or at a corner they stood out as shelves and blades, and the made
+    ground is the top."""
+    keep = [f for f in faced(cut, placed, '') if max(p[1] for p in f[6]) > level + 0.02 and min(p[1] for p in f[6]) < level + high - 0.02]
+    out = only(cut, keep)
+    if 'height' in cut:
+        out['height'] = cut['height']
+    return out
+
+
+def upright(model, placed, name, length, count, high):
+    """As course(), for a wall that stands upright (the foot of a cliff in water): stood by the line of its own faces."""
+    return straights(model, placed, (name, 'edge_' + name), length, count, high=high, upright=True)
 
 
 def straight(model, placed, prefix, length, tall=1.2):

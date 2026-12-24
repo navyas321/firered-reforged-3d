@@ -73,7 +73,7 @@ def shapes(zone, cells, lies=None):
     rows, heights = zone['cells'], zone.get('heights')
     ox, oz = zone.get('origin', (0, 0))
     inside = lambda x, z: 0 <= z < len(rows) and 0 <= x < len(rows[z])
-    land = lambda x, z: inside(x, z) and rows[z][x] != '~'
+    land = lambda x, z: inside(x, z) and rows[z][x] != '~' and (x, z) not in cells      # a hot spring's cells are floor under water
     height = lambda x, z: heights[z][x] / 100 if heights else 0.0
     sheet, band, lies = [], [], lies or levels(zone)
     for x, z in sorted(cells, key=lambda c: (c[1], c[0])):

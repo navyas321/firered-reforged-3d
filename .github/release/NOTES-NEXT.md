@@ -40,6 +40,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - A move's target is seen past a big Pokémon that uses it.
 - Rooms, caves and battles are seen from Let's Go's camera, and a room's camera keeps its distance.
 - Rocks, walls and trees no longer glow at their edges in caves and at night.
+- Pitched roofs and the faces of trees take Let's Go's own light.
 - The sea's white band slides along the shore and no longer climbs the rocks.
 - Ship decks and the island harbours stand under the sky.
 - The three POKé BALLS on Professor Oak's table are their proper size.
@@ -55,8 +56,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Paths meet the lawn as in Let's Go, without a pale stripe along them.
 - Celadon Gym has no brown box among its hedges.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
-- The Trainer Tower's lobby is made on every install.
-- A person the story swaps in no longer shows another person's name above their words.
+- Cliffs on the Sevii Islands and in the Safari Zone are the sides of steps, with stone stairs up them, no longer rows of square blocks.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
 - The Ember Spa has its water.
 - Victory Road's torches burn in flames, not in stacks of orange squares.

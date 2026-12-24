@@ -1,0 +1,186 @@
+"""The people and things this game adds to FireRed's places (own-scenes.json) stand on their zone's floor. The layers name FireRed's own
+events only, so the game laid ours by the nearest of those, wherever that fell: in a wall, in furniture, outside the floor. Run last,
+over the written layers: each of ours gets a cell the player can walk up to, the nearest to where the game would have put it."""
+import collections
+import json
+import os
+import re
+
+import anchors
+
+STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "own-scenes.json")
+TOGETHER = (("MEW_TRUCK", "MEW_SWITCH"), ("GF_REMAKER",))
+DESK = "OBJ_EVENT_GFX_REMAKER_DESK"
+PUSHED = "OwnScene_MewTruck"  # one thing in several parts: their cells keep FireRed's offsets
+
+
+def plan_cell(known, at):
+    """As world_layer.rs plan_cell."""
+    if not known:
+        return None
+    fr, to = min(known, key=lambda p: abs(p[0][0] - at[0]) + abs(p[0][1] - at[1]))
+    return (to[0] + at[0] - fr[0], to[1] + at[1] - fr[1])
+
+
+def known_of(place, layer):
+    cells = layer.get("cells", {})
+    known = [(tuple(n["at"]), tuple(cells["npc:%d" % n["local_id"]])) for n in place.get("npcs", []) if "npc:%d" % n["local_id"] in cells]
+    for ident in sorted(cells):
+        m = re.match(r"\w+:(\d+),(\d+)$", ident)
+        if m:
+            known.append(((int(m[1]), int(m[2])), tuple(cells[ident])))
+    return known + [((n[0], n[1]), (n[2], n[3])) for n in layer.get("named", [])]
+
+
+def _flood(floor, sources):
+    seen, todo = set(), [c for c in sources if c in floor]
+    seen.update(todo)
+    while todo:
+        x, z = todo.pop()
+        for dx, dz in STEPS:
+            n = (x + dx, z + dz)
+            if n in floor and n not in seen:
+                seen.add(n)
+                todo.append(n)
+    return seen
+
+
+def _parts(floor):
+    """How many separate grounds `floor` is."""
+    left, parts = set(floor), 0
+    while left:
+        left -= _flood(left, [next(iter(left))])
+        parts += 1
+    return parts
+
+
+def _ground(layer, zone, arrivals):
+    """(the floor one walks, what of it is walked to from a way into the zone, the cells something already stands on)."""
+    rows = zone["cells"]
+    walk = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c == "."}
+    walk |= {tuple(c) for key in ("open", "land") for c in layer.get(key, [])}
+    walk -= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    doors = {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
+    seeds = set(arrivals.get(layer["zone"], ())) | {(c[0] + dx, c[1] + dy) for c in doors for dx, dy in STEPS}
+    if zone.get("joins"):
+        wide = max(len(row) for row in rows)
+        seeds |= {c for c in walk if c[0] in (0, wide - 1) or c[1] in (0, len(rows) - 1)}
+    taken = {tuple(v) for v in layer.get("cells", {}).values()} | doors | set(arrivals.get(layer["zone"], ()))
+    taken |= {tuple(c) for t in layer.get("triggers", []) for c in t["cells"]}
+    taken |= {tuple(c) for c in layer.get("trees", [])} | {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    # as FireRed's own (anchors.off_furniture): nobody in the furniture, a seat is for one who sits
+    under = anchors.furnished(zone.get("furniture", [])) | {tuple(s["cell"]) for s in zone.get("spots", []) if str(s.get("pose", "")).startswith("chair")}
+    return walk, _flood(walk, seeds or walk), taken | under
+
+
+def _open(ours, seen):
+    """Each of ours keeps a free cell beside it: a later one never boxes an earlier one in."""
+    free = seen - ours
+    return all(any((x + dx, y + dy) in free for dx, dy in STEPS) for x, y in ours if (x, y) in seen)
+
+
+def _fits(cells, seen, taken, stood):
+    """Every part on free floor one walks to, a free cell beside one of them, and nothing shut off behind them."""
+    if any(c not in seen or c in taken or c in stood for c in cells):
+        return False
+    mine = set(cells)
+    beside = {(c[0] + dx, c[1] + dy) for c in mine for dx, dy in STEPS} & (seen - mine - stood)
+    if not beside:
+        return False
+    return _open(mine | stood, seen) and _parts(seen - mine - stood) <= _parts(seen - stood)
+
+
+def _at_desk(cells, on, desk, seen, used):
+    free = seen - used
+    mine = set(cells)
+    if any(c not in (desk if d else free) for c, d in zip(cells, on)):
+        return False
+    return any((c[0] + dx, c[1] + dy) in free - mine for c, d in zip(cells, on) if d for dx, dy in STEPS) and _parts(free - mine) <= _parts(free)
+
+
+def lay_place(people, place, layer, zone, arrivals):
+    """Writes `layer`'s cells for `people` (rows of own-scenes.json on this place). -> {local id: cell} of those it could not stand."""
+    known = known_of(place, layer)
+    walk, seen, taken = _ground(layer, zone, arrivals)
+    stood, left, groups = set(), {}, collections.defaultdict(list)
+    for p in people:
+        key = next((names for names in TOGETHER if p["id"].startswith(names)), None)
+        groups[key or p["id"]].append(p)
+    for group in groups.values():
+        first = group[0]
+        start = plan_cell(known, tuple(first["at"])) or min(seen or {(0, 0)})
+        off = [(p["at"][0] - first["at"][0], p["at"][1] - first["at"][1]) for p in group]
+        # our own desk is a desk of the zone's own: its parts on the desk, the one who sits at it on the floor beside, as in FireRed
+        desk = {tuple(c) for f in zone.get("furniture", []) if "desk" in f["name"] for c in f["cells"]} - {tuple(v) for v in layer.get("cells", {}).values()} - stood
+        on = [p["kind"] == DESK for p in group]
+        if any(on):
+            fits = lambda b: _at_desk([(b[0] + dx, b[1] + dz) for dx, dz in off], on, desk, seen, taken | stood)
+        else:
+            # one STRENGTH pushes east (the dock's truck) has free floor behind it, where RED stands to push
+            behind = [(-1, 0)] if first["script"] == PUSHED else []
+            fits = lambda b: (all((b[0] + dx, b[1] + dz) in seen - taken - stood for dx, dz in behind)
+                              and _fits(list({(b[0] + dx, b[1] + dz) for dx, dz in off}), seen, taken, stood))
+        everywhere = seen | desk | {(x - dx, z - dz) for x, z in desk for dx, dz in off}
+        base = next((b for b in sorted(everywhere, key=lambda c: (abs(c[0] - start[0]) + abs(c[1] - start[1]), c[1], c[0])) if fits(b)), None)
+        for p, (dx, dz) in zip(group, off):
+            if base is None:
+                left[p["local_id"]] = start  # keeps the game's own guess
+                continue
+            layer.setdefault("cells", {})["npc:%d" % p["local_id"]] = [base[0] + dx, base[1] + dz]
+            stood.add((base[0] + dx, base[1] + dz))
+    return left
+
+
+def halves(people, place, laid):
+    """A place laid on several zones: each of ours goes to the one whose own events are nearest it in FireRed."""
+    known = [known_of(place, layer) for _, layer in laid]
+    out = collections.defaultdict(list)
+    for p in people:
+        lead = next((q for names in TOGETHER if p["id"].startswith(names) for q in people if q["id"].startswith(names)), p)
+        far = lambda i: min((abs(fr[0] - lead["at"][0]) + abs(fr[1] - lead["at"][1]) for fr, _ in known[i]), default=1 << 30)
+        out[min(range(len(laid)), key=far)].append(p)
+    return [(laid[i], mine) for i, mine in sorted(out.items())]
+
+
+def lay(world, maps, table=TABLE):
+    """-> report lines."""
+    if not os.path.exists(table):
+        return []
+    with open(table, encoding="utf-8") as f:
+        ours = collections.defaultdict(list)
+        for p in json.load(f)["people"]:
+            if p.get("built", True):
+                ours[p["map"]].append(p)
+
+    def read(folder):
+        out = {}
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".json"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    out[name] = json.load(f)
+        return out
+
+    zones = {z["zone"]: z for z in read(os.path.join(world, "zones")).values()}
+    files = read(os.path.join(world, "layers"))
+    arrivals = collections.defaultdict(set)
+    for z in zones.values():
+        for d in z.get("doors", []):
+            if d.get("arrive") and d.get("to"):
+                arrivals[d["to"]].add(tuple(d["arrive"]))
+    by_place = collections.defaultdict(list)
+    for name, data in files.items():
+        for layer in [data] + data.get("also", []):
+            by_place[layer["firered"]].append((name, layer))
+    report, touched = [], set()
+    for place_id, people in sorted(ours.items()):
+        if place_id not in maps or place_id not in by_place:
+            continue
+        for (name, layer), mine in halves(people, maps[place_id], by_place[place_id]):
+            left = lay_place(mine, maps[place_id], layer, zones[layer["zone"]], arrivals)
+            touched.add(name)
+            report += ["own people: %s: %d has no floor to stand on" % (place_id, i) for i in sorted(left)]
+    for name in touched:
+        with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(files[name], f, separators=(",", ":"))
+    return report
