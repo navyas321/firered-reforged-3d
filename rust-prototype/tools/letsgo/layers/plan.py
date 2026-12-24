@@ -16,6 +16,7 @@ import centre
 import doors
 import floors
 import gates
+import ledges
 import checks
 import lines
 import meadow
@@ -48,6 +49,7 @@ class Place(NamedTuple):
     land: list = []  # FireRed land with something on it, where Let's Go has sea: [[x, z]]
     currents: list = []  # FireRed's currents and waterfall on the zone's water: [[x, z, way]]
     currents_stopped: list = []  # those its current_stopped layout keeps
+    ledges: list = []  # the one-way ledges a zone's rows ask of the maker: [{"cell", "way"}]
     off: dict = {}  # keepers drawn off their cell's middle, where Let's Go's own stands: {event: [dx, dz]}
 
 
@@ -383,6 +385,10 @@ def run(folder, firered, rows=alias.ROWS, field=None):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data[zone] = json.load(f)
+    asked = {zone: [{"cell": r["ledge"], "way": r["way"]} for r in file["rows"] if "ledge" in r] for zone, file in table.files.items()}
+    for zone in data:
+        if asked[zone]:
+            data[zone]["cells"] = ledges.marked(data[zone]["cells"], asked[zone])
     places, not_made, no_way = {}, [], []
     place_of = {zone_id: file["firered"] for zone_id, file in table.files.items()}
     for name, zone_ids in table.zones_of.items():
@@ -397,7 +403,7 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             key = name if len(zone_ids) == 1 else name + "@" + zone_id
             got = opened_where_needed(key, cut[zone_id], table, zone_id, data, firered, field)
             if isinstance(got, Place):
-                places[key] = got
+                places[key] = got._replace(ledges=asked[zone_id])
             else:
                 (not_made if got[0] == "not made" else no_way).append(got[1])
     for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):
@@ -434,6 +440,8 @@ def write(got, folder):
             made["currents"] = p.currents
         if p.currents_stopped:
             made["currents_stopped"] = p.currents_stopped
+        if p.ledges:
+            made["ledges"] = p.ledges
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

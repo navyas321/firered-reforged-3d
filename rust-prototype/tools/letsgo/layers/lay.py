@@ -21,7 +21,7 @@ def lay(world, data, read, rows=alias.ROWS):
         field = json.load(f)
     got = plan.run(world, maps, rows, field)
     plan.write(got, world)
-    left = close.lay(world, maps)
+    left = close.lay(world, maps, field)
     return "\n".join([plan.report(got)] + left)
 
 
