@@ -798,3 +798,27 @@ def test_a_lets_go_emitters_channels_and_joins_go_with_it_once_switched_on(monke
     assert '_AlphaTexture0Channel' not in lg_particles.emitter('made', b)['said']
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel',)))
     assert 'picture channel' in lg_particles.emitter('made', block(bytes_=[(0x903, 9)]))['unread']
+
+
+def test_a_lets_go_trails_alpha_runs_from_its_parts_head_to_its_tail(monkeypatch):
+    """D-1668: a trail part's two numbers after its history and divide count are the strip's alpha at its head and at its tail."""
+    plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
+    for tag, size, at, head in ((b'EP02', 44, 0x14, 0x1c), (b'EP03', 132, 0x18, 0x20)):
+        body = bytearray(size)
+        struct.pack_into('<f', body, at, 10.0)
+        struct.pack_into('<2f', body, head, 1.0, 0.0)
+        monkeypatch.setattr(lg_particles, 'ON', frozenset())
+        assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0]]
+        monkeypatch.setattr(lg_particles, 'ON', frozenset(('trail',)))
+        assert lg_particles.read(with_part(plain, tag, body))[0]['trail']['alpha'] == [[0.0, 1.0], [1.0, 0.0]], tag
+
+
+def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
+    e = lg_particles.emitter('made', block(bytes_=[(0x8aa, 6)]))
+    assert 'stand 6' in e['unread'] and 'draw' not in e
+    assert 'unread' not in lg_particles.emitter('made', block(bytes_=[(0x8aa, 2)]))
+    own = block(bytes_=[(0x8aa, 3)])
+    assert 'draw' not in lg_particles.emitter('made', own) and 'stand 3' in lg_particles.emitter('made', own)['unread']
+    monkeypatch.setattr(lg_particles, 'ON', frozenset(('own',)))
+    on = lg_particles.emitter('made', own)
+    assert on['draw'] == 'own' and 'unread' not in on

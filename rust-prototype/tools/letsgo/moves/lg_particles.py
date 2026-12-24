@@ -61,8 +61,9 @@ def said(block):
 
 
 # D-1668: a kind of word is drawn once a look at a move of that kind has been seen right: 'colour', 'picture', 'mix', 'add' (how the two colours
-# meet), 'gain', 'cut', 'erode' (how the alpha is made), 'channel' (which channel of each picture) and 'join' (how the further pictures
-# join the first). Until then the word is read and changes nothing.
+# meet), 'gain', 'cut', 'erode' (how the alpha is made), 'channel' (which channel of each picture), 'join' (how the further pictures
+# join the first), 'trail' (the strip's alpha at its ends) and 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part
+# first). Until then the word is read and changes nothing.
 ON = frozenset()
 
 
@@ -99,9 +100,10 @@ def _motion(block):
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
     size = _three(block, 0x9c0)
-    if block[0x8aa] in STANDS and (STANDS[block[0x8aa]] != 'stretched' or size[1] > size[0]):
+    stands = {**STANDS, **({3: 'own'} if 'own' in ON else {})}
+    if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
-        e['draw'] = STANDS[block[0x8aa]]
+        e['draw'] = stands[block[0x8aa]]
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
@@ -158,6 +160,8 @@ def emitter(name, block):
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
     unread = set()
+    if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON):
+        unread.add('stand %d' % block[0x8aa])      # only said: the card faces the eye
     words = said(block)
     bd_particles.words(e, switched(words), unread)
     kept = baked(words)
@@ -183,6 +187,8 @@ TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
 # The plugin parts that are taken for trails, and where each says how many frames its trail holds (a reading of the parts'
 # values over the game's files)
 TRAILS = {'EP02': 0x14, 'EP03': 0x18}
+# Where each says the strip's alpha at its head, then at its tail: the two numbers after the history and the divide count (a reading)
+TRAIL_ENDS = {'EP02': 0x1c, 'EP03': 0x20}
 
 
 def trail(e, tag, body):
@@ -193,6 +199,9 @@ def trail(e, tag, body):
     if frames:
         e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
                       'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+        if 'trail' in ON and len(body) >= TRAIL_ENDS[tag] + 8:
+            head, tail = (round(v, 4) for v in struct.unpack_from('<2f', body, TRAIL_ENDS[tag]))
+            e['trail']['alpha'] = [[0.0, head], [1.0, tail]]
         e['trail_part'] = tag
 
 

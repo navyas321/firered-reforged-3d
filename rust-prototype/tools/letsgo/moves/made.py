@@ -374,7 +374,11 @@ def square_ends(files, out_dir):
             if e.get('blend') == 'add':                         # added light: black shows nothing
                 alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
             width, height = alpha.size
-            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            # the picture's left end lies at the strip's head and its right end at its tail: an end the strip fades to nothing is not seen
+            keys = e['trail'].get('alpha') or [[0.0, 1.0]]
+            sides = [(0, 0, width, 1), (0, height - 1, width, height)]
+            sides += [(0, 0, 1, height)] if keys[0][1] > 0 else []
+            sides += [(width - 1, 0, width, height)] if keys[-1][1] > 0 else []
             if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
 

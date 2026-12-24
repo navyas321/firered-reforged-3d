@@ -745,3 +745,21 @@ def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
     assert lg_laid(tmp_path / 'three', said, pictures={1: second, 2: third}, first=first)[1][0][3] == 210
     alone = lg_laid(tmp_path / 'alone', {'_AlphaTexture1BlendType': 1}, first=first)
     assert alone[0]['picture']['file'] == 'pictures/p.png'
+
+
+def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
+    """D-1668: the picture's right end lies at the trail's tail; where the file fades the strip to nothing there, a picture solid to that
+    edge ends in nothing seen. A long side still shows."""
+    from PIL import Image
+    (tmp_path / 'made' / 'pictures').mkdir(parents=True)
+    end = Image.new('RGBA', (4, 4), (0, 0, 0, 0))
+    for y in range(1, 3):
+        end.putpixel((3, y), (255, 255, 255, 255))
+    end.save(tmp_path / 'made' / 'pictures' / 'end.png')
+
+    def marked(alpha):
+        files = {'a.ptcl': [{'trail': {'life': 0.5, 'alpha': alpha}, 'blend': 'over', 'picture': {'file': 'made/pictures/end.png'}}]}
+        made.square_ends(files, str(tmp_path))
+        return 'solid_edge' in files['a.ptcl'][0]['trail']
+
+    assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
