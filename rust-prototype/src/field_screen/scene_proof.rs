@@ -209,7 +209,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
-    let line = !talk && state_maker::walks_into_line(spec);
+    let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
     let (facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
@@ -230,13 +230,28 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             break;
         }
     }
+    // The map's entry may have moved the person the talk is with: he is talked to where he stands.
+    if talk {
+        go_to_the_person(&mut app, about);
+    }
     if quiet(&app) && (talk || line) {
+        // A step box whose script says nothing is over within its frame: the step onto it is its start.
+        let (from, boxed) = {
+            let game = &app.world().resource::<Simulation>().game;
+            let ahead = game.position.offset(facing);
+            let state = &app.world().resource::<Session>().state;
+            let data = app.world().resource::<Field>().actor_data.maps.get(&at);
+            (game.position, line && data.is_some_and(|m| !matches!(m.coord_at(ahead, game.elevation, state), Ok(None))))
+        };
         let world = app.world().resource::<Simulation>().world.clone();
         for _ in 0..64 {
             let input = if talk { Input { direction: None, run: false, interact: true } } else { Input { direction: Some(facing), run: false, interact: false } };
             app.world_mut().resource_mut::<Simulation>().game.tick(&world, input);
             run_frame(&mut app, false);
-            if !idle(&app) || app.world().resource::<Simulation>().game.map != at {
+            let game = &app.world().resource::<Simulation>().game;
+            let on_box = boxed && game.position == from.offset(facing) && game.motion.is_none() && game.map == at;
+            started |= on_box;
+            if on_box || !idle(&app) || app.world().resource::<Simulation>().game.map != at {
                 break;
             }
         }
@@ -303,6 +318,28 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let sim = app.world().resource::<Simulation>();
     End::Failed(format!("did not end: {} at {} {},{} waiting on {}", if started { "started" } else { "not started" }, sim.game.map,
         sim.game.position.0, sim.game.position.1, field.waiting_on()))
+}
+
+/// The player is set beside the person a talk's recipe names, facing him, where the map's entry left him.
+fn go_to_the_person(app: &mut App, about: &str) {
+    let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
+    let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.script.clone(), a.at)).collect();
+    let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return };
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    let (from, facing) = (sim.game.position, sim.game.facing);
+    // (in front of him, or across a counter)
+    if from.offset(facing) == there || from.offset(facing).offset(facing) == there {
+        return;
+    }
+    let map = sim.world.map(&sim.game.map);
+    let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
+    let found = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).find(|(c, _)| free(*c));
+    if let Some((near, d)) = found {
+        let elevation = map.elevation(near);
+        (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
+        let free = firered_native_prototype::free::Controller::new(&sim.game);
+        sim.free = free;
+    }
 }
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.

@@ -929,7 +929,8 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         // On a made world FireRed's cell is the made world's own.
         let cell = Cell(place.cell[0], place.cell[1]);
         let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1])));
-        if !map.terrain_walkable(cell) {
+        // (a talk's recipe may name the thing talked to: `beside` stands the player next to it)
+        if !map.terrain_walkable(cell) && !recipe.about.contains(" (press A)") {
             return Err(format!("{} {cell:?} is not a cell to stand on", place.map));
         }
         game.map = place.map.clone();
@@ -1027,6 +1028,17 @@ fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
     }
 }
 
+/// The recipe's place is the thing talked to (a notebook on its table): the player stands on a free cell beside it, facing it.
+fn beside_the_thing(game: &mut Game, world: &World) -> bool {
+    let map = world.map(&game.map);
+    let thing = game.position;
+    let found = [game.facing, Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(thing.0 - d.0, thing.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
+    found.is_some_and(|(at, facing)| {
+        (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+        true
+    })
+}
+
 /// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
 /// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
 pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
@@ -1039,6 +1051,9 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
     beside(&recipe.about, &mut session, &mut made, world);
+    if recipe.place.is_some() && !world.map(&made.map).terrain_walkable(made.position) && !beside_the_thing(&mut made, world) {
+        return Err(format!("{} {:?} is not a cell to stand on", made.map, made.position));
+    }
     if recipe.wild.as_ref().is_some_and(|w| w.surfing) {
         let lead = session.state.party.first().ok_or("a wild battle on the water needs a party")?;
         made.surf = Some(firered_native_prototype::surf::Surfer { species: lead.species, slot: 0, pid: lead.personality });
