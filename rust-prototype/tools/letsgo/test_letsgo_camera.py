@@ -16,3 +16,21 @@ def test_a_particle_tracks_place_and_size_are_read_in_metres():
 
     data = struct.pack('<4I', 0, 0, 0, 1353) + record(136, 136, 41, 0xd, 497.81, 0, 216.03, 0) + record(714, 714, 47, 0xf, 3, 3, 3, 0)
     assert trade.places(data) == {41: [(136, 'at', [4.9781, 0.0, 2.1603])], 47: [(714, 'scale', [3.0, 3.0, 3.0])]}
+
+
+def test_a_scenes_effects_clips_and_cues_come_with_their_frames_and_places():
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    data = (struct.pack('<4I', 0, 0, 0, 1353)
+            + head(136, 599, 41, 0x1d) + text('data:/bin/demo/res/effect/x/particle/ev0330_Machine_L.ptcl')
+            + head(136, 136, 41, 0xd) + struct.pack('<4f', 497.81, 0, 216.03, 0)
+            + head(834, 834, 5, 7) + text('data:/bin/demo/res/x/ev0330_pm0033.gfbanmcfg')
+            + head(162, 162, 30, 2) + text('Play_EV_cue03'))
+    assert trade.scene(data) == {
+        'effects': [{'name': 'ev0330_Machine_L.ptcl', 'start': 136, 'end': 599, 'at': [4.9781, 0.0, 2.1603], 'scale': [1.0, 1.0, 1.0]}],
+        'clips': [{'name': 'ev0330_pm0033.gfbanmcfg', 'start': 834, 'track': 5}],
+        'cues': [(162, 'Play_EV_cue03')]}
