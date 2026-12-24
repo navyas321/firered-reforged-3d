@@ -1372,6 +1372,8 @@ pub(super) struct Player {
     pub slide: [Vec3; 4],
     /// Each side's Pokemon is walking in (its walking clip plays): the player's own follower coming up to its place.
     pub walking: [bool; 4],
+    /// Each side's Pokemon is running to its place (the intro film's two as they slide in).
+    pub running: [bool; 4],
     /// The SILPH SCOPE has unveiled the GHOST of this battle: its box and its picture are the Pokemon's own.
     pub unveiled: bool,
     /// What the foe's box shows once the GHOST is unveiled (kept from `snap` while the box shows the GHOST).
