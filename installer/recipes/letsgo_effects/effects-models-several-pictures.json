@@ -1,0 +1,7 @@
+{
+  "id": "effects-models-several-pictures",
+  "areas": "all",
+  "changes": "A move's model that lays several pictures takes them as its shape, so IRON TAIL's crack and BRICK BREAK's flames are drawn",
+  "gains": "IRON TAIL's and BRICK BREAK's missing pieces",
+  "at": "2.1.1"
+}
