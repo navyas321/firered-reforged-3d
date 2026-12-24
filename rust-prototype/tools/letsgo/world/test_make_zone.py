@@ -1326,6 +1326,24 @@ def test_an_emission_object_that_glows_nowhere_is_shaded_as_an_object(tmp_path, 
     assert (lg['tex'][3] >= 0) is shaded
 
 
+def test_a_black_picture_of_soft_alpha_laid_over_a_room_is_a_shade_and_is_blended(tmp_path):
+    """Viridian Gym at Giovanni, the player cut off at the legs: the gym's gradient of darkness was cut at half its alpha, a black block."""
+    from PIL import Image
+    colours = {}
+    model = dict(textures=['dark'], materials=[dict(name='ShaderfxShader27', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={'BlendMode': 5}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='ShaderfxShader27', shader='FieldObjectShader', switches={}, values={'BlendMode': 5}, colors=colours, render={},
+                     maps=[dict(slot='Texture01', picture='dark', sampler={})])]
+    tex = folder(tmp_path / 'tex', dark=(0, 0, 0, 255))
+    im = Image.new('RGBA', (4, 4), (0, 0, 0, 255))
+    for x in range(4):
+        im.putpixel((x, 0), (0, 0, 0, 0))
+        im.putpixel((x, 1), (0, 0, 0, 90))
+    im.save(os.path.join(tex, 'dark.png'))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    assert j['materials'][0]['alphaMode'] == 'BLEND'
+
+
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
     def said_of(switches):
         colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}
