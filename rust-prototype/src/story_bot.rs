@@ -585,3 +585,25 @@ mod tests {
         assert_eq!(crate::flat_check::captures_in(&list, file), 2, "the second capture of the name is one more row");
     }
 }
+
+/// The way of the next step from `at` to `to`, across first; None once there.
+fn toward(_at: firered_native_prototype::Cell, _to: firered_native_prototype::Cell) -> Option<&'static str> {
+    None
+}
+
+#[cfg(test)]
+mod walkto_tests {
+    use super::toward;
+    use firered_native_prototype::Cell;
+
+    /// A leg that names its end cell steers back after a step too many (a slow frame moves two cells on one key).
+    #[test]
+    fn a_walk_to_a_cell_steers_back_after_a_step_too_many() {
+        let to = Cell(15, 18);
+        assert_eq!(toward(Cell(13, 18), to), Some("right"));
+        assert_eq!(toward(Cell(17, 18), to), Some("left"));
+        assert_eq!(toward(Cell(15, 20), to), Some("up"));
+        assert_eq!(toward(Cell(15, 17), to), Some("down"));
+        assert_eq!(toward(to, to), None);
+    }
+}
