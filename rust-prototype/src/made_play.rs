@@ -263,6 +263,9 @@ fn node_height(node: u32) -> f32 {
     }
 }
 
+/// A move's soft card thins where it meets the scene, as a field effect's does.
+const MOVES_FADE: bool = true;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     mut c: Commands,
@@ -312,20 +315,30 @@ pub(super) fn draw(
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { HEIGHT_M }
     });
+    // Beside each point the way its node faces (its own forward in the model's file).
+    let mut ways = [[None; 8]; 2];
+    let mut who = 0;
     let points = sides.map(|b| {
         let mut at = [None; 8];
         if let Some((root, _)) = pokemon.iter().find(|(_, ch)| ch.battle_side() == Some(b) && !ch.is_trainer()) {
             for (name, place) in parts.iter_descendants(root).filter_map(|e| bones.get(e).ok()) {
                 if let Some(n) = point_of(name.as_str()) {
                     at[n] = Some(place.translation());
+                    ways[who][n] = Some(place.rotation() * Vec3::Z);
                 }
             }
         }
+        who += 1;
         at
     });
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
-        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten())
+        let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
+        let mut at = anchor_at(layout.battler(sides[who]), sides[who], heights[who], node, points[who].get(node as usize).copied().flatten());
+        if let Some(way) = ways[who].get(node as usize).copied().flatten().filter(|_| ahead) {
+            at.pos = (Vec3::from(at.pos) + way).to_array();
+        }
+        at
     };
     // A camera is placed by the points that hold still: one that rode a head's idle motion would sway.
     let still = |who: usize, node: u32| {
@@ -408,7 +421,7 @@ pub(super) fn draw(
         }
         (s, &m.files)
     });
-    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), false));
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE));
 }
 
 /// What a particle's entity is asked for by the query that moves it again.

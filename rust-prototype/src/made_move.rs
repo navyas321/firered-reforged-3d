@@ -477,6 +477,12 @@ impl Anchor {
     }
 }
 
+/// A point's way: `anchor(who, node | AHEAD)` is a metre ahead of the node, the way the node faces (the point itself
+/// where a model names no way).
+pub const AHEAD: u32 = 0x100;
+/// The game's number for the mouth.
+const MOUTH: u32 = 2;
+
 /// The camera of a move at one step: whom it is placed by, its own place and the place it looks at, and its lens (0: the battle's).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shot {
@@ -1365,6 +1371,8 @@ impl Made {
             };
             // Stopped, it fires no more; what is in the air lives on.
             let last = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map_or(s.to, |p| p.at.min(s.to));
+            let turned = (!lens).then(|| self.turned(s, emitters, frame, &anchor)).flatten();
+            let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
                 if last < s.to && last <= s.at + e.delay {
@@ -1375,6 +1383,35 @@ impl Made {
             out[first..].iter_mut().for_each(|one| one.lens = lens);
         }
         out
+    }
+
+    /// The emitters of a particle file that hangs on a mouth, their push turned with it: what a file pushes up leaves the
+    /// mouth the way it faces (as the real game shows FLAMETHROWER). None where the file hangs elsewhere or the mouth says no
+    /// way. (The other points are not turned: their own axes are not read.)
+    fn turned(&self, s: &Step, emitters: &[Emitter], frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> Option<Vec<Emitter>> {
+        let place = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= frame).filter(|p| p.node == MOUTH)?;
+        let (at, ahead) = (anchor(place.who, MOUTH), anchor(place.who, MOUTH | AHEAD).pos);
+        let d: [f32; 3] = std::array::from_fn(|i| ahead[i] - at.pos[i]);
+        let long = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if long < 1e-4 {
+            return None;
+        }
+        // In the emitter's own frame (`Anchor::place` turned back).
+        let (sin, cos) = at.yaw.sin_cos();
+        let [x, y, z] = d.map(|v| v / long);
+        let way = [x * cos - z * sin, y, x * sin + z * cos];
+        // The shortest turn from straight up to that way.
+        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let axis = cross([0., 1., 0.], way);
+        let turn = |v: [f32; 3]| {
+            if way[1] < -0.999 {
+                return [v[0], -v[1], -v[2]];
+            }
+            let once = cross(axis, v);
+            let twice = cross(axis, once);
+            std::array::from_fn(|i| v[i] + once[i] + twice[i] / (1. + way[1]))
+        };
+        Some(emitters.iter().map(|e| Emitter { direction: turn(e.direction), ..e.clone() }).collect())
     }
 
     /// How large an emitter is made at a frame (`now`: the frame being drawn).

@@ -61,7 +61,10 @@ def merge(move, records, manifest):
         out = []
         for i, e in enumerate(emitters):
             e = dict(e)
-            slots = told[i]['slots'] if i < len(told) and told[i]['name'] == e['name'] else []
+            named = i < len(told) and told[i]['name'] == e['name']
+            if named and told[i].get('soft'):      # the game fades this card by the scene behind it
+                e['soft'] = told[i]['soft']
+            slots = told[i]['slots'] if named else []
             first = next((s for s in slots if s.get('file')), None)
             if first:
                 # the manifest holds a picture's stem
