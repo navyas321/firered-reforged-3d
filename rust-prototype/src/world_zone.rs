@@ -882,6 +882,13 @@ impl Fog {
     }
 }
 
+/// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
+pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
+    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
+}
+
 /// The zone's fog, None where it says none.
 pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -891,6 +898,21 @@ pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
 #[cfg(test)]
 mod fog_tests {
     use super::*;
+
+    /// The Tower's lower floors have Let's Go's own mist (an effect the zone places): FireRed's fog weather is not drawn over it. A floor
+    /// with none (7F's two candle flames) keeps FireRed's, and clear weather stays clear.
+    #[test]
+    fn a_zone_with_lets_gos_own_mist_draws_no_firered_fog() {
+        let dir = std::env::temp_dir().join(format!("fr3d-own-mist-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("misty.json"), r#"{"effects":[{"name":"ef_env_pokeTower_mist01"}]}"#).unwrap();
+        std::fs::write(dir.join("zones").join("top.json"), r#"{"effects":[{"name":"ef_env_pokeTower_fire01"}],"fog":{"colour":[0.5,0.3,0.7]}}"#).unwrap();
+        assert!(!firered_fog(&dir, "misty", true));
+        assert!(firered_fog(&dir, "top", true));
+        assert!(firered_fog(&dir, "none", true));
+        assert!(!firered_fog(&dir, "top", false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_zone_s_fog_fills_its_box() {
