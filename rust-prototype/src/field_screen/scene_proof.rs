@@ -1,5 +1,8 @@
 //! Every story scene played without the game window: the scene's own start (`--scene`), the field's own path, A on messages, YES to a
 //! question and NO to a nickname, until the field is quiet again or the frame cap. One verdict line a scene. By hand:
+//! A scene that ran is still a fault when a person stepped off the floor or onto somebody, when the people are not seen after it
+//! where the list has them (FR3D_PROOF_SEEN: the scene list's table), or when it changed other flags and story variables than on
+//! FireRed's own maps.
 //! FR3D_PROOF names the scene lists (`;` between them), FR3D_WORLD_ZONES the made world (FireRed's own maps are played beside it,
 //! so a scene that fails on both is told apart; FR3D_PROOF_BOTH=0 turns that off), FR3D_PROOF_ONLY names a file of scene ids.
 //! No way is searched: a scene starts on its cell.
@@ -29,8 +32,8 @@ struct Fact {
 
 #[derive(Debug, PartialEq)]
 enum End {
-    /// The script started, ended, and the field is quiet.
-    Ran,
+    /// The script started, ended, and the field is quiet; what it changed.
+    Ran(Changes),
     /// A precondition failed before the first key.
     NotJudged(String),
     Failed(String),
@@ -47,35 +50,83 @@ enum Verdict {
 /// `firered` is the same scene on FireRed's own maps, where it was played.
 fn verdict(made: &End, firered: Option<&End>) -> Verdict {
     match (made, firered) {
-        (End::Ran, _) => Verdict::Played,
+        (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
+        (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
-        (End::Failed(_), Some(End::Ran) | None) => Verdict::GameFault,
+        (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
     }
 }
 
 fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
-    let _ = (before, after);
-    Changes::default()
+    let bit = |f: &[u8], n: usize| f[n / 8] & (1 << (n % 8)) != 0;
+    // (the first 0x20 flags are a map's own and are cleared when it loads)
+    let flags = (0x20..before.0.len().min(after.0.len()) * 8).filter(|&n| bit(before.0, n) != bit(after.0, n)).map(|n| (n as u16, bit(after.0, n))).collect();
+    let vars = before.1.iter().zip(after.1).enumerate().filter(|(n, (a, b))| *n >= 0x50 && a != b).map(|(n, (_, b))| (0x4000 + n as u16, *b)).collect();
+    Changes { flags, vars }
 }
 fn differs(made: &Changes, firered: &Changes) -> Option<String> {
-    let _ = (made, firered);
-    None
+    let flag = made.flags.keys().chain(firered.flags.keys()).find(|k| made.flags.get(k) != firered.flags.get(k));
+    if let Some(k) = flag {
+        return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made.flags.get(k), firered.flags.get(k)));
+    }
+    let var = made.vars.keys().chain(firered.vars.keys()).find(|k| made.vars.get(k) != firered.vars.get(k));
+    var.map(|k| format!("var 0x{k:04x} made {:?} firered {:?}", made.vars.get(k), firered.vars.get(k)))
 }
 /// The `seen after` column of the scene list, by scene id.
 fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
-    let _ = table;
-    Default::default()
+    let cells = |text: &str| -> Vec<Cell> {
+        text.split('[').skip(1).filter_map(|t| {
+            let (x, y) = t.split_once(']')?.0.split_once(',')?;
+            Some(Cell(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        }).collect()
+    };
+    let mut out = std::collections::HashMap::new();
+    for row in table.lines().filter(|l| l.starts_with('|')) {
+        let columns: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+        let [id, _, _, _, seen] = columns[..] else { continue };
+        let mut facts: Vec<Fact> = Vec::new();
+        for part in seen.split(';').map(str::trim) {
+            let Some((name, place)) = part.split_once(" to ") else { continue };
+            let who = match name.strip_prefix("person ") {
+                Some(n) => match n.parse() { Ok(n) => Some(n), Err(_) => continue },
+                None if name == "player" => None,
+                None => continue,
+            };
+            let (found, beside) = (cells(place), place.starts_with("beside the player"));
+            if found.is_empty() && !beside {
+                continue;
+            }
+            // Somebody moved more than once, or by one branch or another: any of those cells.
+            match facts.iter_mut().find(|f| f.who == who) {
+                Some(f) => {
+                    f.cells.extend(found);
+                    f.beside |= beside;
+                }
+                None => facts.push(Fact { who, cells: found, beside }),
+            }
+        }
+        if !facts.is_empty() {
+            out.insert(id.to_owned(), facts);
+        }
+    }
+    out
 }
-/// The first of `facts` that does not hold where the people and the player stand.
+/// The first of `facts` that does not hold where the people and the player stand. A person who has left is not asked about.
 fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String> {
-    let _ = (facts, people, player);
-    None
+    facts.iter().find_map(|f| {
+        let (name, at) = match f.who {
+            Some(n) => (format!("person {n}"), people.iter().find(|p| p.0 == n)?.1),
+            None => ("the player".to_owned(), player),
+        };
+        let beside = f.beside && f.who.is_some() && (at.0 - player.0).abs() + (at.1 - player.1).abs() == 1;
+        (!f.cells.contains(&at) && !beside).then(|| format!("{name} is at {},{}, not where the list has them", at.0, at.1))
+    })
 }
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
-    let _ = (who, to, floor, others);
-    None
+    let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
+    Some(format!("person {who} stepped onto {why} at {},{}", to.0, to.1))
 }
 
 struct Ground {
@@ -107,7 +158,7 @@ fn said(app: &App) -> Option<&str> {
 }
 
 /// The start of `spec` played to its end on `on`. `about` is the recipe's own line.
-fn play(spec: &str, about: &str, on: &Ground) -> End {
+fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut game = Game::new_game(&on.world, &on.intro);
     let session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
         Ok(session) => session,
@@ -131,6 +182,14 @@ fn play(spec: &str, about: &str, on: &Ground) -> End {
         sim.world = on.world.clone();
         sim.game = game;
     }
+    let events = |app: &App| {
+        let e = &app.world().resource::<Session>().state.events;
+        (e.flags.clone(), e.vars.clone())
+    };
+    let before = events(&app);
+    let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
+    let mut on_map = String::new();
+    let mut stepped = None;
     let mut started = false;
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
     for n in 0..6000u32 {
@@ -154,6 +213,21 @@ fn play(spec: &str, about: &str, on: &Ground) -> End {
     }
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
+        {
+            let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+            if on_map != sim.game.map {
+                stood.clear();
+                on_map = sim.game.map.clone();
+            }
+            let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            for &(id, at) in &here {
+                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() {
+                    let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                    let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
+                    stepped = bad_step(id, at, floor, &others);
+                }
+            }
+        }
         if battle_on(&app) {
             // The battle is not what is proven here: the player wins it.
             end_battle(&mut app, 0);
@@ -172,7 +246,15 @@ fn play(spec: &str, about: &str, on: &Ground) -> End {
             app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction: None, run: false, interact: false });
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
-            return if started { End::Ran } else { End::Failed("nothing started".into()) };
+            if !started {
+                return End::Failed("nothing started".into());
+            }
+            let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
+            let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            return match stepped.take().or_else(|| unseen(facts, &people, sim.game.position)) {
+                Some(why) => End::Failed(why),
+                None => End::Ran(changes((&before.0, &before.1), (&after.0, &after.1))),
+            };
         }
     }
     let field = app.world().resource::<Field>();
@@ -182,8 +264,8 @@ fn play(spec: &str, about: &str, on: &Ground) -> End {
 }
 
 /// `play`, a panic of the game being that scene's failure and not the run's end.
-fn tried(spec: &str, about: &str, on: &Ground) -> End {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(spec, about, on))).unwrap_or_else(|p| {
+fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(spec, about, facts, on))).unwrap_or_else(|p| {
         let what = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
         End::Failed(format!("the game panicked: {}", what.lines().next().unwrap_or("")))
     })
@@ -197,28 +279,34 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
         Verdict::NotJudged => "NOT JUDGED",
     };
     let why = |end: &End| match end {
-        End::Ran => "ran".to_owned(),
+        End::Ran(_) => "ran".to_owned(),
         End::NotJudged(w) | End::Failed(w) => w.clone(),
     };
     let mut line = format!("PROOF {name} {id}");
-    if *made != End::Ran {
+    if !matches!(made, End::Ran(_)) {
         line += &format!(" | made: {}", why(made));
     }
-    if let Some(f) = firered.filter(|f| **f != End::Ran) {
+    if let Some(f) = firered.filter(|f| !matches!(f, End::Ran(_))) {
         line += &format!(" | firered: {}", why(f));
+    }
+    if let (End::Ran(m), Some(End::Ran(f))) = (made, firered) {
+        if let Some(d) = differs(m, f) {
+            line += &format!(" | {d}");
+        }
     }
     line
 }
 
 /// Every scene of `list` on the two grids: its id and verdict line.
-fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, made: &Ground, firered: Option<&Ground>) -> Vec<(Verdict, String)> {
+fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &std::collections::HashMap<String, Vec<Fact>>, made: &Ground, firered: Option<&Ground>) -> Vec<(Verdict, String)> {
     let text = std::fs::read_to_string(list).unwrap_or_else(|e| panic!("{list}: {e}"));
     let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{list}: {e}"));
     let scenes = value["scenes"].as_object().unwrap_or_else(|| panic!("{list}: no scenes"));
     scenes.iter().filter(|(id, _)| only.is_none_or(|o| o.contains(*id))).map(|(id, recipe)| {
         let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
-        let on_made = tried(&spec, about, made);
-        let beside = firered.filter(|_| on_made != End::Ran).map(|g| tried(&spec, about, g));
+        // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
+        let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
+        let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| tried(&spec, about, &[], g));
         let v = verdict(&on_made, beside.as_ref());
         let said = line(id, v, &on_made, beside.as_ref());
         println!("{said}");
@@ -234,9 +322,10 @@ fn the_story_is_played_scene_by_scene() {
     let made = ground(zones);
     let firered = both.then(|| ground(None));
     let only = std::env::var("FR3D_PROOF_ONLY").ok().map(|f| std::fs::read_to_string(f).unwrap().split_whitespace().map(str::to_owned).collect());
+    let seen = std::env::var("FR3D_PROOF_SEEN").ok().map(|f| seen_after(&std::fs::read_to_string(f).unwrap())).unwrap_or_default();
     let mut counts = [0usize; 4];
     for list in lists.split(';').filter(|l| !l.is_empty()) {
-        for (v, _) in prove(list, only.as_ref(), &made, firered.as_ref()) {
+        for (v, _) in prove(list, only.as_ref(), &seen, &made, firered.as_ref()) {
             counts[v as usize] += 1;
         }
     }
@@ -245,7 +334,7 @@ fn the_story_is_played_scene_by_scene() {
 
 #[test]
 fn a_scene_s_verdict_is_told_from_both_grids() {
-    let (ran, failed, out) = (End::Ran, End::Failed("x".into()), End::NotJudged("y".into()));
+    let (ran, failed, out) = (End::Ran(Changes::default()), End::Failed("x".into()), End::NotJudged("y".into()));
     assert_eq!(verdict(&ran, None), Verdict::Played);
     assert_eq!(verdict(&out, Some(&ran)), Verdict::NotJudged);
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
@@ -265,7 +354,7 @@ fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
     std::fs::write(&list, format!(
         r#"{{"scenes": {{"talk": {{"about": "pallet: FatMan (press A), a test", "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}}},
 "wall": {{"about": "a test", "place": {{"map": "pallet", "cell": [0, 0], "facing": [0, -1]}}}}}}}}"#, beside.0, beside.1)).unwrap();
-    let lines = prove(&list.display().to_string(), None, &on, None);
+    let lines = prove(&list.display().to_string(), None, &Default::default(), &on, None);
     std::fs::remove_file(&list).unwrap();
     let of = |id: &str| lines.iter().find(|(_, l)| l.split(' ').any(|w| w == id)).map(|(v, l)| (*v, l.clone())).unwrap();
     assert_eq!(of("talk").0, Verdict::Played, "{}", of("talk").1);
