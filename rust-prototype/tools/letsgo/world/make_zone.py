@@ -793,6 +793,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         elif mask and (blends(s['name']) or shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
                        and (soft_card(os.path.join(pictures.texdir, first + '.png')) or shade_picture(os.path.join(pictures.texdir, first + '.png')))):
             out['alphaMode'] = 'BLEND'
+            if shader.startswith('FieldObjectShader') and first and shade_picture(os.path.join(pictures.texdir, first + '.png')):
+                lg['shade'] = 1
         elif mask:
             out['alphaMode'] = 'MASK'
             # the game's own height for a cut (letsgo_material: the file's discard value between 0.35 and 0.6)
@@ -903,7 +905,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             soil = soil is True
             lift = gf2glb.SOIL_LIFT / UNITS if soil else 0.0
             out_by = gf2glb.SOIL_LIFT / UNITS if edge else 0.0      # off its own face, along the face's normal (a side's is level)
-            turns = v_from_bottom and not game_turns(j['materials'][material(index, first)])
+            worn_here = j['materials'][material(index, first)]
+            turns = v_from_bottom and not game_turns(worn_here)
+            # A shade over a room is read as its picture is stored (Viridian Gym's darkness stood solid black over the player, where Let's Go
+            # shows him whole): its V is written turned, which the game's own turn takes back.
+            if worn_here.get('extras', {}).get('lg', {}).get('shade'):
+                turns = game_turns(worn_here)
             attributes = dict(POSITION=acc([tuple(pos[v][c] + normals[v][c] * out_by + (lift if c == 1 else 0.0) - off[c] for c in range(3)) for v in order],
                                            3, target=34962, minmax=True),
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
