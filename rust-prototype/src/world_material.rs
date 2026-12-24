@@ -11,6 +11,42 @@ pub(super) fn shadows_off(extras: &str) -> (bool, bool) {
     (v["lg"]["no_cast"].as_u64() == Some(1), v["lg"]["no_receive"].as_u64() == Some(1))
 }
 
+/// Let's Go's ground (kind 1) and cliffs (kind 2) by a material's extras.
+pub(super) fn terrain(extras: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(extras).is_ok_and(|v| matches!(v["lg"]["kind"].as_u64(), Some(1 | 2)))
+}
+
+/// A piece of ground or cliff.
+#[derive(Component)]
+pub(super) struct CaveTerrain;
+
+/// A piece this module stopped from casting in a cave: the only kind it lets cast again.
+#[derive(Component)]
+pub(super) struct CaveNoShadow;
+
+/// A cave's ground and cliffs throw no shadow. Its light comes straight down, so the ground's edge laid a half shadow over every
+/// wall face; Let's Go's own cliffs cast none, and its pictures show walls unshaded (the ground's part is our stand-in). They still
+/// take the shadows of people, Pokemon and objects.
+pub(super) fn cave_shadows(
+    mut c: Commands,
+    indoors: Res<super::daynight_scene::Indoors>,
+    s: Res<super::Simulation>,
+    arrived: Query<(), Added<CaveTerrain>>,
+    pieces: Query<(Entity, Has<NotShadowCaster>, Has<CaveNoShadow>), With<CaveTerrain>>,
+) {
+    if !indoors.is_changed() && arrived.is_empty() {
+        return;
+    }
+    let cave = indoors.0 && !s.world.map(&s.game.map).indoor;
+    for (entity, uncast, ours) in &pieces {
+        if cave && !uncast {
+            c.entity(entity).try_insert((NotShadowCaster, CaveNoShadow));
+        } else if !cave && ours {
+            c.entity(entity).try_remove::<(NotShadowCaster, CaveNoShadow)>();
+        }
+    }
+}
+
 /// Once for each mesh, as it arrives in the world; the field material that takes its glTF material's place leaves these alone.
 pub(super) fn shadows(mut c: Commands, meshes: Query<(Entity, &GltfMaterialExtras), Added<GltfMaterialExtras>>) {
     for (entity, extras) in &meshes {
@@ -20,6 +56,9 @@ pub(super) fn shadows(mut c: Commands, meshes: Query<(Entity, &GltfMaterialExtra
         }
         if receive {
             c.entity(entity).try_insert(NotShadowReceiver);
+        }
+        if terrain(&extras.value) {
+            c.entity(entity).try_insert(CaveTerrain);
         }
     }
 }

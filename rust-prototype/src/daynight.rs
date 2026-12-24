@@ -631,6 +631,15 @@ mod room_light_tests {
     }
 }
 
+/// The share of full light a cave is drawn at: measured on Let's Go's own captures of Mt. Moon 1F and B2F (no file of its gives it).
+pub const CAVE_LEVEL: f32 = 0.3;
+
+/// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's),
+/// and `closed_over` is whether it lies under a roof or under the ground (a cave zone under the open sky is not dimmed).
+pub fn place_level(said: Option<f32>, closed_over: bool) -> f32 {
+    if closed_over && said.is_some_and(|level| level < 1.) { CAVE_LEVEL } else { 1. }
+}
+
 #[cfg(test)]
 mod place_tests {
     #[test]
