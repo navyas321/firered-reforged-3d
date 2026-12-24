@@ -6468,7 +6468,7 @@ pub(super) fn rebuild(
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, None, n.is_doll(), None, shift, m.indoor);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, plan.as_ref().filter(|_| firered_native_prototype::furniture_plan::built(m)), n.is_doll(), None, shift, m.indoor);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
