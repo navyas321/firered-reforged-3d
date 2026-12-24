@@ -216,6 +216,8 @@ To check in the game's code (seat of the game): that a zone with no `models/<zon
 - A fall is no shore: each pool takes its level from its land, and the fall is one slope of water from the upper pool to the lower (`added_cells.table`, `made_ground.surface`).
 - Over water the ground and its shore face reach the upright wall, 0.2 cells out from the cell's line.
 - A step with sand on top wears the bare rock's rows and the sand's wall: Let's Go has no sand cliff.
+- A course's stored normal points up by 0.6 at most (`COURSE_UP`): flatter, the piece writer gives its top band the ground's picture at an inside corner.
+- Water that touches no edge of the zone is a pool: all its walls wear one row, that of most of its wet sides (sand loses a tie).
 
 **A made cave's walls** are built as Let's Go builds them: the kind by FireRed's tileset (`cave_sets`), the wall piece its low course (`cliff001_01`). A shut cell stands one course at 1 or 2 steps from a walked cell, two at 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). Its side is a slope from its foot to a back line half a cell in (upright at a door), the cut course standing by its top line on that back line; at an inside corner the two courses are cut a lean longer and mitred on the diagonal. A flight of steps is a slope of the floor.
 
