@@ -3195,3 +3195,13 @@ def test_a_shut_cell_deep_inside_a_room_stands_as_a_block_and_the_rooms_outside_
     blocks = {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == 'wall.glb'}
     assert (3, 3) in blocks, 'the middle of a thick wall'
     assert not any(y == 7 for x, y in blocks), 'past the walls'
+
+
+def test_a_change_of_the_made_walls_number_makes_only_added_rooms_again(monkeypatch):
+    """One part of the maker has its own number: a mend of the walls made by rule costs the added rooms alone, not every place."""
+    zones = dict(added=dict(zone='added', kind='room', cells=['#']), theirs=dict(zone='theirs', kind='room', source=dict(pack='a/b')),
+                 town=dict(zone='town', kind='town', cells=['.']))
+    before = {name: make_zone.record_of(zone, []) for name, zone in zones.items()}
+    monkeypatch.setattr(make_zone, 'ROOMS', make_zone.ROOMS + 1)
+    changed = [name for name, zone in zones.items() if make_zone.record_of(zone, []) != before[name]]
+    assert changed == ['added'], changed
