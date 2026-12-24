@@ -1,9 +1,0 @@
-{
-  "id": "the-wardens-bookcases-stand-tall",
-  "areas": [
-    "FuchsiaCity_WardensHouse"
-  ],
-  "changes": "The bookcases of the Safari Zone Warden's House were low dark benches; they are shelves as tall as a person",
-  "gains": "the Warden's bookcases",
-  "at": "1.3.3"
-}
