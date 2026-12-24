@@ -3976,6 +3976,18 @@ mod chain_tests {
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
     /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
     /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
+    /// Frames are run until `done`: the wait is for the thing itself (an asset read by another thread), however long a loaded PC takes; the
+    /// minutes are only there so that a picture that never comes fails instead of hanging.
+    fn until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) -> bool {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(180) {
+            if done(app) { return true; }
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        done(app)
+    }
+
     fn tree_app(how: &str, images_on: bool) -> (App, firered_native_prototype::TestPath, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
         let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
@@ -4059,7 +4071,8 @@ mod chain_tests {
         app.world_mut().resource_mut::<LgImages>().seen.insert(leaf.id());
         app.update();
         let (mut for_held, mut for_other, mut chained) = (false, false, false);
-        for _ in 0..600 {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(180) {
             app.update();
             let first_with_chain = !chained && app.world().resource::<Assets<Image>>().get(&leaf).is_some_and(|i| i.texture_descriptor.mip_level_count > 1);
             chained |= first_with_chain;
@@ -4201,10 +4214,7 @@ mod chain_tests {
             let lg = app.world().resource::<LgImages>();
             ids.iter().all(|id| lg.done.contains(id) && lg.gpu.contains(id))
         };
-        for _ in 0..600 {
-            if settled(&app) { break; }
-            app.update();
-        }
+        until(&mut app, |app| settled(app));
         assert!(settled(&app), "the first read's pictures were mipped and made GPU-only");
         // The render world's extraction takes the GPU-only copies out of the main world (Assets::remove): a Removed each.
         {
@@ -4222,15 +4232,9 @@ mod chain_tests {
         app.world_mut().resource_mut::<Sent>().0.clear();
         server.reload("tree.glb");
         let arrived = |app: &App, id: AssetId<Image>| app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id: i } if *i == id));
-        for _ in 0..600 {
-            if arrived(&app, leaf.id()) && arrived(&app, ramp.id()) { break; }
-            app.update();
-        }
+        until(&mut app, |app| arrived(app, leaf.id()) && arrived(app, ramp.id()));
         assert!(arrived(&app, leaf.id()) && arrived(&app, ramp.id()), "both pictures arrived again: {:?}", server.load_state(&file));
-        for _ in 0..600 {
-            if settled(&app) { break; }
-            app.update();
-        }
+        until(&mut app, |app| settled(app));
         assert!(settled(&app), "the second read's pictures were mipped and made GPU-only again");
         let images = app.world().resource::<Assets<Image>>();
         for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
