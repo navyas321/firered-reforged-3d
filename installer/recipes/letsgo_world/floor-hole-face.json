@@ -1,0 +1,19 @@
+{
+  "id": "floor-hole-face",
+  "areas": [
+    "dotted_hole_1f",
+    "dotted_hole_b1f",
+    "dotted_hole_b2f",
+    "dotted_hole_b3f",
+    "dotted_hole_b4f",
+    "r020d0101",
+    "r020d0102",
+    "r020d0103",
+    "r020d0104_1",
+    "r023d0103",
+    "t009r0203"
+  ],
+  "changes": "A hole in a floor is one flat face: its thin sides showed the picture as a square line round it",
+  "gains": "Floor holes have no square line round them",
+  "at": "2.0.3"
+}
