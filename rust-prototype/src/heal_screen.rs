@@ -370,6 +370,22 @@ mod tests {
     /// The ball of each Pokemon's kind: Let's Go's five (FireRed's item numbers 1 MASTER, 2 ULTRA, 3 GREAT, 12 PREMIER, 4 POKe),
     /// the nearest-coloured one for the seven with no model (8 NEST: the PREMIER BALL's, battle_stage::ball_key) unless Brilliant Diamond's own is
     /// in the game, a plain ball when not even that is in the game.
+    /// Each card of the screen is its own member's kind, in the team's order: the same order the balls go down in.
+    #[test]
+    fn each_card_is_its_own_members_kind_in_the_teams_order() {
+        use firered_native_prototype::core::{Data, OtId, Pokemon, Rng};
+        let data = Data::source();
+        let team: Vec<Pokemon> = ["SPECIES_PIKACHU", "SPECIES_BULBASAUR", "SPECIES_PIKACHU"].iter().enumerate().map(|(k, name)| {
+            let mut rng = Rng { state: 1, calls: 0 };
+            Pokemon::create(&data, &mut rng, data.ids[*name], 20, 31, Some(k as u32 + 1), OtId::Player, 1).unwrap()
+        }).collect();
+        let kinds = card_kinds(&data, &team);
+        assert_eq!(kinds.len(), 3);
+        assert_eq!(kinds[0], kinds[2]);
+        assert_ne!(kinds[0], kinds[1]);
+        assert_eq!(kinds[1], super::super::models::pokemon_key(&data, &team[1]));
+    }
+
     #[test]
     fn each_ball_is_the_model_of_the_kind_its_pokemon_was_caught_in() {
         let all = |_: &str| true;
