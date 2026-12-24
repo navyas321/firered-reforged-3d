@@ -480,6 +480,22 @@ mod surfer_float_tests {
         assert_eq!(sc.afloat(true, "route23", 10., 95.), None, "no water drawn");
         assert!(near(sc.surface(true, "route23", 10., 95.), 1.37 + 0.6 - firered_native_prototype::swim::POOL_DEPTH), "a room's pool, as before");
     }
+    /// A made zone's height on a water cell is the water's surface (what one surfs on, where its sheet lies): a swimmer's water line is there,
+    /// not a room pool's depth under it (the Cerulean Gym's swimmer lay under her pool, only the top of her head out).
+    #[test]
+    fn a_swimmer_in_a_made_zone_floats_on_its_water_not_under_it() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut gym = world.map("cerulean_gym").clone();
+        let width = gym.width();
+        let wet = (0..gym.height()).flat_map(|z| (0..width).map(move |x| Cell(x as i32, z as i32))).find(|c| gym.water(*c)).unwrap();
+        gym.heights = vec![0.; width * gym.height()];
+        gym.heights[wet.1 as usize * width + wet.0 as usize] = -0.28;
+        let mut sc = models::Scenery::default();
+        sc.zones.insert("gym".into(), gym);
+        let (x, z) = (wet.0 as f32, wet.1 as f32);
+        assert!(near(sc.surface(true, "gym", x, z), -0.28), "the zone's water, not {}", sc.surface(true, "gym", x, z));
+        assert!(near(sc.surface(true, "gym", x + 0.4, z), -0.28), "the sheet is flat up to the cell's edge");
+    }
 }
 /// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
 const ROUTE1_START: Cell = Cell(12, 36);
@@ -936,6 +952,11 @@ fn main() {
     let film = intro_film_play::Film {
         allowed: !qa && !launcher_flag,
         pending: firered_native_prototype::intro_film::plays_at_start(qa, launcher_flag),
+        stills: args.iter().position(|a| a == "--film-stills").and_then(|i| Some(intro_film_play::Stills {
+            dir: args.get(i + 1)?.into(),
+            left: firered_native_prototype::intro_film::stills_asked(args.get(i + 2)?),
+            since: 0,
+        })),
         ..default()
     };
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
@@ -1455,7 +1476,7 @@ fn main() {
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
         .insert_resource(film)
-        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
+        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::stills.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(
@@ -1858,7 +1879,6 @@ fn main() {
         // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
         // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
         .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
-        .add_systems(Update, models::hold_rooms.after(input).before(presentation::rebuild))
         .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
@@ -1903,7 +1923,6 @@ fn main() {
         .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye, letsgo_material::far_shadows).chain())
         .add_systems(Update, (world_material::shadows, world_material::cave_shadows.after(daynight_scene::where_am_i)).chain())
         .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(

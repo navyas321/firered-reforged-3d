@@ -5,6 +5,8 @@ import os
 
 import pytest
 
+import anchors
+import checks
 import plan
 from test_plan import firered, made_zone, put
 
@@ -55,3 +57,18 @@ def test_all_plans_of_the_made_world():
         field = json.load(f)
     got = plan.run(os.environ["FR3D_LG_WORLD"], maps, field=field)
     assert faults_of(got) == [], plan.report(got)
+
+
+def test_the_plan_is_judged_where_its_people_end_up(tmp_path, monkeypatch):
+    """Pewter: the aide was judged where Let's Go has him, before he was stood by his step."""
+    def moves(place, cells, *a, **k):
+        if "npc:2" in cells:
+            cells["npc:2"] = (3, 0)
+            return ["npc:2"]
+        return []
+    seen = []
+    real = checks.check
+    monkeypatch.setattr(anchors, "by_boxes", moves)
+    monkeypatch.setattr(checks, "check", lambda place, zone, made, *a: seen.append(made.cells.get("npc:2")) or real(place, zone, made, *a))
+    made_world(tmp_path, [".....", "##.##", ".....", "##.##"], [TREE, BALL], SPOTS)
+    assert (3, 0) in seen and (1, 0) not in seen, seen

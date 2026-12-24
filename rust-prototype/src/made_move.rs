@@ -158,12 +158,24 @@ pub struct Picture {
     /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
     #[serde(default)]
     pub join: String,
+    /// The same of its colour.
+    #[serde(default)]
+    pub colour_join: String,
 }
 
 impl Picture {
     /// How the shader joins the second picture's alpha to the first's: 0 multiplied, 1 added, 2 taken away.
     pub fn joined(&self) -> f32 {
-        match self.join.as_str() {
+        Self::way(&self.join)
+    }
+
+    /// The same of its colour.
+    pub fn joined_colour(&self) -> f32 {
+        Self::way(&self.colour_join)
+    }
+
+    fn way(join: &str) -> f32 {
+        match join {
             "add" => 1.,
             "subtract" => 2.,
             _ => 0.,
@@ -877,6 +889,12 @@ impl Made {
         let (from, to) = self.span(turn);
         let on_it = |what: &str| self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && s.what == what);
         on_it("knock_back") && !on_it("tint") && !on_it("visible")
+    }
+
+    /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
+    /// from the battle's home view for its length (D-1725).
+    pub fn places_camera(&self) -> bool {
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
@@ -1757,6 +1775,14 @@ mod tests {
 
     fn anchor(who: usize, _node: u32) -> Anchor {
         if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [0., 1., -2.], yaw: 0. } }
+    }
+
+    #[test]
+    fn a_move_that_only_hands_the_camera_back_places_no_camera_of_its_own() {
+        // BONE CLUB and PAY DAY's kind of file against one with a shot of its own.
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":30,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        assert!(!made(r#"{"at":0,"to":0,"do":"camera_reset"},{"at":10,"to":20,"do":"camera_shake","srate":3,"erate":0}"#).places_camera());
+        assert!(made(r#"{"at":0,"to":0,"do":"camera_to","who":0,"node":5,"pos":[100,20,250],"look":[0,0,0]},{"at":20,"to":20,"do":"camera_reset"}"#).places_camera());
     }
 
     #[test]
@@ -2911,6 +2937,22 @@ mod tests {
     fn brilliant(emitter: &str) -> Made {
         let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+    }
+
+    /// The guard of D-1668's steps 1 to 3: a Let's Go file that says its words is played by them.
+    #[test]
+    fn a_lets_go_particle_takes_its_files_word() {
+        let lets_go = |emitter: &str| {
+            let text = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":200,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
+            Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+        };
+        let at = |m: &Made, frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].clone();
+        let two = r#"{"count":1,"life":100,"size":[1,1,1],"colour":[[0,1,0,0]],"colour_2":[[0,0,0,1]],"combine":"WORD"}"#;
+        assert_eq!(at(&lets_go(&two.replace("WORD", "picture")), 1.).second, None);
+        assert_eq!(at(&lets_go(&two.replace("WORD", "add")), 1.).combine, Combine::Add);
+        let gain = r#"{"count":1,"life":100,"size":[1,1,1],"alpha_2":[[0.22,1],[1,0]],"alpha_gain":GAIN}"#;
+        let [with, without] = ["true", "false"].map(|g| at(&lets_go(&gain.replace("GAIN", g)), 61.).rgba[3]);
+        assert!((with / without - 0.5).abs() < 0.05, "{with} {without}");
     }
 
     #[test]

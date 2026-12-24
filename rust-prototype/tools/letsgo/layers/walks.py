@@ -427,14 +427,16 @@ def together(named):
 
 
 def lay(found, place, zone, plan, rows=()):
-    """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
+    """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start; one with "to" (the zone's
+    cell) says where it ends."""
     events, walked, faults = anchors.events(place), zone["walked"], []
     fr_walked, fr_ledges = zone_form.fr_grid(place)
     currents = {c for c, m in fr_ledges.movers.items() if m[1] == "current"}
     out = []
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
-        pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"]] or walk["ends"]
+        pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "start" in r] or walk["ends"]
+        said = next((tuple(r["to"]) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"] and "to" in r), None)
         if pairs is walk["ends"]:  # the script walks through no wall: a start its steps cannot be walked from is not one it plays from
             pairs = [(s, e) for s, e in pairs if _walks(s, walk["steps"], fr_walked)] or pairs
         if walk["steps"] and not pairs and walk["actor"] != CAMERA:
@@ -453,6 +455,7 @@ def lay(found, place, zone, plan, rows=()):
                 b = _laid(end, events, plan, walked)
             if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
+            b = said or b
             if b is not None and b not in ground and not stays:
                 b = anchors._free(ground, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:

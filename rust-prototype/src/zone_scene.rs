@@ -798,7 +798,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()

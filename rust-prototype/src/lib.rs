@@ -250,8 +250,11 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod people_spacing;
-pub mod room_needs;
-pub mod rooms;
+pub mod floor_geom;
+pub mod cell_kinds;
+pub mod stair_lanes;
+pub mod open_sky;
+pub mod furniture_plan;
 pub mod reach;
 pub mod diploma;
 pub mod weather;
@@ -811,7 +814,7 @@ impl World {
         // floor, never a stairs' lane warp (`landing_floor`).
         let arrivals = w.landing_floor();
         for m in &mut w.maps {
-            rooms::complete_stair_warps(m, arrivals.get(&m.id));
+            crate::stair_lanes::complete_stair_warps(m, arrivals.get(&m.id));
         }
         // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
         doors::complete_door_warps(&mut w.maps);
@@ -2606,7 +2609,7 @@ mod tests {
         let (mut dark, mut bright) = (Vec::new(), Vec::new());
         for m in &world.maps {
             let want = m.outdoors() || also.contains(&m.source.as_str());
-            let got = !m.closed_over() || rooms::under_sky(m);
+            let got = !m.closed_over() || crate::open_sky::under_sky(m);
             if want && !got { dark.push(m.source.clone()); }
             if got && !want { bright.push(m.source.clone()); }
         }
@@ -3617,7 +3620,7 @@ mod tests {
     /// (METATILE_PokemonMansion_Floor 0x284, MB_CAVE, as the floor round them); the Game Corner's (11, 13), beside FireRed's mat (0x291, the
     /// floor beside it, MB_NORMAL; the mat is 0x2D0..0x2D2 on (8..10, 13)); Lance's room's way in from Agatha's, (23, 13) (0x310, its floor);
     /// the Hall of Fame's, (5, 12) (0x2B0, its floor, MB_ICE). None of them has a pad or a mat (`markers`, `mats`), nothing of a built room's
-    /// plan (a door, a mat, an opening: `rooms::plan`), and none is a way out (`rooms::ways_out`). The other 15 are in caves (Seafoam, the
+    /// plan (a door, a mat, an opening: `crate::furniture_plan::plan`), and none is a way out (`crate::furniture_plan::ways_out`). The other 15 are in caves (Seafoam, the
     /// Dotted Hole, Victory Road), which draw no markers. The ways through beside them keep theirs: the Game Corner's exit mat.
     #[test]
     fn a_warp_event_that_does_not_fire_has_no_marker() {
@@ -3649,22 +3652,22 @@ mod tests {
             assert!(m.indoor && m.warps.iter().any(|x| x.at == c), "{id} {c:?}: an indoor warp event");
             assert!(!markers(m).iter().any(|(at, _)| *at == c), "{id} {c:?}: no pad or mat");
             assert!(!mats(m).iter().any(|mat| mat.cells.contains(&c)), "{id} {c:?}: under no mat");
-            assert!(!rooms::ways_out(m).contains(&c), "{id} {c:?}: no way out");
-            let p = rooms::plan(m);
+            assert!(!crate::furniture_plan::ways_out(m).contains(&c), "{id} {c:?}: no way out");
+            let p = crate::furniture_plan::plan(m);
             let drawn = p.door_mats.iter().flatten().any(|d| *d == c)
                 || p.door_cells.contains(&c)
                 || p.openings.contains(&c)
                 || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
                 || p.marked.contains(&c);
             assert!(!drawn, "{id} {c:?}: nothing of the room's plan marks it");
-            assert_eq!(rooms::warps_without_marker(m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
+            assert_eq!(crate::furniture_plan::warps_without_marker(m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
         }
         // The Game Corner's way out keeps FireRed's mat: its two warp cells are one exit mat reaching south, and the built room's mat is
         // FireRed's own three cells over the exit opening.
         let gc = w.map("celadon_game_corner");
         let exit = mats(gc).into_iter().find(|mat| mat.cells.contains(&Cell(9, 13))).expect("the Game Corner's exit mat");
         assert_eq!((exit.cells, exit.out), (vec![Cell(9, 13), Cell(10, 13)], Some(Cell(0, 1))), "the Game Corner: one mat across its exit, reaching south");
-        let p = rooms::plan(gc);
+        let p = crate::furniture_plan::plan(gc);
         assert!(
             p.door_mats.iter().any(|d| d.len() == 3 && [8, 9, 10].iter().all(|x| d.contains(&Cell(*x, 13)))),
             "the built Game Corner: FireRed's mat on (8..10, 13): {:?}",

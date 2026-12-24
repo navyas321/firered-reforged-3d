@@ -1,0 +1,7 @@
+{
+  "id": "bill-desk-and-walk",
+  "areas": ["r025r0101"],
+  "changes": "Bill's computer is the desk with the screen, and Bill walks to stand between the two machines",
+  "gains": "Bill's computer at its desk and Bill between the machines",
+  "at": "2.1.0"
+}

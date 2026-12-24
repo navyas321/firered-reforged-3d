@@ -1,7 +1,10 @@
 //! D-570(1): the truck of the S.S. ANNE's empty dock and the small statue under it (own-scenes.json MEW_TRUCK, MEW_SWITCH). They are things the
 //! people's update draws nothing for (people-models.json: drawn "with their area"), so they are drawn here from solid shapes, each standing on
 //! its object's own cell as the people's movement has it now: a pushed truck slides across the tile with STRENGTH's own 32 frames.
+//! In the made world Let's Go's harbour holds a truck of its own in the zone's model (at an end no walk reaches): that one stands where the
+//! object stands, in place of the drawn boxes.
 use super::{field_screen::Field, Simulation};
+use bevy::camera::primitives::Aabb;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -48,6 +51,9 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut parts: Query<(Entity, &DockPart, &mut Transform)>,
+    mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), Without<DockPart>>,
+    stands: Query<&GlobalTransform>,
+    boxes: Query<&Aabb>,
 ) {
     let table = firered_native_prototype::people_models::table();
     // What is to be drawn now: the truck's and the statue's objects of the map the player is on, where they are.
@@ -78,6 +84,34 @@ pub(super) fn update(
             }
             let facing = match p.facing.as_str() { "south" => 0.0, "north" => std::f32::consts::PI, "east" => std::f32::consts::FRAC_PI_2, _ => -std::f32::consts::FRAC_PI_2 };
             wanted.push((p.local_id, shapes, Vec3::new(p.at.0 as f32, 0.0, p.at.1 as f32), facing));
+        }
+    }
+    // The harbour's own truck: its box is that of its two nodes' meshes, in the zone's cells.
+    let theirs = |name: &Name| matches!(name.as_str(), "truck_main" | "truck_glass");
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for (name, _, children, _) in &nodes {
+        if theirs(name) {
+            for b in children.iter().filter_map(|child| boxes.get(child).ok()) {
+                lo = lo.min(Vec3::from(b.min()));
+                hi = hi.max(Vec3::from(b.max()));
+            }
+        }
+    }
+    let truck = wanted.iter().position(|w| w.1 == TRUCK.as_slice()).filter(|_| lo.x < hi.x).map(|i| wanted.remove(i));
+    for (name, parent, _, mut transform) in &mut nodes {
+        if !theirs(name) {
+            continue;
+        }
+        // No object of ours on the dock: the truck is left where Let's Go put it.
+        let mut stood = Transform::IDENTITY;
+        if let (Some((_, _, at, yaw)), Ok(parent)) = (&truck, stands.get(parent.parent())) {
+            let facing = (yaw.sin().round() as i32, yaw.cos().round() as i32);
+            let (turn, size, origin) = firered_native_prototype::mew_truck::stand(lo.to_array(), hi.to_array(), [at.x, at.z], facing);
+            let world = Transform::from_translation(Vec3::from(origin)).with_rotation(Quat::from_rotation_y(turn)).with_scale(Vec3::splat(size));
+            stood = GlobalTransform::from(world).reparented_to(parent);
+        }
+        if *transform != stood {
+            *transform = stood;
         }
     }
     for (entity, part, mut transform) in &mut parts {
