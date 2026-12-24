@@ -286,8 +286,8 @@ def widen_one(case):
     seam = {c for i, mine in enumerate(cells) for c in mine & joins if any((c[0] + dx, c[1] + dy) in apart[i] & joins for dx, dy in STEPS)}
     at_ways = (set().union(*cells) if cells else set()) - seam
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
-    if case["kind"] == "cut" and take:
-        near -= case.get("bare", set())  # the cells taken are trees': none on water or a bridge
+    bare = case.get("bare", set()) if case["kind"] == "cut" and take else set()  # the cells taken are trees': none on water or a bridge
+    near -= bare
     steps = {tuple(c) for c in case.get("steps", ())}
     # a doorstep takes no wall; one who goes with the beat may stand on it, as FireRed's guard before a door does
     stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | (steps if take or held_by_nothing else set())
@@ -331,11 +331,11 @@ def widen_one(case):
             others = apart[i] - mine
             got = cut(floor - more, mine, others, free, pads)
             if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
-                far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay - through}
+                far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay - through - bare}
                 got = cut(floor - more, mine, others, far, pads)
             if got is None:  # only a cell a thing stands on parts them: the gate takes it, and the thing is moved to its side below
                 under = {tuple(c) for i, c in layer["cells"].items() if i.startswith(("npc", "sign", "hidden")) and i not in case["people"]} - at_ways
-                got = cut(floor - more, mine, others, free | {c: 5000 for c in (under & floor) - through}, pads)
+                got = cut(floor - more, mine, others, free | {c: 5000 for c in (under & floor) - through - bare}, pads)
             if got is None:
                 left.append("no cells part %s from the other ways" % ", ".join(members[i]))
                 continue
@@ -357,7 +357,7 @@ def widen_one(case):
                 beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor - stood_on)
                 wider = cut(floor - more - stood_on, mine, beyond, {c: w for c, w in free.items() if not ident.startswith("npc") or abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
                 if wider is None and take and not reaching:  # behind the gate from every way, and the gate's own cells are not between
-                    far = {c: 1000 + min(abs(c[0] - a) + abs(c[1] - b) for a, b in now) for c in floor - at_ways - stay - through if abs(c[0] - x) + abs(c[1] - y) > 1}
+                    far = {c: 1000 + min(abs(c[0] - a) + abs(c[1] - b) for a, b in now) for c in floor - at_ways - stay - through - bare if abs(c[0] - x) + abs(c[1] - y) > 1}
                     wider = cut(floor - more - stood_on, mine, beyond, far, pads)
                 if wider is not None:
                     others, got = beyond, wider
