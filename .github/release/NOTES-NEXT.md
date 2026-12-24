@@ -41,6 +41,7 @@ This release fixes how many places look, among them One Island's pier, the ice i
 - Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
 - Shores and steps on the Sevii Islands are whole: no loose pieces of bank on the grass, and the steps have closed sides.
 - The S.S. Anne lies right against Vermilion's pier.
+- Berry Forest and Pattern Bush have their trees.
 - The ice in Icefall Cave is a real sheet of ice, with frost at its edges and cracks where you step on thin ice.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.

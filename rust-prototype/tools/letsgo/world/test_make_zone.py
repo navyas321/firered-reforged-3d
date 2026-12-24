@@ -2500,8 +2500,10 @@ def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothin
     data = b''.join(struct.pack('<3f', *p) for p in points)
     mesh_ = dict(attrs=attrs, data=data, polys=[dict(material=0, faces=list(range(len(points))))])
     model = dict(textures=[], materials=[dict(name='leaf', maps=[])], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh_])
-    tree, _, low = make_zone.one_tree(model, 'leaf', 'leaf')
+    tree, (mx, mz), low = make_zone.one_tree(model, 'leaf', 'leaf')
     assert tree['meshes'][0]['polys'][0]['faces'] == [3, 4, 5] and low == 300 / make_zone.UNITS
+    # its own middle, not the first cluster's: Berry Forest's trees all stood 27 cells off their walls and the forest was a bare lawn
+    assert (mx, mz) == (150 / make_zone.UNITS, 50 / make_zone.UNITS)
 
 
 def test_a_tree_alone_is_cut_where_its_crown_stands():
