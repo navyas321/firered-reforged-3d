@@ -1,0 +1,12 @@
+{
+  "id": "glow-second-coords",
+  "areas": [
+    "r023d0101",
+    "r023d0102",
+    "r023d0103",
+    "s001r0101"
+  ],
+  "changes": "A glow Let's Go places by a model's second coordinates is read by them",
+  "gains": "Victory Road's loose rocks no longer glow all over as if they hung lit in the air",
+  "at": "2.1.0"
+}

@@ -745,6 +745,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
                 strength = min(1.0, values.get('Emissive_Intensity', 1.0))
                 out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
+                if values.get('Emission_UV') == 1:      # placed by the model's second coordinates (Victory Road's columns)
+                    out['emissiveTexture']['texCoord'] = 1
         second = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (second and lg['kind'] == gf2glb.KIND_PLAIN and shader.startswith('FieldObjectShader') and switches.get('TextureBlend')
                 and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
