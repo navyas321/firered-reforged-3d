@@ -26,7 +26,7 @@ def faced(model, placed, prefix):
                 nx, ny, nz = (sum(n[i] for n in normals) for i in range(3)) if normals else (0, 0, 1)
                 size = math.hypot(nx, ny, nz) or 1.0
                 way = 'south' if nz > 0.7 * size else 'east' if nx > 0.7 * size else None
-                out.append((group['mesh'], k, list(face), middle, min(p[1] for p in points), way, points))
+                out.append((group['mesh'], k, list(face), middle, min(p[1] for p in points), way, points, (nx, ny, nz)))
     return out
 
 
@@ -93,10 +93,15 @@ def raised(model, placed, level, height, tall, z_at):
 def clipped(model, faces, axes, bounds):
     """only() of `faces`, each cut at `bounds` (tile_clip.clip over the two coordinates `axes` of its corners): nothing of the model lies past
     them; its new vertices are the corners' own, weighed. `height`: the highest point kept."""
+    return built(model, [(f, tile_clip.clip([(p[axes[0]], p[axes[1]]) for p in f[6]], bounds)) for f in faces])
+
+
+def built(model, pieces):
+    """only() of the faces of `pieces` [(face, the weights of its cut's corners as tile_clip.clip gives them)], the new corners weighed from the
+    face's own. `height`: the highest point kept."""
     meshes, rows, added, kept, high = model['meshes'], {}, {}, [], None
-    for f in faces:
+    for f, parts in pieces:
         mesh, poly, face, points = f[0], f[1], f[2], f[6]
-        parts = tile_clip.clip([(p[axes[0]], p[axes[1]]) for p in points], bounds)
         if not parts:
             continue
         if mesh not in rows:
@@ -126,7 +131,129 @@ def clipped(model, faces, axes, bounds):
     return out
 
 
-def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
+# A course of an open-air cliff is a box, and every face in it looks out (added-cliffs-design-2.md): cells and degrees.
+TILT, WALL_TILT = 15, 60      # from flat, the least a face of a course and of a wall in water tilts
+SKIRT_UNDER, DEPTH = 0.13, 0.1      # how far under its level a course's lowest face may dip; how far in front of its foot line it may bulge
+
+
+def looks(f, way, tilt):
+    """Whether the face `f` (as faced() gives it) looks out `way` ('south' or 'east') more than sideways, tilted `tilt` degrees or more from
+    flat: by its own corners, turned as its file's normals say."""
+    a, b, c = f[6]
+    u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+    n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    if sum(x * y for x, y in zip(n, f[7])) < 0:
+        n = [-x for x in n]
+    size = math.hypot(*n)
+    if size < 1e-9 or abs(n[1]) > size * math.cos(math.radians(tilt)) + 1e-9:
+        return False
+    return n[2] > 0 and n[2] >= abs(n[0]) if way == 'south' else n[0] > 0 and n[0] > abs(n[2])
+
+
+def boxed(points, planes):
+    """The triangle `points` cut to the half spaces `planes` [(axis or a plane's normal, value, keep what is over it)]: a list of (the corners'
+    weights, the points)."""
+    shape = [((1.0, 0.0, 0.0), points[0]), ((0.0, 1.0, 0.0), points[1]), ((0.0, 0.0, 1.0), points[2])]
+    for axis, value, over in planes:
+        out = []
+        at = (lambda p: p[axis]) if isinstance(axis, int) else (lambda p: sum(a * b for a, b in zip(axis, p)))
+        for n, (w, p) in enumerate(shape):
+            w2, q = shape[(n + 1) % len(shape)]
+            here, there = (at(p) - value) * (1 if over else -1), (at(q) - value) * (1 if over else -1)
+            if here >= -1e-9:
+                out.append((w, p))
+            if (here > 1e-9 and there < -1e-9) or (here < -1e-9 and there > 1e-9):
+                s = here / (here - there)
+                out.append((tuple(a + (b - a) * s for a, b in zip(w, w2)), tuple(a + (b - a) * s for a, b in zip(p, q))))
+        shape = out
+        if len(shape) < 3:
+            return []
+    return shape
+
+
+def fanned(shape):
+    """The triangles of the convex cut `shape` (as boxed() gives it) that have any area."""
+    out = []
+    for n in range(1, len(shape) - 1):
+        tri = (shape[0], shape[n], shape[n + 1])
+        a, b, c = (p for _, p in tri)
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        if math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) > 1e-7:
+            out.append(tri)
+    return out
+
+
+def level_of(faces):
+    """The half-cell level a course of the outward faces `faces` stands on: at or just above their lowest point, which may dip SKIRT_UNDER
+    under it. None where it is farther from a level: that band is no course."""
+    if not faces:
+        return None
+    low = min(f[4] for f in faces)
+    level = math.ceil(low * 2 - 0.04) / 2
+    return level if level - low <= SKIRT_UNDER + 1e-6 else None
+
+
+def complete(shapes, along, first, length, level, top):
+    """Whether the triangles `shapes` hold, in every half cell of `length` from `first` along the axis `along`, a face at the foot and one
+    reaching the top, and fill the length."""
+    spans = [(min(p[along] for _, p in s), max(p[along] for _, p in s), min(p[1] for _, p in s), max(p[1] for _, p in s)) for s in shapes]
+    if not spans or min(s[0] for s in spans) > first + 0.02 or max(s[1] for s in spans) < first + length - 0.02:
+        return False
+    for half in range(int(round(length * 2))):
+        here = [s for s in spans if s[0] < first + half / 2 + 0.49 and s[1] > first + half / 2 + 0.01]
+        if not here or min(s[2] for s in here) > level + 0.02 or max(s[3] for s in here) < top - 0.02:
+            return False
+    return True
+
+
+def box_cut(model, faces, line, x0, length, z_at, high, upright, ends=(False, False)):
+    """(the cut, (middle x, its level, the z of its crest line, or of a standing wall's own)) of the course of `length` cells from x0 among the
+    band `faces`, `high` cells: only what looks out, cut on all sides; None where it is not a whole course."""
+    tilt = WALL_TILT if upright else TILT
+    mine = [f for f in faces if abs(f[3][2] - z_at) <= REACH + 0.5 and looks(f, 'south', tilt)
+            and max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6]
+    mine = [f for f in mine if min(p[2] for p in f[6]) < z_at + REACH and max(p[2] for p in f[6]) > z_at - REACH]
+    level = level_of([f for f in mine if abs(f[3][2] - z_at) <= REACH])
+    if level is None:
+        return None
+    top = level + high
+    run = [(0, x0, True), (0, x0 + length, False), (1, level - SKIRT_UNDER, True), (1, top, False)]
+    points = [p for f in mine for s in fanned(boxed(f[6], run)) for _, p in s]
+    ahead = [p[2] for p in points if p[1] <= level + 0.02]
+    crest = [p[2] for p in points if p[1] >= top - 0.05]
+    if not ahead or not crest:
+        return None
+    if upright:
+        stands = sum(p[2] for p in points) / len(points)
+        depth = [(2, stands - DEPTH, True), (2, stands + DEPTH, False)]
+    else:
+        stands = sum(crest) / len(crest)
+        depth = [(2, stands, True), (2, max(ahead) + DEPTH, False)]
+    pieces = [(f, boxed(f[6], run + depth)) for f in mine]
+    if not complete([tri for _, s in pieces for tri in fanned(s)], 0, x0, length, level, top):
+        return None
+    if any(ends) and not upright:      # at an inside corner the two courses meet in a mitre: a lean longer there, cut on the diagonal
+        lean, foot = max(ahead) - stands, max(ahead)
+        west, east = x0 - (lean if ends[0] else 0), x0 + length + (lean if ends[1] else 0)
+        wide = [(0, west, True), (0, east, False)] + run[2:] + depth
+        if ends[0]:
+            wide.append(((1.0, 0.0, -1.0), x0 - foot, True))
+        if ends[1]:
+            wide.append(((1.0, 0.0, 1.0), x0 + length + foot, False))
+        mine = [f for f in faces if abs(f[3][2] - z_at) <= REACH + 0.5 and looks(f, 'south', tilt)
+                and max(p[0] for p in f[6]) > west + 1e-6 and min(p[0] for p in f[6]) < east - 1e-6
+                and min(p[2] for p in f[6]) < z_at + REACH and max(p[2] for p in f[6]) > z_at - REACH]
+        pieces = [(f, boxed(f[6], wide)) for f in mine]
+        kept_ = [tri for _, s in pieces for tri in fanned(s)]
+        crests = [p[0] for s in kept_ for _, p in s if p[1] >= top - 0.05]
+        if not crests or (ends[0] and min(crests) > west + 0.02) or (ends[1] and max(crests) < east - 0.02):
+            return None      # the source does not go on that far
+    cut = built(model, [(f, [w for w, _ in s]) for f, s in pieces if fanned(s)])
+    cut['height'] = round(cut['height'] - level, 3)
+    return cut, (x0 + length / 2, level, round(stands, 3))
+
+
+def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=None, upright=False, ends=(False, False)):
     """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
     fullest first: [(the model with only that length, cut at its ends, its `height` above its lowest y; (middle x, lowest y, line z) in cells)].
     A cliff is taken over its whole height; a room's wall (`foot` given) over `tall`. Fullest: a face in the most of its half cells,
@@ -134,7 +261,7 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
     them. `foot`: the highest level a length may start at (a room's wall stands on its floor, its top trim is not a length of its own)."""
     faces = faced(model, placed, prefix)
     lines = {}      # (line z, level): the half cells along x with a face, and their z
-    for _, _, _, (x, _, z), low, way, points in faces:
+    for _, _, _, (x, _, z), low, way, points, _ in faces:
         if way == 'south':
             first, past = math.floor(min(p[0] for p in points) * 2 + 1e-6), math.ceil(max(p[0] for p in points) * 2 - 1e-6)
             halves = lines.setdefault((round(z), math.floor(low + 0.25)), {})
@@ -154,19 +281,84 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
     for _, line, level, x0, z_at in found:
         if len(out) == count or any(l == line and v == level and abs(x0 - x) < length for l, v, x in taken):
             continue
+        if high is not None:      # one course: a box of its own, or nothing here
+            near = [f for f in faces if max(p[0] for p in f[6]) > x0 - ends[0] + 1e-6 and min(p[0] for p in f[6]) < x0 + length + ends[1] - 1e-6 and level - 0.25 <= f[3][1]]
+            found_ = box_cut(model, near, line, x0, length, z_at, high, upright, ends)
+            if found_:
+                taken.append((line, level, x0))
+                out.append(found_)
+            continue
         taken.append((line, level, x0))
         top = level + tall if foot is not None else math.inf
         mine = [f for f in faces if max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6
                 and level - 0.25 <= f[3][1] < top and abs(f[3][2] - z_at) <= REACH]
         if foot is None:      # a cliff leans: it is stood by the line of its top, so all of it lies in front of the face it dresses
             corners = [p for f in mine if f[5] == 'south' for p in f[6]]
-            high = max(p[1] for p in corners)
-            crest = [p[2] for p in corners if p[1] >= high - 0.05]
+            top_ = max(p[1] for p in corners)
+            crest = [p[2] for p in corners if p[1] >= top_ - 0.05]
             z_at = sum(crest) / len(crest)
         cut = clipped(model, mine, (0, 1), ((0, x0, True), (0, x0 + length, False)) + (((1, top, False),) if foot is not None else ()))
         cut['height'] = round(cut['height'] - level, 3)
         out.append((cut, (x0 + length / 2, level, round(z_at, 3))))
     return out
+
+
+def course(model, placed, name, length, count, high, ends=(False, False)):
+    """straights() of one course of the cliff `name` and its `edge_` layer: a box from its level to `high` above it (box_cut), stood by the
+    line of its top."""
+    return straights(model, placed, (name, 'edge_' + name), length, count, high=high, ends=ends)
+
+
+def upright(model, placed, name, length, count, high):
+    """As course(), for a wall that stands upright (the foot of a cliff in water): stood by the line of its own faces."""
+    return straights(model, placed, (name, 'edge_' + name), length, count, high=high, upright=True)
+
+
+def course_corner(model, placed, name, high, back=0.0, upright=False):
+    """(the outer corner of one course, (the x of its east arm's crest line, its level, the z of its south arm's)) of the cliff `name` and its
+    `edge_` layer: its two arms by the same tests as a length, each bounded to the one cell from its crest line out to the foot lines. `back`:
+    how far back from the cell's edge its crest line will be stood, so that an arm ends at the cell's far edge. None where the source has no
+    whole corner."""
+    tilt = WALL_TILT if upright else TILT
+    faces = faced(model, placed, (name, 'edge_' + name))
+    held = {}      # (cell x, cell z, level) -> [the faces looking south, those looking east] near that cell's two outer edges
+    for f in faces:
+        (x, _, z), level = f[3], math.floor(f[4] + 0.25)
+        if looks(f, 'south', tilt):
+            held.setdefault((math.floor(x), math.floor(z - 0.25), level), ([], []))[0].append(f)
+        elif looks(f, 'east', tilt):
+            held.setdefault((math.floor(x - 0.25), math.floor(z), level), ([], []))[1].append(f)
+    for (cx, cz, band), (south, east) in sorted(held.items(), key=lambda i: (-min(len(i[1][0]), len(i[1][1])), i[0])):
+        if not south or not east or held.get((cx + 1, cz, band), ([], []))[0] or held.get((cx, cz + 1, band), ([], []))[1]:
+            continue      # an outer corner: neither arm goes on past it
+        near = [f for f in faces if cx - 1.5 <= f[3][0] < cx + 2 and cz - 1.5 <= f[3][2] < cz + 2 and band - 0.25 <= f[3][1]]
+        arms = [[f for f in near if looks(f, way, tilt)] for way in ('south', 'east')]
+        level = level_of([f for f in south + east])
+        if level is None:
+            continue
+        top = level + high
+        rise = [(1, level - SKIRT_UNDER, True), (1, top, False)]
+        around = rise + [(0, cx - 1, True), (0, cx + 1.75, False), (2, cz - 1, True), (2, cz + 1.75, False)]
+        points = [[p for f in arm for tri in fanned(boxed(f[6], around)) for _, p in tri] for arm in arms]
+        foot = [max((p[axis] for p in pts if p[1] <= level + 0.02), default=None) for pts, axis in zip(points, (2, 0))]
+        crest = [[p[axis] for p in pts if p[1] >= top - 0.05] for pts, axis in zip(points, (2, 0))]
+        if None in foot or not all(crest):
+            continue
+        (foot_z, foot_x), (crest_z, crest_x) = foot, [sum(c) / len(c) for c in crest]
+        if upright:      # a wall stands by the line of its own faces
+            foot_z, foot_x = crest_z, crest_x = [sum(p[axis] for p in pts) / len(pts) for pts, axis in zip(points, (2, 0))]
+        behind = (DEPTH, DEPTH) if upright else (0, 0)
+        bounds = [rise + [(0, crest_x - (1 - back), True), (0, foot_x + DEPTH, False), (2, crest_z - behind[0], True), (2, foot_z + DEPTH, False)],
+                  rise + [(2, crest_z - (1 - back), True), (2, foot_z + DEPTH, False), (0, crest_x - behind[1], True), (0, foot_x + DEPTH, False)]]
+        pieces = [[(f, boxed(f[6], of)) for f in arm] for arm, of in zip(arms, bounds)]
+        shapes = [[tri for _, s in arm for tri in fanned(s)] for arm in pieces]
+        if not all(shapes) or any(min(p[1] for s in arm for _, p in s) > level + 0.02 or max(p[1] for s in arm for _, p in s) < top - 0.02
+                                  for arm in shapes):
+            continue
+        cut = built(model, [(f, [w for w, _ in s]) for arm in pieces for f, s in arm if fanned(s)])
+        cut['height'] = round(cut['height'] - level, 3)
+        return cut, (round(crest_x, 3), level, round(crest_z, 3))
+    return None
 
 
 def straight(model, placed, prefix, length, tall=1.2):
@@ -262,8 +454,22 @@ def shaped(cells, open_, lengths, corner):
     return out
 
 
-def on_sides(sides, lengths, corner):
-    """[(middle, turn, scale, which, foot, high, wet)] of the pieces standing on the upright sides `sides` (made_ground.sides): sides that touch
+# (a run's turn, its first or last end) -> (the turn of a side that goes on from that end toward the low ground, whether it starts there or ends there)
+INSIDE = {(0, 0): (90, 'start'), (0, 1): (270, 'start'), (180, 0): (90, 'end'), (180, 1): (270, 'end'),
+          (90, 0): (0, 'start'), (90, 1): (180, 'start'), (270, 0): (0, 'end'), (270, 1): (180, 'end')}
+
+
+def inside(sides, turn, line, at, end, foot, high):
+    """Whether the run of turn `turn` on `line` meets an inside corner at its end `at` (`end` 0 its first, 1 its last). A side stood back from
+    its cell's line says that line as `edge`."""
+    other, part = INSIDE[turn, end]
+    return any(s['turn'] == other and s['foot'] == foot and s['high'] == high and abs(s.get('edge', s['line']) - at) < 1e-6
+               and abs((s['start'] if part == 'start' else s['start'] + s['length']) - line) < 1e-6 for s in sides)
+
+
+def on_sides(sides, lengths, corner, mitre=False, around=None):
+    """[(middle, turn, scale, which, foot, high, wet, (its first end, its last: whether an inside corner is there))]; with `mitre`, the piece at such an end is at most a cell long (the inside
+    cuts are); `around`: the sides an inside corner is told from, where they are more than `sides`. of the pieces standing on the upright sides `sides` (made_ground.sides): sides that touch
     and share turn, foot and height are one run, covered by the longest of `lengths(foot, high, wet)` that fit; with `corner`, a cell whose two
     whole sides meet at one foot and height takes the corner piece (which: 'corner')."""
     held = {}      # (cell, turn, foot, high, wet) -> [sides]
@@ -280,13 +486,13 @@ def on_sides(sides, lengths, corner):
                     continue
                 if (cell, turn, foot, high, wet) in done or other in done:
                     continue
-                out.append(((cell[0] + 0.5, cell[1] + 0.5), stood, 1.0, 'corner', foot, high, wet))
+                out.append(((cell[0] + 0.5, cell[1] + 0.5), stood, 1.0, 'corner', foot, high, wet, (False, False)))
                 done |= {(cell, turn, foot, high, wet), other}
     lines = {}
     for key, mine in held.items():
         if key not in done:
-            lines.setdefault((key[1], mine[0]['line'], key[2], key[3], key[4]), []).extend((s['start'], s['length']) for s in mine)
-    for (turn, line, foot, high, wet), parts in sorted(lines.items()):
+            lines.setdefault((key[1], mine[0]['line'], key[2], key[3], key[4], mine[0].get('edge', mine[0]['line'])), []).extend((s['start'], s['length']) for s in mine)
+    for (turn, line, foot, high, wet, edge), parts in sorted(lines.items()):
         runs_ = []
         for start, length in sorted(parts):
             if runs_ and abs(runs_[-1][0] + runs_[-1][1] - start) < 1e-6:
@@ -295,11 +501,20 @@ def on_sides(sides, lengths, corner):
                 runs_.append([start, length])
         fitting = lengths(foot, high, wet)
         for start, n in runs_ if fitting else ():
+            first, last = start, start + n
+            among = sides if around is None else around
+            mitred = inside(among, turn, edge, first, 0, foot, high), inside(among, turn, edge, last, 1, foot, high)
             while n > 1e-6:
-                each = max((v for v in fitting if v <= n + 1e-6), default=min(fitting))
+                cap = n
+                if mitre and mitred[0] and abs(start - first) < 1e-6:
+                    cap = min(n, 1)
+                elif mitre and mitred[1]:      # the last cell is kept for the mitred piece
+                    cap = n - 1 if n > 1 + 1e-6 else n
+                each = max((v for v in fitting if v <= cap + 1e-6), default=min(fitting))
                 take = min(each, n)
                 mid = start + take / 2
-                out.append(((mid, line) if turn in (0, 180) else (line, mid), turn, round(take / each, 4), each, foot, high, wet))
+                ends = mitred[0] and abs(start - first) < 1e-6, mitred[1] and abs(start + take - last) < 1e-6
+                out.append(((mid, line) if turn in (0, 180) else (line, mid), turn, round(take / each, 4), each, foot, high, wet, ends))
                 start, n = start + take, n - take
     return out
 

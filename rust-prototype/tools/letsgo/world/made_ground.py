@@ -10,9 +10,12 @@ import skirt
 
 UNITS = 100.0
 COURSES = (1, 1, 2, 3)      # D-1665: how many courses a cave's rock stands, by its step from the walk (the fourth and on: three)
+RISES = (0.5, 1.5, 2.0, 2.5, 3.0)      # cells: how high the rock of a town or a route stands over its base, by its step from what is no rock
+RIM = 4      # cells: a run of rock this long or shorter between two heights is the side of the step, not a mass on it
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
 BED = 0.4      # cells: how far under the water's height its bed lies
+WALL_OUT = 0.2      # cells: how far out from its line a town's or a route's side in water stands: the land runs out to the upright wall there
 EDGE = 1e-6
 
 
@@ -80,11 +83,11 @@ def laid(zone, under=(), taken=(), wells=()):
     return dict(zone, wells=sorted(wells)) if wells else zone
 
 
-def flights(zone):
-    """{(x, z) of a walked cell of a flight: (its middle's height, what the cell climbs)}."""
+def flights(zone, of='stairs'):
+    """{(x, z) of a walked cell of a flight (or, `of` 'waterfall', of a fall): (its middle's height, what the cell climbs)}."""
     kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
-    stairs = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c not in '#~ ' and floor and kinds.get(floor[z][x], plain) == 'stairs'}
+    stairs = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c not in '#~ ' and floor and kinds.get(floor[z][x], plain) == of}
     heights = zone.get('heights') or [[0] * len(row) for row in zone['cells']]
     return {(x, z): (heights[z][x] / 100, stair_rise(zone, stairs, x, z)) for x, z in stairs}
 
@@ -123,6 +126,40 @@ def steps(zone, past):
     return out
 
 
+def rises(zone):
+    """{(x, z) of a rock cell of a town or a route: cells it rises over its base}. A cell of a short run of rock (RIM), along its row or its
+    column, that ends on two different heights is the step between them and rises nothing."""
+    cells, walls = zone['cells'], zone.get('walls')
+    if not walls:
+        return {}
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    rock = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+    end = lambda x, z: heights[z][x] if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '#' else None
+    rim = set()
+    for x, z in rock:
+        for dx, dz in ((1, 0), (0, 1)):
+            if (x - dx, z - dz) in rock:
+                continue
+            run = [(x, z)]
+            while (run[-1][0] + dx, run[-1][1] + dz) in rock:
+                run.append((run[-1][0] + dx, run[-1][1] + dz))
+            ends = end(x - dx, z - dz), end(run[-1][0] + dx, run[-1][1] + dz)
+            if len(run) <= RIM and None not in ends and ends[0] != ends[1]:
+                rim.update(run)
+    far = {}
+    edge, n = [(x, z) for z, row in enumerate(cells) for x in range(len(row)) if (x, z) not in rock], 0
+    while edge:
+        n += 1
+        new = []
+        for x, z in edge:
+            for cell in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if cell in rock and cell not in far:
+                    far[cell] = n
+                    new.append(cell)
+        edge = new
+    return {cell: 0 if cell in rim else RISES[min(far.get(cell, len(RISES)), len(RISES)) - 1] for cell in rock}
+
+
 def doorways(zone):
     """The cells of a place's doors: a cave's wall stands upright beside one."""
     return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
@@ -143,6 +180,21 @@ def tops_of(dress):
     return {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
 
 
+def rocks(zone):
+    """{(x, z)}: the rock cells of a town or a route. A cave's mass comes down by its corners instead (faces())."""
+    walls = zone.get('walls')
+    if not walls or zone.get('kind') not in ('town', 'route'):
+        return set()
+    return {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#' and walls[z][x] == 'r'}
+
+
+def lean_of(high, low, low_role):
+    """How far back from its line the top of an open-air rock side lies: half its height, at most LEAN; over water, half its height over the
+    land's own level at that water (the part below stands upright)."""
+    foot = low + BED + added_cells.BANK / UNITS if low_role == 'bed' else low
+    return max(0.0, min(LEAN, round((high - foot) / 2, 4)))
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
@@ -152,12 +204,13 @@ def surface(zone, tops):
     floor = zone.get('floor')
     kind_at = lambda x, z: kinds.get(floor[z][x], plain) if floor else plain
     cave = zone.get('kind') == 'cave'
-    stairs = flights(zone)
+    stairs, falls = flights(zone), flights(zone, 'waterfall')
     past = carried(zone)
     far = steps(zone, past) if cave else {}
     course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
     wells = {tuple(c) for c in zone.get('wells', ())}
     heads = pier_heads(zone)
+    rise = rises(zone) if zone.get('kind') in ('town', 'route') else {}
     out = {}
     for (x, z), (cx, cz) in past.items():
         here = round(heights[cz][cx] / 100 + tops.get('r', 0) * course((x, z)), 4), 'lid'
@@ -174,14 +227,14 @@ def surface(zone, tops):
                 letter = walls[z][x] if walls else ' '
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
-                top = tops.get(letter, 0) * (course((x, z)) if cave and letter == 'r' else 1)
-                if any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
-                       for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
+                top = rise[x, z] if (x, z) in rise else tops.get(letter, 0) * (course((x, z)) if cave and letter == 'r' else 1)
+                if (x, z) not in rise and any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
+                                              for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it
                 here = [(h + top, 'lid') if top else (h, 'plank' if (x, z) in heads else plain)] * 2
-            elif (x, z) in stairs:      # two treads, the north one higher; the cell's middle height between them
-                quarter = stairs[x, z][1] / 4
-                role = plain if cave else 'stairs'      # a cave's flight is a slope of its floor, a town's two treads
+            elif (x, z) in stairs or (x, z) in falls:      # the north half higher; the cell's middle height between them
+                quarter = (stairs.get((x, z)) or falls[x, z])[1] / 4
+                role = 'waterfall' if (x, z) in falls else plain      # a flight is a slope of the ground, a fall a slope of water
                 here = [(h + quarter, role), (h - quarter, role)]
             else:
                 here = [(h, kind_at(x, z))] * 2
@@ -190,34 +243,41 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
+    if zone.get('kind') in ('town', 'route'):
+        stepped(out, rocks(zone))
     return out
+
+
+def stepped(half, rock):
+    """A tall drop steps down through the rock behind its line: no half of a cell of `rock` stands more than one whole course over its
+    lowest neighbour (a bed counted at the land's height over its water), 1.0 a half cell from the foot up. A half beside walked ground of
+    its own height keeps it."""
+    around = lambda i, j: [n for n in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)) if n in half]
+    ours = lambda q: (q[0] // 2, q[1] // 2) in rock
+    walked = lambda q: any(not ours(n) and half[n][1] not in ('lid', 'bed') and abs(half[n][0] - half[q][0]) < EDGE for n in around(*q))
+    free = [q for q in half if ours(q) and half[q][1] != 'bed' and not walked(q)]
+    moved = True
+    while moved:
+        moved = False
+        for q in free:
+            feet = [half[n][0] + BED + added_cells.BANK / UNITS if half[n][1] == 'bed' else half[n][0] for n in around(*q)]
+            top = round(min(feet) + 1.0, 4) if feet else half[q][0]
+            if top < half[q][0] - EDGE:
+                half[q], moved = (top, half[q][1]), True
 
 
 def sides(zone, tops, half=None):
     """Every side between two half cells of different height, as dict(cell (of the high side), turn (it faces, made_edges.SIDES), line and start
-    (where it runs, cells), length, low, high, low_role, high_role, foot, lean). `foot` is `low`, but beside a flight of steps the flight's own
-    foot: a length there passes under the treads. `lean`: how far back from `line` the side's top lies (a cave's rock, but at a door)."""
+    (where it runs, cells), length, low, high, low_role, high_role, foot, lean). `foot` is `low`. `lean`: how far back from `line` the side's
+    top lies (rock, but at a door)."""
     half = surface(zone, tops) if half is None else half
     cells = zone['cells']
-    heights = zone.get('heights') or [[0] * len(row) for row in cells]
-    kinds, floor = zone.get('floor_kinds', {}), zone.get('floor')
-    plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
-    flight = lambda x, z: cells[z][x] not in '#~ ' and floor is not None and kinds.get(floor[z][x], plain) == 'stairs'
-
-    def foot(x, z):
-        z0, z1 = z, z
-        while z0 and flight(x, z0 - 1):
-            z0 -= 1
-        while z1 + 1 < len(cells) and flight(x, z1 + 1):
-            z1 += 1
-        ends = [heights[n][x] / 100 for n in (z0 - 1, z1 + 1) if 0 <= n < len(cells) and cells[n][x] != '#']
-        return min(ends) if ends else None
-
     wide, deep = len(cells[0]) * 2, len(cells) * 2
     none = (0.0, 'out')      # past the zone's edge: the lowest ground's height
     cave = zone.get('kind') == 'cave'
-    slopes = flights(zone) if cave else {}
+    slopes = {**flights(zone), **flights(zone, 'waterfall')}
     upright = doorways(zone)
+    rock = rocks(zone)
     out = []
     if not half:
         return out
@@ -237,10 +297,14 @@ def sides(zone, tops, half=None):
                 low, high = (there, here) if first else (here, there)
                 hi, lo = ((i, j), at) if first else (at, (i, j))
                 turn = (0 if first else 180) if along_x else (90 if first else 270)
-                under = foot(lo[0] // 2, lo[1] // 2) if low[1] == 'stairs' else None
-                lean = LEAN if cave and high[1] == 'lid' and low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright else 0
+                lean = 0
+                if low[1] not in ('out', 'pit') and (lo[0] // 2, lo[1] // 2) not in upright:
+                    if cave and high[1] == 'lid':
+                        lean = LEAN
+                    elif (hi[0] // 2, hi[1] // 2) in rock:
+                        lean = lean_of(high[0], low[0], low[1])
                 out.append(dict(cell=(hi[0] // 2, hi[1] // 2), turn=turn, line=z1 if along_x else x1, start=x0 if along_x else z0, length=0.5,
-                                low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0] if under is None else under, lean=lean))
+                                low=low[0], high=high[0], low_role=low[1], high_role=high[1], foot=low[0], lean=lean))
     return out
 
 
@@ -249,11 +313,19 @@ def faces(zone, tops):
     that stands in water)."""
     half = surface(zone, tops)
     out = {}
-    add = lambda role, *corners: out.setdefault(role, []).append(corners)
+
+    def add(role, *corners):
+        for n in (1, 2):      # a face a lean has drawn to nothing is no face
+            a, b, c = corners[0], corners[n], corners[n + 1]
+            u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+            if any(abs(u[i] * v[j] - u[j] * v[i]) > EDGE for i, j in ((0, 1), (1, 2), (2, 0))):
+                out.setdefault(role, []).append(corners)
+                return
     across, down = len(zone['cells'][0]), len(zone['cells'])
     cave = zone.get('kind') == 'cave'
-    slopes = flights(zone) if cave else {}
+    slopes = {**flights(zone), **flights(zone, 'waterfall')}
     upright = doorways(zone)
+    rock = rocks(zone)
 
     def level(q, vj):      # a quarter's own height along the lattice line z = vj / 2: flat, but on a cave's flight
         cell = q[0] // 2, q[1] // 2
@@ -271,14 +343,53 @@ def faces(zone, tops):
         return min([here] + [level(o, vj) for o in round_ if half[o][1] != 'pit' and (o[0] // 2, o[1] // 2) not in upright])
     ring = lambda i, j: ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))      # a quarter's corners, round the face that looks up
     heights = {q: tuple(corner(q, *v) for v in ring(*q)) for q in half}
+
+    def shore(vi, vj):
+        """(the beds, the land, the land's height over that water) round a lattice point of a town's or a route's shore; no beds elsewhere."""
+        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        bed = [q for q in round_ if half[q][1] == 'bed']
+        land = [q for q in round_ if half[q][1] not in ('bed', 'waterfall', 'pit')]
+        if not (bed and land and zone.get('kind') in ('town', 'route')):
+            return [], land, 0.0
+        if any((a // 2, b // 2) in slopes for a, b in land):      # a flight down to the water goes out whole, no ledge on it
+            return bed, land, 99.0
+        return bed, land, round(min(half[q][0] for q in bed) + BED + added_cells.BANK / UNITS, 4)
+
+    def place(vi, vj, h):
+        """Where the corner at height `h` over the lattice point (vi, vj) stands: at an open-air rock side it is drawn back into the high
+        ground by the side's lean, so that the face under it slopes."""
+        x, z = vi / 2, vj / 2
+        sign = lambda n: (n > 0) - (n < 0)
+        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        bed, land, foot = shore(vi, vj)
+        if bed and h <= foot + EDGE:      # the land stands out to the water's wall, to its own height over that water
+            x += sign(sum(a for a, _ in bed) * len(land) - sum(a for a, _ in land) * len(bed)) * WALL_OUT
+            z += sign(sum(b for _, b in bed) * len(land) - sum(b for _, b in land) * len(bed)) * WALL_OUT
+            return round(x, 4), h, round(z, 4)
+        if not rock:
+            return x, h, z
+        high = [q for q in round_ if abs(heights[q][ring(*q).index((vi, vj))] - h) < EDGE]
+        if not any((a // 2, b // 2) in rock for a, b in high):
+            return x, h, z
+        low = [(q, heights[q][ring(*q).index((vi, vj))]) for q in round_ if heights[q][ring(*q).index((vi, vj))] < h - EDGE
+               and half[q][1] != 'pit' and (q[0] // 2, q[1] // 2) not in upright]
+        if not low:
+            return x, h, z
+        back = max(lean_of(h, y, half[q][1]) for q, y in low)
+        # towards the low quarters from the high ones: at the grid's edge only one row of each stands, and it pulls no point out of the zone
+        dx = sign(sum(a for (a, _), _ in low) * len(high) - sum(a for a, _ in high) * len(low))
+        dz = sign(sum(b for (_, b), _ in low) * len(high) - sum(b for _, b in high) * len(low))
+        return x - dx * back, h, z - dz * back
     for x, z in sorted({(i // 2, j // 2) for i, j in half}, key=lambda c: (c[1], c[0])):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
-        if len(own) == 4 and len({half[q] for q in own}) == 1 and len({h for q in own for h in heights[q]}) == 1:
+        level_ = len({h for q in own for h in heights[q]}) == 1
+        straight = level_ and all(place(i, j, heights[own[0]][0])[::2] == (i / 2, j / 2) for i in (2 * x, 2 * x + 1, 2 * x + 2) for j in (2 * z, 2 * z + 1, 2 * z + 2))
+        if len(own) == 4 and len({half[q] for q in own}) == 1 and straight:
             h, role = heights[own[0]][0], half[own[0]][1]
             add(role, (x, h, z), (x, h, z + 1), (x + 1, h, z + 1), (x + 1, h, z))
             continue
         for q in own:
-            corners = [(v[0] / 2, h, v[1] / 2) for v, h in zip(ring(*q), heights[q])]
+            corners = [place(*v, h) for v, h in zip(ring(*q), heights[q])]
             ys = [p[1] for p in corners]
             odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
             sloped = half[q][1] == 'lid' and max(ys) - min(ys) > EDGE
@@ -296,15 +407,6 @@ def faces(zone, tops):
                                                ((-1, 0), (x, z, x + wide, z + 1)), ((1, 0), (x + 1 - wide, z, x + 1, z + 1))):
                 if not iced(x + dx, z + dz):
                     add('frost', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
-
-    # the edge of each step of a flight, two to a tread: without them two treads of one rock read as a box
-    for z in range(down):
-        for x in range(across):
-            if half.get((2 * x, 2 * z), (0, 'out'))[1] != 'stairs':
-                continue
-            for k in range(1, 5):
-                up, z1 = round(half[2 * x, 2 * z + (k - 1) // 2][0] + 0.005, 4), z + k / 4
-                add('nose', (x, up, z1 - 0.06), (x, up, z1), (x + 1, up, z1), (x + 1, up, z1 - 0.06))
 
     none = (0.0, 'out')
     pairs = {(q, (q[0] + 1, q[1])) for q in half} | {(q, (q[0], q[1] + 1)) for q in half} | {((q[0] - 1, q[1]), q) for q in half} | {((q[0], q[1] - 1), q) for q in half}
@@ -324,13 +426,37 @@ def faces(zone, tops):
         # the ends run so that the front looks at the lower side
         if turn in (180, 90):
             ends, both = ends[::-1], both[::-1]
-        p = [(v[0] / 2, min(h), v[1] / 2) for v, h in zip(ends, both)]
-        t = [(v[0] / 2, max(h), v[1] / 2) for v, h in zip(ends, both)]
-        quad = [p[0], p[1], t[1], t[0]]
-        if p[1] == t[1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
-            quad = quad[3:] + quad[:3]
-        role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'stairs' if low[1] == high[1] == 'stairs' else 'wall'
-        add(role, *quad)
+        # each end's upright line runs through every height a quarter round that point stands at, leaning as each does: faces beside it
+        # share the line, so no gap opens between them
+        lines = []
+        for v, h in zip(ends, both):
+            round_ = [(m, n) for m in (v[0] - 1, v[0]) for n in (v[1] - 1, v[1]) if (m, n) in half]
+            between = {y for y in (heights[q][ring(*q).index(v)] for q in round_) if rock and min(h) + EDGE < y < max(h) - EDGE}
+            beds, _, foot = shore(*v)
+            ys = between | set(h)
+            over = beds and min(ys) < foot - EDGE and max(ys) > foot + EDGE
+            line = []
+            for y in sorted(ys | ({foot} if over else set())):
+                line.append(place(*v, y))
+                if over and abs(y - foot) < EDGE:      # the ledge on the wall's top, back to the line the rock stands on
+                    line.append((v[0] / 2, foot, v[1] / 2))
+            lines.append(line)
+        left, right = lines
+        quad = [left[0], right[0], right[-1], left[-1]]
+        role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
+        if len(left) == 2 and len(right) == 2:
+            if right[0] == right[-1]:      # the face comes to a point at its far end: start at the near one, so that it says which way it looks
+                quad = quad[3:] + quad[:3]
+            add(role, *quad)
+            continue
+        m, n = 0, 0      # a strip of triangles up the two lines
+        while m < len(left) - 1 or n < len(right) - 1:
+            if n == len(right) - 1 or (m < len(left) - 1 and left[m + 1][1] <= right[n + 1][1]):
+                add(role, left[m], right[n], left[m + 1], left[m + 1])
+                m += 1
+            else:
+                add(role, left[m], right[n], right[n + 1], right[n + 1])
+                n += 1
     return out
 
 

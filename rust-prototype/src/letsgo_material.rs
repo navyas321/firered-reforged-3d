@@ -77,6 +77,13 @@ const F_HEDGE: u32 = 268435456;
 /// The material is drawn with its picture read from the bottom (`picture_turn`, v -> 1 - v): Rust only, the shader never reads it; the scene
 /// animation (scene_anim.rs) reads it so a moving picture keeps its turn.
 const F_V_TURNED: u32 = 536870912;
+
+/// 1 on an outdoor object, which Let's Go lights by its own second light (lights.json, default set); it rides `white.z`, which only
+/// people, Pokemon and leaves use for anything else.
+fn own_light(kind: u32, shader: &str) -> f32 {
+    let object = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"].iter().any(|s| shader.starts_with(s));
+    if kind == KIND_PLAIN && object && !shader.ends_with("_room") { 1.0 } else { 0.0 }
+}
 /// The importer's made rock worn as the plain glTF material wore it (`fade_made_rock`): the camera-line fade reaches it and nothing else of the field look does,
 /// not F_ON's gain and rim, not SWEET SCENT's red, not the weather's shade, and `toggle` leaves it alone.
 const F_PLAIN: u32 = 1 << 30;
@@ -89,6 +96,8 @@ fn is_flat_ground(material: &str) -> bool {
     static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
     KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
 }
+/// A plain object's kind (letsgo_field.wgsl names it the same).
+const KIND_PLAIN: u32 = 0;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -1350,7 +1359,7 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
-                    white: Vec4::new(0., 0., 0., ground_mix(lg)),
+                    white: Vec4::new(0., 0., own_light(kind, shader), ground_mix(lg)),
                     stripe: Vec4::ZERO,
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
@@ -1750,11 +1759,12 @@ pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_c
     [lit(0), lit(1), lit(2), vertex[3]]
 }
 
-/// Where the white band's picture is read `t` seconds on: its two layers, each by its own speed.
+/// Where the white band's picture is read `t` seconds on: its two layers, each laid where its own offset says (`at`: u, v, u, v) and both
+/// slid along the strip at `BAND_RATE`; across the strip nothing moves (BUG-da3d236c).
 #[allow(dead_code)]
-pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
-    let at = |u: f32, v: f32| [uv[0] + u * t * BAND_RATE, uv[1] + v * t * BAND_RATE];
-    (at(speeds[0], speeds[1]), at(speeds[2], speeds[3]))
+pub(super) fn band_uv(uv: [f32; 2], offsets: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
+    let at = |u: f32, v: f32| [uv[0] + u + t * BAND_RATE, uv[1] + v];
+    (at(offsets[0], offsets[1]), at(offsets[2], offsets[3]))
 }
 
 /// The white band's see-through: the stronger of its two layers, times the vertex's own.
@@ -1766,8 +1776,8 @@ pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
 /// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
 /// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
 const WATER_RATE: f32 = 1. / 6.;
-/// The same for the white band's two speeds, taken as picture widths a second (0.25: a wave passes in four seconds). A reading.
-const BAND_RATE: f32 = 1.0;
+/// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
+const BAND_RATE: f32 = 0.25;
 
 /// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
 /// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
@@ -1830,8 +1840,20 @@ fn ground_mix(lg: &serde_json::Value) -> f32 {
         Some(3) => 3.,
         Some(4) => -1.,
         Some(5) => 4.,
+        Some(6) => 5.,
         _ => 0.,
     }
+}
+
+/// Let's Go's own ground, the twin of the shader's `ground_whole`: `n` the blend picture's red mixes each pair, the mask's alpha says where the
+/// grass lies (the vertex tint never does), its colour and the tint multiply, and Alpha_light shows as far as the vertex is see-through.
+#[cfg(test)]
+pub(super) fn lg_ground(grass: [[f32; 3]; 2], soil: [[f32; 3]; 2], n: f32, mask: [f32; 4], tint: [f32; 4], alpha_light: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| {
+        let of = |pair: [[f32; 3]; 2]| pair[0][i] + (pair[1][i] - pair[0][i]) * n;
+        let lay = of(soil) + (of(grass) - of(soil)) * mask[3];
+        mask[i] * tint[i] * lay + alpha_light[i] * (1. - tint[3])
+    })
 }
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
@@ -2862,11 +2884,22 @@ mod tests {
         assert_eq!([r, g, b, a], teal);
     }
 
+    /// BUG-da3d236c (was the_band_slides_by_its_two_speeds): the V of a translate pair is where the layer lies on the strip, not a speed.
+    /// Read as a speed it carried the white of the picture across the strip and up onto a sea rock, a tan band for part of the time.
     #[test]
-    fn the_band_slides_by_its_two_speeds() {
-        let (along, across) = super::band_uv([0.1, 0.5], [0.25, 0., 0., -0.1], 4.);
-        assert!((along[0] - 1.1).abs() < 1e-5 && (along[1] - 0.5).abs() < 1e-5 && (across[0] - 0.1).abs() < 1e-5 && (across[1] - 0.1).abs() < 1e-5,
-                "{along:?} {across:?}");
+    fn the_band_slides_along_its_strip_and_never_across_it() {
+        let road020 = [3.883, -0.04, 3.633, -0.041];
+        for t in [0., 4., 25.] {
+            let (one, two) = super::band_uv([0.1, 0.85], road020, t);
+            assert!((one[1] - 0.81).abs() < 1e-5 && (two[1] - 0.809).abs() < 1e-5, "{t}: {one:?} {two:?}");
+            // Let's Go's own clip of the band (t006r0306, t011r0401, sub_050: Tex01/Tex02_Translate_U) runs both layers 0.25 pictures a
+            // second; the material's U is where the clip stood when the area was made (0.25 apart), not a speed.
+            assert!((one[0] - (0.1 + 3.883 + 0.25 * t)).abs() < 1e-4 && (two[0] - (0.1 + 3.633 + 0.25 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        for read in ["in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0)", "in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0)", "BAND_RATE: f32 = 0.25;"] {
+            assert!(shader.contains(read), "the foam reads {read}");
+        }
     }
 
     #[test]
@@ -4712,6 +4745,31 @@ mod picture_turn_tests {
     /// material-parts (d): a cliff's top takes its second ground as the lawn does (make_zone: `mix` on a cliff), and the edge band's own
     /// layer (`edge`) is the ground times BorderTex, as far as its alpha says, at the second coordinates.
     #[test]
+    fn a_house_roof_reads_its_shade_table_by_lets_gos_own_light() {
+        // Pitched roofs read the toon table against the shadow light and came out lit where Let's Go shades them: its objects
+        // (LightSetNo 2) are lit by the second light of lights.json's default set, which travels (0.536618, -0.768723, -0.348003).
+        for s in ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"] {
+            assert_eq!(own_light(0, s), 1.0, "{s}");
+        }
+        assert_eq!(own_light(0, "FieldObjectShader_room"), 0.0, "a room keeps the sun's");
+        assert_eq!(own_light(2, "FieldCliffShader01"), 0.0);
+        assert_eq!(own_light(KIND_CHAR, "FieldObjectShader"), 0.0);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("const LIGHT2_TO: vec3<f32> = vec3<f32>(-0.536618, 0.768723, 0.348003);"), "the way to that light");
+        assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "an object under an open sky only");
+        assert!(shader.contains("0.5 + 0.5 * dot(pbr_input.N, select((*light).direction_to_light.xyz, LIGHT2_TO, own))"));
+    }
+
+    #[test]
+    fn a_tree_is_lit_by_lets_gos_own_light_and_its_rim_counts_either_face() {
+        // trees-by-design (BUG-557b7d3c), R4: a tree's shade table is read against its own light (LightSetNo 2); and a leaf face
+        // whose normal points away gets an edge, not the whole rim.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "trees too");
+        assert!(shader.contains("let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));\n        let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));"), "a leaf's turn to the eye is absolute");
+    }
+
+    #[test]
     fn a_rocks_rim_is_lit_at_the_places_own_level() {
         // Mt. Moon: every rock wore a bright yellow outline: the rim was added whole in a cave lit at 0.3. The same rim glows wherever a
         // place is dim: the 89 cave zones (Mt. Moon, Rock Tunnel, Victory Road, the Sevii caves) and every town, route and wood at night;
@@ -4726,7 +4784,7 @@ mod picture_turn_tests {
     fn a_cliff_takes_its_second_ground_and_its_edge_band() {
         assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
-        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "the second ground on a cliff's top");
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5 && lg.white.w < 4.5) {"), "the second ground on a cliff's top");
         let band = shader.split("if (lg.deep.w > 1.5) {").nth(1).expect("the edge band").split('}').next().unwrap();
         assert!(band.contains("textureSampleBias(t5_tex, t5_smp, in.uv_b, lg.mip_bias)") && band.contains("base_color.rgb * band.rgb, band.a"), "{band}");
     }
@@ -5496,7 +5554,7 @@ mod ground_mix_tests {
     fn a_second_ground_keeps_the_vertex_shade_of_a_cliff_top_and_a_battle_floor() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let block = shader.split("second = textureSampleBias(t1_tex, t1_smp, in.uv, lg.mip_bias).rgb;").nth(1).expect("the second ground").split("mix(pbr_input.material.base_color.rgb, second, n)").next().unwrap();
-        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
+        assert!(block.contains("#ifdef VERTEX_COLORS") && block.contains("if (lg.kind == KIND_CLIFF || lg.kind == 1u || lg.white.w > 3.5) {") && block.contains("second = second * in.color.rgb;"), "{block}");
     }
 
     /// Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex.
@@ -5507,7 +5565,10 @@ mod ground_mix_tests {
         // Read with one kind of line end: a checkout may write two bytes for it, and the lines below are matched across a break.
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
-        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
+        // (A grass card takes it too since the dark leaves on the lawns: it names the same two pictures and blend picture.)
+        // (A whole ground, mix 6, has its own rule; a ground reads the blend picture by its own coordinates.)
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5 && lg.white.w < 4.5) {"), "only a ground, a cliff or a card that says so");
+        assert!(shader.contains("const KIND_BLEND2: u32 = 4u;") && KIND_BLEND2 == 4);
         assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSampleBias(t4_tex, t4_smp, at, lg.mip_bias).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");
         // (5, not 4: a made world's object names its second picture of light 4.)
@@ -5573,5 +5634,63 @@ mod mip_bias_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(!shader.contains("textureSample(t") && !shader.contains("textureSample(cloud"), "a picture read at the game's level alone");
         assert!(shader.contains("textureSampleBias(pbr_bindings::base_color_texture") && shader.contains("view.mip_bias + lg.mip_bias"), "the first picture");
+    }
+}
+
+#[cfg(test)]
+mod lawn_tests {
+    use super::*;
+
+    const WHITE: [f32; 4] = [1.; 4];
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    fn shader_of_the_lawn() -> String {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        shader.split("fn ground_whole(").nth(1).expect("one rule for a whole ground").split("\n}").next().unwrap().to_owned()
+    }
+
+    /// BUG-352e0dbe: Let's Go's ground program: the vertex colour is a painted tint and the mask picture alone says where soil lies. Ours read
+    /// its red as a soil weight and laid half a path over bright grass (a pale stripe along every path).
+    #[test]
+    fn the_mask_alone_says_where_soil_lies() {
+        let (grass, soil) = ([[0.2, 0.6, 0.1]; 2], [[0.5, 0.4, 0.3]; 2]);
+        let tint = [0.51, 0.76, 1.0, 1.0];
+        let shaded = |of: [f32; 3]| [of[0] * tint[0], of[1] * tint[1], of[2] * tint[2]];
+        assert!(close(lg_ground(grass, soil, 0.5, [1., 1., 1., 0.], tint, [0.; 3]), shaded(soil[0])));
+        assert!(close(lg_ground(grass, soil, 0.5, [1., 1., 1., 1.], tint, [0.; 3]), shaded(grass[0])));
+    }
+
+    #[test]
+    fn both_pictures_of_a_pair_take_the_tint_and_the_mask_s_colour() {
+        let got = lg_ground([[1., 0., 0.], [0., 1., 0.]], [[0.; 3]; 2], 0.25, [0.5, 0.5, 0.5, 1.], [0.8, 0.8, 0.8, 1.], [0.; 3]);
+        assert!(close(got, [0.75 * 0.4, 0.25 * 0.4, 0.]), "{got:?}");
+        let rule = shader_of_the_lawn();
+        assert!(rule.contains("mask.rgb * in.color.rgb * mix(soil.rgb, grass.rgb, mask.a)"), "{rule}");
+    }
+
+    #[test]
+    fn alpha_light_shows_as_far_as_the_vertex_is_clear() {
+        let dark = [[0.; 3]; 2];
+        assert!(close(lg_ground(dark, dark, 0., WHITE, [1., 1., 1., 0.5], [0.2, 0.4, 0.6]), [0.1, 0.2, 0.3]));
+        assert!(close(lg_ground(dark, dark, 0., WHITE, WHITE, [0.2, 0.4, 0.6]), [0.; 3]));
+        assert!(shader_of_the_lawn().contains("lg.deep.rgb * (1.0 - in.color.a)"));
+    }
+
+    /// The blend picture is read at the ground's first coordinates x 0.3, not by the place in the world.
+    #[test]
+    fn a_ground_reads_its_blend_picture_by_its_own_coordinates() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("const GROUND_BLEND_REPEAT: f32 = 0.3;"));
+        assert!(shader_of_the_lawn().contains("ground_blend_at(in.uv)") && !shader_of_the_lawn().contains("world_position"));
+        let old = shader.split("var second: vec3<f32>;").next().unwrap().rsplit("lg.white.w > 0.5").next().unwrap().to_owned();
+        assert!(old.contains("if (lg.kind == 1u) {\n            at = ground_blend_at(in.uv);"), "{old}");
+    }
+
+    #[test]
+    fn a_whole_ground_s_mark_is_its_own() {
+        assert_eq!(ground_mix(&serde_json::json!({"mix": 6})), 5.);
     }
 }

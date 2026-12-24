@@ -248,3 +248,13 @@ def test_who_the_transition_script_posts_while_a_flag_is_unset():
              "Made_EventScript_Block": [("setobjectxyperm", (2, 7), (2, 30), (2, 12)), ("return",)]}
     assert walks.posted(build(parts), "Made_OnTransition") == {7: (30, 12)}
     assert walks.posted(build(parts), "Other_OnTransition") == {}
+
+
+def test_a_walk_that_ends_where_it_starts_stays_on_his_shut_cell():
+    """Four Island's day care: the man behind the counter steps up and down; his end was moved to the floor in front and could not be reached."""
+    fr = place(npcs=[{"local_id": 1, "at": [4, 2], "script": "S"}])
+    plan = anchors.Anchored({"npc:1": (2, 2)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)} - {(2, 2), (2, 1), (2, 3), (1, 2), (3, 2)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "straight", "steps": ["up", "down"], "ends": [((4, 2), (4, 2))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
+    assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [2, 2], "to": [2, 2]}]

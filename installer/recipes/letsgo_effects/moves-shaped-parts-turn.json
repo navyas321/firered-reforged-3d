@@ -1,0 +1,7 @@
+{
+  "id": "moves-shaped-parts-turn",
+  "areas": "all",
+  "changes": "The shaped parts of a Let's Go move, such as its bolts, turn about their own length instead of swinging round",
+  "gains": "Move effects pointing as their own game points them",
+  "at": "2.0.3"
+}
