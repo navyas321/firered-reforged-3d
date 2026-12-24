@@ -178,6 +178,12 @@ fn unseen_after(facts: &[Fact], people: &[(u16, Cell)], player: Cell, stood: Cel
 fn still_the_player_s<'a>(facts: impl Iterator<Item = &'a Fact>, stood: Cell, walked: bool) -> Vec<Fact> {
     facts.filter(|f| f.who.is_some() || walked && !f.cells.contains(&stood)).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect()
 }
+/// Who stands on the cell of a bad step, on which map: what the fault's own line does not say.
+fn bump_line(map: &str, who: u16, to: Cell, here: &[(u16, Cell)], player: Cell) -> String {
+    let on: Vec<u16> = here.iter().filter(|p| p.0 != who && p.1 == to).map(|p| p.0).collect();
+    let all: Vec<String> = here.iter().map(|p| format!("{}@{},{}", p.0, p.1 .0, p.1 .1)).collect();
+    format!("PROOF BUMP {map} person {who} at {},{} | people there {on:?}, player there {} | all {}", to.0, to.1, player == to, all.join(" "))
+}
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
     let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
@@ -424,6 +430,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor, &others);
+                    if stepped.is_some() {
+                        println!("{}", bump_line(&sim.game.map, id, at, &here, sim.game.position));
+                    }
                 }
             }
         }
@@ -1503,4 +1512,10 @@ fn the_player_s_cell_is_asked_only_where_the_scene_walked_him() {
     let walked = Changes { walked: true, ..Default::default() };
     assert!(differs(&Changes::default(), &walked).expect("FireRed walks him and this grid does not").contains("walked"));
     assert_eq!(differs(&walked, &Changes::default()), None);
+}
+
+#[test]
+fn a_bad_step_says_who_stands_there() {
+    let line = bump_line("town", 4, Cell(1, 2), &[(4, Cell(1, 2)), (7, Cell(1, 2))], Cell(0, 0));
+    assert_eq!(line, "PROOF BUMP town person 4 at 1,2 | people there [7], player there false | all 4@1,2 7@1,2");
 }
