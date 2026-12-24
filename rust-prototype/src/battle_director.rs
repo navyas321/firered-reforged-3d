@@ -1372,6 +1372,8 @@ pub(super) struct Player {
     pub slide: [Vec3; 4],
     /// Each side's Pokemon is walking in (its walking clip plays): the player's own follower coming up to its place.
     pub walking: [bool; 4],
+    /// Each side's Pokemon is running to its place (the intro film's two as they slide in).
+    pub running: [bool; 4],
     /// The SILPH SCOPE has unveiled the GHOST of this battle: its box and its picture are the Pokemon's own.
     pub unveiled: bool,
     /// What the foe's box shows once the GHOST is unveiled (kept from `snap` while the box shows the GHOST).
@@ -3092,7 +3094,7 @@ pub(super) fn run(
         let lesson = screen.demo.clone();
         let man = lesson.as_ref().and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.as_ref().map(|_| man));
-        let opening_beats = if let Some(l) = &lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(with_party_tray(with_mugshot(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), screen.battle.foe_rank), session.state.party.len(), if trainer { foe_party } else { 0 }), &early, &foe) };
+        let opening_beats = if screen.film.is_some() { film_beats() } else if let Some(l) = &lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(with_party_tray(with_mugshot(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), screen.battle.foe_rank), session.state.party.len(), if trainer { foe_party } else { 0 }), &early, &foe) };
         let opening_beats = match screen.lesson.as_mut() {
             Some(l) => super::teachy_tv_battle::with_voice(&mut l.run, opening_beats),
             None => opening_beats,
@@ -3109,6 +3111,10 @@ pub(super) fn run(
         // The Safari Zone game has no Pokemon of the player's on the stage.
         if screen.battle.safari.is_some() {
             d.player.gone[0] = true;
+        }
+        // The intro film's two are both on the stage from the start, and nothing is chosen.
+        if screen.film.is_some() {
+            (d.player.inside, d.player.demo, d.player.wild) = ([0.; 4], true, true);
         }
         // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
         if lesson.is_some() {
@@ -3154,7 +3160,8 @@ pub(super) fn run(
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
             d.player.snap(&screen.battle);
         }
-        d.player.speed = f32::from(p.game_speed.max(1));
+        // (the intro film is at 1x whatever the save's speed: its songs do not follow it)
+        d.player.speed = if screen.film.is_some() { 1. } else { f32::from(p.game_speed.max(1)) };
         d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
         d.player.battle_camera = session.state.rules().battle_camera() == 0;
         d.player.text_speed = Some(session.state.rules().text_speed());
@@ -3218,6 +3225,32 @@ pub(super) fn release_times(catalog: &super::models::Catalog, screen: &battle_sc
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
 /// battle has a model, both only on the 3D stage; a double battle's second foe person when its model is there.
 /// The lesson (`lesson`: Some, with the old man's model key if he has one) puts the old man where RED stands.
+/// What the intro film's fight starts with, once, as its own cues have it (intro_film.rs): the cry, the swipe, the hit, the leap.
+pub(super) fn film_beats() -> Vec<Beat> {
+    use firered_native_prototype::intro_film as film;
+    let from = |a: u32, b: u32| Beat::Wait((b - a) as f32 / 60.);
+    let (start, cry, swipe, hit, leap) = (film::start_of(6), film::cue_frame(film::Cue::Cry), film::start_of(11) + 8, film::cue_frame(film::Cue::Recoil), film::cue_frame(film::Cue::Leap));
+    let attack = |side, move_id: &str| (side, move_id.to_string());
+    let (swiper, swiped) = attack(0, "MOVE_SLASH");
+    let (leaper, leapt) = attack(1, "MOVE_HORN_ATTACK");
+    vec![
+        Beat::View(View::Main),
+        from(start, cry),
+        Beat::Cry(1, CryMode::Doubles),
+        from(cry, swipe),
+        Beat::MoveLook { side: swiper, target: 1, move_id: swiped, class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+        from(swipe, hit),
+        Beat::Act(Act::Hit { side: 1 }),
+        from(hit, leap),
+        Beat::MoveLook { side: leaper, target: 0, move_id: leapt, class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+        // (the film ends the battle; this only keeps the queue from running out)
+        Beat::Wait(600.),
+    ]
+}
+/// Who stands behind the Pokemon: the player's side, the foe, the foe's second. Nobody in the intro film's fight.
+pub(super) fn trainer_places(film: bool, stage: bool, own: bool, foe: bool, second: bool) -> [bool; 3] {
+    if film { [false; 3] } else { [stage && own, foe, foe && second] }
+}
 fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, screen: &battle_screen::Screen, lesson: Option<Option<&str>>) -> [bool; 3] {
     let stage = super::battle_stage::enabled(p, stages);
     let own = match lesson {
@@ -3226,7 +3259,8 @@ fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, cata
         None => p.red_model && catalog.has("red"),
     };
     let foe = stage && p.trainer_models && super::models::foe_trainer_key(catalog, &screen.foe_specs()).is_some();
-    [stage && own, foe, foe && screen.second_person() && super::models::foe_trainer_key(catalog, &screen.foe2_specs()).is_some()]
+    let second = foe && screen.second_person() && super::models::foe_trainer_key(catalog, &screen.foe2_specs()).is_some();
+    trainer_places(screen.film.is_some(), stage, own, foe, second)
 }
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
@@ -3260,6 +3294,20 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn the_leap_wears_horn_attack_s_own_look() {
+        assert!(film_beats().iter().any(|b| matches!(b, Beat::MoveLook { side: 1, target: 0, move_id, .. } if move_id == "MOVE_HORN_ATTACK")));
+    }
+
+    #[test]
+    fn a_film_s_battle_has_nobody_behind_the_two_and_no_box() {
+        assert_eq!(trainer_places(true, true, true, true, true), [false; 3]);
+        assert_eq!(trainer_places(false, true, true, true, false), [true, true, false]);
+        let beats = film_beats();
+        assert!(!beats.iter().any(|b| matches!(b, Beat::Line(_) | Beat::Message(..) | Beat::Page(..) | Beat::LineOut(..) | Beat::Choose | Beat::Return)), "{beats:?}");
+        assert!(beats.iter().any(|b| matches!(b, Beat::Cry(1, _))) && beats.iter().any(|b| matches!(b, Beat::MoveLook { side: 0, .. })) && beats.iter().any(|b| matches!(b, Beat::Act(Act::Hit { side: 1 }))));
+    }
 
     /// The wipe and the white's fade reveal the arena: neither begins while its files are not in.
     #[test]
