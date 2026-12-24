@@ -834,3 +834,18 @@ fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
 fn a_talk_with_a_sign_stands_before_it() {
     assert_eq!(played("statue", "pokemon_mansion_2f: Statue (press A)", r#""place": {"map": "pokemon_mansion_2f", "cell": [28, 3], "facing": [1, 0]}"#), "ran");
 }
+
+/// An arrival scene that only walks (leaving the S.S. ANNE: no line is said) has started: the script moves the player while the map is entered.
+#[test]
+fn an_arrival_that_only_walks_has_started() {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-walk-arrival-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"anne": {"about": "vermilion: ExitSSAnne (plays on arrival)", "starter": "CHARMANDER", "money": 3000,
+        "party": [{"species": "SPECIES_CHARIZARD", "level": 40}], "place": {"map": "vermilion", "cell": [22, 34], "facing": [0, -1]},
+        "steps": [{"beat": "anne", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]], "vars": [["VAR_MAP_SCENE_VERMILION_CITY", "0x407E", 2]]}]}}}"#).unwrap();
+    let end = play(&format!("{}#anne", list.display()), "vermilion: ExitSSAnne (plays on arrival)", &[], &ground(None));
+    let _ = std::fs::remove_file(list);
+    match end {
+        End::Ran(_) => {}
+        End::Failed(why) | End::NotJudged(why) => panic!("{why}"),
+    }
+}
