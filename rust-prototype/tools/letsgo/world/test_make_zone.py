@@ -16,7 +16,7 @@ import gf2glb
 import make_zone
 import made_land
 import made_gates
-from test_door_leaves import clip as door_clip, fixed_trans, rot_track, trans_track
+from door_motion_made import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
 
@@ -1916,16 +1916,15 @@ def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
     assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
 
 
-def test_firered_s_computer_is_let_s_go_s_desk_monitor_and_screen_at_their_own_size():
-    """OWNER 12-24: "pc in pkm crnter is missing screen and sinks to the ground". The computer was cut from the Center's healing machine
-    (four cells wide, shrunk to one: a thin frame at the floor). Let's Go's own is a room's desk, the monitor on it and the screen's picture,
-    never shrunk to a cell."""
+def test_firered_s_computer_is_the_centers_pc_on_its_desk_at_their_own_size():
+    """OWNER 12-24: "Why wasn't the previous pc in pkmn centers used?": the computer is the one the Center wore before, the monitor on its
+    low desk (r025r0101), never shrunk to a cell. (The one cut from the healing machine was a thin frame at the floor, no screen.)"""
     class Fake:
         low, size, wide = {}, {}, {}
 
         def part(self, zone, word, one=False):
-            assert zone == 't011r0102' and {'bm_desk01', 'bm_pc01', 'pclight2'} <= set(word.split('|')) and not one, (zone, word)
-            return 'computer', ['pictures/screen.png'], 1.89, False
+            assert zone == 'r025r0101' and set(word.split('|')) == {'pc01_1', 'bm_desk02_1'} and not one, (zone, word)
+            return 'computer', ['pictures/screen.png'], 1.76, False
 
         def piece(self, name, parts=None):
             raise AssertionError('cut from a placed model: %s' % name)
@@ -1938,26 +1937,21 @@ def test_firered_s_computer_is_let_s_go_s_desk_monitor_and_screen_at_their_own_s
 
 
 def test_a_computer_stands_clear_of_the_counter_beside_it():
-    """The checker saw the Center's desk inside the counter (BUG-eda610d3): Let's Go's counter is drawn into the PC's cell. A desk that only
-    overhangs goes to the free side; where the counter takes more, the monitor stands on a narrow cabinet beside it."""
+    """The checker saw the Center's desk inside the counter (BUG-eda610d3): Let's Go's counter is drawn into the PC's cell. The desk goes to
+    the free side by as much as it takes, whole and on the floor; where neither side has its width it keeps to the free end."""
     class Fake:
         low, size = {}, {}
 
         def part(self, zone, word, one=False):
-            if 'bm_desk01' in word:
-                return 'desk', [], 1.89, False
-            return ('monitor', [], 1.28, False) if 'bm_pc01' in word else ('stand', [], 0.76, False)
+            return 'computer', [], 1.76, False
 
     def lay(left, right):
-        return {p['model']: p['at'] for p in make_zone.computer(Fake(), 12, 4, 0.0, 0, (left, right))[0]}
+        return [(p['at'], p['scale']) for p in make_zone.computer(Fake(), 12, 4, 0.0, 0, (left, right))[0]]
 
-    assert lay(9.0, 16.0) == {'desk': [12.5, 0.0, 4.5]}                          # free on both sides
-    assert lay(12.0, 16.0) == {'desk': [12.945, 0.0, 4.5]}                       # a wall at the left: the overhang goes right
-    assert lay(9.0, 13.0) == {'desk': [12.055, 0.0, 4.5]}
-    center = lay(12.43, 15.0)                                                    # Viridian's counter reaches 12.43
-    assert set(center) == {'stand', 'monitor'}
-    assert center['stand'][0] - 0.38 >= 12.43 - 1e-6 and center['monitor'][0] - 0.64 >= 12.43 - 1e-6
-    assert center['monitor'][0] - 12.5 < 0.7 and center['monitor'][1] == 0.12      # by the PC's cell, on the cabinet's top
+    assert lay(9.0, 16.0) == [([12.5, 0.0, 4.5], [1, 1, 1])]                     # free on both sides
+    assert lay(12.43, 15.0) == [([13.31, 0.0, 4.5], [1, 1, 1])]                  # Viridian's counter reaches 12.43
+    assert lay(9.0, 13.0) == [([12.12, 0.0, 4.5], [1, 1, 1])]
+    assert lay(12.43, 13.0) == [([13.31, 0.0, 4.5], [1, 1, 1])]                  # no room: clear of the counter first
 
 
 def test_a_part_is_cut_by_any_of_its_names():
@@ -3544,6 +3538,11 @@ def shore_place(**more):
     return dict(zone='p', kind='town', cells=['...', '###', '~~~'], walls=['   ', 'rrr', '   '], heights=[[131] * 3, [131] * 3, [0] * 3], **more)
 
 
+def topped_shore():
+    """shore_place() with its rock a flat top a course over a walk at 0.31: the only rock that still has a side."""
+    return dict(shore_place(), tops=['   ', 'TTT', '   '], heights=[[31] * 3, [31] * 3, [0] * 3])
+
+
 SHORE_DRESS = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
 
 
@@ -3559,7 +3558,7 @@ def test_a_bank_takes_no_rock_its_ground_does_not_raise():
 
 
 def test_a_bank_s_rock_covers_the_whole_bank_and_sinks_its_fringe_under_the_sea():
-    rows = rock_rows(shore_place(), turn=0)
+    rows = rock_rows(topped_shore(), turn=0)
     assert rows
     for foot, top, stretch in rows:
         assert foot < 0 and top == round(1.31 - make_zone.TOP_UNDER, 3), (foot, top)
@@ -3574,7 +3573,7 @@ def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
     """One Island's pier: a 1.71 face wore a 1.0 cliff stretched 1.7 times, and its two lips read as rows of long dark teeth."""
     edge = dict(SHORE_DRESS['edges']['r'], raised={'cliff': ('raised', -1)}, heights={'cliff': 1.0, 'raised': 2.0})
     dress = dict(SHORE_DRESS, edges={'r': edge})
-    rows = [r for r in make_zone.dressed(shore_place(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
+    rows = [r for r in make_zone.dressed(topped_shore(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
     assert rows and {r['model'] for r in rows} == {'raised'}
     assert all(0.75 <= r['scale'][1] <= make_zone.RAISE for r in rows)
 
@@ -3841,11 +3840,32 @@ DONOR_WIDTHS = {('t008r0101', 'shelf06'): 1.24, ('t008r0201', 'showcase_01'): 1.
                 ('t001r0201', 'bm_picture01'): 0.79, ('r005r0101', 'machine05_01'): 0.59, ('t003r0101', 'display_screen'): 0.56, ('t007r0401', 'poster02'): 0.99,
                 ('r012r0101', 'teaset01_01'): 0.3, ('r002g0101', 'dustbox01'): 0.45, ('r002r0101', 'cup01_01'): 0.3, ('r025r0101', 'toolbox_bottom'): 0.49,
                 ('r012r0101', 'cutting_board'): 0.42, ('t009gym01', 'tv01'): 1.14, ('r012r0101', 'kitchenset'): 0.34, ('r004d0101', 'signboard_keiziban'): 0.95}
-AWAITING_A_PICK = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: no Let's Go piece of the kind fits
+AT_OWN_SIZE = {0x85, 0x8E, 0x93}      # FireRed's map and whiteboard: laid at their own size (below)
 
 
 def test_no_piece_of_firered_s_furniture_is_shrunk_under_eight_tenths_of_its_size():
     """A donor over 1.25 cells wide was scaled to 1 over its width: a showcase at a third, a shelf at a quarter (the owner's sunk PC was one)."""
     from world import made_furniture
-    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AWAITING_A_PICK and DONOR_WIDTHS.get(v, 9) > 1.25}
+    wide = {hex(b): v for b, v in made_furniture.FROM.items() if v != 'pc' and b not in AT_OWN_SIZE and DONOR_WIDTHS.get(v, 9) > 1.25}
     assert wide == {}
+
+
+@pytest.mark.parametrize('behavior, span, donor, at', [
+    (0x85, 1, 'com_pc_map_01', 1.5), (0x85, 2, 'com_pc_map_01', 2.0),
+    (0x93, 2, 'whiteboard', 2.0), (0x8E, 3, 'whiteboard', 2.5),
+    (0x93, 1, 'signboard_keiziban', 1.5)])
+def test_a_map_and_a_wide_board_hang_at_their_own_size_on_the_middle_of_their_cells(behavior, span, donor, at):
+    """The region map is never shrunk to a cell; a board FireRed draws over two cells or more is Let's Go's whiteboard whole, one cell's is
+    the notice board."""
+    widths = {'com_pc_map_01': 1.52, 'whiteboard': 2.23, 'signboard_keiziban': 0.95}
+
+    class Fake:
+        low, size, wide = {}, {}, {}
+
+        def part(self, zone, word, one=False):
+            return word, [], widths[word], True
+
+    zone = {'zone': 'made', 'cells': ['#####', '.....'], 'heights': [[0] * 5] * 2}
+    asked = [('act', {'cell': [1 + i, 0], 'behavior': behavior}) for i in range(span)]
+    out, _ = make_zone.make_things(asked, zone, None, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['at'][0], p['scale']) for p in out] == [(donor, at, [1, 1, 1])]

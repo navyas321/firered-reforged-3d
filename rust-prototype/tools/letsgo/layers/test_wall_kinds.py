@@ -14,3 +14,23 @@ def test_a_place_s_border_block_is_named_by_kind():
     assert wall_kinds.border(dict(place, border=[113] * 4), attributes(())) == 'rrrr'      # in the stone list, used nowhere in the map
     assert wall_kinds.border(dict(place, border=[28, 7, 473, 113]), attributes((473,))) == 't.~r'
     assert wall_kinds.border(dict(place, border=[]), attributes(())) is None
+
+
+def rock_place(rows, ids):
+    """A made-up map: `rows` of '.' walked and 'X' shut, `ids` {(x, z): metatile} on the shut cells (others 1), every id rock."""
+    width = len(rows[0])
+    cells = [0 if c == '.' else (1 << 10) | ids.get((x, z), 1) for z, row in enumerate(rows) for x, c in enumerate(row)]
+    return dict(tiles=rows, cells=cells, behaviors=[0] * (width * len(rows)), tilesets=['primary/general'], stone_metatiles=[113, 115, 116])
+
+
+def test_a_rock_tile_never_beside_a_walk_is_the_top():
+    rows = ['.' * 30, 'X' * 30, 'X' * 30, 'X' * 30]
+    ids = {(x, 1): 115 for x in range(30)}      # the edge: every cell beside the walk
+    ids.update({(x, z): 113 for x in range(30) for z in (2, 3)})
+    ids.update({(x, 3): 116 for x in range(5)})      # a rare tile: too few cells to tell
+    assert wall_kinds.tops([rock_place(rows, ids)]) == {('primary/general', 113)}
+
+
+def test_an_added_place_says_its_tops():
+    place = rock_place(['.X', 'XX'], {(1, 1): 113})
+    assert wall_kinds.top_rows(place, ['.#', '##'], {('primary/general', 113)}) == ['  ', ' T']
