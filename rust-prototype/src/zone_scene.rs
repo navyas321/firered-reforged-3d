@@ -545,7 +545,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     fog.set_if_neq_fog(said_fog_at(&s, *said_fog));
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
-    sun.1 = zone.is_some() && map.indoor;
+    sun.1 = zone.is_some() && map.indoor && !map.on_the_sea();
     sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
 }
