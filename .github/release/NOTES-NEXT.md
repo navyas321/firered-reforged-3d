@@ -48,6 +48,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - People walking out of a door or up to someone during a scene stay on the floor.
 - People in scenes walk round whoever stands in their way.
 - The rock barrier on Victory Road's first floor can no longer be walked round.
+- In Cerulean City the way east and to the house behind the fence stays shut until the story opens it.
 - In Bill's cottage the two machines light up, open and pass the ball along again.
 
 **Maps and story**
