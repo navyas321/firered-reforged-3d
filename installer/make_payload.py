@@ -275,10 +275,8 @@ def firered_stages():
 TOP_IMPORTERS = [*firered_stages(), 'music_patch.py']
 
 
-# The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they
-# shipped, RC-24) was missing from 0.10.5's package: its import of the Let's Go models failed for every player.
-# tile-colours.json: FireRed's colour of each metatile, for the made pieces (tools/make_tile_colours.py; the player's PC has no decomp to read them from).
-ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-released.json', 'tile-colours.json')
+# The released rooms' table as they shipped, RC-24, which lies in rust-prototype itself.
+ROOM_DATA = ('room-plans-released.json',)
 # Every table Setup stages from rust-prototype itself (tools/test_payload_importers.py holds the importers to it).
 # The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
 # constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
@@ -309,7 +307,6 @@ def stage_import_tools():
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     shutil.copy2(PROTO / 'master-trainers.json', repo / 'rust-prototype' / 'master-trainers.json')
     shutil.copy2(PROTO / 'own-scenes.json', repo / 'rust-prototype' / 'own-scenes.json')
-    # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
     for name in ROOM_DATA:
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'

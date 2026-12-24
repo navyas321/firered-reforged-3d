@@ -2,7 +2,6 @@
 
 usage: python -I tools/letsgo/test_import_pool.py        (or pytest; the checks over the real files are the builders' own runs)
 - par: results come back in the units' order whatever order they finish in; FR3D_IMPORT_WORKERS=1 is the one-core run.
-- field_parts: the scenery parts (their split, what each waits for, and that several at once make the files one at a time make).
 - import_all: a stage starts only when the stage it needs is made, and a failed stage ends the run.
 - import_battle_art: the pictures by numpy and by several processes are the pictures of the loops it replaced, byte for byte.
 - import_letsgo_pokemon.apply_made: what a kind does to the manifest, in order.
@@ -25,7 +24,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import par  # noqa: E402
-import field_parts  # noqa: E402
 
 
 def square_slowly(n):

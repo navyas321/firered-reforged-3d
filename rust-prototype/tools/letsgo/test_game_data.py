@@ -7,8 +7,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import game_data  # noqa: E402
-import make_room_rows  # noqa: E402
-import register_areas  # noqa: E402
 
 TOOLS = os.path.dirname(HERE)
 PROTO = os.path.dirname(TOOLS)
@@ -42,16 +40,12 @@ def with_setting(value, call):
 def test_the_folder_fr3d_game_data_names_is_the_one_read():
     folder = os.path.join(PROTO, 'somewhere')
     assert with_setting(folder, lambda: game_data.data_file('world.json', PROTO)) == os.path.join(folder, 'world.json')
-    assert with_setting(folder, register_areas.world_path) == os.path.join(folder, 'world.json')
-    assert with_setting(folder, make_room_rows.world_path) == os.path.join(folder, 'world.json')
 
 
 def test_with_nothing_set_or_an_empty_setting_it_is_the_trees_data_folder():
     want = os.path.join(PROTO, 'data', 'world.json')
     for value in (None, ''):
         assert with_setting(value, lambda: game_data.data_file('world.json', PROTO)) == want
-        assert os.path.normpath(with_setting(value, register_areas.world_path)) == os.path.normpath(want)
-        assert os.path.normpath(with_setting(value, make_room_rows.world_path)) == os.path.normpath(want)
 
 
 def test_no_python_tool_reads_the_trees_made_data_by_hand():
