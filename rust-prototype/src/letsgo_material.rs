@@ -4724,6 +4724,15 @@ mod picture_turn_tests {
     }
 
     #[test]
+    fn a_tree_is_lit_by_lets_gos_own_light_and_its_rim_counts_either_face() {
+        // trees-by-design (BUG-557b7d3c), R4: a tree's shade table is read against its own light (LightSetNo 2); and a leaf face
+        // whose normal points away gets an edge, not the whole rim.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "trees too");
+        assert!(shader.contains("let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));\n        let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));"), "a leaf's turn to the eye is absolute");
+    }
+
+    #[test]
     fn a_cliff_takes_its_second_ground_and_its_edge_band() {
         assert_eq!((edge_says(&serde_json::json!({"edge": 1})), edge_says(&serde_json::json!({}))), (2., 1.));
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
