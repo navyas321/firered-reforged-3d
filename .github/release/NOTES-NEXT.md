@@ -39,6 +39,8 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - Nine more moves are drawn from Let's Go's own files: SUPERSONIC, TOXIC, REST, CALM MIND, FLARE BLITZ, AQUA JET, CLEAR SMOG, SCALD and THUNDER WAVE.
 - THUNDERBOLT loses the flat white band beside its bolts.
+- During a move the ground darkens together with the background.
+- At BILL's cottage the scene plays as in Let's Go: you start the machine, it flashes, and BILL steps out of the smoke.
 - HYPER BEAM and HYDRO PUMP shoot from the user to the target, where they stood upright on the target.
 - The 3D pieces of 57 moves keep their own shape, where they were drawn squashed.
 - FLAMETHROWER's fire leaves the mouth the way it faces.
