@@ -1687,6 +1687,8 @@ def busy_of(world, zone):
     return {tuple(c) for c in cells.values()} | {tuple(c) for what, c in asked_of(world, zone) if what == 'stand'}
 
 
+QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
+
 def dressed(zone, dress, taken=(), busy=(), ground=True):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
@@ -1758,6 +1760,10 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
                 h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
+    if ground and zone.get('kind') == 'room':      # a floor that ends over water: the wall's block under it, the quay's face
+        size = dress.get('wall_scale', 1)
+        out += [dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) - QUAY * size, 4), z + 0.5], turn=0, scale=[size, size, size], dress=True)
+                for x, z in sorted(open_) if any((x + dx, z + dz) in wet and height(x + dx, z + dz) < height(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
     around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
     for z, row in enumerate(cells):
         for x, c in enumerate(row):

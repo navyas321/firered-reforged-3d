@@ -99,6 +99,28 @@ pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "weather.wgsl"));
 }
 
+/// A place made as Let's Go made it draws FireRed's fog on its floor, under the people and behind the walls; the plain blocks keep the
+/// screen's layer.
+fn under_the_people(made: bool) -> bool {
+    made
+}
+
+/// The floor sheet's colour, added (premultiplied): the fog at eva/16 of itself over evb/16 of the floor behind it.
+fn floor_tint(blend: w::FogBlend) -> LinearRgba {
+    let eva = f32::from(blend.eva) / 16.;
+    LinearRgba::new(eva, eva, eva, 1. - f32::from(blend.evb) / 16.)
+}
+
+/// The fog on a made place's floor: the sheet, its material, and the map and size it was laid for.
+struct Sheet {
+    entity: Entity,
+    material: Handle<StandardMaterial>,
+    map: String,
+}
+
+/// How high over the floor the sheet lies, in cells.
+const SHEET_LIFT: f32 = 0.03;
+
 /// The weather's state: the map it started on, the field frame it has run to, the shade's gamma index, the fog, and the node showing it.
 #[derive(Resource, Default)]
 pub(super) struct Weather {
@@ -108,6 +130,9 @@ pub(super) struct Weather {
     gamma: w::Gamma,
     fog: w::Fog,
     node: Option<(Entity, Handle<WeatherMaterial>)>,
+    /// Whether the map stood on is drawn from a made zone.
+    made: bool,
+    sheet: Option<Sheet>,
     /// The fog's picture, loaded the first time a fog is shown.
     picture: Option<Handle<Image>>,
     /// The field was left last frame for a battle or a screen of its own (`left_the_field`).
@@ -184,12 +209,21 @@ pub(super) fn step(
     left: LeftTheField,
     mut weather: ResMut<Weather>,
     mut line: ResMut<FadeLine>,
+    (zones, preferences, mut misted): (Option<Res<super::zone_scene::ZoneScenes>>, Res<super::Preferences>, Local<(String, bool)>),
 ) {
+    // A made zone with Let's Go's own mist (read once for each place) has no FireRed fog drawn over it.
+    if misted.0 != s.game.map {
+        let folder = zones.as_deref().filter(|_| preferences.letsgo_scenery).and_then(|z| z.0.as_ref()).map(|(folder, _)| folder);
+        let zone = super::zone_scene::shown(s.world.map(&s.game.map), s.world.laid.as_deref(), s.game.position).into_iter().next();
+        let own = folder.zip(zone).is_some_and(|(folder, (zone, _))| !firered_native_prototype::world_zone::firered_fog(folder, &zone, true));
+        weather.made = folder.is_some();
+        *misted = (s.game.map.clone(), own);
+    }
     let battle = &left.battle;
     let away = left.now();
     let back = std::mem::replace(&mut weather.away, away) && !away;
     if back && weather.map == s.game.map {
-        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session) && !misted.1);
         let weather = &mut *weather;
         weather.frame = field.game_frames;
         weather.gamma = w::Gamma::entered(shaded);
@@ -200,7 +234,7 @@ pub(super) fn step(
         if state.weather_map != s.game.map {
             (state.weather, state.weather_next, state.weather_map) = (None, None, String::new());
         }
-        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session) && !misted.1);
         let weather = &mut *weather;
         weather.map = s.game.map.clone();
         weather.frame = field.game_frames;
@@ -209,7 +243,7 @@ pub(super) fn step(
     } else if state.weather.is_some() && state.weather_map.is_empty() {
         state.weather_map = s.game.map.clone();
     }
-    let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+    let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session) && !misted.1);
     while weather.frame < field.game_frames {
         weather.frame += 1;
         weather.gamma.frame(shaded);
@@ -295,6 +329,42 @@ fn layer(fog: &w::Fog, displayed: Vec3) -> (Vec4, Vec4) {
     (look, place)
 }
 
+/// The sheet on the floor: as wide as the map, the fog picture repeating every 64 of FireRed's pixels (four cells) and scrolling as the
+/// screen's layer does; it lies at the height the player stands at.
+fn lay_sheet(c: &mut Commands, s: &Simulation, server: &AssetServer, weather: &mut Weather, meshes: &mut Assets<Mesh>, sheets: &mut Assets<StandardMaterial>, moved: &mut Query<&mut Transform>) {
+    let map = s.world.map(&s.game.map);
+    let size = Vec2::new(map.width() as f32, map.height() as f32);
+    let tint = floor_tint(weather.fog.blend);
+    let slide = -(weather.fog.scroll as f32) / 64.;
+    let cells = CELL_PX / 64.;
+    let uv = bevy::math::Affine2 { matrix2: bevy::math::Mat2::from_diagonal(size * cells), translation: Vec2::new(slide, 0.) };
+    let at = Vec3::new(size.x / 2. - 0.5, s.displayed.y + SHEET_LIFT, size.y / 2. - 0.5);
+    match &weather.sheet {
+        Some(sheet) => {
+            if let Some(m) = sheets.get_mut(&sheet.material) {
+                m.base_color = tint.into();
+                m.uv_transform = uv;
+            }
+            if let Ok(mut t) = moved.get_mut(sheet.entity) {
+                t.translation = at;
+            }
+        }
+        None => {
+            let picture = server.load_with_settings(FILE, |settings: &mut bevy::image::ImageLoaderSettings| {
+                settings.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                    ..bevy::image::ImageSamplerDescriptor::linear()
+                });
+            });
+            let material = sheets.add(StandardMaterial { base_color: tint.into(), base_color_texture: Some(picture), unlit: true, alpha_mode: AlphaMode::Premultiplied, uv_transform: uv, ..default() });
+            let mesh = meshes.add(Plane3d::new(Vec3::Y, size / 2.).mesh());
+            let entity = c.spawn((Mesh3d(mesh), MeshMaterial3d(material.clone()), Transform::from_translation(at), bevy::light::NotShadowCaster)).id();
+            weather.sheet = Some(Sheet { entity, material, map: s.game.map.clone() });
+        }
+    }
+}
+
 /// The fog's node over the scene's picture: there exactly while the fog's sprites are (not in a battle, whose scene is its own).
 pub(super) fn fog_layer(
     mut c: Commands,
@@ -304,11 +374,23 @@ pub(super) fn fog_layer(
     server: Res<AssetServer>,
     mut weather: ResMut<Weather>,
     mut materials: ResMut<Assets<WeatherMaterial>>,
+    (mut meshes, mut sheets): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    mut moved: Query<&mut Transform>,
 ) {
-    if !weather.fog.shown() || battle.active {
+    let under = under_the_people(weather.made);
+    if !weather.fog.shown() || battle.active || !under || weather.sheet.as_ref().is_some_and(|sh| sh.map != s.game.map) {
+        if let Some(sheet) = weather.sheet.take() {
+            c.entity(sheet.entity).despawn();
+        }
+    }
+    if !weather.fog.shown() || battle.active || under {
         if let Some((node, _)) = weather.node.take() {
             c.entity(node).despawn();
         }
+        if !(weather.fog.shown() && !battle.active) {
+            return;
+        }
+        lay_sheet(&mut c, &s, &server, &mut weather, &mut meshes, &mut sheets, &mut moved);
         return;
     }
     let picture = weather
@@ -346,6 +428,24 @@ pub(super) fn fog_layer(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    fn blend_of(eva: u8, evb: u8) -> w::FogBlend {
+        let mut blend = w::FogBlend::default();
+        blend.set(eva, evb);
+        blend
+    }
+
+    /// In a place made as Let's Go made it the fog lies on the floor, under the people and behind the walls (FireRed blends its fog
+    /// sprites with the map only: the people stand clear over them), at FireRed's own blend: 12/16 of the fog over 8/16 of the floor.
+    /// Elsewhere it is the screen's layer, as before.
+    #[test]
+    fn a_made_places_fog_lies_under_the_people_at_firereds_blend() {
+        assert!(!under_the_people(false), "the plain blocks keep the screen's layer");
+        assert!(under_the_people(true));
+        let tint = floor_tint(blend_of(12, 8));
+        assert_eq!((tint.red, tint.green, tint.blue, tint.alpha), (0.75, 0.75, 0.75, 0.5), "added: fog 12/16, the floor behind 1 - 0.5");
+        assert_eq!(floor_tint(blend_of(0, 16)).alpha, 0., "no fog, the floor as it is");
+    }
 
     /// The test app's part: the weather's resources and its two systems after the field's update, as main.rs has them; the kit's one
     /// material (`Art::world_materials`) is returned.

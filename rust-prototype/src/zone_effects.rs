@@ -43,7 +43,11 @@ pub(super) fn draw(
 ) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
     if state.folder.as_ref() != Some(folder) {
-        *state = State { folder: Some(folder.clone()), effects: std::fs::read_to_string(folder.join("effects.json")).map(|t| world_effects::parse(&t)).unwrap_or_default(), ..default() };
+        let (effects, unread) = std::fs::read_to_string(folder.join("effects.json")).map(|t| world_effects::read(&t)).unwrap_or_default();
+        for (effect, why) in unread {
+            warn!("[effects] {effect} is not drawn: {why}");
+        }
+        *state = State { folder: Some(folder.clone()), effects, ..default() };
     }
     if state.effects.is_empty() {
         return;
@@ -59,6 +63,9 @@ pub(super) fn draw(
         } else {
             super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).into_iter().flat_map(|(zone, offset): (String, Cell)| world_effects::placed(folder, &zone, offset)).collect()
         };
+        for p in state.placed.iter().filter(|p| !state.effects.contains_key(&p.name)) {
+            warn!("[effects] {} is placed here and is not in effects.json: not drawn", p.name);
+        }
     }
     state.secs += time.delta_secs();
     let state = &*state;

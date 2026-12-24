@@ -441,6 +441,14 @@ impl Laid {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.get(&format!("npc:{id}")).copied())
     }
 
+    /// How far aside of his cell one is drawn who stands on `cell` facing `facing`, in cells: across his facing, onto the point the thing
+    /// in front of him is drawn at (`shown`), a cell at most. So he stands before the thing that goes where things are closer than cells.
+    pub fn aside(&self, place: &str, cell: Cell, facing: Cell) -> (f32, f32) {
+        let front = Cell(cell.0 + facing.0, cell.1 + facing.1);
+        let point = self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.shown.iter().find(|(id, _)| l.cells.get(*id) == Some(&front)).map(|(_, p)| *p));
+        point.map_or((0., 0.), |[x, _, z]| if facing.0 == 0 { ((x - 0.5 - front.0 as f32).clamp(-1., 1.), 0.) } else { (0., (z - 0.5 - front.1 as f32).clamp(-1., 1.)) })
+    }
+
     /// How far from its cell's middle the person `id` of `place` is drawn: `[x, z]`, none where its layer names nothing.
     pub fn off(&self, place: &str, id: u16) -> [f32; 2] {
         self.layers.iter().filter(|l| l.firered == place).find_map(|l| l.off.get(&format!("npc:{id}")).copied()).unwrap_or_default()
@@ -2524,6 +2532,24 @@ mod tests {
     fn made_folder() -> std::path::PathBuf {
         crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING))
             .unwrap_or_else(|| std::path::Path::new(crate::PROJECT_ROOT).join("tests").join("fixtures").join("made-world"))
+    }
+
+    /// Things drawn closer together than their cells (three balls on one table): whoever faces one stands in front of the one drawn there.
+    #[test]
+    fn one_facing_a_thing_drawn_off_its_cell_stands_in_front_of_it() {
+        let layer: Layer = serde_json::from_str(r#"{"zone": "mr", "firered": "lab", "cells": {"npc:5": [15, 11], "npc:6": [16, 11], "npc:7": [17, 11]},
+            "shown": {"npc:5": [15.19, 0.5, 11.51], "npc:6": [15.84, 0.5, 11.51], "npc:7": [19.5, 0.5, 11.51]}}"#).unwrap();
+        let laid = Laid { layers: vec![layer], ..Default::default() };
+        let near = |a: (f32, f32), b: (f32, f32)| assert!((a.0 - b.0).abs() < 0.001 && (a.1 - b.1).abs() < 0.001, "{a:?} is not {b:?}");
+        near(laid.aside("lab", Cell(15, 12), Cell(0, -1)), (-0.31, 0.));
+        near(laid.aside("lab", Cell(16, 12), Cell(0, -1)), (-0.66, 0.));
+        // Never more than a cell aside.
+        near(laid.aside("lab", Cell(17, 12), Cell(0, -1)), (1., 0.));
+        // Across his facing only: from the table's end he stands where the thing is, or stays.
+        near(laid.aside("lab", Cell(14, 11), Cell(1, 0)), (0., 0.01));
+        // Facing nothing of this, or in another place.
+        near(laid.aside("lab", Cell(16, 12), Cell(0, 1)), (0., 0.));
+        near(laid.aside("mr", Cell(16, 12), Cell(0, -1)), (0., 0.));
     }
 
     /// The checks that only a made world of the real files can hold: its Centers' healing machines and Let's Go's own lab floor. Where none

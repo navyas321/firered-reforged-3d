@@ -357,7 +357,7 @@ class MemoryGate:
         elif gate == 'rooms':      # a room worker grows to its peak over many rooms: never start from the first, small one
             import field_peaks
             self.floor = field_peaks.ROOMS
-        elif gate in ('wet', 'borders'):      # their units are 'wet:<map>' and 'borders:<map>'
+        elif gate in ('wet', 'borders', 'world'):      # their units are 'wet:<map>', 'borders:<map>' and 'world:<zone>'
             import field_peaks
             self.shipped = {'%s:%s' % (gate, m): b for m, b in getattr(field_peaks, gate.upper()).items()}
 
