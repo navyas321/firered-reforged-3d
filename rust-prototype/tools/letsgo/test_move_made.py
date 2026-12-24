@@ -923,3 +923,7 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
         return 'solid_edge' in files['a.ptcl'][0]['trail']
 
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
+
+
+def test_thunder_wave_is_made_without_its_unnamed_command():
+    assert made.STAND_INS.get(86) == ('0x1b',)
