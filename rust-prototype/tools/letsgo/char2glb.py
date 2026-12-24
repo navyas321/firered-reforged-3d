@@ -1316,11 +1316,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
                 # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
                 # A card drawn in one colour keeps its picture's shape (a leaf, not a square board).
-                shape = fx_shape(m, mat, texdir) if fx_factor and not tn else None
-                if shape:
-                    ex['tex'][0] = g.wrapped(g.image(shape), None)
-                mid = g.material(mat['name'] + ('__blend' if blend else ''), shape or (os.path.join(texdir, tn + '.png') if tn else None),
-                                 cut or bool(shape), cut or bool(shape), [*fx_factor[:3], 1.0] if fx_factor else None, ex)
+                card = fx_shape(m, mat, texdir) if fx_factor and not tn else None
+                if card:
+                    ex['tex'][0] = g.wrapped(g.image(card), None)
+                mid = g.material(mat['name'] + ('__blend' if blend else ''), card or (os.path.join(texdir, tn + '.png') if tn else None),
+                                 cut or bool(card), cut or bool(card), [*fx_factor[:3], 1.0] if fx_factor else None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 alpha = fx_alpha(mat)
