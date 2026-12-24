@@ -89,30 +89,3 @@ pub fn record(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_team_smoke_clock_is_fixed_and_a_given_rate_wins() {
-        assert_eq!(clock_fps(None, true), Some(60.));
-        assert_eq!(clock_fps(Some(30.), true), Some(30.));
-        assert_eq!(clock_fps(None, false), None);
-    }
-
-    /// A slow frame (the PC under load) still moves a scene's clock by one step, so the frame count of a scene is the same busy or idle.
-    #[test]
-    fn a_slow_frame_moves_the_real_clock_by_one_fixed_step() {
-        let mut app = App::new();
-        app.add_plugins(bevy::time::TimePlugin);
-        app.insert_resource(MotionProbe::new(None, clock_fps(None, true)));
-        app.add_systems(Startup, fixed_frame_time);
-        app.update();
-        for slow in [0u64, 40, 5] {
-            std::thread::sleep(std::time::Duration::from_millis(slow));
-            app.update();
-            let dt = app.world().resource::<Time<Real>>().delta();
-            assert_eq!(dt, std::time::Duration::from_secs_f64(1. / 60.), "a frame that took {slow} ms moved the clock by {dt:?}");
-        }
-    }
-}

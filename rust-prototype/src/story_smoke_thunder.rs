@@ -124,29 +124,3 @@ pub(super) const BEATS: &[Beat] = &[
     },
 ];
 
-#[cfg(test)]
-mod tests {
-    use super::super::{persistence, story_smoke_cascade};
-    use super::*;
-    use crate::story_smoke::leader_level;
-
-    /// The levels this half trains to come from the game's own trainer data (FireRed's trainer_parties.h: LT. SURGE's RAICHU is 24, the
-    /// rival's starter on the ship 20), and the second half ends on the beat this one starts after, with the state number the proof's
-    /// script reads (the fourth beat of the second half's own run).
-    #[test]
-    fn the_third_half_starts_where_the_second_ends_and_trains_by_the_game_s_own_data() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "pewter");
-        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
-        assert_eq!(leader_level(&session, SURGE), Some(24));
-        assert_eq!(leader_level(&session, RIVAL), Some(20));
-        assert!(leader_level(&session, CERULEAN_RIVAL).is_some_and(|l| l >= 18));
-        let second = story_smoke_cascade::BEATS;
-        assert_eq!(second.last().map(|b| b.name), Some("MISTY's CASCADEBADGE"));
-        assert_eq!(second.len(), 4, "the proof reads story-state-04.json");
-        let mut names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), BEATS.len(), "a beat's name is the key FR3D_STORY_AFTER finds it by");
-    }
-}

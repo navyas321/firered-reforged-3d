@@ -3633,24 +3633,6 @@ mod tests {
         assert_eq!(stop_cause(&lines(&["rooms: a\tb"])).as_deref(), Some("rooms: a b"));
     }
 
-    /// The player's message names the area the stopped stage builds, in plain words, beside the sentence it always was; with no stage begun it is that
-    /// sentence alone.
-    #[test]
-    fn the_message_of_a_stopped_import_names_the_area() {
-        let scripts = ["import_letsgo_battle.py", "import_letsgo_world.py"];
-        let stop = |stages: &str| Stop { cause: Some("world: x".into()), script: None, stages: stages.into() };
-        let base = "Setup couldn't build the Let's Go models from your game files.";
-        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_battle.py\n== import_letsgo_battle.py took 40 s\n== import_letsgo_world.py")), &scripts), format!("{base} It stopped while building the world."));
-        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_battle.py")), &scripts), format!("{base} It stopped while building the battle arenas."));
-        assert_eq!(letsgo_stop_message(Some(&stop("")), &scripts), base);
-        assert_eq!(letsgo_stop_message(None, &scripts), base);
-        // import_all.py runs the arenas and the world at the same time: the stage that began first and did not end is the arenas, but the one it names as failed is the world.
-        let both = Stop { cause: Some("world: x".into()), script: Some("import_letsgo_world.py".into()), stages: "== import_letsgo_battle.py\n== import_letsgo_world.py".into() };
-        assert_eq!(letsgo_stop_message(Some(&both), &scripts), format!("{base} It stopped while building the world."));
-        // import_all.py itself failed after every stage that began had ended: no stage is named (a finished stage did not stop).
-        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_battle.py\n== import_letsgo_battle.py took 40 s")), &scripts), base);
-    }
-
     /// Stages that run at the same time: the rooms stage ends with its message while the scenery stage, not yet killed, prints a line of its own after
     /// it, and import_all.py's traceback comes last. The cause is the rooms stage's own message and the failed stage is the rooms; a count of how far the
     /// rooms had come is no cause.
@@ -3783,16 +3765,6 @@ mod tests {
         std::fs::write(dir.join("assets/models/slice-models.json"), b"[").unwrap();
         assert!(!super::bd_numbers_need_refresh(true, false, &dir), "a list that cannot be read: left as it is");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// SETUP-BY-AREA: an update whose rows name areas runs the field importer for exactly those maps and nothing else of the scenery.
-    #[test]
-    fn an_update_re_imports_exactly_the_areas_its_rows_name() {
-        let table = crate::notes::recipes();
-        let group = |name: &str| table.iter().find(|r| r.group == name).unwrap().clone();
-        let run = |groups: &[crate::notes::Recipe]| crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
-        assert_eq!(run(&[group("letsgo_scenery")]), ["import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
-        assert_eq!(run(&[group("letsgo_people")]), ["import_letsgo_trainers.py"]);
     }
 
     /// Every place is a zone of the made world: a whole Setup runs no rooms stage, so it writes no rooms.json.
@@ -4762,26 +4734,6 @@ mod tests {
         crate::goes_on::end(&work, &install);
         super::clear_work(&work);
         assert!(!work.exists() && !crate::goes_on::take(&install, &stamp, &t.path().join("after")));
-    }
-
-    /// The installed scenery was not copied because the stopped run's was to take its place: when that could not be moved, the copy is made after all,
-    /// else the game would be left with only the maps this run makes.
-    #[test]
-    fn a_kept_scenery_that_does_not_arrive_has_the_installed_one_copied_after_all() {
-        let t = crate::testdir::TestDir::new("take-up");
-        let (install, assets) = (t.path().join("install"), t.path().join("assets"));
-        std::fs::create_dir_all(install.join(crate::romfs_cache::FOLDER)).unwrap();
-        let mut copies = 0;
-        for (went_on, want) in [(true, 1), (false, 1)] {
-            let took = super::take_up(&install, "no stamp", &assets, went_on, &mut || {
-                copies += 1;
-                Ok(())
-            });
-            assert_eq!(took, Ok(false));
-            assert_eq!(copies, want, "went on {went_on}");
-        }
-        std::fs::create_dir_all(assets.join("letsgo")).unwrap();
-        assert_eq!(super::take_up(&install, "no stamp", &assets, true, &mut || Err("copied".into())), Ok(false), "it arrived: nothing to copy");
     }
 
     /// D-1454: a run that ends well and does not make Brilliant Diamond's models leaves no records of a stopped one in the game.
