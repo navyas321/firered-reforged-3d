@@ -433,21 +433,27 @@ fn dark_keep(flags: u32, col: vec3<f32>) -> f32 {
 // 2.0.0: Let's Go's object shading (FieldObjectShader, make_zone `toon`): the picture as bright as the scene's sun-lit white, taken toward the
 // material's shadow colour where its shadow ramp (slot 3, read by how much the face is turned to the light) or a cast shadow says, plus its light
 // colour where its light ramp (slot 4) says. No falloff and no dark side.
+// The share of an object's own light on a face: its shadow table at the face's turn (all of it where it names none), and no more than a
+// cast shadow leaves.
+fn object_lit(l: CharLight) -> f32 {
+    var lit = 1.0;
+    if ((lg.flags & F_T3) != 0u) {
+        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    return min(lit, l.open);
+}
+
 fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
     let h = clamp(1.0 - l.turn, 0.002, 0.998);
-    var lit = 1.0;
     var high = 0.0;
-    if ((lg.flags & F_T3) != 0u) {
-        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
-    }
     if ((lg.flags & F_T4) != 0u) {
         high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
     }
     // Let's Go multiplies Shadow_Color into the picture's values as they stand; ours is linear light, so the colour is taken there first.
     let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));
-    let base = col * mix(shade, vec3<f32>(1.0), min(lit, l.open));
+    let base = col * mix(shade, vec3<f32>(1.0), object_lit(l));
     return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
@@ -1056,6 +1062,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let plant = ((lg.flags & F_LEAVES) != 0u && lg.kind == 0u && lg.rim.w > 1.5) || (lg.flags & F_CARD) != 0u;
         if (((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) || plant) {
             edge = rim * pbr_input.material.base_color.rgb;
+        }
+        // An object's rim is lit as its face is. A reading from three measured houses (a wood wall, a shop's roof, a brick wall): Let's Go's
+        // shaded sides read its shade colour with nothing added, and ours read lighter by each material's own rim colour.
+        if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {
+            edge = rim * object_lit(char_light(pbr_input));
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
             lit = classic_colour(lit, in, pbr_input);
