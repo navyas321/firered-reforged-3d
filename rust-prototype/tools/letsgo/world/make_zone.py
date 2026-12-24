@@ -3573,11 +3573,13 @@ def idle(world, zone, taken):
 
 
 MOORED, ADRIFT = 4.0, 1.0      # cells: a thing on the water this wide is moored; open water this narrow between it and its pier is closed
+DRAFT = 1.0      # cells a moored thing's keel stands under the water: Let's Go's hull is flat below and flares from it, and stood on the sea
 
 
 def moored(cells, spot, path):
-    """Where a thing moored on the water stands (its `spot`, its made piece at `path`): against the last walked cell of its pier. Let's Go's own
-    place for it is by its own dock; FireRed's pier may end short of its side. Every other thing, and one further off, stands where it is."""
+    """Where a thing moored on the water stands (its `spot`, its made piece at `path`): DRAFT deep in the water, against the last walked cell of
+    its pier. Let's Go's own place for it is by its own dock; FireRed's pier may end short of its side. Every other thing stands where it is, and
+    a moored one further off its pier only sinks."""
     at, (cx, cz) = spot['at'], spot.get('cell') or (-1, -1)
     if not (0 <= cz < len(cells) and 0 <= cx < len(cells[cz]) and cells[cz][cx] == '~' and os.path.isfile(path)):
         return at
@@ -3586,6 +3588,7 @@ def moored(cells, spot, path):
     points = [c for three in hull for c in three]
     if not points or max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) < MOORED:
         return at
+    sunk = [at[0], round(at[1] - DRAFT, 4), at[2]]
     water = [t for t in hull if any(-0.6 <= p[1] <= 0.6 for p in t)]
     walked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     best = None      # (gap, axis, way)
@@ -3604,9 +3607,9 @@ def moored(cells, spot, path):
             if gap is not None and 0 < gap <= ADRIFT and (best is None or gap < best[0]):
                 best = gap, axis, way
     if not best:
-        return at
+        return sunk
     gap, axis, way = best
-    return [round(c - way * gap, 4) if i == axis else c for i, c in enumerate(at)]
+    return [round(c - way * gap, 4) if i == axis else c for i, c in enumerate(sunk)]
 
 
 def afloat(cells, spot, path):

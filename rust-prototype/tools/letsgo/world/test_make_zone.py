@@ -3572,10 +3572,10 @@ def test_a_moored_thing_is_stood_against_the_last_walked_cell_of_its_pier(tmp_pa
     zone = dict(zone='h', cells=cells, spots=[dict(id='o', kind='object', model='ship', cell=[1, 7], at=[0.5, -0.5, 7.5])])
     monkeypatch.setattr(make_zone, 'made_triangles', hull(-1.0, 7.0, -1.8, 1.0))      # its end at z 5.7, the pier's at 5
     placed, _ = make_zone.place(zone, Pieces(), print)
-    assert placed[0]['at'] == [0.5, -0.5, 6.8]
+    assert placed[0]['at'] == [0.5, -1.5, 6.8], 'and its underside is under the water'
     for width, near in ((8.0, -0.4), (8.0, -3.0), (1.0, -1.8)):      # under the deck already, far off it on purpose, and a small thing
         monkeypatch.setattr(make_zone, 'made_triangles', hull(3.0 if width == 1.0 else -1.0, 4.0 if width == 1.0 else 7.0, near, 1.0))
-        assert make_zone.place(zone, Pieces(), print)[0][0]['at'] == [0.5, -0.5, 7.5], (width, near)
+        assert make_zone.place(zone, Pieces(), print)[0][0]['at'] == [0.5, -1.5 if width >= make_zone.MOORED else -0.5, 7.5], (width, near)
 
 
 def test_a_water_plant_never_stands_over_a_walked_cell(tmp_path, monkeypatch):
