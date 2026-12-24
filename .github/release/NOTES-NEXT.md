@@ -40,6 +40,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - A move's target is seen past a big Pokémon that uses it.
 - Rooms, caves and battles are seen from Let's Go's camera, and a room's camera keeps its distance.
 - Rocks, walls and trees no longer glow at their edges in caves and at night.
+- Pitched roofs and the faces of trees take Let's Go's own light.
 - The sea's white band slides along the shore and no longer climbs the rocks.
 - Ship decks and the island harbours stand under the sky.
 - The three POKé BALLS on Professor Oak's table are their proper size.
