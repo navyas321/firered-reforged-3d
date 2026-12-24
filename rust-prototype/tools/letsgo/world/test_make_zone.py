@@ -1281,6 +1281,21 @@ def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
 
 
+def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tmp_path):
+    """BUG-1d1559bc, Mt. Moon's striped walls: the game reads a flat cliff's slot 2 as its light ramp and clamps that picture to its
+    edge. With no ramp the wall's own picture stayed there, so past its first width the wall was its last column drawn out."""
+    colours = {'Base_Color1': (0.5, 0.5, 0.5)}
+    model = dict(textures=['wall', 'white'], materials=[dict(name='wall', shader='FieldCliffShader01', maps=[('CliffTex01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='wall', shader='FieldCliffShader01', switches={}, values={}, colors=colours, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in (('CliffTex01', 'wall'), ('ShadowToonTable', 'white'))])]
+    tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    lg = j['materials'][0]['extras']['lg']
+    assert lg['flat'] == 1 and lg['kind'] == 2
+    assert lg['tex'][2] == -1
+
+
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
     def said_of(switches):
         colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}
