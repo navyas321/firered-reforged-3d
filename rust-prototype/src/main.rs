@@ -92,6 +92,7 @@ mod door_panels;
 mod scene_anim;
 mod files;
 mod imports;
+mod intro_film_play;
 mod launcher;
 mod launcher_smoke;
 mod report_smoke;

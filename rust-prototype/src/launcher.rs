@@ -268,6 +268,12 @@ pub(super) struct Launcher {
 }
 
 impl Launcher {
+    /// The first page, with no question up: what the intro film may come back over.
+    pub fn on_entries(&self) -> bool {
+        self.open && self.page == Page::Entries && self.question.is_none()
+    }
+    pub fn film_on(&mut self) {}
+    pub fn film_over(&mut self) {}
     /// What the launcher has selected, for the cursor sound.
     pub fn selection(&self) -> String {
         format!("{}/{:?}/{}/{:?}", self.cursor, self.page, self.card_cursor, self.question)
@@ -805,6 +811,80 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
+
+    /// The launcher with the film's driver ahead of its own input, as the game runs them.
+    fn with_a_film() -> App {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut app = App::new();
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        });
+        app.insert_resource(super::super::Preferences::load(Default::default())).insert_resource(Time::<Real>::default());
+        app.init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>().add_message::<bevy::window::CursorMoved>();
+        app.insert_resource(super::Launcher { open: true, ..default() });
+        app.insert_resource(super::super::intro_film_play::Film { allowed: true, ..default() });
+        app.add_systems(Update, (super::super::intro_film_play::drive, super::controls).chain());
+        app
+    }
+    /// A frame `seconds` after the one before it, with `key` newly down.
+    fn frame(app: &mut App, seconds: f32, key: Option<KeyCode>) {
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f32(seconds));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release_all();
+        keys.clear();
+        if let Some(key) = key {
+            keys.press(key);
+        }
+        app.update();
+    }
+    fn playing(app: &App) -> bool {
+        app.world().resource::<super::super::intro_film_play::Film>().frame().is_some()
+    }
+
+    #[test]
+    fn the_press_that_skips_the_film_is_not_the_title_s_first_press() {
+        let mut app = with_a_film();
+        app.world_mut().resource_mut::<super::super::intro_film_play::Film>().pending = true;
+        frame(&mut app, 0.016, None);
+        assert!(playing(&app), "an install's first start");
+        frame(&mut app, 0.016, Some(KeyCode::Space));
+        assert!(!playing(&app), "any key skips");
+        assert!(!app.world().resource::<super::Launcher>().cried, "and it is not the title's press");
+        frame(&mut app, 0.016, None);
+        frame(&mut app, 0.016, Some(KeyCode::Space));
+        assert!(app.world().resource::<super::Launcher>().cried, "the next one is");
+    }
+
+    #[test]
+    fn the_launcher_takes_no_input_while_the_film_plays_and_the_film_comes_back_when_it_is_left_alone() {
+        let mut app = with_a_film();
+        frame(&mut app, 44., None);
+        assert!(!playing(&app));
+        frame(&mut app, 2., None);
+        assert!(playing(&app), "45 seconds alone");
+        let launcher = app.world().resource::<super::Launcher>().selection();
+        frame(&mut app, 30., None);
+        assert!(!playing(&app), "it ends by itself");
+        assert_eq!(app.world().resource::<super::Launcher>().selection(), launcher);
+        frame(&mut app, 44., None);
+        assert!(!playing(&app), "the count starts again");
+    }
+
     /// Audio census must-fix 8: the title's first press (a confirm key or a click, no question up) sounds the cry once; later presses and presses answering a question do not.
     #[test]
     fn the_title_cries_once_on_its_first_press() {
