@@ -1,0 +1,7 @@
+{
+  "id": "moves-soft-cards",
+  "areas": "all",
+  "changes": "Smoke in a move thins where it meets the ground, not cut in a straight line",
+  "gains": "move smoke that meets the ground softly",
+  "at": "2.1.0"
+}

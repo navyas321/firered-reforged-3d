@@ -98,6 +98,9 @@ def _motion(block):
         e['spin'], e['spin_random'] = spin, more
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
+    across = [[_f(block, 0x720 + 4 * i), _f(block, 0x730 + 4 * i)] for i in range(2)]
+    if any(v for axis in across for v in axis):     # about x and y: what a mesh tumbles by (PAY DAY's coins)
+        e['spin_across'] = across
     size = _three(block, 0x9c0)
     stands = {**STANDS, **({3: 'own'} if 'own' in ON else {})}
     if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):

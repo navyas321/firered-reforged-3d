@@ -1,0 +1,7 @@
+{
+  "id": "moves-model-speed",
+  "areas": "all",
+  "changes": "A move's model plays its own motion as fast as Let's Go's file says",
+  "gains": "IRON TAIL as Let's Go draws it",
+  "at": "2.1.0"
+}
