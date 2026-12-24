@@ -1192,6 +1192,15 @@ def test_a_ground_opened_by_its_blend_picture_is_one_layer(tmp_path):
     assert colours[0][3] == pytest.approx(0.5, abs=0.01)
 
 
+def test_a_lawn_with_no_soil_weight_anywhere_still_takes_its_mask(tmp_path):
+    """BUG-9e836fbe, Viridian Forest: a lawn whose tint holds no red had no soil layer, so the mask's tufts and shade never reached it: smooth
+    mottled green."""
+    j, rows = one_layer_lawn(tmp_path, (0.0, 0.0, 0.0))
+    prim, = j['meshes'][0]['primitives']
+    assert j['materials'][prim['material']]['extras']['lg']['mix'] == 6
+    assert rows(prim['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))
+
+
 def test_a_ground_s_alpha_light_is_carried(tmp_path):
     j, _ = one_layer_lawn(tmp_path, (1.0, 1.0, 1.0))
     lg = j['materials'][j['meshes'][0]['primitives'][0]['material']]['extras']['lg']
