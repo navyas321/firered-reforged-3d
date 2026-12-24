@@ -52,3 +52,30 @@ def test_the_makers_own_wear_takes_the_donors_row(tmp_path, monkeypatch):
     zones = {'x_elevator': {'doors': [{'to': 't_shop'}]}, 't_shop': {'source': {'room': 't_shop'}, 'doors': []}}
     worn = make_zone.room_wear('', str(tmp_path), str(tmp_path), made_rooms.donor('x_elevator', zones))
     assert worn is not None and worn[0][0]['materials'][worn[1]]['name'] == 'wall01_t'
+
+
+def test_a_wall_wears_the_first_named_material_not_the_one_with_more_faces(tmp_path, monkeypatch):
+    """A room's row names its wallpaper and its trim: the trim had one face more and every such room's walls wore it (black behind the clerks)."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 't_shop.json').write_text(json.dumps({'source': {'room': 't_shop'}}))
+    two = {'textures': [], 'materials': [{'name': 'wall01_t'}, {'name': 'frame01_t'}]}
+    paper = made_rooms.model_of(made_rooms.walls(ROOM, 2.0, 26.0)[:1], 0, (two, [{}, {}]))[0]
+    trim = made_rooms.model_of(made_rooms.walls(ROOM, 2.0, 26.0), 1, (two, [{}, {}]))[0]
+    model = dict(paper, materials=two['materials'], meshes=[paper['meshes'][0], dict(trim['meshes'][0], polys=[dict(trim['meshes'][0]['polys'][0], material=1)])],
+                 groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)])
+    model['meshes'][0] = dict(paper['meshes'][0], polys=[dict(paper['meshes'][0]['polys'][0], material=0)])
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [{}, {}], str(tmp_path)))
+    worn = make_zone.room_wear('', str(tmp_path), str(tmp_path), {'from': 't_shop', 'material': ['wall01_t', 'frame01_t']})
+    assert worn[0][0]['materials'][worn[1]]['name'] == 'wall01_t'
+    worn = make_zone.room_wear('', str(tmp_path), str(tmp_path), {'from': 't_shop', 'material': ['no_such', 'frame01_t']})
+    assert worn[0][0]['materials'][worn[1]]['name'] == 'frame01_t'
+
+
+def test_every_face_is_wound_to_be_seen_from_where_it_looks():
+    """A room's north side stood black: the standing faces were wound backwards, so the game (which shows one side) drew none of them."""
+    for quad in made_rooms.walls(['#####', '#...#', '#...#', '##.##'], 2.6, 45.0):
+        _, _, corners, normal = quad
+        a, b, c = (corners[i][0] for i in range(3))
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        assert sum(cross[i] * normal[i] for i in range(3)) > 0, quad

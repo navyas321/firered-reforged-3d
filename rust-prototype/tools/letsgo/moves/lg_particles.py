@@ -264,8 +264,8 @@ def kept_going(e, block):
 
 
 def half_turned(e):
-    """A half turn the player cannot give holds the move: it turns a mesh about the upright and no card stretched along its flight."""
-    if 'rotation' in e and ('mesh' in e or e.get('draw') == 'stretched'):
+    """A half turn the player cannot give holds the move: it turns a mesh about the upright only."""
+    if 'rotation' in e and 'mesh' in e:
         e['unread'] = ['starting half turn']
     return e
 

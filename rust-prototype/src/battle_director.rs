@@ -5084,7 +5084,7 @@ fainted!".into(), id: None },
         use firered_native_prototype::follower::{entrance, hidden, Entrance, Pop, Scene};
         let mon = firered_native_prototype::core::Pokemon {
             species: 7, personality: 1, ot_id: 1, experience: 0, level: 5, ivs: [0; 6], evs: [0; 6], stats: [20; 6], hp: 20, moves: [33, 0, 0, 0], pp: [35, 0, 0, 0],
-            pp_bonuses: 0, friendship: 70, ability_num: 0, held_item: 0, status: 0, poke_ball: 4, nickname: None, ot_name: None, mail: None, owed_moves: Vec::new(),
+            ot_female: false, pp_bonuses: 0, friendship: 70, ability_num: 0, held_item: 0, status: 0, poke_ball: 4, nickname: None, ot_name: None, mail: None, owed_moves: Vec::new(),
             forgotten: Vec::new(), form: 0, met_place: None, follows: true, size: firered_native_prototype::size::average(), pokerus: 0, conditions: [0; 5], is_egg: false,
         };
         for (name, key, height, inside, double) in [("PIKACHU", "025", 0.4, false, false), ("GYARADOS", "130", 6.5, true, false), ("GYARADOS", "130", 6.5, false, true), ("PIKACHU", "025", 0.4, true, true)] {

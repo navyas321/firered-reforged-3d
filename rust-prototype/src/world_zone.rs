@@ -882,6 +882,13 @@ impl Fog {
     }
 }
 
+/// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone places a mist of its own.
+pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
+    foggy && !std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|json| json["effects"].as_array().is_some_and(|list| list.iter().any(|e| e["name"].as_str().is_some_and(|n| n.contains("_mist")))))
+}
+
 /// The zone's fog, None where it says none.
 pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -891,6 +898,21 @@ pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
 #[cfg(test)]
 mod fog_tests {
     use super::*;
+
+    /// The Tower's lower floors have Let's Go's own mist (an effect the zone places): FireRed's fog weather is not drawn over it. A floor
+    /// with none (7F's two candle flames) keeps FireRed's, and clear weather stays clear.
+    #[test]
+    fn a_zone_with_lets_gos_own_mist_draws_no_firered_fog() {
+        let dir = std::env::temp_dir().join(format!("fr3d-own-mist-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        std::fs::write(dir.join("zones").join("misty.json"), r#"{"effects":[{"name":"ef_env_pokeTower_mist01"}]}"#).unwrap();
+        std::fs::write(dir.join("zones").join("top.json"), r#"{"effects":[{"name":"ef_env_pokeTower_fire01"}],"fog":{"colour":[0.5,0.3,0.7]}}"#).unwrap();
+        assert!(!firered_fog(&dir, "misty", true));
+        assert!(firered_fog(&dir, "top", true));
+        assert!(firered_fog(&dir, "none", true));
+        assert!(!firered_fog(&dir, "top", false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_zone_s_fog_fills_its_box() {
@@ -912,6 +934,14 @@ pub fn sun(folder: &Path, zone: &str) -> Option<[f32; 3]> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     serde_json::from_value(json["toward"]["shadow"].clone()).ok()
+}
+
+/// A room that lies in a town's own area (`area09`, where a house or a gym has an area of its own): the harbour, open to the sky though
+/// both games call it a room.
+pub fn open_air(folder: &Path, zone: &str) -> bool {
+    let Some(json) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()) else { return false };
+    json["kind"].as_str() == Some("room") && json["area"].as_str().is_some_and(|area| area.starts_with("area"))
 }
 
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
@@ -981,6 +1011,57 @@ pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
     let spots = json().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
     spots.iter().filter(|s| s["model"] == "pc_machine.gfbmdl").filter_map(|s| serde_json::from_value::<[f32; 3]>(s["at"].clone()).ok())
         .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
+}
+
+/// What a healing machine's piece says of the heal (FORM.md `heal`), in the game's places: where the piece stands, the balls' places on the
+/// machine, the places of the team's cards before the screen, and the screen's clip as its file's text (scene_anim.rs reads it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heal {
+    pub at: [f32; 3],
+    pub balls: Vec<[f32; 3]>,
+    pub cards: Vec<[f32; 3]>,
+    pub screen: Option<String>,
+}
+
+pub fn heals(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Heal>, String> {
+    #[derive(Deserialize)]
+    struct Said {
+        #[serde(default)]
+        balls: Vec<[f32; 3]>,
+        #[serde(default)]
+        cards: Vec<[f32; 3]>,
+        #[serde(default)]
+        screen: Option<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        at: [f32; 3],
+        #[serde(default)]
+        turn: f32,
+        #[serde(default = "whole")]
+        scale: [f32; 3],
+        #[serde(default)]
+        heal: Option<Said>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Row>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let listed: Listed = parsed(&list)?;
+    Ok(listed.pieces.into_iter().filter_map(|row| {
+        let said = row.heal?;
+        let at = [row.at[0] + offset.0 as f32, row.at[1], row.at[2] + offset.1 as f32];
+        let (sin, cos) = row.turn.to_radians().sin_cos();
+        let stood = |p: &[f32; 3]| {
+            let (x, y, z) = (p[0] * row.scale[0], p[1] * row.scale[1], p[2] * row.scale[2]);
+            placed([at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos])
+        };
+        Some(Heal { at: placed(at), balls: said.balls.iter().map(stood).collect(), cards: said.cards.iter().map(stood).collect(), screen: said.screen.map(|s| s.to_string()) })
+    }).collect())
 }
 
 /// The names of a GLB's motions, in the file's order.
@@ -1169,6 +1250,41 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    /// A room to both games that lies in a town's own area is out of doors (Let's Go's harbour, the S.S. ANNE beside it): a gym with a
+    /// pool, a cave and the town itself say nothing of the kind.
+    #[test]
+    fn a_room_in_a_towns_area_is_under_the_open_sky() {
+        let dir = std::env::temp_dir().join(format!("fr3d-open-air-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        for (zone, kind, area) in [("harbour", "room", "area09"), ("gym", "room", "t004gym"), ("cave", "cave", "area09"), ("town", "town", "area09")] {
+            std::fs::write(dir.join("zones").join(format!("{zone}.json")), format!(r#"{{"kind":"{kind}","area":"{area}"}}"#)).unwrap();
+        }
+        assert!(open_air(&dir, "harbour"));
+        for zone in ["gym", "cave", "town", "none"] {
+            assert!(!open_air(&dir, zone), "{zone}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The healing machine's row says where its balls and cards stand, from the piece's own origin: they stand where the piece does.
+    #[test]
+    fn the_healing_machines_places_stand_with_its_piece() {
+        let dir = std::env::temp_dir().join(format!("fr3d-heals-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("c.json"), r#"{"pieces":[{"model":"pieces/pc.glb","at":[9.0,0,3.0],
+            "heal":{"balls":[[-0.46,0.73,0.62],[0.0,0.73,0.62]],"cards":[[-0.93,2.37,1.17]],"screen":{"frames":60,"fps":30,"materials":{}}}},
+            {"model":"pieces/pot.glb","at":[1,0,1]}]}"#).unwrap();
+        let heals = heals(&dir, "c", Cell(2, 0)).unwrap();
+        assert_eq!(heals.len(), 1);
+        let h = &heals[0];
+        assert_eq!(h.at, placed([11., 0., 3.]));
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+        assert!(near(h.balls[0], placed([10.54, 0.73, 3.62])) && near(h.balls[1], placed([11., 0.73, 3.62])), "{:?}", h.balls);
+        assert!(near(h.cards[0], placed([10.07, 2.37, 4.17])), "{:?}", h.cards);
+        assert!(h.screen.as_deref().is_some_and(|s| s.contains("\"frames\":60")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     /// Two quads of four points each, one a material, the second's node moved by `moved` ({} leaves it).

@@ -292,7 +292,7 @@ def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
     from PIL import Image, ImageChops
-    for emitters in files.values():
+    for name, emitters in files.items():
         for e in emitters:
             picture = e.get('picture')
             if not picture or 'mesh' in e or 'trail' in e or e.get('draw') == 'stretched':    # a streak's ends are its own shape
@@ -303,6 +303,9 @@ def open_cards(files, out_dir):
             if e.get('blend') in ('add', 'screen', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
                 alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
             across, down = picture.get('across', 1), picture.get('down', 1)
+            # A camera file's solid card is a tint the game lays before the lens: it covers the view, so no edge of it is seen.
+            if '_cam' in name and alpha.getextrema()[0] >= 250:
+                continue
             if picture.get('quarter'):                  # its cells are the picture's own, turned
                 across, down = down, across
             width, height = alpha.width // across, alpha.height // down

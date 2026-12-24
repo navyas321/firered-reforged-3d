@@ -16,7 +16,7 @@ import gf2glb
 import make_zone
 import made_land
 import made_gates
-from test_door_leaves import clip as door_clip, fixed_trans, rot_track
+from test_door_leaves import clip as door_clip, fixed_trans, rot_track, trans_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
 
@@ -385,6 +385,35 @@ def test_a_placed_machine_keeps_each_of_its_motion_files_as_a_clip_by_its_suffix
     piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
     j, _ = read((world / piece['model']).read_bytes())
     assert [a['name'] for a in j['animations']] == ['l', 's'] and [n['name'] for n in j['nodes']] == ['ball_joint1']
+
+
+def test_the_healing_machine_says_where_its_balls_and_cards_stand_and_what_its_screen_does(tmp_path, monkeypatch):
+    """The machine's model names six places for the balls (bones `poke0N_posi`), a second model holds the six cards that fly up before its screen,
+    one motion file a card, and the heal's clip `_s` slides the screen's pictures: the piece's row says all three."""
+    corners = [(0, 0, 0), (10, 0, 0), (0, 10, 0)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 0, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    bones = [part(), dict(part((46.0, 73.0, 62.0)), name='poke02_posi', parent=0), dict(part((-46.0, 73.0, 62.0)), name='poke01_posi', parent=0)]
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=bones, meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    for name, joint, to in (('pc_poke01', 'joint1', (-93.0, 237.0, 117.0)), ('pc_poke02', 'joint2', (1.0, 237.0, 117.0))):
+        (motions / (name + '.gfbanm')).write_bytes(door_clip([(joint, trans_track([0, 1, 4], [(0.0, -84.0, 10.0), to, to]))], frames=5))
+    screen = dict(frames=60, fps=30, materials={'box_sha': {'Tex01_Translate_U': dict(kind=2, keys=[[0, 0.0625], [59, 1.0]])}})
+    monkeypatch.setattr(make_zone, 'screen_tracks', lambda romfs: screen)
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = dict(id='A:object:0', kind='object', cell=[1, 1], at=[1, 0, 1], model='pc_machine.gfbmdl')
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=[spot])))
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=lambda line: None) == ['A']
+    piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    heal = piece['heal']
+    assert heal['balls'] == [[-0.46, 0.73, 0.62], [0.46, 0.73, 0.62]], 'in the order of their numbers, from the piece'
+    assert heal['cards'] == [[-0.93, 2.37, 1.17], [0.01, 2.37, 1.17]], "each card where its own clip leaves it"
+    assert heal['screen'] == screen
 
 
 def test_a_joint_under_a_turned_part_turns_about_that_part_s_axes():
@@ -897,7 +926,8 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     (tmp_path / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=4, height=3, cells=['####', '#..#', '####'],
                                                               spots=[], furniture=[dict(name='bm_tv01', cells=[[2, 0]])])))
     (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(acts=[dict(cell=[0, 1], behavior=0x94), dict(cell=[2, 0], behavior=0x86)],
-                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x9C)])])))
+                                                                also=[dict(acts=[dict(cell=[1, 0], behavior=0x9C), dict(cell=[1, 1], behavior=0x26),
+                                                                                  dict(cell=[2, 1], behavior=0x27)])])))
     said = []
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
@@ -905,6 +935,7 @@ def test_furniture_that_answers_and_has_no_piece_is_stood_on_its_cell(tmp_path, 
     assert [(p['at'], p['turn'], p['scale']) for p in made] == [([0.5, 0.0, 1.5], 90, [0.5, 0.5, 0.5])], said
     # (every answering kind has a piece now, so the example is a behaviour outside the answering set: it is still named, not passed over)
     assert any('0x9c' in line.lower() for line in said), 'a kind nothing is made of yet is named'
+    assert not any('0x26' in line or '0x27' in line for line in said), 'thin ice is the floor (cell_things), no furniture'
 
 
 def test_every_answering_kind_of_firered_s_furniture_has_a_thing_to_stand_there():
@@ -1697,6 +1728,19 @@ def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
     assert [p['at'][0] for p in out] == [0.5]
 
 
+def test_a_door_is_made_only_against_a_plain_wall_of_the_room():
+    """A leaf made where the room's model draws no wall stood free in the floor (the Safari Zone's entrance), and on a hung picture it hid part
+    of it (Silph Co. 7F): both read as a board in the way."""
+    def face(material, z):      # an upright face, two cells wide and three high, looking south
+        return [(material, [(0.0, 0.0, z), (2.0, 0.0, z), (2.0, 3.0, z)]), (material, [(0.0, 0.0, z), (2.0, 3.0, z), (0.0, 3.0, z)])]
+    plain = face('wall01_room', 5.0)
+    assert make_zone.plain_wall(plain, 0, 5, 0.0)
+    assert not make_zone.plain_wall([], 0, 5, 0.0)      # no wall at all
+    assert not make_zone.plain_wall(face('wall01_room', 4.0), 0, 5, 0.0)      # the wall stands a cell behind
+    assert not make_zone.plain_wall(face('machine_room', 5.0), 0, 5, 0.0)      # something that is no wall
+    assert not make_zone.plain_wall(plain + face('picture03_room', 5.02), 0, 5, 0.0)      # a picture hangs there
+
+
 def test_a_ground_s_second_picture_and_blend_picture_are_marked_to_be_laid(tmp_path):
     """Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex."""
     data = b''
@@ -1786,8 +1830,7 @@ def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell(
         def doorway(self):
             return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
     rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': {}}, Doors())      # under the sky both sides: none (below)
-    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
-                                                             ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
+    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([0.5, 0.6, 3.5], 90, 'isle:door:1')]      # none for a south way (below)
     assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
 
 
@@ -2548,6 +2591,8 @@ def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room
         if kind != 'room_gate':      # the gate house's wall has nothing to cut: the block stands
             assert entry['rock']['from'] == zone and entry['wall'] in entry['rock']['material'] and entry['rock']['faces'] == [0, 90, 270], name
     assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room'
+    # Route 16's gate house is made on FireRed's plan (its two ways never join): Let's Go's gate dress
+    assert make_zone.dress_kind(dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2')) == 'room_gate'
 
 
 def test_a_model_without_indices_is_read_as_its_corners_in_order():
@@ -2697,8 +2742,8 @@ def test_a_zone_the_game_never_takes_and_fire_red_holds_no_place_in_is_not_made(
         (tmp_path / 'layers' / (name + '.json')).write_text('{}')
     passed = []
     made = make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None, tick=lambda done, of: passed.append((done, of)))
-    assert sorted(made) == ['held', 'meadow', 'road']
-    assert not (tmp_path / 'models' / 'pen.glb').exists()
+    assert sorted(made) == ['held', 'meadow']      # the pens have walked ground too: with no place of FireRed's it is never seen
+    assert not (tmp_path / 'models' / 'pen.glb').exists() and not (tmp_path / 'models' / 'road.glb').exists()
     assert passed[-1] == (4, 4), 'Setup\'s bar still ends'
 
 
@@ -3020,3 +3065,155 @@ def test_no_doorway_stands_on_a_way_between_two_places_under_the_sky():
             return 'pieces/frame.glb', set(), 0.1
     rows = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='town'), 'cave': dict(kind='cave')}, Doors())[0]
     assert [r['way'] for r in rows] == ['isle:door:1']
+
+
+def test_under_the_sky_no_doorway_stands_on_a_way_that_leads_south():
+    """It opens north, so the camera, which looks north, saw its back: a white block in front of the player at the Safari entrance."""
+    ways = [dict(id='p:door:0', cells=[[3, 6], [4, 6]], dir='south', to='gate'), dict(id='p:door:1', cells=[[3, 1]], dir='north', to='gate')]
+
+    class Doors:
+        def building(self, *wanted):
+            return None
+
+        def doorway(self):
+            return 'pieces/frame.glb', set(), 0.1
+    for kind in ('route', 'town'):
+        zone = dict(zone='p', kind=kind, cells=['.' * 8] * 8, doors=ways)
+        assert [r['way'] for r in make_zone.buildings(zone, {'p': zone, 'gate': dict(kind='room')}, Doors())[0]] == ['p:door:1'], kind
+
+
+def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
+    """FireRed lets the front of its furniture be walked: a thing laid over those cells stood round the player."""
+    table = {'furnished': {'a_room': [{'cells': [1, 1, 2, 3], 'from': 'r', 'part': 'desk'}, {'cells': [4, 2, 1, 1], 'from': 'r', 'part': 'desk'},
+                                      {'cells': [0, 2, 1, 2], 'from': 'r', 'part': 'desk'}]}}
+    (tmp_path / 'dress.json').write_text(json.dumps(table))
+    monkeypatch.setattr(make_zone, 'DRESS', str(tmp_path / 'dress.json'))
+
+    class Desks(make_zone.Pieces):
+        def part(self, zone, part):
+            self.size['desk'] = [2.0, 3.0]
+            return 'desk', set(), 0, True
+    cells = ['......', '.##...', '.##...', '......', '......']
+    rows, _, taken = make_zone.furnished(dict(zone='a_room', width=6, height=5, cells=cells), Desks('', str(tmp_path), str(tmp_path)), print)
+    assert rows[0]['at'] == [2.0, 0.0, 2.0] and rows[0]['scale'] == [1.0, 1, round(2 / 3, 4)] and taken == {(1, 1), (2, 1), (1, 2), (2, 2)}
+    assert rows[1]['at'] == [4.5, 0.0, 2.5]      # one that stands wholly on walked floor stays where it is named
+    assert rows[2]['at'] == [0.5, 0.0, 3.0]      # and so does one with no shut cells behind (a stair, a seat)
+
+
+def test_a_place_whose_record_is_2_0_0_s_is_made_again(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    for name, box in boxes.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=list(box[:2]), width=box[2], height=box[3], source=dict(pack='made/up'))))
+    world, now = str(tmp_path), make_zone.MADE
+    monkeypatch.setattr(make_zone, 'MADE', 54)      # as 2.0.0's maker recorded it
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+    monkeypatch.setattr(make_zone, 'MADE', now)
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+
+
+def test_a_cliff_over_water_sinks_its_grass_fringe_under_the_sea():
+    """A cliff length carries a fringe of grass at its foot, made to meet a lawn: 0.2 under the floor it still stood out of the sea, which lies
+    0.12 under the ground, as torn green strips (Navel Rock's pier)."""
+    dress = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
+    for below, sink in (('~', make_zone.SEA_SINK), ('.', make_zone.FOOT_SINK)):
+        zone = dict(zone='p', kind='route', cells=['.', '#', below], walls=[' ', 'r', ' '], heights=[[100], [100], [100]])
+        up = round(1 + sink - make_zone.TOP_UNDER, 4)
+        cliffs = [r for r in make_zone.dressed(zone, dress, set(), set(), ground=False) if r['model'] == 'cliff' and r['turn'] == 0]
+        assert [(round(r['at'][1], 3), r['scale'][1]) for r in cliffs] == [(round(1 - sink - up, 3), up)], below
+    assert make_zone.SEA_SINK >= 0.12 + 0.17 * make_zone.SEA_SINK + 0.17      # the fringe, stretched with its cliff, under the sea
+
+
+def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, monkeypatch):
+    """Cerulean's one-way ledge: FireRed hops there, Let's Go's ground is flat. The layer's `ledges` row is the zone's own ledge mark and a
+    lip turned to the low side; where Let's Go's ground already steps down it is left alone."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(f=edge('fence', 2), l=edge('lip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(ledges=[dict(cell=[1, 2], way='south'), dict(cell=[5, 2], way='south')])))
+    heights = [[100 if x > 3 and z < 2 else 50 for x in range(9)] for z in range(5)]
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    zone = dict(zone='z', kind='town', source=dict(pack='made/up'), cells=['.' * 9] * 5, heights=heights)
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert make_zone.ledged(zone, asked) == ['.' * 9, '.' * 9, '.v.......', '.' * 9, '.' * 9]
+    made, _ = make_zone.make_things(asked, zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert [(r['model'], r['at'][0], r['turn']) for r in made] == [('pieces/lip.glb', 1.5, 0)]
+
+
+def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
+    """Places are made side by side and share pictures and pieces by name: one worker's half-written or open file is no other's fault."""
+    into = tmp_path / 'pieces' / 'a.glb'
+    into.parent.mkdir()
+    with open(str(into) + '.part', 'wb'):      # another worker's own, still open
+        make_zone.write(str(into), b'piece')
+    assert into.read_bytes() == b'piece'
+    with open(into, 'rb'):      # another worker reads it while this one writes the same bytes
+        make_zone.write(str(into), b'piece')
+    assert into.read_bytes() == b'piece' and [p.name for p in into.parent.glob('a.glb*') if p.name != 'a.glb.part'] == ['a.glb']
+
+
+def made_up_reads():
+    """A worker's setup for the test below: the made-up source in place of Let's Go's files (a worker process sees no monkeypatch)."""
+    model, settings, _ = made_up()
+    tex = os.environ['FR3D_TEST_WORLD_TEX']
+    make_zone.read_source = lambda romfs, source, work: (model, settings, tex)
+
+
+def test_places_made_side_by_side_are_the_same_files_as_one_by_one(tmp_path, monkeypatch):
+    _, _, boxes = made_up()
+    tex = folder(tmp_path / 'tex', brick=(1, 2, 3, 255))
+    monkeypatch.setenv('FR3D_TEST_WORLD_TEX', str(tex))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    monkeypatch.setattr(make_zone, 'read_source', make_zone.read_source)      # made_up_reads puts it back after the one-worker run
+    got = []
+    for workers in (1, 2):
+        world = tmp_path / ('world%d' % workers)
+        (world / 'zones').mkdir(parents=True)
+        for area in ('one', 'two', 'three'):      # three areas, each its own source: three units
+            for name, box in boxes.items():
+                zone = dict(origin=list(box[:2]), width=box[2], height=box[3], area=area, source=dict(pack='made/' + area))
+                (world / 'zones' / (area + name + '.json')).write_text(json.dumps(zone))
+        if workers == 1:
+            made_up_reads()
+        ticks, said = [], []
+        made = make_zone.make_world('no romfs', str(world), str(tmp_path / ('work%d' % workers)), log=said.append, tick=lambda done, of: ticks.append((done, of)),
+                                    workers=workers, setup=made_up_reads)
+        assert ticks == [(i + 1, 6) for i in range(6)]
+        got.append((sorted(made), sorted(said), {str(p.relative_to(world)): p.read_bytes() for p in sorted(world.rglob('*')) if p.is_file()}))
+    assert len(got[0][0]) == 6 and got[0] == got[1]
+
+
+def test_a_shut_cell_deep_inside_a_room_stands_as_a_block_and_the_rooms_outside_stays_bare():
+    """The Rocket Warehouse's black strips: a shut cell with no floor beside it, inside the room, took no piece at all. It stands as the
+    wall's block; the shut cells of the room's outline that nothing touches stay bare."""
+    cells = ['########', '#......#', '#.###..#', '#.###..#', '#.###..#', '#......#', '########', '########']
+    zone = dict(zone='z', kind='room', cells=cells, width=8, height=8)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    blocks = {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == 'wall.glb'}
+    assert (3, 3) in blocks, 'the middle of a thick wall'
+    assert not any(y == 7 for x, y in blocks), 'past the walls'
+
+
+def test_the_gate_house_on_fire_reds_plan_has_a_floor_under_every_way_and_a_wall_between_them():
+    """Route 16's gate house: two ways that never join, on FireRed's 13 by 18 cells. Every walked cell has a floor, and every shut cell
+    between the ways stands as a wall block, none left a black gap."""
+    walk = {(x, z) for z in (2, 3, 4, 5, 8, 10, 11, 12, 13, 14) for x in range(1, 12)}
+    walk |= {(x, z) for z in (15,) for x in (8, 9)} | {(x, z) for z in (16, 17) for x in (1, 2, 3, 4, 5, 6, 8, 9)}
+    cells = [''.join('.' if (x, z) in walk else '#' for x in range(13)) for z in range(18)]
+    zone = dict(zone='route16_gate_1f', kind='room', tileset='GenericBuilding2', cells=cells, width=13, height=18)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    at = lambda model: {(int(r['at'][0]), int(r['at'][2])) for r in out if r['model'] == model}
+    assert at('floor.glb') == walk
+    assert {(x, z) for z in (1, 6, 7, 9) for x in range(1, 12)} <= at('wall.glb')
+
+
+def test_a_rooms_floor_that_ends_over_water_has_a_quay_face_under_its_edge():
+    """A harbour room's floor stands above its water and nothing closed the step: black gaps between the walkway and the water. The wall's
+    block stands sunk under each floor cell at the water, its top under the floor tile; a floor cell away from the water takes none."""
+    zone = dict(zone='z', kind='room', cells=['...', '...', '~~~'], heights=[[31] * 3, [31] * 3, [0] * 3], width=3, height=3)
+    out = make_zone.dressed(zone, dict(floor=dict(ground='floor.glb'), wall='wall.glb'))
+    under = sorted((int(r['at'][0]), int(r['at'][2]), r['at'][1]) for r in out if r['model'] == 'wall.glb')
+    assert under == [(x, 1, round(0.31 - 1.22, 4)) for x in range(3)], under

@@ -454,6 +454,18 @@ def test_one_whose_scene_a_step_box_starts_stands_by_that_box():
     assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ()) == [] and cells["npc:5"] == (8, 2), "one already near is left"
 
 
+def test_the_step_of_a_line_across_a_way_is_the_one_the_person_by_it_fits():
+    """Viridian's road block: the step's cell was the line's west end, so the woman two west of it took the cell the scene puts the player on."""
+    grid = ["#########"] + ["#.......#"] * 3 + ["#########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(5, (2, 4))], tiles=[[0] * 30] * 8)
+    fr["coords"] = [{"at": [4, 3]}]
+    cells = {"npc:5": (7, 3), "trigger:4,3": (1, 1)}
+    run = [{"events": ["trigger:4,3"], "cells": [(x, 1) for x in range(1, 6)]}]
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (3, 3), (), scenes={(4, 3): {5}}, lines=run) == ["npc:5"]
+    assert cells["trigger:4,3"] == (3, 1) and cells["npc:5"] == (1, 2), "two west and one south of the step, as FireRed has her"
+
+
 def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
     """Cerulean's rival: six cells from his boxes in FireRed, sixteen in the made world."""
     grid = ["################"] + ["#..............#"] * 4 + ["################"]
@@ -463,6 +475,17 @@ def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
     cells = {"npc:8": (14, 4), "trigger:4,3": (2, 1)}
     assert anchors.by_boxes(fr, dict(cells), walked, grid, [], (1, 4), ()) == []
     assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)
+
+
+def test_one_a_box_walks_never_stands_in_a_pocket_no_way_reaches():
+    """Cerulean's rival: the cell FireRed's offset wants lies in a shut yard; he never gets to the player from there."""
+    grid = ["################", "#..#...........#", "####.###########", "#..............#", "################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (1, 1))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [1, 3]}]
+    cells = {"npc:8": (14, 3), "trigger:1,3": (1, 3)}
+    anchors.by_boxes(fr, cells, walked, grid, [], (6, 3), (), scenes={(1, 3): {8}})
+    assert cells["npc:8"] not in {(1, 1), (2, 1)}, "the yard at the left of the top row has no way out"
 
 
 def test_a_keeper_behind_a_counter_stands_where_let_s_go_s_own_keeper_does():

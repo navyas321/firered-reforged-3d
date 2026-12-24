@@ -239,6 +239,26 @@ def retarget(folder, names, beside=()):
                 json.dump(zones[name], f)
 
 
+def lead_in(folder, names, beside=()):
+    """Let's Go's own door on the cell a made place's door comes out on leads back in, where it led to a zone that holds no place of
+    FireRed's (Route 16's gate: the road's doors are Let's Go's, the room is made of FireRed's cells)."""
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    zones = {os.path.basename(p)[:-5]: read(p) for f in (*beside, folder) for p in glob.glob(os.path.join(f, "zones", "*.json"))}
+    laid = {os.path.basename(p)[:-5] for f in (*beside, folder) for p in glob.glob(os.path.join(f, "layers", "*.json"))}
+    changed = set()
+    for name in names:
+        for way in zones.get(name, {}).get("doors", []):
+            for door in zones.get(way["to"], {}).get("doors", []):
+                if way["arrive"] in door["cells"] and door["to"] not in laid and door["to"] != name:
+                    door.update(to=name, arrive=way["cells"][0])
+                    changed.add(way["to"])
+    for name in changed:
+        with open(os.path.join(folder, "zones", name + ".json"), "w", encoding="utf-8") as f:
+            json.dump(zones[name], f)
+
+
 def write(folder, places, dress, field=None, rooms=(), heals=()):
     """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only.
     `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to. `heals`: place -> the
@@ -273,6 +293,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
         if wrong:
             found[place["id"]] = wrong
     retarget(folder, [p["id"] for p in places])
+    lead_in(folder, [p["id"] for p in places])
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f)
     return found

@@ -83,13 +83,51 @@ def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_three_states
     assert max(c[1] for c in corners) >= 0.7 and max(c[2] for c in corners) <= 0.0 + 1e-6      # the ladder stands, on the cell's north part
 
 
-def test_a_shut_cell_sunk_inside_a_mass_is_filled_to_its_rim():
-    """FireRed writes no level for a shut cell: one left low among high ones was a square pit in the mass. What opens onto a walked cell or
-    the zone's edge stays as it is."""
-    zone = {'kind': 'route', 'cells': ['#####', '#####', '#####', '##.##'], 'walls': ['rrrrr'] * 3 + ['rr rr'],
-            'heights': [[131] * 5, [131, 31, 31, 131, 131], [131, 131, 31, 131, 131], [131, 131, 131, 131, 131]]}
-    faces = made_ground.faces(zone, TOPS)
-    assert at(faces, 1.5, 1.5) == at(faces, 2.5, 1.5) == at(faces, 2.5, 2.5) == [('lid', 2.31)]
-    zone['heights'][3][2] = 31      # the pocket now opens onto a walked cell at its own level: it is a bay of that floor, not a pit
-    faces = made_ground.faces(zone, TOPS)
-    assert at(faces, 1.5, 1.5) == at(faces, 2.5, 2.5) == [('lid', 1.31)] and at(faces, 3.5, 1.5) == [('lid', 2.31)]
+def test_a_walked_cell_walled_in_by_rock_is_rock():
+    """FireRed lets some cells inside a cliff be walked though nothing comes to them: drawn as ground they were square pits."""
+    zone = {'kind': 'route', 'cells': ['#####', '#.###', '#.###', '###.#', '###..'], 'walls': ['rrrrr', 'r rrr', 'r rrr', 'rrr r', 'rrr  '],
+            'heights': [[31] * 5, [31, 31, 131, 31, 31], [31] * 5, [31] * 5, [31] * 5], 'doors': [], 'spots': []}
+    got = made_ground.closed(zone)
+    assert got['cells'][1:3] == ['#####', '#####'] and got['walls'][1:3] == ['rrrrr', 'rrrrr']
+    assert got['heights'][1][1] == 131 and got['heights'][2][1] == 31      # as high as what is beside it
+    assert got['cells'][3:] == ['###.#', '###..'] and zone['cells'][1] == '#.###'      # a walk to the zone's edge is a walk; the given zone stays
+    for held in ({'spots': [{'cell': [1, 2]}]}, {'doors': [{'cells': [[1, 1]]}]}):
+        assert made_ground.closed(dict(zone, **held))['cells'] == zone['cells']
+
+
+def test_the_ground_raises_no_rock_under_a_building(monkeypatch):
+    """A cave's arch stands over shut cells: their tops showed as a block of grass inside the arch."""
+    import make_zone
+    seen = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.append(shapes) or {})
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: ({}, set()))
+    zone = {'kind': 'route', 'cells': ['###', '###', '#.#'], 'walls': ['rrr', 'rrr', 'r r'], 'heights': [[0] * 3] * 3, 'doors': [{'cells': [[1, 2]]}], 'spots': []}
+    wear = {role: (None, None, 1.0) for role in ('ground', 'wall', 'lid')}
+    make_zone.ground_of_place('', zone, {'ground': [(('donor',), wear)]}, under={(1, 1)})
+    tops = {(int(min(p[0] for p in q)), int(min(p[2] for p in q))): max(p[1] for p in q) for q in seen[0]['lid']}
+    assert (1, 1) not in tops and tops[0, 0] == 1.0 and zone['cells'][1] == '###'
+
+
+def test_a_shut_cell_on_the_water_s_edge_raises_no_block_above_its_bank():
+    """One Island's pier: a shut rock cell whose bank already stands a step above the water was raised a cell more, a tall plain brown block
+    beside the steps. Its bank is its face; a rock cell over land still rises, and so does one level with the water."""
+    zone = dict(kind='town', cells=['###', '~.~'], walls=['rrr', '   '], heights=[[100, 100, 0], [0, 100, 0]])
+    half = made_ground.surface(zone, {'r': 1.0})
+    tops = [half[2 * x, 1] for x in range(3)]
+    assert tops[0] == (1.0, 'grass'), tops                        # water south, a bank a cell high: no block
+    assert tops[1] == (2.0, 'lid'), tops                          # land south: the rock rises
+    assert tops[2] == (1.0, 'lid'), tops                          # level with the water: the rock is its only face
+
+
+def test_thin_ice_is_a_rim_and_its_cracks_on_the_ice_the_ground_wears(tmp_path):
+    """Icefall's thin ice read as flat pale plates: a plate of one colour lay over the whole cell, over the ice picture the ground there
+    wears. Only a rim marks the cell, with the cracks once it is stepped on; the ice shows through."""
+    import make_zone
+    zone = dict(zone='z', cells=['.'], heights=[[0]], floor=['n'], floor_kinds={'n': 'thin_ice'})
+    _, shown, _ = make_zone.cell_things(zone, make_zone.Pieces('romfs', str(tmp_path), str(tmp_path)))
+    for row, most in ((shown[0], 0.25), (shown[1], 0.45)):
+        corners = [three for _, three in make_zone.made_triangles((tmp_path / row['model']).read_bytes())]
+        top = max(c[1] for t in corners for c in t)
+        covered = sum(abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 for a, b, c in corners if min(a[1], b[1], c[1]) >= top - 0.01)
+        assert covered <= most, (row['shown_when'], covered)
+    assert shown[0]['model'] != shown[1]['model']

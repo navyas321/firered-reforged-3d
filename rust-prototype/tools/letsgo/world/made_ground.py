@@ -1,7 +1,6 @@
 """The made ground of an added place (FORM.md, "Added zones"), by rule from its zone file: a face over every half of every cell at its height
 (walked ground by its kind, a mass of rock's lid, the bed under water) and a closed wall on every side where two heights differ. Pure but for
 the material it is given to wear."""
-import heapq
 import math
 import struct
 
@@ -26,29 +25,49 @@ def stair_rise(zone, stairs, x, z):
     return (north - south) / (z1 - z0 + 1)
 
 
-def filled(cells, heights):
-    """`heights` with every sunk shut cell raised to the rim of its pit (FireRed writes no level for a shut cell): from the walked and wet
-    cells and the zone's edge inwards, lowest first, a shut cell stands no lower than the way out."""
-    out = [list(row) for row in heights]
-    down, across = len(cells), len(cells[0]) if cells else 0
-    seen = {(x, z) for z in range(down) for x in range(across) if cells[z][x] != '#' or x in (0, across - 1) or z in (0, down - 1)}
-    queue = [(out[z][x], x, z) for x, z in seen]
-    heapq.heapify(queue)
-    while queue:
-        level, x, z = heapq.heappop(queue)
-        for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
-            if 0 <= a < across and 0 <= b < down and (a, b) not in seen:
-                seen.add((a, b))
-                out[b][a] = max(out[b][a], level)
-                heapq.heappush(queue, (out[b][a], a, b))
-    return out
+def closed(zone):
+    """`zone` with every walk that rock walls in on all sides made rock too, as high as what stands beside it (FireRed lets cells inside a
+    cliff be walked that nothing comes to): such a cell was a square pit. A walk with a door or a thing in it, or that reaches anything but
+    rock (water, the zone's edge), stays."""
+    cells, walls = zone.get('cells', []), zone.get('walls')
+    if not walls:
+        return zone
+    held = {tuple(s['cell']) for s in zone.get('spots', []) if s.get('cell')} | {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    out, letters, high = [list(r) for r in cells], [list(r) for r in walls], [list(r) for r in heights]
+    seen = set()
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c != '.' or (x, z) in seen:
+                continue
+            walk, todo, rock = [], [(x, z)], True
+            seen.add((x, z))
+            while todo:
+                a, b = todo.pop()
+                walk.append((a, b))
+                for m, n in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if not (0 <= n < len(cells) and 0 <= m < len(cells[n])) or cells[n][m] not in '.#':
+                        rock = False
+                    elif cells[n][m] == '.':
+                        if (m, n) not in seen:
+                            seen.add((m, n))
+                            todo.append((m, n))
+                    elif walls[n][m] != 'r':
+                        rock = False
+            if rock and not held.intersection(walk):
+                for a, b in walk:
+                    out[b][a], letters[b][a] = '#', 'r'
+                    high[b][a] = max([heights[b][a]] + [heights[n][m] for m, n in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)) if cells[n][m] == '#'])
+    return dict(zone, cells=[''.join(r) for r in out], walls=[''.join(r) for r in letters], heights=high)
 
+
+BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
 
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
     cells, walls, kinds = zone['cells'], zone.get('walls'), zone.get('floor_kinds', {})
-    heights = filled(cells, zone.get('heights') or [[0] * len(row) for row in cells])
+    heights = zone.get('heights') or [[0] * len(row) for row in cells]
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
     floor = zone.get('floor')
     kind_at = lambda x, z: kinds.get(floor[z][x], plain) if floor else plain
@@ -64,6 +83,8 @@ def surface(zone, tops):
                 if letter == ' ' and zone.get('kind') == 'cave':
                     letter = 'r'
                 top = tops.get(letter, 0)
+                if z + 1 < len(cells) and cells[z + 1][x] == '~' and heights[z][x] - heights[z + 1][x] >= BANK * 100:
+                    top = 0      # a bank a step above the water is that cell's face already: no block stands on it
                 here = [(h + top, 'lid') if top else (h, plain)] * 2
             elif (x, z) in stairs:      # two treads, the north one higher; the cell's middle height between them
                 quarter = stair_rise(zone, stairs, x, z) / 4

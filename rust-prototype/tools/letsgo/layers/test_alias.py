@@ -36,7 +36,7 @@ def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert all(table.files[table.zone_of[name]]["from"] in table.zone_of for name in six), "wave 0's six say where they are entered from"
-    assert len(table.zone_of) == 227, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways)"
+    assert len(table.zone_of) == 226, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways); not Route 16's gate house, made of FireRed's cells as an added place"
 
 
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
@@ -54,3 +54,16 @@ def test_route_11_is_cut_in_two_by_lets_gos_gate():
     table = alias.read(alias.ROWS)
     assert table.zones_of["route11"] == ["road011_1", "road011_2"]
     assert all(table.files[zone].get("cut") for zone in table.zones_of["route11"])
+
+
+def test_route_12s_tm_ball_lies_on_lets_gos_own_item_spot():
+    """The spot is on a rock in the sea, no floor under it, so the match dropped it and gave the ball the next item spot, 80 cells south,
+    the far side of the Snorlax. It is picked up from the water beside it."""
+    rows = alias.read(alias.ROWS).files["road012"]["rows"]
+    assert {"event": "npc:10", "cell": [18, 37]} in rows
+
+
+def test_route_10s_way_up_to_the_power_plants_door_is_a_ledge_one_drops_from():
+    """FireRed goes south only from that door, over a ledge; Let's Go's corridor there is one cell wide and flat, so it was walked up."""
+    rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
+    assert {"ledge": [3, 45], "way": "south"} in rows

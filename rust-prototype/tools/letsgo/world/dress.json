@@ -26,7 +26,7 @@
     "room_hideout": {"from": "t007r0801", "floor": "floor01_t007r08", "wall": "wall01_t007r08", "rock": {"from": "t007r0801", "material": ["wall01_t007r08"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
-  "places": {"altering_cave": "cave_moon", "three_island_dunsparce_tunnel": "cave_diglett", "mt_ember_ruby_path_1f": "mountain", "mt_ember_ruby_path_b1f": "mountain", "mt_ember_ruby_path_b2f": "mountain", "mt_ember_ruby_path_b3f": "mountain", "mt_ember_ruby_path_b4f": "mountain", "mt_ember_ruby_path_b5f": "mountain", "mt_ember_ruby_path_b1f_stairs": "mountain", "mt_ember_ruby_path_b2f_stairs": "mountain", "mt_ember_summit_path_1f": "mountain", "mt_ember_summit_path_2f": "mountain", "mt_ember_summit_path_3f": "mountain", "mt_ember_summit": "mountain", "navel_rock_base": "cave_cerulean", "pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "icefall_cave_entrance": "cave_seafoam", "icefall_cave_1f": "cave_seafoam", "icefall_cave_b1f": "cave_seafoam", "rocket_warehouse": "room_hideout", "resort_gorgeous_house": "room_museum", "seven_island_house_room2": "room_gate", "four_island_lorelei_house": "room_lodge", "two_island_game_corner": "room_corner", "seven_island_house_room1": "room_warden"},
+  "places": {"altering_cave": "cave_moon", "three_island_dunsparce_tunnel": "cave_diglett", "mt_ember_ruby_path_1f": "mountain", "mt_ember_ruby_path_b1f": "mountain", "mt_ember_ruby_path_b2f": "mountain", "mt_ember_ruby_path_b3f": "mountain", "mt_ember_ruby_path_b4f": "mountain", "mt_ember_ruby_path_b5f": "mountain", "mt_ember_ruby_path_b1f_stairs": "mountain", "mt_ember_ruby_path_b2f_stairs": "mountain", "mt_ember_summit_path_1f": "mountain", "mt_ember_summit_path_2f": "mountain", "mt_ember_summit_path_3f": "mountain", "mt_ember_summit": "mountain", "navel_rock_base": "cave_cerulean", "pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "icefall_cave_entrance": "cave_seafoam", "icefall_cave_1f": "cave_seafoam", "icefall_cave_b1f": "cave_seafoam", "rocket_warehouse": "room_hideout", "resort_gorgeous_house": "room_museum", "seven_island_house_room2": "room_gate", "route16_gate_1f": "room_gate", "four_island_lorelei_house": "room_lodge", "two_island_game_corner": "room_corner", "seven_island_house_room1": "room_warden"},
   "furnished": {
     "icefall_cave_1f": [
       {"cells": [5, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
@@ -358,14 +358,14 @@
       {"cells": [1, 1, 2, 2], "from": "r025r0101", "part": "machine01"},
       {"cells": [5, 8, 2, 2], "from": "r025r0101", "part": "pc01_"},
       {"cells": [22, 1, 2, 2], "from": "r025r0101", "part": "pc01_"},
-      {"cells": [24, 9, 2, 1], "from": "r025r0101", "part": "desk02_1"},
+      {"cells": [24, 8, 2, 1], "from": "r025r0101", "part": "desk02_1"},
       {"cells": [26, 10, 2, 3], "from": "t001r0101", "part": "bm_table03"},
       {"cells": [16, 3, 2, 3], "from": "t001r0101", "part": "bm_table03"},
       {"cells": [25, 3, 2, 3], "from": "r025r0101", "part": "pc01_"},
-      {"cells": [24, 3, 1, 1], "from": "r025r0101", "part": "dustbox01"},
-      {"cells": [27, 4, 1, 1], "from": "r025r0101", "part": "dustbox01"},
-      {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "dustbox01"},
-      {"cells": [24, 11, 1, 1], "from": "r025r0101", "part": "dustbox01"}],
+      {"cells": [24, 3, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [27, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "chair08_1"},
+      {"cells": [24, 11, 1, 1], "from": "r025r0101", "part": "chair08_1"}],
     "trainer_tower_lobby": [
       {"cells": [10, 1, 2, 2], "from": "t011r0402", "part": "stairsup_1", "turn": 270},
       {"cells": [0, 10, 1, 1], "rule": "counter"},

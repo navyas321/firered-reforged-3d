@@ -104,10 +104,11 @@ def test_the_written_layers_are_widened_in_their_files(tmp_path, monkeypatch):
     import held
     (tmp_path / "zones").mkdir()
     (tmp_path / "layers").mkdir()
-    (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": []}')
-    (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}}')
+    (tmp_path / "zones" / "z.json").write_text('{"zone": "z", "cells": ["..#"]}')
+    (tmp_path / "layers" / "z.json").write_text('{"zone": "z", "firered": "town", "trees": [[3, 0]], "cells": {}, "ledges": [{"cell": [1, 0], "way": "south"}, {"cell": [2, 0], "way": "south"}]}')
 
     def leaks(maps, zones, layers, gates, cases):
+        assert zones["z"]["cells"] == [".v#"], "a ledge the layer asks is one for the check too, on flat ground only"
         cases.append(dict(place="town", kind="cut", layer=layers[0], floor=floor(".......") | {(x, 1) for x in range(7)}, walls=set(), things={}, people=[], lines=set(), gate=None,
                           ways={"warp:0,0": {(0, 0)}, "warp:6,0": {(6, 0)}}, connected={"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0"}}))
 
@@ -511,3 +512,55 @@ def test_a_sign_one_side_cannot_read_while_the_gate_stands_is_no_reason_to_leave
     shut = {tuple(one["layer"]["cells"]["npc:1"])}
     sides = [close._flood(floor(".......") - shut, {at}) for at in ways.values()]
     assert not sides[0] & sides[1] and any(close._touches(tuple(one["layer"]["cells"]["sign:1,0"]), side) for side in sides)
+
+
+def test_a_gate_house_s_two_corridors_stay_two_though_the_way_through_one_is_checked():
+    """Route 16: FireRed walls the upper corridor from the lower; Let's Go's one hall joins them, round the Snorlax on the road."""
+    room = floor("......", "......", "......")
+    ways = {"warp:0,0": (0, 0), "warp:5,0": (5, 0), "warp:0,2": (0, 2), "warp:5,2": (5, 2)}
+    connected = {"warp:0,0": {"warp:0,0", "warp:5,0"}, "warp:5,0": {"warp:0,0", "warp:5,0"}, "warp:0,2": {"warp:0,2"}, "warp:5,2": {"warp:5,2"}}
+    upper, lower = ["warp:0,0", "warp:5,0"], ["warp:0,2", "warp:5,2"]
+    never = {(a, b) for a in upper for b in lower} | {(b, a) for a in upper for b in lower}
+    one = case("bike", room, {"cells": {}, "triggers": [{"events": ["trigger:3,2"], "cells": [[3, 2]]}]}, ways, {}, connected, never=never, lines={"trigger:3,2"}, place="route16_gate_1f")
+    one["layer"]["cells"]["trigger:3,2"] = [3, 2]
+    close.widen([one])
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]}
+    walked = close._flood(room - shut, {(0, 0)})
+    assert (5, 0) in walked and (0, 2) not in walked and (5, 2) not in walked
+
+
+def test_a_ledge_hopped_one_way_does_not_open_the_way_back():
+    """Cerulean: FireRed walks from the south to the north by the house and never back; the plan hopped down a ledge."""
+    room = {(x, z) for x in (0, 1, 2) for z in (0, 2)}
+    pads = [((0, 0), (0, 2)), ((1, 2), (1, 0))]  # the ledge down, the house's way up
+    one = case("cut", room, {"trees": [[9, 9]], "cells": {}}, {"warp:2,0": (2, 0), "warp:2,2": (2, 2)}, {},
+               connected={"warp:2,0": {"warp:2,0"}, "warp:2,2": {"warp:2,2", "warp:2,0"}}, pads=pads, ledges={(0, 1)})
+    assert close.widen([one]) == []
+    left = room - {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert not close._walk(left, {(2, 0)}, {(2, 2)}, (), pads), "down the ledge is shut"
+    assert close._walk(left, {(2, 2)}, {(2, 0)}, (), pads), "the way FireRed has stays"
+
+
+def test_the_gate_leaves_the_walk_to_the_switch_that_opens_it():
+    """A boulder switch is a step line FireRed reaches from one side. It lies down a passage off the way: the one cell that parts the two
+    sides at the passage's mouth would shut the switch off too."""
+    room = floor(".......",
+                 "###.###",
+                 "###.#.#")
+    one = case("strength", room, {"gates": [{"cells": [[5, 2]], "model": None, "make": "rock_barrier"}], "cells": {"trigger:9,9": [3, 2]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"trigger:9,9": ["warp:6,0"]}, gate="strength")
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    far = close._flood(room - shut, {(6, 0)})
+    assert (3, 2) in far and (0, 0) not in far
+
+
+def test_what_a_current_keeps_apart_is_shut_until_the_current_stops():
+    """Seafoam's lower floor: Let's Go's water is still there, FireRed's current keeps the item from the far stairs until the boulders fall."""
+    one = case("strength", ROOM, {"cells": {"hidden:9,9": [1, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"hidden:9,9": ["warp:0,0"]},
+               never={("warp:0,0", "warp:6,0"), ("warp:6,0", "warp:0,0")}, stops=0x2D2, gate="strength")
+    assert close.widen([one]) == []
+    (gate,) = one["layer"]["gates"]
+    assert gate["opens"] == [{"flag": 0x2D2, "set": True}] and gate["shut"] and not one["layer"].get("blocked")
+    shut = {tuple(c) for c in gate["cells"]}
+    assert (1, 1) not in close._flood(ROOM - shut, {(6, 0)})
