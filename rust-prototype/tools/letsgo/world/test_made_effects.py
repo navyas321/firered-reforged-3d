@@ -180,6 +180,45 @@ def test_a_mist_s_grain_takes_its_shape_from_the_sheet_of_another_file(tmp_path,
     assert not e.get('fall'), e.get('fall')
 
 
+def test_a_floor_mist_the_game_fades_by_depth_wears_its_grain_once(tmp_path, monkeypatch):
+    """The Seafoam Islands' mist was all but invisible: its grain, named twice and held still, was its own square (a fifth of a
+    fifth of the puff), and where Let's Go lays a pale mist over the whole floor ours showed bare dark ice."""
+    from PIL import Image
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    folder = romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a'
+    folder.mkdir(parents=True)
+    (folder / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+                                       {'picture': 'noise', 'slot': 2, 'cells': 1, 'wrap': ['repeat', 'repeat']}]
+    reading['emitters'][0]['unnamed'] = [(1, 7)]
+    from moves import lg_particles
+    read = lg_particles.read      # a puff that sinks would carry its clear half under the floor
+    monkeypatch.setattr(lg_particles, 'read', lambda data, **kw: [dict(e, soft=1.0) for e in read(data, **kw)])
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out_dir + '/noise.png')
+        return {(name, form): name for name, form in wanted}
+
+    def elsewhere(particles, data, r, out_dir):
+        Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out_dir + '/puffs.png')
+        return {0: {'picture': 'puffs', 'slot': 1, 'file': 'puffs', 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}}, {}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    monkeypatch.setattr(made_effects, 'shapes_elsewhere', elsewhere)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert (e['picture']['across'], e['picture']['down'], e['picture']['frames']) == (2, 2, 4), e['picture']
+    with Image.open(world / 'effects' / e['picture']['file']) as img:
+        assert img.convert('RGBA').size == (8, 8)
+        assert img.convert('RGBA').getpixel((5, 4)) == (40, 40, 40, 40)     # the puff's fifth, not a twenty-fifth
+        assert img.convert('RGBA').getpixel((5, 6)) == (40, 40, 40, 40)     # whole: the game fades it at the floor
+
+
 def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_path, monkeypatch):
     """A torch's sparks name a picture that only a battle effect's particle file holds: looked for in the field effects alone, they
     were drawn as flat squares."""
