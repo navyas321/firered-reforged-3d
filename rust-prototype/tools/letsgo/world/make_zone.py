@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 12      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 13      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1929,29 +1929,27 @@ def cliff_cuts(romfs, world, work, asked):
             model, placed_at, name = from_[0], from_[3], want['material']
             high = want.get('high', 0.5 if part == 'half' else 1.0)
             cut = made_edges.upright if part == 'wall' else made_edges.course
+            back = -WALL_OUT if part == 'wall' else (0.5 if part == 'half' else 1.0) / 2 - PROUD      # where courses_on stands its crest line
+            whole_cuts = {length: cut(model, placed_at, name, length, 3, high) for length in (4, 2, 1)}
             lengths = {}
-            for length in (4, 2, 1):
-                for found in cut(model, placed_at, name, length, 3, high):
-                    piece, (mx, level, mz) = found
-                    xs = [p[0] for f in made_edges.faced(piece, placed_at, '') for p in f[6]]
-                    # the source's run ends inside it, or it is a lip alone: either would leave a gap
-                    if max(xs) - min(xs) < length - (0.2 if part == 'wall' else 0.1) or piece['height'] < 0.7 * min(high, 1.0):
-                        continue
-                    over = WALL_TALL - piece['height'] if part == 'wall' else 0      # the wall's top stands where it is asked for
-                    lengths.setdefault(length, []).append(kept(from_, found, over - level))
-                    if length == 1:
-                        half = made_edges.clipped(piece, made_edges.faced(piece, placed_at, ''), (0, 1), ((0, mx - 0.5, True), (0, mx, False)))
-                        lengths.setdefault(0.5, []).append(kept(from_, (half, (mx - 0.25, level, mz)), over - level))
+            for length, founds in whole_cuts.items():
+                for found in founds:
+                    over = WALL_TALL - found[0]['height'] if part == 'wall' else 0      # the wall's top stands where it is asked for
+                    lengths.setdefault(length, []).append(kept(from_, found, over - found[1][1]))
+            # every row holds a cell and half a cell, cut out of its shortest whole cut where the source gives none of a cell
+            shortest = next((n for n in (1, 2, 4) if whole_cuts[n]), None)
+            for piece, (mx, level, mz) in whole_cuts.get(shortest, []):
+                over = WALL_TALL - piece['height'] if part == 'wall' else 0
+                for wide in ((0.5,) if shortest == 1 else (1, 0.5)):
+                    first = mx - shortest / 2
+                    part_ = made_edges.clipped(piece, made_edges.faced(piece, placed_at, ''), (0, 1), ((0, first, True), (0, first + wide, False)))
+                    lengths.setdefault(wide, []).append(kept(from_, (part_, (first + wide / 2, level, mz)), over - level))
             if not lengths:
                 continue
             rows.setdefault(row, {})[part] = lengths
-            found = made_edges.corner(model, placed_at, (name, 'edge_' + name), high)
-            if found and part != 'wall':      # its height is its highest point, above its own level (as straights() cuts say it)
-                top = max(p[1] for f in made_edges.faced(found[0], placed_at, '') for p in f[6])
-                found = made_edges.bare_of_flats(found[0], placed_at, found[1][1], high), found[1]
-                found[0]['height'] = top
+            found = made_edges.course_corner(model, placed_at, name, high, back, part == 'wall')
             if found:
-                over = WALL_TALL - (found[0]['height'] - found[1][1]) if part == 'wall' else 0
+                over = WALL_TALL - found[0]['height'] if part == 'wall' else 0
                 rows[row][part + '_corner'] = kept(from_, found, over - found[1][1])
     want = asked.get('stair')
     from_ = want and source(want['from'])
@@ -2014,9 +2012,10 @@ def courses_on(sides, zone, dress):
         for (x, z), turn, scale, which, foot, high, wet in made_edges.on_sides(mine, lambda *_: fitting, bool(corner)):
             kept = [corner] if which == 'corner' else every[which]
             uri, lift = kept[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(kept)]
-            if which == 'corner' and part != 'wall':      # it stands on its cell's middle and leans from the cell's edges: only proud of the slope
-                outs = [into[s['turn']] for s in mine if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high and s['lean']]
-                x, z = (round(v - PROUD_CORNER * max((d[n] for d in outs), key=abs, default=0), 4) for n, v in enumerate((x, z)))
+            if which == 'corner':      # by its two crest lines, on the back lines of the cell's two sides, as the lengths beside it
+                two = [s for s in mine if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high]
+                x = next((s['line'] for s in two if s['turn'] in (90, 270)), x)
+                z = next((s['line'] for s in two if s['turn'] in (0, 180)), z)
             y = foot - WALL_TALL if part == 'wall' else foot
             out.append(dict(model=uri, at=[x, round(y + lift, 4), z], turn=turn, scale=[int(scale) if scale == 1 else scale, 1, 1], dress='wall'))
     return out

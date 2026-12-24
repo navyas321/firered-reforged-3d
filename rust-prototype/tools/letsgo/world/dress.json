@@ -415,7 +415,7 @@
   "cliffs": {"rows": {
     "grass": {"whole": {"from": "road003", "material": "cliff03_com_grass01_com"}, "half": {"from": "road003", "material": "cliff01_com_grass01_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
     "bare": {"whole": {"from": "road003", "material": "cliff04_com_soil09_com"}, "half": {"from": "road003", "material": "cliff04_com_soil09_com"}, "wall": {"from": "road025", "material": "cliff07_com_grass01_com"}},
-    "sand": {"half": {"from": "road020", "material": "cliff01_com_sand01_com"}, "wall": {"from": "road020", "material": "cliff06_com_sand01_com", "high": 2.0}}},
+    "sand": {"half": {"from": "road020", "material": "cliff01_com_sand01_com"}, "wall": {"from": "road020", "material": "cliff06_com_sand01_com", "high": 1.85}}},
     "stair": {"from": "town004", "material": "stairs01_03_area04"}},
   "cliff_sets": {"sevii_islands_67": "bare", "mt_ember_exterior": "bare"},
   "edges": {
