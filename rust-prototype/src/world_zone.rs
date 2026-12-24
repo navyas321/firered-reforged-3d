@@ -897,6 +897,8 @@ pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
 
 #[cfg(test)]
 mod fog_tests {
+    use super::*;
+
     /// The Tower's lower floors have Let's Go's own mist (an effect the zone places): FireRed's fog weather is not drawn over it. A floor
     /// with none (7F's two candle flames) keeps FireRed's, and clear weather stays clear.
     #[test]
