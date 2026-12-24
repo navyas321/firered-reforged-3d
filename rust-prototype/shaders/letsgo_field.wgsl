@@ -642,8 +642,8 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
-// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer sliding by its
-// own speed (one along the shore, one across it), white, at the stronger layer's alpha times the vertex's. A material without the
+// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer sliding along the
+// shore by its own speed and laid across it by its own offset, which stands still (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the stronger layer's alpha times the vertex's. A material without the
 // picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let c = (*pbr_input).material.base_color;
@@ -651,8 +651,8 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
         let t = globals.time * BAND_RATE;
-        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy * t, lg.mip_bias).a;
-        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw * t, lg.mip_bias).a;
+        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + vec2<f32>(lg.scroll_b.x * t, lg.scroll_b.y), lg.mip_bias).a;
+        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + vec2<f32>(lg.scroll_b.z * t, lg.scroll_b.w), lg.mip_bias).a;
         var va = 1.0;
 #ifdef VERTEX_COLORS
         va = in.color.a;
