@@ -4659,7 +4659,8 @@ mod picture_turn_tests {
     fn a_wall_s_shade_colour_multiplies_the_picture_s_own_values() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn object_shading(").nth(1).expect("object_shading").split("\n}\n").next().unwrap();
-        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), object_lit(l))")      // (the lit share is object_lit since the rim rule), "{body}");
+        // (the lit share is object_lit since the rim rule)
+        assert!(body.contains("let shade = pow(lg.shadow.rgb, vec3<f32>(2.2));") && body.contains("col * mix(shade, vec3<f32>(1.0), object_lit(l))"), "{body}");
     }
 
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
