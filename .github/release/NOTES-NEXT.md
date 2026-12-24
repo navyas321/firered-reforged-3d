@@ -41,6 +41,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 - A person who walks off in a scene goes round you, not through you.
 - HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY, BONE CLUB and CRABHAMMER play as in Let's Go.
 - FLAME WHEEL's flames keep their colour instead of turning brown.
+- SHARPEN shows Let's Go's cube and its glints.
 
 **Maps and story**
 
