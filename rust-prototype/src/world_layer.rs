@@ -121,6 +121,9 @@ pub struct Layer {
     pub stands: Vec<Cell>,
     #[serde(default)]
     pub trees: Vec<Cell>,
+    /// More rocks Rock Smash breaks than FireRed has, stood like `trees`.
+    #[serde(default)]
+    pub rocks: Vec<Cell>,
     /// FireRed's tall grass laid on a zone where Let's Go has none (Route 21 north): met and rustling as the zone's own.
     #[serde(default)]
     pub grass: Vec<Cell>,
@@ -558,7 +561,8 @@ impl Laid {
                 lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
                 turn(map, self.turned.get(&layer.firered));
                 // After the move: the trees stand on the zone's cells already.
-                more_trees(map, &layer.trees);
+                more_of(map, &layer.trees, CUT_TREE, ADDED_TREE);
+                more_of(map, &layer.rocks, SMASH_ROCK, ADDED_ROCK);
             }
         }
     }
@@ -625,17 +629,20 @@ fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>) {
     }
 }
 
-/// A cut tree's graphics: what `trees` stands more of.
+/// A cut tree's graphics and a smash rock's: what `trees` and `rocks` stand more of.
 const CUT_TREE: &str = "OBJ_EVENT_GFX_CUT_TREE";
-/// The first local id of a tree the layer adds.
+const SMASH_ROCK: &str = "OBJ_EVENT_GFX_ROCK_SMASH_ROCK";
+/// The first local id of a tree the layer adds, and of a rock.
 const ADDED_TREE: u16 = 200;
+const ADDED_ROCK: u16 = 230;
 
-/// More cut trees than FireRed has: each a copy of the nearest one (its script and hide flag, so CUT takes them all).
-fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
-    for (i, &at) in trees.iter().enumerate() {
-        let near = map.objects.iter().filter(|o| o.graphics == CUT_TREE && o.local_id < ADDED_TREE).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
-        if let Some(tree) = near.cloned() {
-            map.objects.push(actors::Object { at, local_id: ADDED_TREE + i as u16, ..tree });
+/// More trees or rocks than FireRed has: each a copy of the nearest one of its kind on the place (its script and hide flag, so what
+/// clears the one clears its copy); none where the place has none.
+fn more_of(map: &mut actors::Map, at: &[Cell], graphics: &str, first: u16) {
+    for (i, &at) in at.iter().enumerate() {
+        let near = map.objects.iter().filter(|o| o.graphics == graphics && o.local_id < ADDED_TREE).min_by_key(|o| (o.at.0 - at.0).abs() + (o.at.1 - at.1).abs());
+        if let Some(found) = near.cloned() {
+            map.objects.push(actors::Object { at, local_id: first + i as u16, ..found });
         }
     }
 }
@@ -872,7 +879,7 @@ fn shift(layer: &mut Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
+    layer.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut layer.stands).chain(&mut layer.trees).chain(&mut layer.rocks).chain(&mut layer.grass).chain(&mut layer.land).chain(&mut layer.open).for_each(|c| moved(c, by));
     layer.currents.iter_mut().chain(&mut layer.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
     layer.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
@@ -913,6 +920,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
+    layer.rocks.extend(other.rocks);
     layer.grass.extend(other.grass);
     layer.land.extend(other.land);
     layer.open.extend(other.open);
