@@ -68,3 +68,15 @@ def test_a_leaf_keeps_its_shape_under_a_constant_colour(tmp_path):
             assert out.convert('RGBA').getpixel((0, 0))[3] == 0 and out.convert('RGBA').getpixel((2, 2)) == (255, 255, 255, 255), name
         mat['values'] = {'R0_A1_Tex01_Alpha': 0}
         assert char2glb.fx_shape({'textures': [name]}, mat, str(tmp_path)) is None, name
+
+
+def test_the_colour_comes_from_the_source_the_material_names(tmp_path):
+    """D-1668: `Tex01_Color_Choice` 1 is the constant, white too; 0 is the Tex01 picture. Ours took the constant first and the picture
+    after a white one."""
+    m = model(tmp_path, {'coin_m': (230, 180, 40, 255)})
+    mat = dict(material([('Tex01WRAP', 0)], {'ConstantColor01': (1.0, 1.0, 1.0)}, tex01=True), values={'Tex01_Color_Choice': 1})
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == (None, (1.0, 1.0, 1.0))
+    mat['values'] = {'Tex01_Color_Choice': 0}
+    assert char2glb.fx_colour(m, mat, str(tmp_path)) == ('coin_m', None)
+    unsaid = material([('Tex01WRAP', 0)], {'ConstantColor01': GREEN}, tex01=True)
+    assert char2glb.fx_colour(m, unsaid, str(tmp_path)) == (None, GREEN)

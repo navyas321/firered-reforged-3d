@@ -1,6 +1,5 @@
 """R1 (design SETUP-BY-AREA section 5): what a map reads of another map is that map's files, by the table's order, never what a
-process holds. These run anywhere (no game file): the rules themselves. That a whole import, an import in parts of one map and
-an import of one map alone write the same files is measured on the real game files by tools/letsgo/couplings_proof.py.
+process holds. These run anywhere (no game file): the rules themselves.
 
 Run: python -m pytest tools/letsgo/test_couplings.py -q
 """

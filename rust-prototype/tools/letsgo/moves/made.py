@@ -1,6 +1,7 @@
 """What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
+import hashlib
 import json
 import os
 import re
@@ -72,6 +73,9 @@ def merge(move, records, manifest):
                 if mask:
                     e['picture']['mask'] = mask
                 wear(e, slots)
+                if 'said' in e:      # every picture by its slot, for `lay` to join as the block says
+                    e['pictures'] = {s['slot']: {'file': 'pictures/%s.png' % s['file'], 'across': s.get('across') or 1, 'down': s.get('down') or 1}
+                                     for s in slots if s.get('file') and s['slot'] in (1, 2)}
                 # Further pictures that may be the card's shape (`lay` takes one where the first picture shows at its border).
                 others = [s['file'] for s in slots[1:] if s.get('file') and s.get('wrap') == ['clamp', 'clamp']
                           and (s.get('across') or 1, s.get('down') or 1) == (1, 1)]
@@ -260,14 +264,19 @@ def lay(files, infos, out_dir):
             picture = e.get('picture')
             if not picture:
                 continue
-            mixed = two_colours(e)
-            if mixed:
+            if two_colours(e):      # a record with no word of its own
                 e['combine'] = 'mix'
+            mixed = e.get('combine') in ('mix', 'add')
             mask = picture.pop('mask', None)
             shapes = picture.pop('shapes', ())
+            words, further = e.pop('said', None), e.pop('pictures', {})
             for one in (picture, picture.get('second')):
                 if one:
                     sampled(one, infos.get(name, {}), out_dir, mixed)
+            if words:
+                if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
+                    mask, shapes = None, ()
+                bake(e, words, further, infos.get(name, {}), out_dir)
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
             elif shapes and shows_at_border(name, e, out_dir):
@@ -276,6 +285,45 @@ def lay(files, infos, out_dir):
                     if not shows_at_border(name, {**e, 'picture': {'file': 'pictures/%s.png' % later}}, out_dir, info):
                         shape(picture, later, info, out_dir)
                         break
+
+
+def bake(e, words, further, infos, out_dir):
+    """The emitter's picture by its block's words, as Brilliant Diamond's: each picture's channels (`bd_particles.picture_of`), the further
+    ones joined to the first (`combined`). A mesh whose pictures slide apart cannot be joined: it is marked (`lacks`)."""
+    from PIL import Image
+    from . import bd_particles
+
+    def held(one, k):
+        stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
+        info = infos.get(stem.split('-')[0])
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            image = mapped(img, info['map']) if info and info['map'] != SAME and one['file'].startswith('pictures/') else img.convert('RGBA')
+        return (stem, *bd_particles.picture_of(image, words, k))
+
+    picture = e['picture']
+    stem, ends, image = held(picture, 0)
+    layers, told = [], []
+    sliding = 'mesh' in e and 'second' in picture
+    for k in (1, 2):
+        one, blends = further.get(k), (words.get('_ColorTexture%dBlendType' % k, 0), words.get('_AlphaTexture%dBlendType' % k, 0))
+        if not one or not any('BlendType' in name for name in words):
+            continue
+        if sliding:
+            if blends != (0, 0):
+                e['sliding_join'] = True
+            continue
+        other, more, layer = held(one, k)
+        layers.append((layer, (one['across'], one['down']), *(min(b, 2) for b in blends)))
+        told.append('%s%s:%d%d' % (other, more, *blends))
+    if not ends and not layers:
+        return
+    if layers:
+        image = bd_particles.combined(image, layers)
+        ends += '-x' + hashlib.md5(' '.join(told).encode()).hexdigest()[:8]
+    rel = 'made/pictures/%s%s.png' % (stem, ends)
+    os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+    image.save(os.path.join(out_dir, rel))
+    picture['file'] = rel
 
 
 def sampled(one, infos, out_dir, mixed=False):
@@ -326,7 +374,11 @@ def square_ends(files, out_dir):
             if e.get('blend') == 'add':                         # added light: black shows nothing
                 alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
             width, height = alpha.size
-            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            # the picture's left end lies at the strip's head and its right end at its tail: an end the strip fades to nothing is not seen
+            keys = e['trail'].get('alpha') or [[0.0, 1.0]]
+            sides = [(0, 0, width, 1), (0, height - 1, width, height)]
+            sides += [(0, 0, 1, height)] if keys[0][1] > 0 else []
+            sides += [(width - 1, 0, width, height)] if keys[-1][1] > 0 else []
             if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
                 e['trail'] = {**e['trail'], 'solid_edge': True}
 
@@ -491,7 +543,16 @@ def unshaded_part(models, held, materials):
     return False
 
 
-def lacks(move, files, models, states=None, black=False, unshaded=False):
+def glint_part(models, held, materials):
+    """Whether one of the move's `models` has a part lit by a highlight table (`HighLightTableTex`): how it is looked up is not read."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if (m.get('shader') or '').startswith('Fx') and any(slot == 'HighLightTableTex' for slot, *_ in m.get('maps', ())):
+                return True
+    return False
+
+
+def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
@@ -499,6 +560,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False):
         out.add('a black part with no picture')
     if unshaded:
         out.add('a lit part whose shade table is not read')
+    if glinting:
+        out.add('a part whose highlight table is not read')
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
@@ -534,6 +597,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False):
                 out.add('a mesh whose picture tiles')
             if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
                 out.add('a sliding mesh of that blend')
+            if e.get('sliding_join'):
+                out.add('a sliding mesh of that join')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
@@ -810,7 +875,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             continue
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
