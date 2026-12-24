@@ -231,6 +231,28 @@ pub fn view_on(place: &str, made: Option<bool>, underground: bool) -> Option<Vie
     let row = view_of(place, made);
     if underground && row == Some(OUT_OF_DOORS) { Some(IN_A_CAVE) } else { row }
 }
+/// One of Let's Go's own cameras of a part of a place (a zone's `cameras`, world/FORM.md): while the player's cell is in `area`
+/// [x0, z0, x1, z1], the eye stands `eye` from what it looks at, `look` [up, south] from the player's feet.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+pub struct PlaceCamera {
+    #[serde(rename = "box")]
+    pub area: [f32; 4],
+    pub eye: [f32; 3],
+    pub look: [f32; 2],
+    pub fov: f32,
+}
+impl PlaceCamera {
+    pub fn view(&self) -> View {
+        let [x, y, z] = self.eye;
+        View { pitch: y.atan2(x.hypot(z)), boom: x.hypot(y).hypot(z), fov: self.fov.to_radians(), measured: true }
+    }
+}
+/// The camera in force on `cell`: the box that holds the cell's middle, the smallest where two do.
+pub fn camera_in(cameras: &[PlaceCamera], cell: crate::Cell) -> Option<&PlaceCamera> {
+    let (x, z) = (cell.0 as f32 + 0.5, cell.1 as f32 + 0.5);
+    let size = |c: &&PlaceCamera| (c.area[2] - c.area[0]) * (c.area[3] - c.area[1]);
+    cameras.iter().filter(|c| c.area[0] <= x && x <= c.area[2] && c.area[1] <= z && z <= c.area[3]).min_by(|a, b| size(a).total_cmp(&size(b)))
+}
 /// The angle the camera looks down at, the player's own being `pitch`; `view`: None on the old maps.
 pub fn camera_pitch(pitch: f32, view: Option<View>) -> f32 {
     view.map_or(pitch, |view| pitch + (view.pitch - CAMERA_PITCH))
