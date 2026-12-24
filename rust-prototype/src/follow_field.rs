@@ -72,8 +72,13 @@ pub(super) fn look(trail: &mut Trail, world: &World, game: &Game, head: [f32; 2]
         .then(|| trail.head().filter(|_| world.map(trail.map()).connections.iter().any(|c| c.map == game.map)))
         .flatten()
         .map(|last| [game.position.0 as f32 - (last[0] + game.facing.0 as f32), game.position.1 as f32 - (last[1] + game.facing.1 as f32)]);
-    // Set down (a door, stairs, warp, whiteout, FLY, a game just loaded): it stands on a free cell behind him, not inside him (BUG-54744fcb).
-    if seam.is_none() && (trail.map() != game.map || trail.jumps(head)) {
+    // A door, stairs or warp (another map, no seam, a trail already begun): it stands on the cell behind him, not inside him (BUG-54744fcb).
+    if seam.is_none() && trail.map() != game.map && trail.head().is_some() {
+        trail.through_door(&game.map, head, [game.facing.0 as f32, game.facing.1 as f32]);
+        return;
+    }
+    // Set down otherwise (a game just loaded, a jump on the same map): a free cell behind him or beside him, never his own.
+    if seam.is_none() && trail.jumps(head) {
         let map = world.map(&game.map);
         let free = |x, z| map.terrain_walkable(firered_native_prototype::Cell(x, z)) && !map.water(firered_native_prototype::Cell(x, z));
         let at = follower::set_down(head, [game.facing.0 as f32, game.facing.1 as f32], free);
