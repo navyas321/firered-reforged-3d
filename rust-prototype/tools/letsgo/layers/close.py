@@ -7,6 +7,8 @@ import os
 from collections import deque
 
 import anchors
+import ledges
+import walks
 
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
@@ -281,9 +283,12 @@ def widen_one(case):
             through |= _walk(floor, stood[a], to, set().union(set(), *(stood[w] for w in shun)), pads) or _walk(floor, stood[a], to, (), pads)
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
-        if not more or not walled and any(not shut_for_good(c) for c in more):
+        if not more or not walled and not case.get("stops") and any(not shut_for_good(c) for c in more):
             return widen_one(dict(case, never=())) if walled and got_held else ["nothing of the layer holds it"]
-    if held_by_nothing:  # walled for good
+    if held_by_nothing and case.get("stops"):
+        layer.setdefault("gates", []).append({"cells": [list(c) for c in sorted(more)], "model": None, "make": "barrier", "opens": [{"flag": case["stops"], "set": True}], "shut": True})
+        stood = {}
+    elif held_by_nothing:  # walled for good
         stood = {c: shut_for_good(c) or "wall" for c in more}
     elif take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
@@ -614,7 +619,7 @@ def seal(leak):
     return sorted(more)
 
 
-def lay(world, maps):
+def lay(world, maps, field=None):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import held
 
@@ -633,11 +638,17 @@ def lay(world, maps):
     for layer in layers:
         back = {(n[2], n[3]): (n[0], n[1]) for n in layer.get("named", [])}
         gates.setdefault(layer["firered"], set()).update(back[tuple(c)] for g in layer.get("gates", []) for c in g["cells"] if tuple(c) in back)
+    for layer in layers:  # the one-way ledges the layer asks of the maker: they are there for the checks too
+        zones[layer["zone"]]["cells"] = ledges.marked(zones[layer["zone"]]["cells"], layer.get("ledges", ()))
     cases = []
     held.leaks(maps, zones, layers, gates, cases)
     for case in cases:
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
+        # where Let's Go's water has no current FireRed's keeps apart, a gate stands until the flag that stops the current
+        stops = field and case["kind"] == "strength" and case["layer"].get("currents") and walks.stops(field, "%s_OnTransition" % maps[case["place"]].get("source"))
+        if stops:
+            case["stops"], case["gate"] = stops, case["kind"]
     left = widen(cases)
     for leak in held.story_leaks(maps, zones, layers):
         if not seal(leak):

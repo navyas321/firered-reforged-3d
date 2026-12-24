@@ -401,3 +401,11 @@ def test_no_boulder_way_is_opened_from_one_floor_level_to_another():
     boulders.place_goals(ground, [(1, 0)], {"hole:3,0": (3, 0)}, {"hole:3,0"}, {"hole:3,0": (3, 0)}, [(0, 0)], shut={(2, 0)}, opened=opened,
                          joins=lambda cells: (2, 0) in cells)
     assert opened == [] and (2, 0) not in ground
+
+
+def test_a_ledge_row_is_asked_of_the_maker_and_one_way_for_the_plan(tmp_path):
+    """Cerulean: Let's Go's ledge ends a cell short of the wall, and the way FireRed hops down is walked back up beside it."""
+    got = world(tmp_path, rows=[{"ledge": [2, 1], "way": "south", "why": "made"}])
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert out["ledges"] == [{"cell": [2, 1], "way": "south"}] and out["cells"]["npc:1"] != [2, 1]
