@@ -4115,3 +4115,14 @@ def test_a_glow_read_by_the_second_coordinates_says_so_to_the_game(tmp_path, mon
     assert out['second']['emissiveTexture'].get('texCoord') == 1
     assert 'texCoord' not in out['first']['emissiveTexture']
     assert all('TEXCOORD_1' in p['attributes'] for p in j['meshes'][0]['primitives'])
+
+
+def test_a_shut_cell_where_firered_s_sign_stands_gets_a_signboard_and_no_tree(tmp_path):
+    """Vermilion's gym sign: the layer shuts its cell as a tree does, and a full fir stood there, over the cut tree's cell and in front of the
+    person behind. FireRed has a sign there: Pallet's signboard is made, as for every sign that answers."""
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'T.json').write_text(json.dumps(dict(cells={'sign:10,24': [3, 4], 'npc:1': [6, 6]},
+                                                               blocked=[dict(cell=[3, 4], what='tree'), dict(cell=[5, 4], what='tree')])))
+    asked = make_zone.asked_of(str(tmp_path), 'T')
+    assert [(what, row['cell']) for what, row in asked] == [('act', [3, 4]), ('blocked', [5, 4])]
+    assert asked[0][1]['behavior'] == 0x87

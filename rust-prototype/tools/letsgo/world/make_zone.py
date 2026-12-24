@@ -1726,6 +1726,9 @@ def computer(pieces, x, z, floor, turn=0, beside=None):
     return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
+SIGN = 0x87      # FireRed's behaviour of a sign that is read (made_furniture.FROM: its board)
+
+
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
     or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
@@ -1740,6 +1743,11 @@ def asked_of(world, zone):
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]
+    # A shut cell where FireRed's sign stands is that sign's (Vermilion's gym sign stood as a full fir): Pallet's signboard, nothing else.
+    signs = {tuple(cell) for name, cell in layer.get('cells', {}).items() if name.startswith('sign')}
+    boards = {tuple(b['cell']) for b in shut if tuple(b['cell']) in signs}
+    answers += [('act', dict(cell=list(cell), behavior=SIGN)) for cell in sorted(boards)]
+    shut = [b for b in shut if tuple(b['cell']) not in boards]
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
