@@ -336,7 +336,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if !started {
                 let (map, from, way) = &stood_at;
                 let ahead = from.offset(*way);
-                let sim = app.world().resource::<Simulation>();
+                let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
                 let there = sim.world.map(map);
                 let person = field.actors.actors.iter().find(|a| a.present && a.at == ahead).map_or("nobody", |a| a.object.script.as_str());
                 return End::Failed(format!("nothing started ({map} {},{} facing {},{}; ahead {}, {person}; ended {},{})", from.0, from.1, way.0, way.1,
