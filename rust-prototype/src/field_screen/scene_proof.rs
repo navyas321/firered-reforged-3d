@@ -895,7 +895,9 @@ fn settled(app: &mut App) -> bool {
         }
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
-        key(app, None, false, press);
+        // (a line the game shows of its own, no script running, is closed by the game's own A)
+        let own = press && !app.world().resource::<Field>().active();
+        key(app, None, own, press && !own);
     }
     false
 }
