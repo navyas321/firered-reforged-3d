@@ -307,11 +307,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             battles.push(format!("{} {}", foe.species, foe.level));
             end_battle(&mut app, 0);
         }
-        let field = app.world().resource::<Field>();
-        let asked = match &field.waiting {
-            Some(Host::Choice(request)) if field.choice.as_ref().is_some_and(ChoiceList::is_open) => Some(request.clone()),
-            _ => None,
-        };
+        let asked = asked(&app);
         if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
             // A nickname is not given (NO); every other box is answered.
             let value = if said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")) {
@@ -665,14 +661,32 @@ fn holds(app: &App) -> String {
 
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
 fn settled(app: &mut App) -> bool {
+    let mut boxes = 0;
     for n in 0..CAP {
         if n > 1 && quiet(app) && !battle_on(app) && app.world().resource::<Simulation>().game.motion.is_none() {
             return true;
         }
-        let press = n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
+        // (a box that asks and a screen a script waits on, a field move's show: answered as a scene's are)
+        let asked = asked(app);
+        if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
+            boxes += 1;
+            let value = answered(request, boxes - 1);
+            app.world_mut().resource_mut::<Field>().answer_choice(value, true);
+        }
+        let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
+        let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
         key(app, None, false, press);
     }
     false
+}
+
+/// The box that is open and asks, if one is.
+fn asked(app: &App) -> Option<Request> {
+    let field = app.world().resource::<Field>();
+    match &field.waiting {
+        Some(Host::Choice(request)) if field.choice.as_ref().is_some_and(ChoiceList::is_open) => Some(request.clone()),
+        _ => None,
+    }
 }
 
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
@@ -692,7 +706,8 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Line::Walk(way, steps) => {
                 for _ in 0..steps {
                     let from = place(&app);
-                    for _ in 0..40 {
+                    // (the QA bot's own patience, story_bot.rs: a boulder pushed stands him still while it rolls)
+                    for _ in 0..150 {
                         key(&mut app, Some(way), false, false);
                         if place(&app) != from || !idle(&app) {
                             break;
