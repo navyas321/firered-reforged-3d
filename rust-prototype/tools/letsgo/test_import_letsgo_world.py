@@ -296,3 +296,14 @@ def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_pat
     stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([], []))
     assert said[-3:] == ['world: walked cells with nothing drawn under them: 0 in all', 'world: land walked or not with no land drawn under it: 0 in all',
                         'world: zones the game would refuse or choke on: 0']
+
+
+def test_beside_other_importers_the_world_claims_what_its_largest_place_takes(tmp_path, monkeypatch):
+    """Setup runs Brilliant Diamond's models and Let's Go's other steps beside the world: their gates leave it its memory."""
+    claims = str(tmp_path / 'claims')
+    monkeypatch.setenv(stage.par.CLAIMS_ENV, claims)
+    seen = []
+    steps = list(fakes([]))
+    steps[0] = lambda romfs, world, say: seen.append(stage.par.read_figure(stage.par.claim_file(claims, os.getpid())))
+    stage.make('romfs', game(tmp_path), say=lambda line: None, steps=steps)
+    assert seen == [stage.LARGEST] and not os.path.exists(stage.par.claim_file(claims, os.getpid()))

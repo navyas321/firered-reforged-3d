@@ -284,19 +284,43 @@ def test_walls_that_go_gives_the_old_set():
     assert nonempty > 10
 
 
-def test_walls_that_go_does_not_ask_each_face_of_every_edge():
-    # a row of separate walls (each with a top): the cost grows with the number of edges, not faces x edges
-    tris, k = [], 1500
+def steps(fn, *args):
+    """The lines `fn` runs, its generators' too: the work it does, the same however busy the machine is."""
+    import sys
+    seen, source = [0], fn.__code__.co_filename
+
+    def inside(frame, event, arg):
+        seen[0] += event == 'line' or event == 'call'
+        return inside
+
+    before = sys.gettrace()
+    sys.settrace(lambda frame, event, arg: inside(frame, event, arg) if frame.f_code.co_filename == source else None)
+    try:
+        fn(*args)
+    finally:
+        sys.settrace(before)
+    return seen[0]
+
+
+def separate_walls(k):
+    """A row of `k` separate walls, each with a top."""
+    tris = []
     for i in range(k):
         x = i * 3
         tris += [[(x, 0, 0), (x + 1, 0, 0), (x, 2, 0)], [(x + 1, 0, 0), (x + 1, 2, 0), (x, 2, 0)], [(x, 2, 0), (x + 1, 2, 0), (x, 2, 1)]]
+    return tris
+
+
+def test_walls_that_go_does_not_ask_each_face_of_every_edge():
+    # the work grows with the number of edges, not faces x edges
+    k = 1500
+    tris = separate_walls(k)
     asked = []
     gone = ground_cut.walls_that_go(tris, lambda t: asked.append(1) or True)
     assert len(gone) == 2 * k and len(asked) <= 2 * k
-    import time
-    t0 = time.perf_counter()
-    ground_cut.walls_that_go(tris * 1, lambda t: True)
-    assert time.perf_counter() - t0 < 0.5          # 0.02 s now, 2.3 s before
+    grown = lambda fn: steps(fn, separate_walls(200), lambda t: True) / steps(fn, separate_walls(50), lambda t: True)
+    assert grown(ground_cut.walls_that_go) < 6          # four times the walls, about four times the work
+    assert grown(old_walls_that_go) > 9                 # the measure tells the two apart: the old one's is nearer sixteen
 
 
 # ---- gf2glb.squares_near ----

@@ -393,6 +393,9 @@ def test_the_timing_lines_count_each_moment_once_under_its_one_reason():
         def measure(self, peak, unit=None):
             pass
 
+        def release(self):      # one budget: the parts give their claim up when their pass is over
+            pass
+
     def schedule(parts, neighbours, capacity, looks, gate):
         real = (field_parts.time.monotonic, field_parts.time.sleep, field_parts.par.MemoryGate)
         field_parts.time.monotonic = lambda: Clock.now

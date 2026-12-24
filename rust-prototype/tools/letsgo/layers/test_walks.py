@@ -2,7 +2,7 @@
 import anchors
 import walks
 
-NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm", "checkflag", "checktrainerflag", "addvar", "copyvar"]
+NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay", "setobjectxyperm", "checkflag", "checktrainerflag", "addvar", "copyvar", "setmaplayoutindex"]
 HANDLERS = ["ScrCmd_" + n for n in NAMES]
 UP, DOWN, LEFT, RIGHT = 0x11, 0x10, 0x12, 0x13
 
