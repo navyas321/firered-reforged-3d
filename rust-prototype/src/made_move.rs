@@ -891,6 +891,12 @@ impl Made {
         on_it("knock_back") && !on_it("tint") && !on_it("visible")
     }
 
+    /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
+    /// from the battle's home view for its length (D-1725).
+    pub fn places_camera(&self) -> bool {
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos"))
+    }
+
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
         let mut now = Camera { from: None, to: None, k: 1., smooth: false };
@@ -1769,6 +1775,14 @@ mod tests {
 
     fn anchor(who: usize, _node: u32) -> Anchor {
         if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [0., 1., -2.], yaw: 0. } }
+    }
+
+    #[test]
+    fn a_move_that_only_hands_the_camera_back_places_no_camera_of_its_own() {
+        // BONE CLUB and PAY DAY's kind of file against one with a shot of its own.
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":30,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        assert!(!made(r#"{"at":0,"to":0,"do":"camera_reset"},{"at":10,"to":20,"do":"camera_shake","srate":3,"erate":0}"#).places_camera());
+        assert!(made(r#"{"at":0,"to":0,"do":"camera_to","who":0,"node":5,"pos":[100,20,250],"look":[0,0,0]},{"at":20,"to":20,"do":"camera_reset"}"#).places_camera());
     }
 
     #[test]

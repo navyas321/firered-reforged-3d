@@ -1344,6 +1344,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
+        crate::teleporter_scene::lay_machines(&mut new, &layer.named, place);
         // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
         if shut_start {
             if let Some(line) = crate::world_zone::started(&mut new) {
