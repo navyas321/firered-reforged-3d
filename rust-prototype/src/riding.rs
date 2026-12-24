@@ -232,7 +232,8 @@ pub fn view_on(place: &str, made: Option<bool>, underground: bool) -> Option<Vie
     if underground && row == Some(OUT_OF_DOORS) { Some(IN_A_CAVE) } else { row }
 }
 /// One of Let's Go's own cameras of a part of a place (a zone's `cameras`, world/FORM.md): while the player's cell is in `area`
-/// [x0, z0, x1, z1], the eye stands `eye` from what it looks at, `look` [up, south] from the player's feet.
+/// [x0, z0, x1, z1], the eye stands `eye` from the player's feet
+/// and looks at the point `look` [up, south] from them.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub struct PlaceCamera {
     #[serde(rename = "box")]
@@ -243,7 +244,9 @@ pub struct PlaceCamera {
 }
 impl PlaceCamera {
     pub fn view(&self) -> View {
+        // The file's eye is measured from the player's feet, as `look` is: from the point looked at it is nearer by that much.
         let [x, y, z] = self.eye;
+        let (y, z) = (y - self.look[0], z - self.look[1]);
         View { pitch: y.atan2(x.hypot(z)), boom: x.hypot(y).hypot(z), fov: self.fov.to_radians(), measured: true }
     }
 }
@@ -344,6 +347,21 @@ pub fn framing(top_m: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    /// A box's `eye` is measured from the player's feet, as its `look` is: the angle and the distance are those from the eye to the point
+    /// looked at. Lavender's, Fuchsia Gym's and Viridian Gym's boxes (Let's Go's own pictures give Lavender 38.6 degrees).
+    #[test]
+    fn a_box_s_eye_stands_from_the_player_s_feet() {
+        for (eye, look, pitch, boom) in [([0.0f32, 7.95, 8.3], [1.4f32, 0.], 38.3f32, 10.57f32), ([0., 3.506, 6.469], [0.395, -3.803], 16.9, 10.73),
+            ([0., 6.42, 3.012], [-5.136, -3.556], 60.4, 13.29)]
+        {
+            let view = super::PlaceCamera { area: [0.; 4], eye, look, fov: 35. }.view();
+            assert!((view.pitch.to_degrees() - pitch).abs() < 0.1 && (view.boom - boom).abs() < 0.01, "{eye:?} {look:?}: {} {}", view.pitch.to_degrees(), view.boom);
+            // (the eye, from the feet, up and south: where the file puts it)
+            let at = (look[0] + view.boom * view.pitch.sin(), look[1] + view.boom * view.pitch.cos());
+            assert!((at.0 - eye[1]).abs() < 0.01 && (at.1 - eye[2]).abs() < 0.01, "{at:?}");
+        }
+    }
+
     #[test]
     fn a_made_cave_is_looked_down_into_more_steeply_than_the_open_air() {
         use super::{view_of, view_on, CAMERA_FOV_MADE};

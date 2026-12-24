@@ -7400,8 +7400,9 @@ mod solid_camera_tests {
         let row = seen_as("a_house");
         let spot = PlaceCamera { area: [0., 0., 4., 4.], eye: [0., 7., 7.], look: [1., 0.], fov: 35. };
         let [pitch, boom, fov, up, south, turn] = box_adds(&spot, row, 0.1);
-        assert!((row.pitch + 0.1 + pitch - std::f32::consts::FRAC_PI_4).abs() < 1e-5, "45 degrees, whatever the room had added");
-        assert!((row.boom + boom - 98f32.sqrt()).abs() < 1e-5);
+        // (the eye is the file's from his feet: 6 up and 7 south of the point looked at, which is 1 above them)
+        assert!((row.pitch + 0.1 + pitch - (6f32 / 7.).atan()).abs() < 1e-5, "the box's angle, whatever the room had added");
+        assert!((row.boom + boom - 85f32.sqrt()).abs() < 1e-5);
         assert!((camera_fov(Some(row)) + fov - 35f32.to_radians()).abs() < 1e-5);
         assert_eq!((up + firered_native_prototype::riding::CAMERA_TARGET, south, turn), (1., 0., 0.));
     }
