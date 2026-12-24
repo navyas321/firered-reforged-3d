@@ -48,6 +48,7 @@ mod move_look;
 mod made_light;
 mod made_material;
 mod made_play;
+mod scene_depth;
 mod move_screen;
 use fr3d_app_base::move_kit;
 mod looks_smoke;
@@ -1475,6 +1476,7 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(scene_depth::SceneDepthPlugin)
         .add_plugins(made_material::glow_plugin())
         .add_plugins(made_material::bend_plugin())
         .add_plugins(made_light::plugin())

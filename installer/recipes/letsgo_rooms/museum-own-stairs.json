@@ -1,9 +1,0 @@
-{
-  "id": "museum-own-stairs",
-  "areas": [
-    "PewterCity_Museum_1F"
-  ],
-  "changes": "The Pewter Museum's ground-floor stairs up are the building's own flight (Let's Go's upper-floor file holds it), not a tall block of another building",
-  "gains": "the Museum's stairs up the Museum's own, a short flight",
-  "at": "1.2.2"
-}

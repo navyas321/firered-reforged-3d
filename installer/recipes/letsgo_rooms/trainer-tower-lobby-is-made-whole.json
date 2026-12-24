@@ -1,9 +1,0 @@
-{
-  "id": "trainer-tower-lobby-is-made-whole",
-  "areas": [
-    "TrainerTower_Lobby"
-  ],
-  "changes": "A thing cut to its run is cut only where the cut holds something of it: the Trainer Tower's lobby is made to its end",
-  "gains": "the Trainer Tower's lobby whole",
-  "at": "2.0.1"
-}
