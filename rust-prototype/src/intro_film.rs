@@ -303,13 +303,15 @@ pub fn replay_due(idle_frames: u32) -> bool {
 }
 
 /// The frames `--film-stills` asks for, in the film's order.
-pub fn stills_asked(_list: &str) -> Vec<u32> {
-    Vec::new()
+pub fn stills_asked(list: &str) -> Vec<u32> {
+    let mut at: Vec<u32> = list.split(',').filter_map(|f| f.trim().parse().ok()).collect();
+    at.sort_unstable();
+    at
 }
 
 /// The first frame asked for that the film has reached, taken off the list.
-pub fn still_due(_left: &mut Vec<u32>, _frame: u32) -> Option<u32> {
-    None
+pub fn still_due(left: &mut Vec<u32>, frame: u32) -> Option<u32> {
+    left.first().is_some_and(|&at| at <= frame).then(|| left.remove(0))
 }
 
 /// Every start of the game opens on the film (D-1669); a test run, and a run that asks for the title (`--launcher`), never does.
