@@ -211,37 +211,6 @@ pub(super) fn run(
     let arg = parts.next().unwrap_or("");
     let done = |bot: &mut Bot| bot.current = None;
     match cmd {
-        // walkto <x> <y>: walk to that cell, whatever a slow frame's extra step did.
-        "walkto" => {
-            let target = firered_native_prototype::Cell(arg.parse().unwrap_or(i32::MIN), line.split_whitespace().nth(2).and_then(|v| v.parse().ok()).unwrap_or(i32::MIN));
-            let cell = (s.game.map.clone(), s.game.position);
-            if bot.last_cell.as_ref() != Some(&cell) {
-                bot.last_cell = Some(cell);
-                bot.stuck = 0;
-            } else {
-                bot.stuck += 1;
-            }
-            match toward(s.game.position, target) {
-                None => done(&mut bot),
-                Some(_) if field.active() || s.game.dialogue.is_some() => {
-                    bot.note("walkto interrupted by a script/dialogue".to_string());
-                    done(&mut bot);
-                }
-                Some(_) if bot.stuck > 150 => {
-                    let msg = format!("walk blocked at {:?} on the way to {target:?}", s.game.position);
-                    bot.note(msg);
-                    done(&mut bot);
-                }
-                Some(way) => match dir_cell(way).ok_or_else(|| format!("no way named {way:?}")).and_then(|want| arrow_for(want, &prefs)) {
-                    Ok(k) => keys.press(k),
-                    Err(e) => {
-                        bot.note(format!("walkto: {e}"));
-                        bot.errors.push(e);
-                        done(&mut bot);
-                    }
-                },
-            }
-        }
         "walk" => {
             let cell = (s.game.map.clone(), s.game.position);
             if bot.last_cell.as_ref() != Some(&cell) {
@@ -614,31 +583,5 @@ mod tests {
         assert_eq!(crate::flat_check::captures_in(&list, file), 1);
         list.push(row("../captures/bot_a.png"));
         assert_eq!(crate::flat_check::captures_in(&list, file), 2, "the second capture of the name is one more row");
-    }
-}
-
-/// The way of the next step from `at` to `to`, across first; None once there.
-fn toward(at: firered_native_prototype::Cell, to: firered_native_prototype::Cell) -> Option<&'static str> {
-    match (to.0 - at.0, to.1 - at.1) {
-        (0, 0) => None,
-        (0, dy) => Some(if dy > 0 { "down" } else { "up" }),
-        (dx, _) => Some(if dx > 0 { "right" } else { "left" }),
-    }
-}
-
-#[cfg(test)]
-mod walkto_tests {
-    use super::toward;
-    use firered_native_prototype::Cell;
-
-    /// A leg that names its end cell steers back after a step too many (a slow frame moves two cells on one key).
-    #[test]
-    fn a_walk_to_a_cell_steers_back_after_a_step_too_many() {
-        let to = Cell(15, 18);
-        assert_eq!(toward(Cell(13, 18), to), Some("right"));
-        assert_eq!(toward(Cell(17, 18), to), Some("left"));
-        assert_eq!(toward(Cell(15, 20), to), Some("up"));
-        assert_eq!(toward(Cell(15, 17), to), Some("down"));
-        assert_eq!(toward(to, to), None);
     }
 }
