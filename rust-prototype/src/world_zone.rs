@@ -1169,6 +1169,22 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    /// A room to both games that lies in a town's own area is out of doors (Let's Go's harbour, the S.S. ANNE beside it): a gym with a
+    /// pool, a cave and the town itself say nothing of the kind.
+    #[test]
+    fn a_room_in_a_towns_area_is_under_the_open_sky() {
+        let dir = std::env::temp_dir().join(format!("fr3d-open-air-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        for (zone, kind, area) in [("harbour", "room", "area09"), ("gym", "room", "t004gym"), ("cave", "cave", "area09"), ("town", "town", "area09")] {
+            std::fs::write(dir.join("zones").join(format!("{zone}.json")), format!(r#"{{"kind":"{kind}","area":"{area}"}}"#)).unwrap();
+        }
+        assert!(open_air(&dir, "harbour"));
+        for zone in ["gym", "cave", "town", "none"] {
+            assert!(!open_air(&dir, zone), "{zone}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     /// Two quads of four points each, one a material, the second's node moved by `moved` ({} leaves it).
