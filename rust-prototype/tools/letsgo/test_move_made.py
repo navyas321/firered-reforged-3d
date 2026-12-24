@@ -54,6 +54,34 @@ def test_a_picture_is_made_as_the_game_samples_it_and_a_colour_one_stays_the_sha
     assert b['picture'] == colour and 'picture' not in c
 
 
+def test_a_lets_go_emitter_with_two_colours_says_mix_and_its_picture_stored_as_is_is_read_as_stored(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name in ('bolt', 'coin', 'bolt2'):
+        img = Image.new('RGBA', (2, 1), (200, 200, 200, 90))
+        img.putpixel((1, 0), (0, 0, 0, 255))
+        img.save(tmp_path / 'pictures' / (name + '.png'))
+
+    def of(name):
+        return {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1, 'frames': 1}
+
+    white, yellow = [[0, 1, 1, 1]], [[0, 1, 1, 0]]
+    files = {'f.ptcl': [{'name': 'a', 'colour': white, 'colour_2': yellow, 'picture': of('bolt')},
+                        {'name': 'b', 'colour': white, 'colour_2': yellow, 'picture': of('coin')},
+                        {'name': 'c', 'colour': white, 'colour_2': white, 'picture': of('bolt2')},
+                        {'name': 'd', 'colour': white, 'picture': of('coin')},
+                        {'name': 'e', 'colour': white, 'colour_2': yellow, 'combine': 'add', 'picture': of('coin')}]}
+    stored = (2, 3, 4, 5)
+    infos = {'f.ptcl': {'bolt': {'map': stored, 'fmt': 0x1c01}, 'coin': {'map': stored, 'fmt': 0x1c06}, 'bolt2': {'map': stored, 'fmt': 0x1c01}}}
+    made.lay(files, infos, str(tmp_path))
+    a, b, c, d, e = files['f.ptcl']
+    assert a.get('combine') == 'mix' and a['picture'] == dict(of('bolt'), file='made/pictures/bolt.png', linear=True), a
+    assert Image.open(tmp_path / 'made' / 'pictures' / 'bolt.png').getpixel((0, 0)) == (200, 200, 200, 90)
+    assert b.get('combine') == 'mix' and b['picture'] == of('coin')      # sRGB: no copy, no mark
+    assert 'combine' not in c and c['picture'] == of('bolt2') and 'combine' not in d and d['picture'] == of('coin')
+    assert e['combine'] == 'add'
+
+
 def test_a_brilliant_diamond_moves_effect_models_are_written_beside_it_and_one_that_draws_nothing_is_not(tmp_path):
     def command(name, group):
         return {'Macro': {'Name': 'ModelCreate', 'Values': [{'Name': 'file', 'Values': [name]}]},

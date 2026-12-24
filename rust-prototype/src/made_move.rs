@@ -2947,7 +2947,23 @@ mod tests {
         )
         .expect("the made-up move reads");
         let born = m.sprites(0., anchor);
-        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, None, Some([1., 0., 0.])]);
+        // (The third now takes it too: a Let's Go file with two colours mixes them however its picture is stored; `linear` says only how
+        // the picture's numbers are stored. design-two-colour-effects-1223.)
+        assert_eq!(born.iter().map(|s| s.second).collect::<Vec<_>>(), [Some([1., 0., 0.]), None, Some([1., 0., 0.]), Some([1., 0., 0.])]);
+        assert_eq!(born[2].combine, Combine::Mix);
+    }
+
+    #[test]
+    fn a_lets_go_particle_with_two_colours_mixes_them_however_its_picture_is_stored() {
+        let two = |game: &str, more: &str| {
+            let text = r#"{"format":1,"move":{GAME"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,"colour":[[0,1,1,0]],MORE"picture":{"file":"p","across":1,"down":1,"frames":1}}]}}"#;
+            Made::parse(&text.replace("GAME", game).replace("MORE", more)).expect("the made-up move reads").sprites(0., anchor)[0].second
+        };
+        let second = r#""colour_2":[[0,1,0,0]],"#;
+        assert_eq!(two("", second), Some([1., 0., 0.]));
+        assert_eq!(two(r#""game":"bdsp","#, second), None);      // Brilliant Diamond says its word: without one nothing is assumed
+        assert_eq!(two("", ""), None);
     }
 
     #[test]
