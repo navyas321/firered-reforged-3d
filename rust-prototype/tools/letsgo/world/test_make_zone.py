@@ -1211,6 +1211,51 @@ def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordi
     assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
 
 
+def one_layer_lawn(tmp_path, reds, alpha=1.0):
+    data = b''
+    for (x, z, u, v), red in zip(((100, 100, 0.1, 0.2), (200, 100, 0.3, 0.2), (100, 200, 0.1, 0.9)), reds):
+        data += struct.pack('<3f2f2f2f4f', x, 0, z, 0.25, 0.75, 9.0, 9.0, u, v, red * 255.0, 255.0, 255.0, alpha * 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    slots = ('GrassTex01', 'GrassTex02', 'GroundTex01', 'GroundTex02', 'GrassBlendTex', 'BlendTex')
+    names = ('grass', 'grass2', 'soil', 'soil2', 'cloud', 'holes')
+    colors = {'Alpha_light': [0.25, 0.5, 0.75, 1.0]}
+    model = dict(textures=list(names), materials=[dict(name='lawn', shader='FieldGroundShader01', maps=list(zip(slots, range(6))), switches={}, values={'UV_tex02': 2}, colors=colors)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='lawn', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors=colors, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(slots, names)])]
+    tex = folder(tmp_path / 'tex', **{n: (40 * i + 20, 140, 40, 128 if n == 'holes' else 255) for i, n in enumerate(names)})
+    return read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+
+
+def test_a_ground_opened_by_its_blend_picture_is_one_layer(tmp_path):
+    """BUG-352e0dbe: the vertex colour is a painted tint, never a soil weight; the mask picture alone says where soil lies (Let's Go's own program)."""
+    j, rows = one_layer_lawn(tmp_path, (0.18, 0.51, 1.0), alpha=0.5)
+    assert len(j['meshes'][0]['primitives']) == 1
+    prim = j['meshes'][0]['primitives'][0]
+    assert not any(m['name'].endswith('_soil') for m in j['materials'])
+    lg = j['materials'][prim['material']]['extras']['lg']
+    assert lg['mix'] == 6
+    assert rows(prim['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))
+    colours = rows(prim['attributes']['COLOR_0'])
+    assert [c[0] for c in colours] == pytest.approx([0.18, 0.51, 1.0], abs=0.01)
+    assert colours[0][3] == pytest.approx(0.5, abs=0.01)
+
+
+def test_a_lawn_with_no_soil_weight_anywhere_still_takes_its_mask(tmp_path):
+    """BUG-9e836fbe, Viridian Forest: a lawn whose tint holds no red had no soil layer, so the mask's tufts and shade never reached it: smooth
+    mottled green."""
+    j, rows = one_layer_lawn(tmp_path, (0.0, 0.0, 0.0))
+    prim, = j['meshes'][0]['primitives']
+    assert j['materials'][prim['material']]['extras']['lg']['mix'] == 6
+    assert rows(prim['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))
+
+
+def test_a_ground_s_alpha_light_is_carried(tmp_path):
+    j, _ = one_layer_lawn(tmp_path, (1.0, 1.0, 1.0))
+    lg = j['materials'][j['meshes'][0]['primitives'][0]['material']]['extras']['lg']
+    assert lg['deep_color'] == pytest.approx([0.25, 0.5, 0.75])
+
+
 def test_a_sheet_of_ground_over_a_floor_shows_that_floor_in_its_openings(tmp_path):
     """BUG-1d1559bc, Mt. Moon's grey outlines: a path sheet lies just over the cave's floor, its soil cut along its edges; drawn with a pale grass
     of its own under the cut, it showed a square grey outline on the floor. Under the cut is the floor's soil, as round the sheet."""
@@ -3540,6 +3585,27 @@ def test_a_water_plant_never_stands_over_a_walked_cell(tmp_path, monkeypatch):
     assert placed([5.4, -0.5, 2.5]) == [[5.6, -0.5, 2.5]]      # the other side
     assert placed([1.5, -0.5, 2.5]) == [[1.5, -0.5, 2.5]]      # clear of it
     assert placed([2.5, -0.5, 2.5], rows=['~.~..~~'] * 5) == []      # no water wide enough for it: left out
+
+
+def test_a_grass_card_takes_the_lawns_second_picture_by_the_same_blend_picture_as_the_ground(tmp_path):
+    """The lawns showed rows of flat dark leaves: Let's Go lays its second grass over a grass card by the lawn's own blend picture."""
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200)):
+        data += struct.pack('<3f2f4f', x, 0, z, 0.25, 0.75, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    slots = (('TextureMap01', 'grass'), ('TextureMap02', 'grass2'), ('green_blend', 'noise'))
+    made = []
+    for names in (slots, slots[:2], (slots[0], ('TextureMap02', 'cut'), slots[2])):      # all three; no blend picture; the second is a shape
+        model = dict(textures=[n for _, n in names], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                     materials=[dict(name='tuft', shader='FieldGrassShader02', maps=[(s, i) for i, (s, _) in enumerate(names)], switches={}, values={}, colors={})],
+                     meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='tuft', shader='FieldGrassShader02', switches={}, values={}, colors={}, render={},
+                         maps=[dict(slot=s, picture=p, sampler={}) for s, p in names])]
+        where = str(len(made))
+        tex = folder(tmp_path / ('tex' + where), grass=(40, 140, 40, 255), grass2=(90, 160, 40, 255), noise=(128, 128, 128, 255), cut=(255, 255, 255, 128))
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / ('world' + where)), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        made.append([j['materials'][p['material']]['extras']['lg'].get('mix') for p in j['meshes'][0]['primitives']])
+    assert made == [[1], [None], [None]]
 
 
 def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
