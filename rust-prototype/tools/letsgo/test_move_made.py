@@ -653,6 +653,76 @@ def test_a_black_part_with_no_picture_holds_its_move():
     assert made.lacks(move, {}, {}) == []
 
 
+def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
+    # D-1683, the owner's "Draw": SHARPEN's cube and glints come from the game's file. Its black highlight part (no picture, no edge
+    # light) is left out, its steps with it, and its cube is drawn without the highlight table no reader reads.
+    move = {'unread': [], 'steps': [{'do': 'model', 'at': 0, 'handle': 1, 'file': 'a.gfbmdl'}, {'do': 'model', 'at': 0, 'handle': 2, 'file': 'glint.gfbmdl'},
+                                    {'do': 'model_scale', 'at': 1, 'handle': 2}, {'do': 'model_scale', 'at': 1, 'handle': 1},
+                                    {'do': 'particle', 'at': 0, 'handle': 2, 'file': 'p.ptcl'}]}
+    models = {'a.gfbmdl': 'models/a.glb', 'glint.gfbmdl': 'models/glint.glb'}
+    made.leave_out(move, models, ['glint.gfbmdl'])
+    assert models == {'a.gfbmdl': 'models/a.glb'}
+    assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
+    assert made.STAND_INS[159] == ('black', 'glint')
+    assert made.lacks(move, {'p.ptcl': []}, models) == []
+
+
+def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
+    # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
+    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], **said}
+    materials = {'cube': [part(switches={'Tex01Enable': True}, maps=[('HighLightTableTex', 0)])],
+                 'black': [part(colors={'ConstantColor01': (0.0, 0.0, 0.0)})]}
+    held = {name: {'file': 'models/%s.glb' % name, 'complete': True, 'source': name} for name in materials}
+    monkeypatch.setattr(made, 'materials_of', lambda waza, source: materials[source])
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'model', 'at': 0, 'handle': 1, 'file': 'cube.gfbmdl'}, {'do': 'model', 'at': 0, 'handle': 2, 'file': 'black.gfbmdl'},
+        {'do': 'model_scale', 'at': 1, 'handle': 2}]})
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    for number in (159, 160):
+        (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
+    out = tmp_path / 'out'
+    assert made.make(str(tmp_path / 'waza'), str(out), {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}) == [159]
+    wrote = json.loads((out / 'made' / '159.json').read_text())
+    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb'}
+    assert [(s['do'], s['handle']) for s in wrote['move']['steps']] == [('model', 1)]
+
+
+def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, monkeypatch):
+    # the whole of `make`: HYDRO PUMP (56) without its unread command, HYPER BEAM (63) without it and its cards with cut edges, THUNDER
+    # (87) without those cards; the same made-up move under another number is held
+    number_of = {}
+
+    def read(data, number):
+        number_of['now'] = number
+        return {'move': number, 'game': 'letsgo', 'unread': [{'code': '0x8c', 'at': 1}] if number != 87 else [], 'steps': []}
+
+    def merge(move, records, manifest):
+        cards = [{'name': 'cloud', 'open_card': True}, {'name': 'spark'}] if number_of['now'] != 56 else [{'name': 'spark'}]
+        return {'format': made.FORMAT, 'move': move, 'files': {'a.ptcl': cards}}
+
+    monkeypatch.setattr(made.lg, 'read', read)
+    monkeypatch.setattr(made, 'merge', merge)
+    for step in ('lay', 'square_ends', 'open_cards'):
+        monkeypatch.setattr(made, step, lambda *a: None)
+    monkeypatch.setattr(made.points, 'bake', lambda *a: None)
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    numbers = (56, 57, 63, 87)
+    for number in numbers:
+        (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
+    out = tmp_path / 'out'
+    manifest = {'particles': {}, 'models': {}, 'moves': {str(n): {} for n in numbers}}
+    assert made.make(str(tmp_path / 'waza'), str(out), manifest) == [56, 63, 87]
+    for number in (56, 63, 87):
+        wrote = json.loads((out / 'made' / ('%d.json' % number)).read_text())
+        shown = [(e['name'], e.get('draw')) for e in wrote['files']['a.ptcl']]
+        assert wrote['move']['unread'] == [] and shown == ([('spark', None)] if number == 56 else [('cloud', 'none'), ('spark', None)])
+
+
+def test_a_stood_in_move_drops_only_what_is_named_for_it():
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125, 152)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+                                                                        125: ('glint',), 152: ('glint',)}
+
+
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
     # lost in the white light behind it. A plain effect model (a light table only) is not held.

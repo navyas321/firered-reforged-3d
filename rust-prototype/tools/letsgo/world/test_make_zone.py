@@ -1937,6 +1937,29 @@ def test_firered_s_computer_is_let_s_go_s_desk_monitor_and_screen_at_their_own_s
         assert {'computer', 'pictures/screen.png'} <= set(files)
 
 
+def test_a_computer_stands_clear_of_the_counter_beside_it():
+    """The checker saw the Center's desk inside the counter (BUG-eda610d3): Let's Go's counter is drawn into the PC's cell. A desk that only
+    overhangs goes to the free side; where the counter takes more, the monitor stands on a narrow cabinet beside it."""
+    class Fake:
+        low, size = {}, {}
+
+        def part(self, zone, word, one=False):
+            if 'bm_desk01' in word:
+                return 'desk', [], 1.89, False
+            return ('monitor', [], 1.28, False) if 'bm_pc01' in word else ('stand', [], 0.76, False)
+
+    def lay(left, right):
+        return {p['model']: p['at'] for p in make_zone.computer(Fake(), 12, 4, 0.0, 0, (left, right))[0]}
+
+    assert lay(9.0, 16.0) == {'desk': [12.5, 0.0, 4.5]}                          # free on both sides
+    assert lay(12.0, 16.0) == {'desk': [12.945, 0.0, 4.5]}                       # a wall at the left: the overhang goes right
+    assert lay(9.0, 13.0) == {'desk': [12.055, 0.0, 4.5]}
+    center = lay(12.43, 15.0)                                                    # Viridian's counter reaches 12.43
+    assert set(center) == {'stand', 'monitor'}
+    assert center['stand'][0] - 0.38 >= 12.43 - 1e-6 and center['monitor'][0] - 0.64 >= 12.43 - 1e-6
+    assert center['monitor'][0] - 12.5 < 0.7 and center['monitor'][1] == 0.12      # by the PC's cell, on the cabinet's top
+
+
 def test_a_part_is_cut_by_any_of_its_names():
     from world import made_furniture
     bones = [dict(name='root', parent=-1), dict(name='a_obj/bm_pc01', parent=0), dict(name='a_trans/pclight2', parent=0),

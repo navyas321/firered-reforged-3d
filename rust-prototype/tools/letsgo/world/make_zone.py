@@ -1653,12 +1653,50 @@ COMPUTER_ROOM = 't011r0102'
 COMPUTER = 'bm_desk01|bm_pc01|pclight2'
 
 
-def computer(pieces, x, z, floor, turn=0):
-    """(the piece of a computer standing on the cell's floor, its files), or None where Let's Go's room is not at hand."""
+# the narrow cabinet the monitor stands on where the desk has no room, its top, and the height the monitor's foot has on the desk
+PC_STAND, PC_STAND_TOP, PC_MONITOR_FOOT = ('t001r0201', 'shelf05_1'), 0.77, 0.65
+PC_MONITOR = 'bm_pc01|pclight2'
+
+
+def beside_free(model, zone, x, z, floor):
+    """(left, right): from where to where along x the cell's row is free at a desk's height: a shut cell beside, and whatever the room draws
+    into it (the Center's counter reaches past its own cells)."""
+    rows = zone.get('cells') or []
+    wall = lambda c: z < len(rows) and 0 <= c < len(rows[z]) and rows[z][c] in '# '
+    shut = lambda c: wall(c) and not wall(x)      # (a PC in the back wall's own row stands in the wall like its neighbours)
+    left, right = x if shut(x - 1) else x - 2, x + 1 if shut(x + 1) else x + 3
+    for corners in furniture_faces(model, zone['origin']) if model else ():
+        xs, ys, zs = zip(*corners)
+        if max(ys) < floor + 0.2 or min(ys) > floor + 1.4 or max(zs) < z + 0.15 or min(zs) > z + 0.85:
+            continue
+        if min(xs) < x + 0.5:
+            left = max(left, min(max(xs), x + 0.5))
+        if max(xs) > x + 0.5:
+            right = min(right, max(min(xs), x + 0.5))
+    return left, right
+
+
+def computer(pieces, x, z, floor, turn=0, beside=None):
+    """(the pieces of a computer on the cell's floor, their files), or None where Let's Go's room is not at hand. `beside`: beside_free()'s;
+    a desk that would stand in something is moved off it by no more than it overhangs its cell, and else the monitor stands on a cabinet."""
     stood = pieces.part(COMPUTER_ROOM, COMPUTER)
     if not stood:
         return None
-    return [dict(model=stood[0], at=[x + 0.5, round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
+    cx, y = x + 0.5, round(floor, 4)
+    put = lambda got, at, up=0: dict(model=got[0], at=[round(at, 4), round(y + up, 4), z + 0.5], turn=turn, scale=[1, 1, 1])
+    files = lambda *got: {f for g in got for f in [g[0], *g[1]]}
+    left, right = beside if beside and turn % 180 == 0 else (x - 2, x + 3)
+    half = stood[2] / 2
+    over = half - 0.5
+    off_left, off_right = max(0, left - (cx - half)), max(0, cx + half - right)
+    shifted = cx + off_left - off_right
+    if max(off_left, off_right) <= over + 1e-6 and shifted - half >= left - 1e-6 and shifted + half <= right + 1e-6:
+        return [put(stood, shifted)], files(stood)
+    stand, monitor = pieces.part(*PC_STAND), pieces.part(COMPUTER_ROOM, PC_MONITOR)
+    if not stand or not monitor:
+        return [put(stood, cx)], files(stood)
+    within = lambda wide: min(max(cx, left + wide / 2), right - wide / 2) if right - left >= wide else cx
+    return [put(stand, within(stand[2])), put(monitor, within(monitor[2]), PC_STAND_TOP - PC_MONITOR_FOOT)], files(stand, monitor)
 
 
 def asked_of(world, zone):
@@ -3406,7 +3444,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':
-                stood = computer(pieces, x, z, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, made_furniture.face(behavior, (x, z), zone)[1])
+                at_floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+                stood = computer(pieces, x, z, at_floor, made_furniture.face(behavior, (x, z), zone)[1], beside_free(model, zone, x, z, at_floor))
                 if stood:
                     out += stood[0]
                     files.update(stood[1])
@@ -3477,7 +3516,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         scale = 1
         if what == 'pc':
-            stood = computer(pieces, x, z, floor)
+            stood = computer(pieces, x, z, floor, beside=beside_free(model, zone, x, z, floor))
             if not stood:
                 log('world: no computer for %s: no %s' % (cell, COMPUTER_ROOM))
                 continue
