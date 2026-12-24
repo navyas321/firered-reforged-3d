@@ -1747,9 +1747,11 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             if edge['top'] and 'foot' not in edge:      # a cliff's flat foot goes under the floor and the sea: it stood out of the water in teeth
                 h, up = h - sink, up * (edge['top'] + sink - TOP_UNDER) / edge['top']
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, round(up, 4), 1], dress=True))
+    around = globals()['outline'](cells) if zone.get('kind') == 'room' else None      # a room's shut cells inside it stand, whatever is beside them
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
+            deep = deep or around is not None and c == '#' and (x, z) not in around
             if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
