@@ -244,6 +244,15 @@ pub(super) fn title_theme(title: bool, exists: &dyn Fn(&str) -> bool) -> Option<
     (title && exists(file)).then_some(file)
 }
 
+/// What travel plays over the map's song: surfing's over cycling's.
+pub(super) fn travel_theme(title: bool, cycling: bool, surfing: bool, region_section: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    // (the title keeps its own, whatever the save behind it was doing)
+    if title {
+        return None;
+    }
+    surfing_theme(surfing, region_section, exists).or_else(|| cycling_theme(cycling, region_section, exists))
+}
+
 /// A song a script or the save asked for: its rendered file by number, or None where no file is installed.
 pub(super) fn script_song_file(song: u16, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
     let file = song_file(song);
@@ -439,19 +448,14 @@ pub(super) fn update(
     } else {
         music.last_battle = None;
     }
-    // Riding: the bike's song (a file Setup has not made is silence, said once in the log).
+    // Riding and surfing: MUS_CYCLING, MUS_SURF (a file Setup has not made is silence, the bike's said once in the log).
     if !battle.active && !from_script {
-        if let Some(t) = cycling_theme(s.game.mount.is_some_and(|m| !(s.game.sky_pass.modern && firered_native_prototype::flight::is_flyer(m.species))), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
-            if t == NO_SONG && !*told {
+        let cycling = s.game.mount.is_some_and(|m| !(s.game.sky_pass.modern && firered_native_prototype::flight::is_flyer(m.species)));
+        if let Some(t) = travel_theme(p.title, cycling, s.game.surf.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
+            if t == NO_SONG && cycling && s.game.surf.is_none() && !*told {
                 *told = true;
                 eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");
             }
-            theme = t;
-        }
-    }
-    // Surfing: MUS_SURF (a file Setup has not made is silence, as for the bike).
-    if !battle.active && !from_script {
-        if let Some(t) = surfing_theme(s.game.surf.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
             theme = t;
         }
     }
@@ -650,6 +654,15 @@ mod tests {
         assert_eq!(title_theme(true, &|f: &str| f == "song-278"), Some("song-278"));
         assert_eq!(title_theme(false, &|f: &str| f == "song-278"), None, "off the title: the map's");
         assert_eq!(title_theme(true, &|_: &str| false), None, "not rendered: the title keeps what it had");
+    }
+
+    /// The launcher opens on the newest save: one made on a bicycle or on the water must not take the title's song away.
+    #[test]
+    fn a_save_made_riding_or_surfing_leaves_the_title_s_song() {
+        for (cycling, surfing) in [(true, false), (false, true)] {
+            assert_eq!(travel_theme(true, cycling, surfing, "MAPSEC_ROUTE_1", &|_| true), None);
+            assert!(travel_theme(false, cycling, surfing, "MAPSEC_ROUTE_1", &|_| true).is_some(), "off the title it plays");
+        }
     }
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
