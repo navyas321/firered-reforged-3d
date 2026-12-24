@@ -344,6 +344,6 @@ def test_a_length_at_an_inside_corner_is_cut_on_the_diagonal():
 def test_two_mitred_lengths_leave_no_wedge():
     """One length's east end and another's west end, turned a quarter and stood at one foot corner, lie on the one diagonal plane."""
     wide = made_donor(south=range(-2, 6))
-    cut_of = lambda ends: next(c for c in made_edges.course(wide, placed, 'cliff03_com', 2, 3, 1.0, ends) if c[1][0] == 1.0 and c[1][1] == 1.0)
-    for ends, x, way in (((False, True), 2.0, 1), ((True, False), 0.0, -1)):
-        assert abs(max(way * (p[0] - x) + (p[2] - 2.52) for _, p in kept(cut_of(ends)[0]))) <= 0.03, ends
+    for ends, way in (((False, True), 1), ((True, False), -1)):
+        cut, (mx, _, _) = made_edges.course(wide, placed, 'cliff03_com', 2, 3, 1.0, ends)[0]
+        assert abs(max(way * (p[0] - (mx + way)) + (p[2] - 2.52) for _, p in kept(cut))) <= 0.03, ends
