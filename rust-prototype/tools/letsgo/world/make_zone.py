@@ -1822,6 +1822,7 @@ def busy_of(world, zone):
 
 QUAY = 1.22      # a wall block (1.2 high) sunk this far stands under the floor tile's underside
 
+PROUD = 0.15      # cells a cave's cut stands in front of the made slope behind it
 RAISE, TALL = 1.25, 2.0      # a face that would draw a cut longer than RAISE takes its raised one (made_edges.raised), TALL cells high
 FITS = (0.75, 2.0)      # a cliff length is stretched no further than this to reach a side's height; else the made face shows
 
@@ -1858,7 +1859,9 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
         return [(uri, lift) for uri, lift in cuts if FITS[0] - 1e-6 <= stretched(uri, foot, high, wet)[1] <= FITS[1] + 1e-6]
     # a side that leans (a cave's) takes its piece on the back line: moved into the rock, away from the way it faces
     into = {0: (0, -1), 90: (-1, 0), 180: (0, 1), 270: (1, 0)}
-    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * s['lean'], 4)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
+    # PROUD in front of it: on the back line itself the cut's face lay in the made slope and only its bulges showed
+    back = lambda s: s['lean'] and s['lean'] - PROUD
+    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
     for (x, z), turn, scale, which, foot, high, wet in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):

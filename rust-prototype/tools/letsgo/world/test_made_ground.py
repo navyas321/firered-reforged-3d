@@ -253,3 +253,12 @@ def test_a_cave_s_flight_is_a_slope_of_the_floor_without_treads():
     got = made_ground.faces(zone, TOPS)
     assert 'nose' not in got and 'stairs' not in got and not [q for q in got['wall'] if len({p[2] for p in q}) == 1 and 0 < q[0][2] < 4]      # no riser
     assert {(p[2], p[1]) for q in got['cave'] for p in q} >= {(1.0, 1.0), (2.0, 0.5), (3.0, 0.0)}
+
+
+def test_a_slope_s_picture_runs_along_the_side_it_looks_to():
+    """A hip's first edge may run across its face: the picture was drawn out into one pale streak."""
+    quad = [(1.0, 0.0, 0.0), (1.5, 1.0, 0.0), (1.5, 1.0, 0.5), (1.0, 0.0, 0.5)]      # looks west: the picture runs along z
+    model = made_ground.model_of({'wall': [quad]}, {'wall': (0, None, 1.0)}, dict(textures=[], materials=[]))
+    mesh = model['meshes'][0]
+    us = [struct.unpack_from('<2f', mesh['data'], n * 32 + 24)[0] for n in range(4)]
+    assert us == [0.0, 0.0, 0.5, 0.5]
