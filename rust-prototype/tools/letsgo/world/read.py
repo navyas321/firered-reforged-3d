@@ -52,9 +52,14 @@ def directions(light_set):
 LEVELS = {'cave': 0.3}
 
 
-def light_keys(kind, sets):
+# Zones Let's Go's name numbers as a room that lie under the open sky: Vermilion's dock, where the S.S. Anne is moored.
+OPEN_AIR = ('t006r0301',)
+
+
+def light_keys(kind, sets, zone=None):
     """What a zone's file says of its light: the set's name, its directions and how much of full daylight the place has."""
-    return {'light': light_of(kind), 'toward': directions(sets[light_of(kind)]), 'light_level': LEVELS.get(kind, 1.0)}
+    light = 'default' if zone in OPEN_AIR else light_of(kind)
+    return {'light': light, 'toward': directions(sets[light]), 'light_level': LEVELS.get(kind, 1.0)}
 
 
 def _write(path, data):
@@ -184,7 +189,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': made,
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
-            **light_keys(kind, lights['sets']),
+            **light_keys(kind, lights['sets'], name),
             'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:
