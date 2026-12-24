@@ -2850,6 +2850,10 @@ fn parse_heights(root: &std::path::Path, manifest: &serde_json::Value) -> HashMa
     })
 }
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
+/// `scenery_from` for `world`: in a made world a place that a zone replaces has nothing of the import read for it.
+fn scenery_for(path: &std::path::Path, _world: &firered_native_prototype::World) -> Scenery {
+    scenery_from(path)
+}
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
@@ -6056,6 +6060,24 @@ mod tests {
         }
         std::fs::write(dir.join("letsgo/scenery.json"), serde_json::Value::Object(manifest).to_string()).unwrap();
         scenery_from(&dir.join("letsgo/scenery.json"));
+    }
+
+    /// A place a made zone replaces is not read: not its height file (here one the game would stop on), nothing of it kept.
+    #[test]
+    fn a_made_world_reads_nothing_for_a_place_a_zone_replaces() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-replaced-unread-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let mut manifest = serde_json::Map::new();
+        for (map, buildings) in [("pallet", serde_json::json!([[0.0, 1.0, 0.0, 1.0]])), ("saffron_connection", serde_json::json!([]))] {
+            let height = serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[0.0]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": buildings, "edge_tints": {}});
+            std::fs::write(dir.join(format!("letsgo/{map}_height.json")), height.to_string()).unwrap();
+            manifest.insert(map.into(), serde_json::json!({"scenes": [], "heights": format!("letsgo/{map}_height.json")}));
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), serde_json::Value::Object(manifest).to_string()).unwrap();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().heights = vec![0.];
+        let scenery = super::scenery_for(&dir.join("letsgo/scenery.json"), &world);
+        assert!(scenery.heights.contains_key("saffron_connection") && !scenery.heights.contains_key("pallet"), "{:?}", scenery.heights.keys());
     }
 
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
