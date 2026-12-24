@@ -882,7 +882,7 @@ impl Made {
     /// Whether the move's file places the camera anywhere (a `camera_reset` alone places nothing). One that never does is seen
     /// from the battle's home view for its length (D-1725).
     pub fn places_camera(&self) -> bool {
-        true
+        self.steps.iter().any(|s| matches!(s.what.as_str(), "camera_to" | "camera_pos"))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.

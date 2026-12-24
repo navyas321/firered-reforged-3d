@@ -2066,6 +2066,15 @@ pub(super) fn camera(
         eye = old_eye.lerp(eye, k);
         look = old_look.lerp(look, k);
     }
+    // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
+    // side view, would leave its pieces out of sight or across the lens.
+    let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
+    if held.is_some_and(|m| !m.places_camera()) {
+        let (eye, look) = arc_view(&state.arc.table, layout, 0., 0., &subjects);
+        *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
+        return;
+    }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
     // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
     // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
