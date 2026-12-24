@@ -562,7 +562,7 @@ def side_ways(place, layer, side, theirs, ours, walked, live):
     return {"the %s join %d" % (side, min(c[along] for c in g)): (sorted(g), mine[i]) for i, g in enumerate(groups)}
 
 
-def leaks(maps, zones, layers, gates, cases=None, only=None):
+def leaks(maps, zones, layers, gates, cases=None, later=False):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
     everything = {a for _, adds in STAGES for a in adds}
@@ -576,7 +576,7 @@ def leaks(maps, zones, layers, gates, cases=None, only=None):
         kinds = {needs(n) for n in place.get("npcs", [])} | {line_needs(t.get("script")) for t in place.get("coords", [])}
         if gate_needs(name) and layer.get("gates"):
             kinds.add(gate_needs(name))
-        for kind in sorted(k for k in kinds if k and only in (None, k)):
+        for kind in sorted(k for k in kinds if k):
             have = everything - {kind}
             # a gate from before SURF is judged on foot: the water way round it is not there yet, in FireRed or here
             if _beat(kind) < _beat("surf"):
@@ -657,7 +657,7 @@ def leaks(maps, zones, layers, gates, cases=None, only=None):
                     if b != a and b.startswith("the "):
                         found[b] = (t, o)
                 for b, (t, o) in sorted(found.items()):
-                    if not got(fr_far, t) and got(far, o) and (only is None or got(whole, t)):  # asked for one kind: what FireRed gets to later
+                    if not got(fr_far, t) and got(far, o) and (not later or got(whole, t)):  # `later`: only what FireRed gets to once it holds it
                         out.setdefault((name, kind), []).append("%s reaches %s" % (a, b))
                         found_any = True
             if cases is not None and found_any:

@@ -36,6 +36,11 @@ def test_a_tree_s_way_round_is_not_the_plan_s_to_report_its_walls_are_not_built_
     assert run(fr, z, made({"npc:1": (6, 1), "npc:2": (5, 5)}), fr_walked=wall(3)) == [], "close.walked_round judges it on the finished layer"
 
 
+def test_whether_a_way_is_shut_is_not_the_plan_s_to_report():
+    import plan
+    assert plan.as_planned(["npc:2 does not shut the way to npc:1", "npc:3 cannot be reached"]) == ["npc:3 cannot be reached"]
+
+
 def test_a_trigger_line_stands_across_the_way_it_stood_across():
     fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [3, 3], "type": "trigger"}])
     z = zone([spot("14:0", "trigger", (3, 3), cells=[(3, 3), (4, 3)])], walked={c for c in room() if c[1] != 3 or c[0] in (3, 4)})
