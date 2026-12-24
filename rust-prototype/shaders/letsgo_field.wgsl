@@ -197,6 +197,7 @@ const F_HEDGE: u32 = 268435456u;
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
 const KIND_TREE: u32 = 3u;
+const KIND_BLEND2: u32 = 4u;
 const KIND_WATER: u32 = 5u;
 const KIND_WAVE: u32 = 6u;
 const KIND_SKY: u32 = 7u;
@@ -799,7 +800,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by GrassBlendTex (slot 4, grey): GrassTex02 (slot 1) over the
     // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
     // A cliff's or a rock's top is the lawn again (make_zone: `mix` on kind 2): the same rule.
-    if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {
+    // And a grass card (make_zone: `mix` on FieldGrassShader's cards): without it the lawns showed flat dark leaves.
+    if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5) {
         // A battle arena's floor (white.w 4) has the blend picture's place in its second coordinates; the field's ground lays it by the world's.
         var at = in.world_position.xz * GROUND_MIX_SCALE;
 #ifdef VERTEX_UVS_B

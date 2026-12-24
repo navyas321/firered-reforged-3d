@@ -1,0 +1,7 @@
+{
+  "id": "lawn-card-leaves",
+  "areas": "all",
+  "changes": "A grass card takes the lawn's second picture by the lawn's blend picture",
+  "gains": "Lawns without rows of flat dark leaves",
+  "at": "2.0.2"
+}
