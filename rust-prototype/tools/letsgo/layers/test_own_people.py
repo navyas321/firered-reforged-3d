@@ -73,6 +73,7 @@ def test_the_pushed_truck_has_floor_behind_it_for_red():
     layer = {"zone": "z", "cells": {}, "named": [[55, 3, 1, 1]]}
     assert own_people.lay_place(truck, {"npcs": []}, layer, room, {}) == {}
     assert layer["cells"]["npc:761"] == [2, 1]
+    assert [b["cell"] for b in layer["blocked"]] == [[3, 1], [4, 1]], "the ground under its picture is shut"
 
 
 def _laid(room, at, arrive=()):
@@ -114,5 +115,6 @@ def test_every_person_and_thing_of_the_games_own_table_stands_on_a_reachable_cel
         at = [tuple(layer["cells"]["npc:%d" % p["local_id"]]) for p in people]
         desks = {(5, 5), (6, 5)}
         for p, c in zip(people, at):
-            assert c in (desks if p["kind"] == own_people.DESK else seen), (place, p["id"], c)
+            shut = {tuple(b["cell"]) for b in layer.get("blocked", [])}  # the truck's own ground
+            assert c in (desks if p["kind"] == own_people.DESK else seen | shut if p["id"].startswith("MEW_") else seen), (place, p["id"], c)
             assert any((c[0] + dx, c[1] + dy) in seen - set(at) for dx, dy in own_people.STEPS) or p["id"].startswith(("MEW_", "GF_")), (place, p["id"], c)
