@@ -441,7 +441,7 @@ def together(named):
 
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start; one with "to" (the zone's
-    cell) says where it ends."""
+    cell) says where it ends. A row {"named": FireRed's cell, "to": the zone's} says where a cell a script names lies."""
     events, walked, faults = anchors.events(place), zone["walked"], []
     fr_walked, fr_ledges = zone_form.fr_grid(place)
     currents = {c for c, m in fr_ledges.movers.items() if m[1] == "current"}
@@ -490,5 +490,6 @@ def lay(found, place, zone, plan, rows=()):
                     del laid["beside"]
                 break
         out.append(laid)
-    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None])
+    by_row = {tuple(r["named"]): tuple(r["to"]) for r in rows if "named" in r}
+    named = together([[c[0], c[1], *z] for c in sorted(set(found.named) | cracking(place)) for z in [by_row.get(c) or _laid(c, events, plan, walked, 1 << 20)] if z is not None])
     return Laid(out, named, sorted(set(faults)))
