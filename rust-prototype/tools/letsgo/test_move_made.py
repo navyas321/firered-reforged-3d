@@ -689,3 +689,17 @@ def test_a_card_whose_shape_is_in_a_later_picture_is_cut_by_it_and_no_longer_hel
     assert cut['picture']['file'] == 'made/pictures/grain-by-round.png' and 'open_card' not in cut
     assert held['picture']['file'] == 'pictures/grain.png' and held.get('open_card') is True
     assert not any('shapes' in e['picture'] for e in files['p'])
+
+
+def test_a_part_with_a_highlight_table_holds_its_move():
+    """D-1668 choice 3: how the highlight table is looked up is in the compiled shader, so a move with such a part keeps our look."""
+    def part(*maps, shader='FxDefault01'):
+        return {'name': 'm', 'shader': shader, 'maps': [(slot, 0) for slot in maps], 'colors': {}, 'switches': {}, 'values': {}}
+
+    held = {'glint': {'source': 'a'}}
+    models = ['x/glint.gfbmdl']
+    assert made.glint_part(models, held, lambda _s: [part('Tex01WRAP', 'HighLightTableTex')])
+    assert not made.glint_part(models, held, lambda _s: [part('Tex01WRAP')])
+    assert not made.glint_part(models, held, lambda _s: [part('HighLightTableTex', shader='PokeDefault')])
+    move = {'unread': [], 'steps': []}
+    assert made.lacks(move, {}, {}, glinting=True) == ['a part whose highlight table is not read']

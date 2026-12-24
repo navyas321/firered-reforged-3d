@@ -491,7 +491,16 @@ def unshaded_part(models, held, materials):
     return False
 
 
-def lacks(move, files, models, states=None, black=False, unshaded=False):
+def glint_part(models, held, materials):
+    """Whether one of the move's `models` has a part lit by a highlight table (`HighLightTableTex`): how it is looked up is not read."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if (m.get('shader') or '').startswith('Fx') and any(slot == 'HighLightTableTex' for slot, *_ in m.get('maps', ())):
+                return True
+    return False
+
+
+def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
@@ -499,6 +508,8 @@ def lacks(move, files, models, states=None, black=False, unshaded=False):
         out.add('a black part with no picture')
     if unshaded:
         out.add('a lit part whose shade table is not read')
+    if glinting:
+        out.add('a part whose highlight table is not read')
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
@@ -810,7 +821,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             continue
         if gated and lacks(made['move'], made['files'], made['models'], made['states'],
                            black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
-                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
