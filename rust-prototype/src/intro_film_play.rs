@@ -11,10 +11,10 @@ pub(super) struct Film {
     pub allowed: bool,
     /// It starts at the loading screen's lift.
     pub pending: bool,
-    playing: bool,
-    seconds: f64,
+    pub playing: bool,
+    pub seconds: f64,
     /// How long the launcher's first page has been left alone.
-    idle: f64,
+    pub idle: f64,
 }
 
 impl Film {

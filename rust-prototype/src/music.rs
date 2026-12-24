@@ -371,6 +371,7 @@ pub(super) fn update(
     mut script: ResMut<super::script_music::ScriptMusic>,
     gate: Option<Res<super::title_gate::TitleGate>>,
     capture: Option<Res<super::reel::SoundCapture>>,
+    film: Option<Res<super::intro_film_play::Film>>,
 ) {
     // The song is read while the title's cover is up and played at the lift, not before (title_gate.rs, ST-4).
     let held = !super::title_gate::allows(gate.as_deref());
@@ -527,6 +528,9 @@ pub(super) fn update(
             theme = opening_theme(own.map(|o| o.0), music.tail.is_some(), theme, &exists);
         }
     }
+    // The intro film's own song, over whatever the launcher or a battle of its own asks for.
+    let film = film.and_then(|f| f.frame()).map(firered_native_prototype::intro_film::song_at);
+    theme = with_film(theme, film, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists());
     music.wanted = Some(theme);
     if music.logged != Some(theme) {
         eprintln!("[music] {:.2}s the field's music is {}", time.elapsed_secs_f64(), if theme.is_empty() { "silence" } else { theme });
