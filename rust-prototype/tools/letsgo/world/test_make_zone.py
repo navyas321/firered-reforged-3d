@@ -1314,16 +1314,19 @@ def test_a_material_s_highlight_picture_is_taken_with_its_light_colour(tmp_path,
 
 @pytest.mark.parametrize('shader', ['FieldCliffShader01', 'FieldRockShader', 'FieldGroundShader01', 'FieldObjectShader_Emission'])
 def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
-    def said_of(maps):
+    def said_of(maps, colors={}, lamp=()):
         model = dict(textures=['wall', 'white', 'grey'], materials=[dict(name='wall', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
                      groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
-        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors={}, render={},
-                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps])]
+        settings = [dict(name='wall', shader=shader, switches={}, values={}, colors=colors, render={},
+                         maps=[dict(slot='Texture01', picture='wall', sampler={})] + [dict(slot='ShadowToonTable', picture=p, sampler={}) for p in maps]
+                         + [dict(slot='EmissionMap', picture=p, sampler={}) for p in lamp])]
         tex = folder(tmp_path / 'tex', wall=(200, 200, 150, 255), white=(255, 255, 255, 255), grey=(90, 90, 90, 255))
         j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
         return j['materials'][0]['extras']['lg']
     assert said_of(['white'])['flat'] == 1
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
+    if shader == 'FieldObjectShader_Emission':      # a lamp's globe or Victory Road's column: what glows keeps the lighting that draws its glow
+        assert 'flat' not in said_of(['white'], colors={'EmissionColor': (0.2, 0.6, 1.0)}, lamp=['white'])
 
 
 def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tmp_path):
@@ -3894,3 +3897,22 @@ def test_the_cell_under_the_computer_is_shut_with_nothing_more_drawn():
 
     zone = {'zone': 'made', 'kind': 'room', 'cells': ['..'], 'heights': [[0, 0]]}
     assert make_zone.made_blocked([{'cell': [1, 0], 'what': 'under the computer'}], zone, Fake(), print) == ([], set())
+
+
+def test_the_machine_the_layers_ask_for_stands_with_what_it_says_of_the_heal(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps({'healer': [5, 2]}), encoding='utf-8')
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert asked == [('healer', [5, 2])]
+
+    class Pieces:
+        def piece(self, name, parts=None):
+            assert (name, parts) == ('pc_machine.gfbmdl', None)
+            return 'pieces/m.glb', ['textures/m.png'], []
+
+        def heal(self):
+            return {'balls': [1]}
+    rows, files = make_zone.make_things(asked, dict(zone='z'), None, None, None, Pieces(), str(tmp_path), None)
+    assert rows == [dict(model='pieces/m.glb', at=[6.0, 0.0, 2.5], turn=0, scale=[1, 1, 1], heal={'balls': [1]})]
+    assert files == {'pieces/m.glb', 'textures/m.png'}
+

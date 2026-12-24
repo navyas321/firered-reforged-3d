@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 19      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 21      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -685,7 +685,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(shader == SHADE_CARD or switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
         ramp = next((m for m in s['maps'] if m['slot'] == 'ShadowToonTable' and m['picture']), None)
-        if (ramp and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
+        shines = (shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])      # a lamp's globe: the flat
+                  and any(m['slot'] == 'EmissionMap' and m['picture'] for m in s['maps']))      # shading reads no glow, and it stood black
+        if (ramp and not shines and shader not in OBJECT_SHADERS and 'foliage' not in lg and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_GROUND, gf2glb.KIND_CLIFF)
                 and flat_white(os.path.join(pictures.texdir, ramp['picture'] + '.png'))):
             lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
             # A rock's or cliff's light ramp goes in slot 2 and its light colour in `deep`: black where the file adds none.
@@ -1724,6 +1726,7 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
+    pc += [('healer', layer['healer'])] if layer.get('healer') else []
     doors = [('door', d['cell']) for d in layer.get('doors_made', []) if d.get('mark', True)]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
@@ -2419,14 +2422,13 @@ def bordered(zone, tile, zones, dress):
     wide, deep = zone['width'] + 2 * reach, zone['height'] + reach + skirt.BORDER_REACH_SOUTH
     grid, walls, heights = [['~'] * wide for _ in range(deep)], [[' '] * wide for _ in range(deep)], [[0] * wide for _ in range(deep)]
     sea = set()
-    tops_, field = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
+    tops_, faced = made_ground.rock_field(zone) if zone.get('kind') in OPEN else ({}, {})
     w, h = zone['width'], zone['height']
     for x, z, letter, height in cells:
         i, k = x + reach, z + reach
-        if letter == 'r':      # past a top the top goes on at its height, past a face the face's last height (the ring's block stands a cell high)
+        if letter == 'r':      # past a top or a face the edge cell's height goes on (the ring's block stands a cell high)
             edge = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
-            corners = [field[q][0] for q in ((i_, j_) for i_ in (2 * edge[0], 2 * edge[0] + 1) for j_ in (2 * edge[1], 2 * edge[1] + 1)) if q in field]
-            last = tops_[edge] if edge in tops_ else sum(map(sum, corners)) / (4 * len(corners)) if corners else None
+            last = tops_[edge] if edge in tops_ else faced[edge][0] if edge in faced else None
             if last is not None:
                 height = max(last - 1.0, height)
         heights[k][i] = round(height * 100)
@@ -3547,6 +3549,14 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
                 continue
             out += stood[0]
             files.update(stood[1])
+            continue
+        if what == 'healer':      # Let's Go's healing machine over two cells, with what it says of the heal (where the balls and screens go)
+            made = pieces.piece('pc_machine.gfbmdl', None)
+            if made is None:
+                log('world: no model pc_machine.gfbmdl for the healer at %s' % (cell,))
+                continue
+            out.append(dict(model=made[0], at=[x + 1.0, floor, z + 0.5], turn=0, scale=[1, 1, 1], heal=pieces.heal()))
+            files.update([made[0]], made[1])
             continue
         if what == 'stand':
             found = None

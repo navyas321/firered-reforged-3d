@@ -34,10 +34,13 @@ This release goes on with the look of places and moves. The list below is everyt
 
 **Game**
 
+- Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
+
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
+- On the Sevii Islands, rock stands as banded cliffs with flat ground on top, not as smooth brown slopes.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
