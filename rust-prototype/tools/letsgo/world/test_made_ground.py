@@ -480,3 +480,10 @@ def test_past_an_edge_the_top_goes_on_at_its_height():
     finally:
         make_zone.dressed = keep
     assert seen[0]['heights'][make_zone.skirt.BORDER_REACH][make_zone.skirt.BORDER_REACH + 3] == 31
+
+
+def test_a_face_wears_the_bare_row_in_a_grassy_place_too():
+    """Cape Brink: a wide face is gentle, and Let's Go's grass cliff lays lawn on what looks up: the rock drew green."""
+    zone = rock_zone(['.####~'], [[131, 131, 131, 131, 131, 0]])
+    faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare' if role == 'rock' else 'grass')
+    assert faces['course_bare'] and not [s for s in faces.get('course_grass', []) if isinstance(s, dict)]
