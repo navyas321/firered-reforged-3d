@@ -149,7 +149,6 @@ pub(super) struct Heal {
     warm: (String, Vec<u16>, Vec<Handle<Scene>>),
     /// The scene of the effect under way has been made (or found not to be: no machine): once for each effect.
     begun: bool,
-    /// The camera is on the machine (the effect is playing): given back when it ends or is cut.
 }
 
 fn glow_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
