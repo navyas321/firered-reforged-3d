@@ -314,9 +314,14 @@ pub(super) fn bits(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Option<(Entity, Vec<(Entity, Handle<StandardMaterial>)>)>>,
+    server: Res<AssetServer>,
+    files: Res<Assets<bevy::gltf::Gltf>>,
+    parts_of: Res<Assets<bevy::gltf::GltfMesh>>,
+    mut clump: Local<Option<(Handle<bevy::gltf::Gltf>, bool)>>,
     mut parts: Query<(&mut Transform, &mut Visibility)>,
 ) {
     let (Some(frame), Some(_)) = (film.frame(), screen.film) else {
+        *clump = None;
         if let Some((tuft, puffs)) = made.take() {
             c.entity(tuft).despawn();
             for (e, _) in puffs {
@@ -328,13 +333,6 @@ pub(super) fn bits(
     if made.is_none() {
         let Ok(eye) = camera.single() else { return };
         let tuft = c.spawn((Transform::default(), Visibility::Hidden, ChildOf(eye))).id();
-        let blade = meshes.add(Cuboid::new(0.035, 0.55, 0.004));
-        for i in 0..11 {
-            let k = i as f32 - 5.;
-            let green = materials.add(StandardMaterial { base_color: Color::srgb(0.16 + 0.02 * (i % 3) as f32, 0.45 + 0.05 * (i % 4) as f32, 0.14), unlit: true, fog_enabled: false, ..default() });
-            let at = Transform::from_xyz(k * 0.04, -0.03 * k.abs(), 0.004 * k).with_rotation(Quat::from_rotation_z(-k * 0.11));
-            c.spawn((Mesh3d(blade.clone()), MeshMaterial3d(green), at, ChildOf(tuft)));
-        }
         let ball = meshes.add(Sphere::new(0.5));
         let puffs = (0..14)
             .map(|_| {
@@ -346,6 +344,23 @@ pub(super) fn bits(
         return;
     }
     let Some((tuft, puffs)) = made.as_ref() else { return };
+    // The clump is the arena's own tuft, hung on once its file is read.
+    match clump.as_ref() {
+        None => *clump = Some((server.load("letsgo/battle/btl_N_grass.glb"), false)),
+        Some((file, false)) => {
+            let piece = files.get(file).and_then(|f| f.named_meshes.get(numbers::TUFT_MESH)).and_then(|m| parts_of.get(m)).and_then(|m| m.primitives.first());
+            if let Some((mesh, material)) = piece.and_then(|p| Some((p.mesh.clone(), p.material.as_ref()?))) {
+                if let Some(skin) = materials.get(material).cloned() {
+                    let (scale, at) = numbers::tuft_fit(numbers::TUFT_BOX.0, numbers::TUFT_BOX.1);
+                    let skin = materials.add(StandardMaterial { unlit: true, fog_enabled: false, cull_mode: None, ..skin });
+                    c.spawn((Mesh3d(mesh), MeshMaterial3d(skin), Transform::from_translation(at.into()).with_scale(Vec3::splat(scale)), ChildOf(*tuft)));
+                    let file = file.clone();
+                    *clump = Some((file, true));
+                }
+            }
+        }
+        Some(_) => {}
+    }
     if let Ok((mut at, mut seen)) = parts.get_mut(*tuft) {
         let x = numbers::tuft(frame);
         *seen = if x.is_some() { Visibility::Inherited } else { Visibility::Hidden };

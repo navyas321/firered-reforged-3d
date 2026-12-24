@@ -273,11 +273,14 @@ pub fn tuft(frame: u32) -> Option<f32> {
 /// The clump's own piece: a tuft of the grass arena's (`btl_N_grass`), by its mesh's name, and how tall it stands before the lens (metres).
 pub const TUFT_MESH: &str = "addgrass_15_01";
 pub const TUFT_TALL: f32 = 0.45;
+/// That piece's box, in its file's units (constants: the loaded mesh's bytes may be gone from the main world by the time the film asks).
+pub const TUFT_BOX: ([f32; 3], [f32; 3]) = ([-1185.49, 0., -1527.68], [-881.93, 154.4, -1283.82]);
 
 /// The arena's tuft lies far from its file's own zero, in the file's units. -> (the scale that makes it TUFT_TALL, where to set it so
 /// that the middle of its box is on the clump's place).
-pub fn tuft_fit(_min: [f32; 3], _max: [f32; 3]) -> (f32, [f32; 3]) {
-    (1., [0.; 3])
+pub fn tuft_fit(min: [f32; 3], max: [f32; 3]) -> (f32, [f32; 3]) {
+    let scale = TUFT_TALL / (max[1] - min[1]).max(1e-3);
+    (scale, std::array::from_fn(|k| -(min[k] + max[k]) / 2. * scale))
 }
 
 /// The dust NIDORINO throws up as it lands and slides: seven pairs. -> (the puff's number, its age in seconds).
