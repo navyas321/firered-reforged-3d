@@ -564,3 +564,16 @@ def test_what_a_current_keeps_apart_is_shut_until_the_current_stops():
     assert gate["opens"] == [{"flag": 0x2D2, "set": True}] and gate["shut"] and not one["layer"].get("blocked")
     shut = {tuple(c) for c in gate["cells"]}
     assert (1, 1) not in close._flood(ROOM - shut, {(6, 0)})
+
+
+def test_a_ball_on_a_rock_out_at_sea_is_left_on_it():
+    """Route 12's TM ball: no floor beside its rock, so it was carried off to a shut cell on land, the far side of the Snorlax."""
+    room = floor(".......",
+                 ".......",
+                 "...#...",
+                 "...#...")
+    water = {(8, y) for y in range(4)} | {(9, 0), (9, 2), (9, 3), (10, 1), (10, 0)}
+    one = case("cut", room, {"trees": [[3, 0]], "cells": {"npc:2": [9, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": []},
+               water=water, walls={(7, 1), (3, 2), (3, 3)})
+    assert close.widen([one]) == []
+    assert one["layer"]["cells"]["npc:2"] == [9, 1]
