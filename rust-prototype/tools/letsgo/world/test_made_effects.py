@@ -196,3 +196,50 @@ def test_a_flat_floor_card_does_not_overwrite_the_faded_picture_of_an_upright_on
         assert img.convert('RGBA').getpixel((1, 3)) == (0, 0, 0, 0)      # under the floor
     with Image.open(out / flat['picture']['file']) as img:
         assert img.convert('RGBA').getpixel((1, 3))[3] > 0
+
+
+def test_a_card_that_shows_its_edges_wears_the_shapes_of_its_other_pictures(tmp_path):
+    """The torch's aura names three pictures: a swirl that reaches its border, a puff that fades before it, and faint wisps.
+    The swirl alone was a square with hard edges, and twenty of them made the flame a stack of orange squares."""
+    from PIL import Image
+    from moves import made
+    out = tmp_path / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (8, 8), (200, 0, 0, 255)).save(out / 'pictures' / 'swirl.png')
+    puff = Image.new('RGBA', (8, 8), (0, 0, 0, 255))
+    puff.paste((255, 0, 0, 255), (2, 2, 6, 6))
+    puff.save(out / 'pictures' / 'puff.png')
+    Image.new('RGBA', (8, 8), (128, 0, 0, 255)).save(out / 'pictures' / 'wisp.png')
+    red = {'map': (2, 2, 2, 2), 'fmt': 0x1d01}
+    slots = [{'picture': n, 'file': n, 'slot': i, 'cells': 1, 'wrap': w} for i, (n, w) in
+             enumerate((('swirl', ['clamp', 'clamp']), ('puff', ['mirror', 'mirror']), ('wisp', ['clamp', 'clamp'])))]
+    e = {'name': 'aura', 'blend': 'over', 'picture': {'file': 'pictures/swirl.png'}}
+    made.lay({'f': [e]}, {'f': {'swirl': red}}, str(out))
+    made_effects.grain(made, e, slots, {n: red for n in ('swirl', 'puff', 'wisp')}, str(out))
+    with Image.open(out / e['picture']['file']) as img:
+        img = img.convert('RGBA')
+    assert img.getpixel((0, 0))[3] == 0 and img.getpixel((7, 4))[3] == 0, e['picture']
+    assert 0 < img.getpixel((4, 4))[3] <= 200 * 128 // 255 + 1
+
+
+def test_a_picture_of_packed_masks_is_not_drawn_as_a_colour(tmp_path):
+    """The flame's drop holds a rim in red, its body in green and the outside in blue: drawn as a colour, the body was a bright
+    green spot at every torch's foot. Its body says where the first colour lies over the second."""
+    from PIL import Image
+    out = tmp_path / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    drop = Image.new('RGBA', (2, 1))
+    drop.putpixel((0, 0), (0, 200, 0, 255))
+    drop.putpixel((1, 0), (0, 0, 255, 0))
+    drop.save(out / 'pictures' / 'drop.png')
+    Image.new('RGBA', (2, 1), (90, 90, 90, 255)).save(out / 'pictures' / 'grey.png')
+    two = {'colour': [[0, 1, 0.6, 0.1]], 'colour_2': [[0, 0.8, 0.2, 0]]}
+    e = dict(two, name='fire', picture={'file': 'pictures/drop.png', 'frames': 2})
+    made_effects.unpack(e, str(out))
+    assert e.get('combine') == 'mix' and e['picture']['linear'] and e['picture']['frames'] == 2, e
+    with Image.open(out / e['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((0, 0)) == (200, 200, 200, 255)
+        assert img.convert('RGBA').getpixel((1, 0)) == (0, 0, 0, 0)
+    plain = dict(two, name='smoke', picture={'file': 'pictures/grey.png'})
+    made_effects.unpack(plain, str(out))
+    assert plain == dict(two, name='smoke', picture={'file': 'pictures/grey.png'})
