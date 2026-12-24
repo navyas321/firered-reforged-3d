@@ -1326,6 +1326,28 @@ def test_an_emission_object_that_glows_nowhere_is_shaded_as_an_object(tmp_path, 
     assert (lg['tex'][3] >= 0) is shaded
 
 
+def test_a_rock_that_wears_a_normal_map_carries_tangents_for_the_game_to_read_it(tmp_path):
+    """normal-maps-unread: the made file named a rock's normal map, but its meshes had no tangents, so the game drew the mesh's own normal."""
+    j, out = draws(tmp_path, 'FieldRockShader02', [('Rock_tex', 'a'), ('NormalMap', 'n')], switches={'NormalMap': True})
+    prim = j['meshes'][0]['primitives'][0]
+    assert 'normalTexture' in j['materials'][prim['material']]
+    a = j['accessors'][prim['attributes']['TANGENT']]
+    assert a['type'] == 'VEC4' and a['count'] == j['accessors'][prim['attributes']['POSITION']]['count']
+    (tmp_path / 'plain').mkdir()
+    plain, _ = draws(tmp_path / 'plain', 'FieldRockShader02', [('Rock_tex', 'a')])
+    assert 'TANGENT' not in plain['meshes'][0]['primitives'][0]['attributes']
+
+
+def test_a_tangent_runs_along_the_picture_s_width_and_says_which_way_is_up():
+    pos = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]
+    normals = [(0.0, 0.0, 1.0)] * 3
+    upright = [(0.0, 1.0), (1.0, 1.0), (0.0, 0.0)]      # glTF: v runs down the picture
+    for t in make_zone.tangents(pos, normals, upright, [0, 1, 2]):
+        assert t == pytest.approx((1.0, 0.0, 0.0, 1.0))
+    for t in make_zone.tangents(pos, normals, [(1.0, 1.0), (0.0, 1.0), (1.0, 0.0)], [0, 1, 2]):      # mirrored
+        assert t == pytest.approx((-1.0, 0.0, 0.0, -1.0))
+
+
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
     def said_of(switches):
         colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}

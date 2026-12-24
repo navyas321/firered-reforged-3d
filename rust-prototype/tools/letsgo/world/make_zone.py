@@ -506,6 +506,39 @@ def shut_water(cells, under, named):
     return [''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)], kept
 
 
+def tangents(positions, normals, uvs, corners):
+    """glTF tangents (x, y, z, w) of a triangle list: along the picture's width in the surface's plane; w says which side of it is up in the
+    picture (toward smaller v), as a normal map is painted."""
+    across = [[0.0] * 3 for _ in positions]
+    down = [[0.0] * 3 for _ in positions]
+    for t in range(0, len(corners) - 2, 3):
+        a, b, c = corners[t:t + 3]
+        e1 = [positions[b][k] - positions[a][k] for k in range(3)]
+        e2 = [positions[c][k] - positions[a][k] for k in range(3)]
+        u1, v1 = uvs[b][0] - uvs[a][0], uvs[b][1] - uvs[a][1]
+        u2, v2 = uvs[c][0] - uvs[a][0], uvs[c][1] - uvs[a][1]
+        area = u1 * v2 - u2 * v1
+        if abs(area) < 1e-12:
+            continue
+        for k in range(3):
+            du, dv = (e1[k] * v2 - e2[k] * v1) / area, (e2[k] * u1 - e1[k] * u2) / area
+            for i in (a, b, c):
+                across[i][k] += du
+                down[i][k] += dv
+    out = []
+    for n, t, d in zip(normals, across, down):
+        along = sum(n[k] * t[k] for k in range(3))
+        t = [t[k] - n[k] * along for k in range(3)]
+        length = sum(x * x for x in t) ** 0.5
+        if length < 1e-12:      # no picture to follow: any direction in the plane
+            t = [1.0 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]] if abs(n[0]) < 0.9 else [-n[1] * n[0], 1.0 - n[1] * n[1], -n[1] * n[2]]
+            length = sum(x * x for x in t) ** 0.5
+        t = [x / length for x in t]
+        side = (n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0])
+        out.append((*t, -1.0 if sum(side[k] * d[k] for k in range(3)) > 0 else 1.0))
+    return out
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -535,6 +568,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             a['min'], a['max'] = [min(r[c] for r in values) for c in range(width)], [max(r[c] for r in values) for c in range(width)]
         j['accessors'].append(a)
         return len(j['accessors']) - 1
+
+    def read_back(accessor):
+        a = j['accessors'][accessor]
+        view, width = j['bufferViews'][a['bufferView']], int(a['type'][-1])
+        return list(struct.iter_unpack('<%df' % width, bytes(binary[view['byteOffset']:view['byteOffset'] + view['byteLength']])))
 
     def texture(name, wraps, linear=False):
         sampler = dict(wrapS=wraps[0], wrapT=wraps[1], magFilter=9729, minFilter=9987)
@@ -860,6 +898,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     made[mid_, 'soil'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'soil']
+            if 'normalTexture' in j['materials'][mid_] and 'TEXCOORD_0' in attributes:      # without tangents the game drops the normal map
+                attributes['TANGENT'] = acc(tangents(read_back(attributes['POSITION']), read_back(attributes['NORMAL']),
+                                                     read_back(attributes['TEXCOORD_0']), [at[v] for v in corners]), 4, target=34962)
             primitives.setdefault(joint, []).append(dict(attributes=attributes, material=mid_,
                                                          indices=acc([at[v] for v in corners], 1, comp=5125, target=34963)))
         for joint, of_it in primitives.items():
