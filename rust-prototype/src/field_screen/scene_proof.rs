@@ -729,6 +729,30 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     End::Ran(changes((&before.0, &before.1), (&after.0, &after.1)))
 }
 
+/// A boulder pushed stands the player still for as long as it rolls; the walk's one step is the cell he takes after it.
+#[test]
+fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
+    let on = ground(None);
+    let data = firered_native_prototype::actors::Data::source();
+    let map = on.world.map("victory_road_1f");
+    let (boulder, way) = data.maps["victory_road_1f"].objects.iter().filter(|o| o.script == "EventScript_StrengthBoulder").find_map(|o| {
+        [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter()
+            .find(|d| map.terrain_walkable(o.at.offset(Cell(-d.0, -d.1))) && map.terrain_walkable(o.at.offset(*d))).map(|d| (o.at, d))
+    }).expect("a boulder with floor on both sides");
+    let from = boulder.offset(Cell(-way.0, -way.1));
+    let list = std::env::temp_dir().join(format!("fr3d-proof-push-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"push": {{"about": "a test", "party": [{{"species": "SPECIES_BLASTOISE", "level": 70, "moves": ["MOVE_STRENGTH"]}}],
+"steps": [{{"beat": "every badge", "flags": [["FLAG_BADGE01_GET", "0x820"], ["FLAG_BADGE02_GET", "0x821"], ["FLAG_BADGE03_GET", "0x822"], ["FLAG_BADGE04_GET", "0x823"]]}}],
+"place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
+    let end = walk(&format!("{}#push", list.display()), &[Line::A, Line::Talk, Line::Walk(way, 1)], &on);
+    std::fs::remove_file(&list).unwrap();
+    match end {
+        End::Ran(_) => {}
+        End::Failed(why) | End::NotJudged(why) => panic!("{why}"),
+    }
+}
+
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
 #[test]
 fn the_puzzle_walks_are_fed_to_the_rig() {
