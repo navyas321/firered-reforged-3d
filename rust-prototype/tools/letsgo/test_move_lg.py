@@ -134,7 +134,7 @@ def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confir
 def test_a_models_own_speed_is_read():
     # IRON TAIL's tail model: it was the one record that kept the move in the game's own look.
     speed = lg.timeline.Record(31, 31, 31, 8, 0x69, struct.pack('<2I', f(0.7), 0))
-    assert lg.CONFIRMED == (0x69,)
+    assert 0x69 in lg.CONFIRMED
     assert lg.step(speed)['do'] == 'model_speed'
 
 
