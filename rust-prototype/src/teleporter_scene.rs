@@ -231,6 +231,8 @@ pub struct Scene {
     doors: Vec<DoorTask>,
     /// The cells of the machines of the map the tasks run in (found when the first one starts).
     machines: Option<Machines>,
+    /// Frames the made cottage's replay of Let's Go's scene (`cell_screen`) still has to run; 0 where none plays.
+    pub replica_left: u32,
     pub seen: Seen,
 }
 
@@ -256,7 +258,8 @@ impl Scene {
         Ok(true)
     }
     /// `opendoor` / `closedoor` at `cell`: the teleporter's door slides (every other door is the field's own). The frames
-    /// the animation takes, None for a cell that is no teleporter door.
+    /// the script waits: the animation's, after the replayed scene's last frame where one is still playing and the door
+    /// opens (BILL comes out after it). None for a cell that is no teleporter door.
     pub fn door(&mut self, open: bool, cell: Cell, map: &Map) -> Option<u32> {
         if mid(map, cell) != metatile::DOOR {
             return None;
@@ -264,7 +267,7 @@ impl Scene {
         self.machines = Machines::find(map);
         self.doors.retain(|d| d.cell != cell);
         self.doors.push(DoorTask { cell, opening: open, frame: 0 });
-        Some(DOOR_FRAMES)
+        Some(DOOR_FRAMES + if open { self.replica_left } else { 0 })
     }
     /// One frame of every task (60 a second).
     pub fn tick(&mut self) {
@@ -763,5 +766,16 @@ mod tests {
         }
         assert!(cuts > 30, "{cuts} cuts");
         assert!(stranded_without_the_rule > 0, "the hazard is real: a cut without the rule strands the scene");
+    }
+
+    #[test]
+    fn the_exit_door_opens_the_script_only_after_the_replayed_scenes_last_frame() {
+        let world = world();
+        let (map, door) = (world.map(MAP), Cell(3, 3));
+        let mut scene = Scene { replica_left: 100, ..Scene::default() };
+        assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES + 100));
+        assert_eq!(scene.door(false, door, map), Some(DOOR_FRAMES));
+        scene.replica_left = 0;
+        assert_eq!(scene.door(true, door, map), Some(DOOR_FRAMES));
     }
 }

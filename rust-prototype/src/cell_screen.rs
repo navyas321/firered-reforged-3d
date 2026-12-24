@@ -47,6 +47,24 @@ fn model_of(clip: &str) -> String {
     format!("letsgo_effects/cell/models/{}.glb", clip.trim_end_matches(".gfbanmcfg"))
 }
 
+/// `on`: hide what is shown of these; off: show again what this hid.
+fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, them: &mut Query<(Entity, &mut Visibility), F>) {
+    if on {
+        for (e, mut seen) in them.iter_mut() {
+            if *seen != Visibility::Hidden {
+                *seen = Visibility::Hidden;
+                covered.push(e);
+            }
+        }
+    } else {
+        for e in covered.drain(..) {
+            if let Ok((_, mut seen)) = them.get_mut(e) {
+                *seen = Visibility::Inherited;
+            }
+        }
+    }
+}
+
 /// Whether this motion's model is drawn: of the two players' only the chosen one's.
 fn drawn(clip: &str, girl: bool) -> bool {
     !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
@@ -63,7 +81,7 @@ fn read(assets: &std::path::Path) -> Option<(Scene, Made)> {
 pub(super) fn update(
     mut c: Commands,
     mut play: ResMut<CellPlay>,
-    field: Res<Field>,
+    mut field: ResMut<Field>,
     s: Res<Simulation>,
     session: Option<Res<super::persistence::Session>>,
     time: Res<Time>,
@@ -72,6 +90,7 @@ pub(super) fn update(
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     (mut twos, mut bends, mut graphs): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>, ResMut<Assets<AnimationGraph>>),
     (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
+    (mut people, mut covered): (Query<(Entity, &mut Visibility), (With<super::models::Character>, Without<InCell>)>, Local<Vec<Entity>>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>, Without<InCell>)>,
     (mut models, children, mut players): (Query<(Entity, &mut CellModel)>, Query<&Children>, Query<&mut AnimationPlayer>),
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
@@ -99,6 +118,9 @@ pub(super) fn update(
     if over {
         play.at = None;
     }
+    // The script holds its exit door for what is left of the scene, and the field's own people are out of it meanwhile.
+    field.teleporter.replica_left = play.scene.as_ref().zip(play.at).map_or(0, |((scene, _), at)| (scene.frames as f32 - at).ceil() as u32);
+    cover(play.at.is_some(), &mut covered, &mut people);
     let (Some((scene, particles)), Some(at)) = (&play.scene, play.at) else {
         for e in models.iter().map(|m| m.0).chain(live.iter().map(|q| q.0)).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)) {
             c.entity(e).despawn();
@@ -175,6 +197,26 @@ mod tests {
         assert!(drawn("ev0330_tr0001.gfbanmcfg", false) && !drawn("ev0330_tr0002.gfbanmcfg", false));
         assert!(drawn("ev0330_tr0002.gfbanmcfg", true) && !drawn("ev0330_tr0001.gfbanmcfg", true));
         assert!(drawn("ev0330_tr0006.gfbanmcfg", true) && drawn("ev0330_BG01.gfbanmcfg", false));
+    }
+
+    #[derive(Component)]
+    struct Person;
+
+    #[derive(Resource)]
+    struct Playing(bool);
+
+    #[test]
+    fn the_fields_people_are_out_of_the_scene_and_back_after_it() {
+        let mut app = App::new();
+        app.insert_resource(Playing(true)).add_systems(Update, |on: Res<Playing>, mut covered: Local<Vec<Entity>>, mut them: Query<(Entity, &mut Visibility), With<Person>>| cover(on.0, &mut covered, &mut them));
+        let shown = app.world_mut().spawn((Person, Visibility::Inherited)).id();
+        let gone = app.world_mut().spawn((Person, Visibility::Hidden)).id();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(shown), Some(&Visibility::Hidden));
+        app.world_mut().resource_mut::<Playing>().0 = false;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(shown), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(gone), Some(&Visibility::Hidden), "one the field had hidden stays so");
     }
 
     #[test]
