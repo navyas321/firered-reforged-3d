@@ -696,3 +696,17 @@ def test_a_barrier_narrower_than_the_made_floor_keeps_the_cell_beside_who_stands
     shut = {tuple(c) for g in gates for c in g["cells"]}
     assert all(g["opens"] == gate["opens"] for g in gates)
     assert (2, 4) not in close._flood(room - shut - {(0, 1), (1, 3)}, {(0, 0)})
+
+
+def test_a_guard_who_goes_with_the_beat_stands_on_the_doorstep_he_shuts():
+    """Saffron's grunts: each stands before a door. Kept off the doorsteps, the three doors wanted fifteen cells for three people."""
+    street = floor(*["." * 17] * 4)
+    doors = [(2, 0), (8, 0), (14, 0)]
+    ways = {"warp:%d,0" % x: (x, y) for x, y in doors}
+    ways["the south join"] = (8, 3)
+    one = case("silph", street, {"cells": {"npc:%d" % (i + 1): [5 + i, 0] for i in range(3)}}, ways, {}, people=["npc:1", "npc:2", "npc:3"],
+               steps={(x, 1) for x, _ in doors})
+    one["ways"]["the south join"] = {(x, 3) for x in range(17)}  # the street's whole edge
+    assert close.widen([one]) == []
+    stood = sorted(tuple(one["layer"]["cells"]["npc:%d" % n]) for n in (1, 2, 3))
+    assert stood == [(2, 1), (8, 1), (14, 1)] and not {tuple(b["cell"]) for b in one["layer"]["blocked"]} & set(stood)

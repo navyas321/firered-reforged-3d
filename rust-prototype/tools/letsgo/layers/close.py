@@ -275,7 +275,9 @@ def widen_one(case):
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
-    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | set(case.get("steps", ()))
+    steps = {tuple(c) for c in case.get("steps", ())}
+    # a doorstep takes no wall; one who goes with the beat may stand on it, as FireRed's guard before a door does
+    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | (steps if take or held_by_nothing else set())
     shut_for_good = case.get("fr_shut", lambda c: None)
     if held_by_nothing:
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
@@ -393,7 +395,8 @@ def widen_one(case):
         read = [[i for i, g in enumerate(members) if set(g) & reaching] for ident, reaching in case["things"].items() if ident.startswith(("sign:", "hidden:"))]
         both = [own for own in read if len(own) > 1]
         hangs = lambda held: all(any(all(_touches(w, sides[i]) for i in own) for w in set(gaps) - set(held)) for own in both)
-        fitting = [list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)]  # nearest first
+        doorsteps = {c for c in gaps if c in steps}  # a person's cell, never a wall's
+        fitting = [list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if doorsteps <= set(h) and keeps(h)]  # nearest first
         held = next((h for h in fitting if hangs(h)), fitting[0] if fitting else None)
         if held is None:
             return cannot
