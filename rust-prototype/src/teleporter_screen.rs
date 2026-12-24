@@ -143,7 +143,7 @@ pub(super) fn made_cottage() -> Built {
         let (lo, hi) = (spot(from, 0.23, 2.67), spot(to, 2.04, 3.91));
         Pod { lo, hi, front: Side::South, door: Some((lo, hi)), lamp: None }
     };
-    Built { pods: [pod(9.52, 10.94), pod(5.48, 6.90)], cable: Some((spot(5.50, 2.81, 2.67), spot(10.92, 3.04, 3.62), Side::South)) }
+    Built { pods: [pod(9.94, 10.94), pod(5.48, 6.48)], cable: Some((spot(5.50, 2.81, 2.67), spot(10.92, 3.04, 3.62), Side::South)) }
 }
 
 /// The pieces of the map `map` the lights go on, when the room is built: a machine for each of `machines`' lamps, matched by x, and
