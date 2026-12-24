@@ -7230,13 +7230,16 @@ pub(super) fn rebuild(
             continue;
         }
         let pkey = (cur_tag, n.local_id);
-        let spot = cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
+        // Where her layer says she stands off her cell's middle (a keeper behind a counter).
+        let [x, z] = s.world.laid.as_deref().map_or([0.; 2], |laid| laid.off(&m.id, n.local_id));
+        let stands = cell_position(n.at) + Vec3::new(x, 0., z);
+        let spot = stands + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
         // (a model that stood as a neighbour's person until now, or was made ahead: it is this person now)
         let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
         if let Some(entity) = standing {
             claimed.push(entity);
             carry_person(&mut c, &mut roles, entity, n.local_id, spot);
-            character(&mut c, &a, cell_position(n.at), false, n.local_id, Some(entity));
+            character(&mut c, &a, stands, false, n.local_id, Some(entity));
             continue;
         }
         sp.people_made += 1;
@@ -7245,7 +7248,7 @@ pub(super) fn rebuild(
             c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
-        character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
+        character(&mut c, &a, stands, false, n.local_id, model);
     }
     // The models carried over that nobody stands for any more (a person who is gone, or hidden by its flag) go.
     for (_, e) in &kept_people {

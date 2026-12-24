@@ -13731,6 +13731,8 @@ mod gym_leader_text_tests {
 
 #[cfg(test)]
 mod tower_tests;
+#[cfg(test)]
+mod scene_proof;
 
 #[cfg(test)]
 mod flute_tests;

@@ -47,7 +47,8 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
-    assert ([2.0, 0.0, 1], 0, [1.0, 1, 1]) in cliffs      # one length under the four rock cells, facing the floor
+    assert ([2.0, -0.2, 1], 0, [1.0, 1.195, 1]) in cliffs      # one length under the four rock cells, facing the floor: its flat foot sunk under
+    # the floor and the water (it lay over the sea as saw teeth), its top a hair under the ground's (its own flat soil there fought the grass)
     lid = [corners for p in pieces if p['at'] == [0, 0, 0] for _, corners in make_zone.made_triangles((tmp_path / p['model']).read_bytes())
            if all(abs(c[1] - 1.0) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
     assert lid and {(min(c[0] for c in t), max(c[0] for c in t)) for t in lid} == {(0, 1), (1, 2), (2, 3), (3, 4)}
@@ -233,3 +234,20 @@ def test_no_point_of_a_cut_lies_outside_its_length_and_height():
     points = [at_cells(model)(0, struct.unpack_from('<3f', out['data'], v * 24)) for v in used]
     assert points and all(mid - 1 - 1e-4 <= x <= mid + 1 + 1e-4 and level - 1e-4 <= y <= level + 3 + 1e-4 for x, y, _ in points)
     assert abs(max(x for x, _, _ in points) - min(x for x, _, _ in points) - 2) < 1e-4, 'the whole length is covered'
+
+
+def test_a_bush_is_taken_whole_not_cut_at_the_cell_s_bounds():
+    """A hedge of round bushes cut a cell long was two half shells, open where the cut went: the whole bush is one run of faces that share
+    corners, with the leaf cards that stick about it."""
+    def quad(x, z, wide):
+        a, b, c, d = (x, 0, z), (x + wide, 0, z), (x + wide, 1, z), (x, 1, z)
+        return [a, b, c, a, c, d]
+    corners = quad(2.6, 5, 0.4) + quad(3.0, 5, 0.4) + quad(3.1, 5, 0.1) + quad(7, 5, 0.3)      # one bush of two, its card, another's scrap
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    data = b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in corners)
+    mesh = dict(polys=[dict(material=0, faces=list(range(len(corners))))], attrs=attrs, data=data)
+    model = dict(materials=[dict(name='tree05_01', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+    cut, (mx, low, mz) = made_edges.clump(model, at_cells(model), 'tree05')
+    kept = [i for m in cut['meshes'] for p in m['polys'] for i in p['faces']]
+    assert sorted(kept) == list(range(18)) and (round(mx, 2), low, round(mz, 2)) == (3.0, 0, 5.0) and cut['height'] == 1
+    assert made_edges.clump(model, at_cells(model), 'nothing') is None

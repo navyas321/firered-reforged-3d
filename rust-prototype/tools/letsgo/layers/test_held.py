@@ -370,3 +370,25 @@ def test_who_goes_only_with_a_later_beat_still_stands_when_a_gate_is_judged():
     zones = {"z": zone("z", [".....", ".....", "....."])}
     layers = [{"zone": "z", "firered": "a", "trees": [[3, 1]], "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [3, 0], "npc:3": [4, 0]}}]
     assert held.leaks(maps, zones, layers, {}).get(("a", "cut")) is None
+
+
+def test_a_gate_from_before_surf_is_not_hidden_by_the_water_way_round_it():
+    """Routes 12 and 16: a Snorlax in open ground is walked round though water, surfed later, also leads past it."""
+    rows = [".....", "~~~~~"]
+    maps = {"a": place("a", rows, npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_SNORLAX"), thing(2, 4, 0)],
+                       warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", [".....", ".....", "~~~~~"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {("a", "flute"): ["warp:0,0 reaches npc:2"]}
+
+
+def test_a_house_s_way_out_takes_no_wall():
+    """Route 16's HM house lets one out a cell aside of its door: a tree stood there put the player inside it."""
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", [".....", "....."]), "h": zone("h", ["."])}
+    zones["z"]["kind"] = "route"
+    zones["h"]["doors"] = [{"id": "out", "cells": [[0, 0]], "to": "z", "arrive": [3, 1]}]
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}]
+    cases = []
+    held.leaks(maps, zones, layers, {}, cases)
+    assert (3, 1) in cases[0]["steps"]

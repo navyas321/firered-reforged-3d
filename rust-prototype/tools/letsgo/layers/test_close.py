@@ -490,3 +490,51 @@ def test_what_firered_keeps_behind_smash_rocks_gets_a_spare_rock_before_it_and_r
     ring = {(2, 1), (4, 1), (3, 0), (3, 2)}
     assert rock in ring and ring - {rock} == shut and one["layer"]["cells"]["npc:2"] == [3, 1]
     assert not close._flood(floor(".......", ".......", ".......") - shut - {rock}, {(0, 0)}) & {(3, 1)}
+
+
+def test_a_sign_firered_reads_from_both_sides_of_a_gate_hangs_where_both_sides_read_it():
+    """Route 12: the sign beside the Snorlax is read from north and south; the walls round him must not leave it to one side."""
+    ways = {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}
+    one = case("flute", ROOM, {"cells": {"npc:1": [3, 1], "sign:1,0": [1, 0]}}, ways, {"sign:1,0": list(ways)}, people=["npc:1"])
+    assert close.widen([one]) == []
+    shut = close._shut(one, one["layer"]) | {tuple(one["layer"]["cells"]["npc:1"])}
+    sides = [close._flood(ROOM - shut, {at}) for at in ways.values()]
+    assert not sides[0] & sides[1]
+    assert all(close._touches(tuple(one["layer"]["cells"]["sign:1,0"]), side) for side in sides)
+
+
+def test_a_sign_one_side_cannot_read_while_the_gate_stands_is_no_reason_to_leave_it_open():
+    """Route 12's way is one Snorlax wide: the sign beside him is read from one side until he is woken."""
+    ways = {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}
+    one = case("flute", floor("......."), {"cells": {"npc:1": [3, 0], "sign:1,0": [1, 0]}}, ways, {"sign:1,0": list(ways)}, people=["npc:1"])
+    assert close.widen([one]) == []
+    shut = {tuple(one["layer"]["cells"]["npc:1"])}
+    sides = [close._flood(floor(".......") - shut, {at}) for at in ways.values()]
+    assert not sides[0] & sides[1] and any(close._touches(tuple(one["layer"]["cells"]["sign:1,0"]), side) for side in sides)
+
+
+def test_a_gate_house_s_two_corridors_stay_two_though_the_way_through_one_is_checked():
+    """Route 16: FireRed walls the upper corridor from the lower; Let's Go's one hall joins them, round the Snorlax on the road."""
+    room = floor("......", "......", "......")
+    ways = {"warp:0,0": (0, 0), "warp:5,0": (5, 0), "warp:0,2": (0, 2), "warp:5,2": (5, 2)}
+    connected = {"warp:0,0": {"warp:0,0", "warp:5,0"}, "warp:5,0": {"warp:0,0", "warp:5,0"}, "warp:0,2": {"warp:0,2"}, "warp:5,2": {"warp:5,2"}}
+    upper, lower = ["warp:0,0", "warp:5,0"], ["warp:0,2", "warp:5,2"]
+    never = {(a, b) for a in upper for b in lower} | {(b, a) for a in upper for b in lower}
+    one = case("bike", room, {"cells": {}, "triggers": [{"events": ["trigger:3,2"], "cells": [[3, 2]]}]}, ways, {}, connected, never=never, lines={"trigger:3,2"}, place="route16_gate_1f")
+    one["layer"]["cells"]["trigger:3,2"] = [3, 2]
+    close.widen([one])
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]}
+    walked = close._flood(room - shut, {(0, 0)})
+    assert (5, 0) in walked and (0, 2) not in walked and (5, 2) not in walked
+
+
+def test_a_ledge_hopped_one_way_does_not_open_the_way_back():
+    """Cerulean: FireRed walks from the south to the north by the house and never back; the plan hopped down a ledge."""
+    room = {(x, z) for x in (0, 1, 2) for z in (0, 2)}
+    pads = [((0, 0), (0, 2)), ((1, 2), (1, 0))]  # the ledge down, the house's way up
+    one = case("cut", room, {"trees": [[9, 9]], "cells": {}}, {"warp:2,0": (2, 0), "warp:2,2": (2, 2)}, {},
+               connected={"warp:2,0": {"warp:2,0"}, "warp:2,2": {"warp:2,2", "warp:2,0"}}, pads=pads, ledges={(0, 1)})
+    assert close.widen([one]) == []
+    left = room - {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert not close._walk(left, {(2, 0)}, {(2, 2)}, (), pads), "down the ledge is shut"
+    assert close._walk(left, {(2, 2)}, {(2, 0)}, (), pads), "the way FireRed has stays"

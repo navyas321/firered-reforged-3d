@@ -983,6 +983,57 @@ pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
         .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
 }
 
+/// What a healing machine's piece says of the heal (FORM.md `heal`), in the game's places: where the piece stands, the balls' places on the
+/// machine, the places of the team's cards before the screen, and the screen's clip as its file's text (scene_anim.rs reads it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heal {
+    pub at: [f32; 3],
+    pub balls: Vec<[f32; 3]>,
+    pub cards: Vec<[f32; 3]>,
+    pub screen: Option<String>,
+}
+
+pub fn heals(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Heal>, String> {
+    #[derive(Deserialize)]
+    struct Said {
+        #[serde(default)]
+        balls: Vec<[f32; 3]>,
+        #[serde(default)]
+        cards: Vec<[f32; 3]>,
+        #[serde(default)]
+        screen: Option<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        at: [f32; 3],
+        #[serde(default)]
+        turn: f32,
+        #[serde(default = "whole")]
+        scale: [f32; 3],
+        #[serde(default)]
+        heal: Option<Said>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Row>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let listed: Listed = parsed(&list)?;
+    Ok(listed.pieces.into_iter().filter_map(|row| {
+        let said = row.heal?;
+        let at = [row.at[0] + offset.0 as f32, row.at[1], row.at[2] + offset.1 as f32];
+        let (sin, cos) = row.turn.to_radians().sin_cos();
+        let stood = |p: &[f32; 3]| {
+            let (x, y, z) = (p[0] * row.scale[0], p[1] * row.scale[1], p[2] * row.scale[2]);
+            placed([at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos])
+        };
+        Some(Heal { at: placed(at), balls: said.balls.iter().map(stood).collect(), cards: said.cards.iter().map(stood).collect(), screen: said.screen.map(|s| s.to_string()) })
+    }).collect())
+}
+
 /// The names of a GLB's motions, in the file's order.
 pub fn motions(file: &Path) -> Vec<String> {
     let json = || -> Option<serde_json::Value> {
@@ -1169,6 +1220,25 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    /// The healing machine's row says where its balls and cards stand, from the piece's own origin: they stand where the piece does.
+    #[test]
+    fn the_healing_machines_places_stand_with_its_piece() {
+        let dir = std::env::temp_dir().join(format!("fr3d-heals-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("c.json"), r#"{"pieces":[{"model":"pieces/pc.glb","at":[9.0,0,3.0],
+            "heal":{"balls":[[-0.46,0.73,0.62],[0.0,0.73,0.62]],"cards":[[-0.93,2.37,1.17]],"screen":{"frames":60,"fps":30,"materials":{}}}},
+            {"model":"pieces/pot.glb","at":[1,0,1]}]}"#).unwrap();
+        let heals = heals(&dir, "c", Cell(2, 0)).unwrap();
+        assert_eq!(heals.len(), 1);
+        let h = &heals[0];
+        assert_eq!(h.at, placed([11., 0., 3.]));
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+        assert!(near(h.balls[0], placed([10.54, 0.73, 3.62])) && near(h.balls[1], placed([11., 0.73, 3.62])), "{:?}", h.balls);
+        assert!(near(h.cards[0], placed([10.07, 2.37, 4.17])), "{:?}", h.cards);
+        assert!(h.screen.as_deref().is_some_and(|s| s.contains("\"frames\":60")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     /// Two quads of four points each, one a material, the second's node moved by `moved` ({} leaves it).

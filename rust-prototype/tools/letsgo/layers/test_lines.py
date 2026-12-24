@@ -218,3 +218,22 @@ def test_a_step_before_a_door_is_the_step_before_that_door():
     got = lines.lay(fr, zone([], walked=wall({2})), plan, walked, (0, 7), (0, 7))
     assert got[0]["cells"] == [(6, 0), (5, 1), (7, 1), (6, 2)], got
     assert plan.cells["sign:3,1"] == (6, 1), "the sign on the door stays on the door"
+
+
+def test_a_row_names_the_run_a_line_lies_on():
+    """Cerulean's rival comes down on the player: the line lies where there is a way behind each of its cells, not wherever parts most shortly."""
+    z = zone([], walked=wall({5, 6}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (1, 6), "trigger:3,3": (2, 6), "trigger:4,3": (3, 6)}, {}, [])
+    rows = [{"line": ["trigger:2,3", "trigger:3,3", "trigger:4,3"], "cells": [[5, 4], [6, 4]], "why": "made"}]
+    got = lines.lay(FR, z, plan, wall({2, 3, 4}), (0, 7), (0, 7), rows=rows)
+    assert got == [{"events": ["trigger:2,3", "trigger:3,3", "trigger:4,3"], "cells": [(5, 4), (6, 4)]}]
+    assert [plan.cells["trigger:%d,3" % x] for x in (2, 3, 4)] == [(5, 4), (5, 4), (6, 4)]
+
+
+def test_steps_that_touch_in_firered_and_part_nothing_lie_together():
+    """Silph 7F's two step triggers in front of the lift lay fifteen cells apart: the rival walked into a wall to the far one."""
+    fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [2, y], "type": "trigger"} for y in (3, 4)])
+    plan = anchors.Anchored({"npc:1": (1, 1), "trigger:2,3": (7, 7), "trigger:2,4": (1, 3)}, {}, [])
+    got = lines.lay(fr, zone([]), plan, room(), (0, 7), (0, 7))
+    assert got == [{"events": ["trigger:2,3", "trigger:2,4"], "cells": [(1, 2), (1, 3)]}], "beside the one by the man he walks to"
+    assert (plan.cells["trigger:2,3"], plan.cells["trigger:2,4"]) == ((1, 2), (1, 3))

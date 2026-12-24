@@ -209,6 +209,15 @@ pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture:
 /// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
 /// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight as seen (still: up).
 /// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
+/// What is said in the lens's own space (x right, y up, z ahead) put into the world as the camera stands.
+fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [([f32; 3], [f32; 4])], camera: &Transform) {
+    let way = |[x, y, z]: [f32; 3]| camera.rotation * Vec3::new(x, y, -z);
+    let place = |p: [f32; 3]| (camera.translation + way(p)).to_array();
+    *pos = place(*pos);
+    *along = along.map(|a| way(a).to_array());
+    strip.iter_mut().for_each(|point| point.0 = place(point.0));
+}
+
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
     let [wide, long] = s.size;
     let back = eye * Vec3::Z;
@@ -218,7 +227,7 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
         "stretched" => {
             let way = s.along.map_or(Vec3::Y, Vec3::from);
             let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
-            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back))
+            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
         }
         _ => eye * Quat::from_rotation_z(s.turn),
     };
@@ -386,7 +395,12 @@ pub(super) fn draw(
     }
 
     // The particles, on the entities of the frame before as far as they go.
-    let drawn = m.sprites(frame, anchor).into_iter().map(|s| (s, &m.files));
+    let drawn = m.sprites(frame, anchor).into_iter().map(|mut s| {
+        if s.lens {
+            through_lens(&mut s.pos, &mut s.along, &mut s.strip, &camera.0);
+        }
+        (s, &m.files)
+    });
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), ());
 }
 
@@ -417,6 +431,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
             Some(data) => {
                 let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+                // Before the lens a mesh turns with the camera.
+                let rotation = if s.lens { turned * rotation } else { rotation };
                 (
                     made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
                     Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
@@ -589,6 +605,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn what_stands_before_the_lens_goes_with_the_camera() {
+        // The camera looks along +x from (1, 2, 3): ahead of it is +x, its right is +z.
+        let camera = Transform::from_xyz(1., 2., 3.).looking_to(Vec3::X, Vec3::Y);
+        let (mut pos, mut along, mut strip) = ([0.1, 0.2, 0.5], Some([0., 0., 1.]), vec![([0., 0., 1.], [1.; 4])]);
+        through_lens(&mut pos, &mut along, &mut strip, &camera);
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+        assert!(near(pos, [1.5, 2.2, 3.1]), "{pos:?}");
+        assert!(near(along.expect("it flies"), [1., 0., 0.]), "{along:?}");
+        assert!(near(strip[0].0, [2., 2., 3.]), "{strip:?}");
+    }
 
     #[test]
     fn a_number_stands_at_the_models_own_point_of_its_name() {

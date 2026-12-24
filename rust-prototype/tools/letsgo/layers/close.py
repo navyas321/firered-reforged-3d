@@ -301,7 +301,13 @@ def widen_one(case):
                     return False
             return True
 
-        held = next((list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)), None)  # nearest first
+        # what is read from both sides wants a wall of the gap that both sides stand beside: the holders take other cells of it
+        sides = [_flood(full - set(gaps), mine, pads) for mine in cells]
+        read = [[i for i, g in enumerate(members) if set(g) & reaching] for ident, reaching in case["things"].items() if ident.startswith(("sign:", "hidden:"))]
+        both = [own for own in read if len(own) > 1]
+        hangs = lambda held: all(any(all(_touches(w, sides[i]) for i in own) for w in set(gaps) - set(held)) for own in both)
+        fitting = [list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)]  # nearest first
+        held = next((h for h in fitting if hangs(h)), fitting[0] if fitting else None)
         if held is None:
             return cannot
         gaps = held + [c for c in gaps if c not in held]
@@ -336,6 +342,14 @@ def widen_one(case):
         at = tuple(layer["cells"][ident])
         own = [i for i, g in enumerate(members) if set(g) & reaching]
         region = set().union(*(regions[i] for i in own)) if own else pocket
+        if ident.startswith(("sign:", "hidden:")) and len(own) > 1 and not all(_touches(at, regions[i]) for i in own):
+            # read from both sides in FireRed (the sign beside Route 12's Snorlax): it hangs on a shut cell both sides stand beside
+            walls = case["walls"] | {tuple(b["cell"]) for b in layer.get("blocked", [])}
+            both = [c for c in walls - {tuple(v) for v in layer["cells"].values()} if all(_touches(c, regions[i]) for i in own)]
+            if both:
+                layer["cells"][ident] = list(min(both, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0])))
+                taken.add(tuple(layer["cells"][ident]))
+                continue
         elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
         if _touches(at, region) and not _touches(at, elsewhere) and at not in more:
             continue
@@ -437,10 +451,74 @@ def prune(case, added):
         layer["gates"] = [g for g in layer["gates"] if g["cells"]]
 
 
+def _house_walls(case):
+    """A gate house's ways FireRed walls apart (Route 16's two corridors) stay apart, whatever its gate does: the fewest cells that part
+    them are shut for good, where nothing FireRed reaches is lost by it. -> the case without those cells."""
+    place, never, layer, pads = case["place"], case.get("never", ()), case["layer"], case.get("pads", ())
+    if not never or not ("_gate" in place or "_entrance" in place):
+        return case
+    groups = [{way} for way in sorted(case["ways"])]
+    for way in sorted(case["ways"]):
+        linked = {way} | {b for b in case["ways"] if (way, b) not in never and (b, way) not in never}
+        joined = [g for g in groups if g & linked]
+        groups = [g for g in groups if not g & linked] + [set().union(*joined)]
+    if len(groups) < 2:
+        return case
+    open_floor = case["floor"] - {tuple(layer["cells"][i]) for i in case["people"]}
+    stood = {w: set().union(set(), *(({c} & open_floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & open_floor) for c in case["ways"][w])) for w in case["ways"]}
+    at = [set().union(set(), *(stood[w] for w in g)) for g in groups]
+    ends = list(at)
+    for i, g in enumerate(groups):  # each side keeps its own walk: the cut runs between the sides, not round one side's doors
+        others = set().union(set(), *(a for j, a in enumerate(ends) if j != i))
+        for a, b in itertools.permutations(sorted(g), 2):
+            if b in case["connected"].get(a, ()):
+                at[i] = at[i] | _walk(open_floor, stood[a], stood[b], others, pads)
+    stay = {tuple(c) for c in layer["cells"].values()}
+    stands = case.get("fr_shut", lambda cell: None)
+    shut = set()
+    for i, mine in enumerate(at):
+        others = set().union(set(), *(a for j, a in enumerate(at) if j != i))
+        got = cut(open_floor - shut, mine, others, {c: 1 if stands(c) else 1000 for c in open_floor - shut - stay - mine - others}, pads)
+        shut |= got or set()
+    after = dict(case, floor=case["floor"] - shut)
+    if not shut or _lost(after, layer) - _lost(case, layer):
+        return case
+    layer.setdefault("blocked", []).extend({"cell": list(c), "what": stands(c) or "wall"} for c in sorted(shut))
+    return after
+
+
+def _one_way(case):
+    """A way FireRed never walks is not opened by a ledge: where the plan hops down one from a way to another FireRed does not reach from
+    it, the ledge's landing is shut, whatever else joins the two the other way round. Nothing FireRed walks to is lost. -> the case without it."""
+    layer, ways, pads, connected = case["layer"], case["ways"], case.get("pads", ()), case["connected"]
+    ledges = case.get("ledges", set())
+    floor = set(case["floor"])
+    stood = lambda w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w]))
+    stay = {tuple(c) for c in layer["cells"].values()}
+    pairs = list(itertools.permutations(sorted(ways), 2))
+    for a, b in ((a, b) for a, b in pairs if b not in connected.get(a, ())):
+        while True:
+            path = _walk(floor, stood(a), stood(b), (), pads)
+            doors = set().union(set(), *(stood(w) for w in ways))
+            mine = {(x, z) for x, z in path}
+            landings = sorted(y for x, y in pads if x in mine and y in mine and ((x[0] + y[0]) // 2, (x[1] + y[1]) // 2) in ledges and y not in stay | doors)
+            walked = [(p, q) for p, q in pairs if q in connected.get(p, ()) and _walk(floor, stood(p), stood(q), (), pads)]
+            for y in landings:
+                floor.discard(y)
+                if all(_walk(floor, stood(p), stood(q), (), pads) for p, q in walked):
+                    layer.setdefault("blocked", []).append({"cell": list(y), "what": "wall"})
+                    break
+                floor.add(y)
+            else:
+                break
+    return dict(case, floor=floor)
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
     for case in cases:
+        case = _one_way(_house_walls(case))
         before = copy.deepcopy(case["layer"])
         was = {tuple(before["cells"][i]) for i in case["people"]}
         had = _lost(case, before, was)
@@ -452,6 +530,9 @@ def widen(cases):
                 case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
             orphaned = _orphans(case, before, case["layer"], was)
             lost = _lost(case, case["layer"], was) - had
+            # a sign is no way: one side reads it once the gate is open (_orphans holds it to that), while another side reads it now
+            read = {i for i, ways in case["things"].items() if (_holders(case) or (0, 0))[1] is None and i.startswith("sign:") and len({w for w in ways if (w, i) not in lost}) > 0}
+            lost = {(w, i) for w, i in lost if i not in read}
             if not orphaned and not lost and (not first or case["layer"] != before):
                 if case.get("gate") == case["kind"]:
                     old = {tuple(c) for g in before.get("gates", []) for c in g["cells"]}

@@ -116,3 +116,7 @@ def test_the_land_line_names_a_zone_fire_red_does_not_use_apart_and_does_not_cou
     said = []
     bare.report(str(world), said.append)
     assert said[-1] == "world: land walked or not with no land drawn under it: 1 in all (town 1); and in zones no place of FireRed's holds: 1 (pen)"
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (set(), set()))      # nothing is made of the pen: no walked cell of it counts
+    said.clear()
+    bare.report(str(world), said.append)
+    assert said[-2] == 'world: walked cells with nothing drawn under them: 1 in all (town 1)'
