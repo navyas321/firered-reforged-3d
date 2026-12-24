@@ -73,7 +73,7 @@ A reader passes over keys and kinds it does not know.
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
-| `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading, off until seen) |
+| `model_speed` | handle, `speed` | the model's own motion plays this many times as fast (a reading) |
 | `model_mode` | handle, `mode`, `on` | how a model is drawn (a reading, off until seen; the player does nothing for it) |
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |

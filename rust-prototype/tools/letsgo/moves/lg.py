@@ -47,7 +47,8 @@ READINGS = {
     0x69: lambda words, handle: dict(do='model_speed', handle=handle, speed=_num(words[0])),
     0x1b: lambda words, handle: dict(do='visible_others', visible=words[0]),
 }
-CONFIRMED = ()
+# 0x69 is read (the owner's reel wants IRON TAIL from Let's Go's files; the game plays `model_speed`).
+CONFIRMED = (0x69,)
 
 
 def step(record):
