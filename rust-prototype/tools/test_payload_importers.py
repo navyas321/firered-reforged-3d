@@ -21,7 +21,6 @@ def staged_layout():
     return {
         # as they stand under the staged folder: the move modules keep their own folder (moves/)
         'letsgo': {make_payload.staged_name(f) for f in make_payload.letsgo_files()},
-        'letsgo_released': {f.name for f in make_payload.letsgo_released_files()},
         '': set(make_payload.TOP_IMPORTERS),
     }
 
@@ -29,7 +28,7 @@ def staged_layout():
 def project_modules():
     """Every module the project's tools hold, by folder: what an import of the project's own could resolve to."""
     out = {}
-    for folder in ('', 'letsgo', 'letsgo_released'):
+    for folder in ('', 'letsgo'):
         d = PROTO / 'tools' / folder
         out[folder] = {p.stem for p in d.glob('*.py')}
     return out
@@ -59,9 +58,9 @@ def test_every_staged_importer_finds_what_it_imports_and_runs():
             lost = sorted(m + '.py' for m in imports if m + '.py' not in names)
             assert not lost, f'{folder or "tools"}/{name} imports {lost}, which Setup does not stage'
             for m in mentions:
-                if m == 'letsgo_released':
-                    assert layout['letsgo_released'], f'{name} runs the released importer, which Setup does not stage'
-                elif m.endswith('.py') and m not in DEVELOPER_ONLY:
+                # (tools/letsgo_released is run by the field importer's own stage, which Setup no longer has: the file travels only
+                # because the rooms stage imports it)
+                if m.endswith('.py') and m not in DEVELOPER_ONLY:
                     # a script of the project's own tools that it names must travel (a name that is no project file is no target)
                     homes = [f for f in layout if (PROTO / 'tools' / f / m).is_file()]
                     assert all(m in layout[f] for f in homes), f'{folder}/{name} names {m}, which Setup does not stage'
