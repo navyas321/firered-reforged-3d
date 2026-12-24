@@ -607,6 +607,8 @@ pub struct Sounds {
     fanfare_left: u32,
     /// Sixtieths of a second a one-shot effect still has to sound (what `waitse` waits for: IsSEPlaying).
     effect_left: u32,
+    /// FireRed's effects are not heard while this is set (the replayed cell separator has Let's Go's own).
+    hushed: bool,
     fanfare_song: u16,
     fanfare_started: u64,
     /// Every fanfare wait that has ended, in order.
@@ -641,6 +643,7 @@ impl Sounds {
             frames60: 0,
             fanfare_left: 0,
             effect_left: 0,
+            hushed: false,
             fanfare_song: 0,
             fanfare_started: 0,
             waits: Vec::new(),
@@ -704,6 +707,9 @@ impl Sounds {
         if self.pans.len() < LOG_CAP {
             self.pans.push((number, pan));
         }
+        if self.hushed {
+            return;
+        }
         if let Some(clip) = self.bank.effect(number) {
             if clip.repeat.is_none() && clip.rate > 0 {
                 let frames = (clip.frames() as u64 * u64::from(FRAMES_PER_SECOND)).div_ceil(u64::from(clip.rate)) as u32;
@@ -765,6 +771,11 @@ impl Sounds {
             self.note(Request::Stop(n));
             self.mixer.stop_key(u32::from(n));
         }
+    }
+    /// Hushes FireRed's effects (music, fanfares and `wave`'s own files stay): one asked for meanwhile is noted and not played,
+    /// so a script's `waitse` goes straight on.
+    pub fn hush_effects(&mut self, on: bool) {
+        self.hushed = on;
     }
     /// An effect by FireRed's name (`SE_SELECT`); a name FireRed does not have is ignored (a test finds those).
     pub fn effect(&mut self, name: &str) {
@@ -1259,6 +1270,21 @@ mod tests {
         s.wave("nowhere.wav");
         assert_eq!(s.requests(), [Request::Wave(path), Request::Wave("nowhere.wav".into())]);
         assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hushed_effect_is_noted_and_not_heard_while_a_wave_of_ones_own_is() {
+        let pin = song_number("SE_PIN").unwrap();
+        let (mut s, dir) = sounds_with(&[(&format!("se-{pin}.wav"), vec![1000; 800], 8000), ("own.wav", vec![1000; 800], 8000)]);
+        s.hush_effects(true);
+        s.effect("SE_PIN");
+        assert!(s.mixer().active_of(Kind::Effect) == 0 && !s.effect_waiting() && s.requests() == [Request::Effect(pin)]);
+        s.wave(&dir.join("own.wav").to_string_lossy());
+        assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        s.hush_effects(false);
+        s.effect("SE_PIN");
+        assert_eq!(s.mixer().active_of(Kind::Effect), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 
