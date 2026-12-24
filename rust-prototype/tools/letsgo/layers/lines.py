@@ -62,10 +62,10 @@ def _runs(walked):
     return sorted(out, key=lambda r: (len(r), min(r)))
 
 
-def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges):
+def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges, hand=()):
     """A cut tree or a boulder shuts what it shut in FireRed: the same anchored things apart with it, joined without it. Where
     Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so."""
-    for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells):
+    for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells and e["id"] not in hand):      # a row's blocker stays
         parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
         there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
         here = plan.cells[block["id"]]
@@ -132,7 +132,7 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     found = anchors.events(place)
     silent = checks.mute(place)
     others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS and e["id"] not in silent]
-    _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)
+    _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges, {r.get("event") for r in rows if "cell" in r})
     ways = _ways([s for s in zone["spots"] if s["kind"] == "trigger"])
     out = []
     walk = anchors.distances(fr_walked, tuple(fr_entrance), fr_ledges)
