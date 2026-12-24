@@ -597,7 +597,7 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
         mark = os.path.join(root, 'released.done')
         all_.run_together(stages, {s: [] for s in stages}, runner, mark)
         position = {event: i for i, event in enumerate(log)}
-        for later, earlier in (('import_letsgo_trainers.py', 'import_letsgo_kit.py'), ('import_letsgo_pokemon.py', 'import_letsgo_trainers.py')):
+        for later, earlier in (('import_letsgo_trainers.py', 'import_letsgo_kit.py'),):
             assert position[('begin', later)] > position[('end', earlier)], f'{later} needs {earlier} made'
         assert position[('begin', 'import_letsgo_kit.py')] > position[('end', 'import_letsgo_field.py')], 'with no mark the kit waits for the whole scenery stage'
         assert position[('end', 'import_letsgo_rooms.py')] < position[('end', 'import_letsgo_field.py')], 'a stage that needs nothing runs beside the scenery'
@@ -626,7 +626,8 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
             assert e.returncode == 2
         else:
             raise AssertionError('a failed stage must stop the run')
-        assert ('begin', 'import_letsgo_trainers.py') not in log and ('begin', 'import_letsgo_pokemon.py') not in log
+        # the Pokemon are made beside the people since they no longer wait for them: they have begun, and the failure ends them like any running stage
+        assert ('begin', 'import_letsgo_trainers.py') not in log
 
 
 # ---- FireRed's battle pictures ----
