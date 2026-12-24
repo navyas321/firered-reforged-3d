@@ -930,7 +930,8 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         let cell = Cell(place.cell[0], place.cell[1]);
         let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell_before(map, cell, Cell(place.facing[0], place.facing[1])));
         // (a talk's recipe may name the thing talked to: `beside` stands the player next to it)
-        if !map.terrain_walkable(cell) && !recipe.about.contains(" (press A)") {
+        // (and an arrival stands in its doorway)
+        if !map.terrain_walkable(cell) && !recipe.about.contains(" (press A)") && !map.warps.iter().any(|w| w.at == cell) {
             return Err(format!("{} {cell:?} is not a cell to stand on", place.map));
         }
         game.map = place.map.clone();
@@ -1051,7 +1052,8 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
     beside(&recipe.about, &mut session, &mut made, world);
-    if recipe.place.is_some() && !world.map(&made.map).terrain_walkable(made.position) && !beside_the_thing(&mut made, world) {
+    let doorway = world.map(&made.map).warps.iter().any(|w| w.at == made.position);
+    if recipe.place.is_some() && !doorway && !world.map(&made.map).terrain_walkable(made.position) && !beside_the_thing(&mut made, world) {
         return Err(format!("{} {:?} is not a cell to stand on", made.map, made.position));
     }
     if recipe.wild.as_ref().is_some_and(|w| w.surfing) {

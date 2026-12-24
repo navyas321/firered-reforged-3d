@@ -181,7 +181,8 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
         Err(e) => return Err(End::NotJudged(format!("the state does not load: {e}"))),
     };
     let Some(map) = on.world.maps.iter().find(|m| m.id == game.map) else { return Err(End::NotJudged(format!("no map {}", game.map))) };
-    if game.surf.is_none() && !map.terrain_walkable(game.position) {
+    // (an arrival stands in its doorway, which is no floor)
+    if game.surf.is_none() && !map.terrain_walkable(game.position) && !map.warps.iter().any(|w| w.at == game.position) {
         return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
     }
     // The rig's own app with the scene's world, game and state in it.
@@ -210,7 +211,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     };
     let talk = about.contains(" (press A)");
     let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
-    let (facing, at) = {
+    let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
         (game.facing, game.map.clone())
     };
@@ -234,6 +235,27 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     if talk {
         go_to_the_person(&mut app, about);
     }
+    // A walk starts as the game's own `--scene` makes it: stood before the nearest trigger of its line, facing into it.
+    if quiet(&app) && line {
+        let turned = {
+            let sim = app.world().resource::<Simulation>();
+            let (game, map) = (&sim.game, sim.world.map(&at));
+            let state = &app.world().resource::<Session>().state;
+            app.world().resource::<Field>().line_map(&at).and_then(|m| m.line_step(game.position, game.facing, game.elevation, state, &|c| map.terrain_walkable(c)).ok().flatten())
+        };
+        if let Some((stand, way)) = turned {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let elevation = sim.world.map(&at).elevation(stand);
+            (sim.game.position, sim.game.facing, sim.game.elevation) = (stand, way, elevation);
+            let free = firered_native_prototype::free::Controller::new(&sim.game);
+            sim.free = free;
+            facing = way;
+        }
+    }
+    let stood_at = {
+        let game = &app.world().resource::<Simulation>().game;
+        (game.map.clone(), game.position, game.facing)
+    };
     if quiet(&app) && (talk || line) {
         // A step box whose script says nothing is over within its frame: the step onto it is its start.
         let (from, boxed) = {
@@ -266,7 +288,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
             for &(id, at) in &here {
-                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() {
+                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
                     let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
                     let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
                     stepped = bad_step(id, at, floor, &others);
@@ -304,7 +326,12 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         if n > 8 && quiet(&app) && !battle_on(&app) {
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
             if !started {
-                return End::Failed("nothing started".into());
+                let (map, from, way) = &stood_at;
+                let ahead = from.offset(*way);
+                let there = sim.world.map(map);
+                let person = field.actors.actors.iter().find(|a| a.present && a.at == ahead).map_or("nobody", |a| a.object.script.as_str());
+                return End::Failed(format!("nothing started ({map} {},{} facing {},{}; ahead {}, {person}; ended {},{})", from.0, from.1, way.0, way.1,
+                    if there.terrain_walkable(ahead) { "floor" } else { "no floor" }, sim.game.position.0, sim.game.position.1));
             }
             let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
@@ -344,8 +371,7 @@ fn go_to_the_person(app: &mut App, about: &str) {
 
 /// Whether a person's steps are held against the floor and the others on this world.
 fn steps_are_judged(world: &World) -> bool {
-    let _ = world;
-    true
+    world.laid.is_some()
 }
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
