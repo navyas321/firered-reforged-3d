@@ -151,13 +151,15 @@ def looks(f, way, tilt):
 
 
 def boxed(points, planes):
-    """The triangle `points` cut to the half spaces `planes` [(axis, value, keep what is over it)]: a list of (the corners' weights, the points)."""
+    """The triangle `points` cut to the half spaces `planes` [(axis or a plane's normal, value, keep what is over it)]: a list of (the corners'
+    weights, the points)."""
     shape = [((1.0, 0.0, 0.0), points[0]), ((0.0, 1.0, 0.0), points[1]), ((0.0, 0.0, 1.0), points[2])]
     for axis, value, over in planes:
         out = []
+        at = (lambda p: p[axis]) if isinstance(axis, int) else (lambda p: sum(a * b for a, b in zip(axis, p)))
         for n, (w, p) in enumerate(shape):
             w2, q = shape[(n + 1) % len(shape)]
-            here, there = (p[axis] - value) * (1 if over else -1), (q[axis] - value) * (1 if over else -1)
+            here, there = (at(p) - value) * (1 if over else -1), (at(q) - value) * (1 if over else -1)
             if here >= -1e-9:
                 out.append((w, p))
             if (here > 1e-9 and there < -1e-9) or (here < -1e-9 and there > 1e-9):
@@ -204,7 +206,7 @@ def complete(shapes, along, first, length, level, top):
     return True
 
 
-def box_cut(model, faces, line, x0, length, z_at, high, upright):
+def box_cut(model, faces, line, x0, length, z_at, high, upright, ends=(False, False)):
     """(the cut, (middle x, its level, the z of its crest line, or of a standing wall's own)) of the course of `length` cells from x0 among the
     band `faces`, `high` cells: only what looks out, cut on all sides; None where it is not a whole course."""
     tilt = WALL_TILT if upright else TILT
@@ -230,12 +232,28 @@ def box_cut(model, faces, line, x0, length, z_at, high, upright):
     pieces = [(f, boxed(f[6], run + depth)) for f in mine]
     if not complete([tri for _, s in pieces for tri in fanned(s)], 0, x0, length, level, top):
         return None
+    if any(ends) and not upright:      # at an inside corner the two courses meet in a mitre: a lean longer there, cut on the diagonal
+        lean, foot = max(ahead) - stands, max(ahead)
+        west, east = x0 - (lean if ends[0] else 0), x0 + length + (lean if ends[1] else 0)
+        wide = [(0, west, True), (0, east, False)] + run[2:] + depth
+        if ends[0]:
+            wide.append(((1.0, 0.0, -1.0), x0 - foot, True))
+        if ends[1]:
+            wide.append(((1.0, 0.0, 1.0), x0 + length + foot, False))
+        mine = [f for f in faces if abs(f[3][2] - z_at) <= REACH + 0.5 and looks(f, 'south', tilt)
+                and max(p[0] for p in f[6]) > west + 1e-6 and min(p[0] for p in f[6]) < east - 1e-6
+                and min(p[2] for p in f[6]) < z_at + REACH and max(p[2] for p in f[6]) > z_at - REACH]
+        pieces = [(f, boxed(f[6], wide)) for f in mine]
+        kept_ = [tri for _, s in pieces for tri in fanned(s)]
+        crests = [p[0] for s in kept_ for _, p in s if p[1] >= top - 0.05]
+        if not crests or (ends[0] and min(crests) > west + 0.02) or (ends[1] and max(crests) < east - 0.02):
+            return None      # the source does not go on that far
     cut = built(model, [(f, [w for w, _ in s]) for f, s in pieces if fanned(s)])
     cut['height'] = round(cut['height'] - level, 3)
     return cut, (x0 + length / 2, level, round(stands, 3))
 
 
-def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=None, upright=False):
+def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=None, upright=False, ends=(False, False)):
     """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
     fullest first: [(the model with only that length, cut at its ends, its `height` above its lowest y; (middle x, lowest y, line z) in cells)].
     A cliff is taken over its whole height; a room's wall (`foot` given) over `tall`. Fullest: a face in the most of its half cells,
@@ -264,8 +282,8 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
         if len(out) == count or any(l == line and v == level and abs(x0 - x) < length for l, v, x in taken):
             continue
         if high is not None:      # one course: a box of its own, or nothing here
-            near = [f for f in faces if max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6 and level - 0.25 <= f[3][1]]
-            found_ = box_cut(model, near, line, x0, length, z_at, high, upright)
+            near = [f for f in faces if max(p[0] for p in f[6]) > x0 - ends[0] + 1e-6 and min(p[0] for p in f[6]) < x0 + length + ends[1] - 1e-6 and level - 0.25 <= f[3][1]]
+            found_ = box_cut(model, near, line, x0, length, z_at, high, upright, ends)
             if found_:
                 taken.append((line, level, x0))
                 out.append(found_)
@@ -285,10 +303,10 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None, high=No
     return out
 
 
-def course(model, placed, name, length, count, high):
+def course(model, placed, name, length, count, high, ends=(False, False)):
     """straights() of one course of the cliff `name` and its `edge_` layer: a box from its level to `high` above it (box_cut), stood by the
     line of its top."""
-    return straights(model, placed, (name, 'edge_' + name), length, count, high=high)
+    return straights(model, placed, (name, 'edge_' + name), length, count, high=high, ends=ends)
 
 
 def upright(model, placed, name, length, count, high):

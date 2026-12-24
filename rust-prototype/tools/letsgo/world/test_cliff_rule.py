@@ -325,3 +325,25 @@ def test_a_rock_border_goes_on_rising_past_the_edge(monkeypatch):
     reach = make_zone.skirt.BORDER_REACH
     column = [seen[0]['heights'][reach + z][reach + 2] for z in range(3, 9)]      # south of the middle column, outwards
     assert column == [31 + 100, 31 + 150, 31 + 200, 31 + 200, 31 + 200, 31 + 200], column      # steps 3, 4, 5 and on
+
+
+def inside_cut(ends):
+    """The course of two cells of the made donor from x 0 (faces go on past it to x 6), its ends marked."""
+    return next(c for c in made_edges.course(made_donor(), placed, 'cliff03_com', 2, 3, 1.0, ends) if c[1][0] == 1.0 and c[1][1] == 1.0)
+
+
+def test_a_length_at_an_inside_corner_is_cut_on_the_diagonal():
+    cut, (mx, level, crest) = inside_cut((False, True))      # the east end stands at an inside corner
+    points = [p for _, p in kept(cut)]
+    assert (mx, level) == (1.0, 1.0) and abs(crest - 2.0) < 0.03
+    assert abs(max(p[0] for p in points if p[1] >= 1.99) - 2.5) < 0.03      # the crest runs a lean longer than the foot
+    assert max(p[0] for p in points if p[2] >= 2.49) <= 2.03
+    assert all(p[0] + p[2] <= 4.52 + 0.01 for p in points)      # on the plane through the foot corner (2, 2.5)
+
+
+def test_two_mitred_lengths_leave_no_wedge():
+    """One length's east end and another's west end, turned a quarter and stood at one foot corner, lie on the one diagonal plane."""
+    wide = made_donor(south=range(-2, 6))
+    cut_of = lambda ends: next(c for c in made_edges.course(wide, placed, 'cliff03_com', 2, 3, 1.0, ends) if c[1][0] == 1.0 and c[1][1] == 1.0)
+    for ends, x, way in (((False, True), 2.0, 1), ((True, False), 0.0, -1)):
+        assert abs(max(way * (p[0] - x) + (p[2] - 2.52) for _, p in kept(cut_of(ends)[0]))) <= 0.03, ends
