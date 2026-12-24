@@ -1,0 +1,7 @@
+{
+ "id": "rows-boulders-and-the-aide",
+ "areas": ["r023d0102", "t008r0201", "town003"],
+ "changes": "A boulder a row puts stays on its place, and Pewter's aide stands by his step past the gym guide",
+ "gains": "Victory Road's boulder shuts its way, and Pewter's aide stands where you meet him",
+ "at": "2.1.0"
+}
