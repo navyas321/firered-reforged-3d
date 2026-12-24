@@ -925,6 +925,10 @@ pub(super) fn update(
         }
     }
     let want = screen.active && enabled(&p, &stages);
+    if let Some(why) = screen.active.then(|| no_stage_reason(p.battle_3d, stages.files.len())).flatten() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| warn!("[battle] {why}"));
+    }
     if want && !state.spawned {
         // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
         let map = s.world.maps.iter().find(|m| m.id == s.game.map);
@@ -4001,8 +4005,8 @@ mod tests {
 }
 
 /// Why a battle that was to have the 3D stage is drawn on the flat panel instead, for the log.
-pub(super) fn no_stage_reason(_battle_3d: bool, _files: usize) -> Option<&'static str> {
-    None
+pub(super) fn no_stage_reason(battle_3d: bool, files: usize) -> Option<&'static str> {
+    (battle_3d && files == 0).then_some("no arena files under assets/letsgo/battle (Setup makes them): the battle is drawn on the flat panel")
 }
 
 #[cfg(test)]

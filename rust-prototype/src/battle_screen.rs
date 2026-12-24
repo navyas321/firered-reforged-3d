@@ -1715,8 +1715,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         display:Display::None,..default()
     },BackgroundColor(super::ui_tokens::BATTLE_GROUND)))
     .with_children(|panel| {
-        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));
-        panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
+        panel.spawn((Header,Text::new(panel_title(false)),TextFont{font_size:28.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));
+        panel.spawn((Subtitle,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
         panel.spawn((CardPart::Row,Node{width:percent(100),height:px(ROW_H),column_gap:px(24),..default()})).with_children(|row| {
             // Two halves, the player's and the foe's; each holds the left battler's card above the right battler's (FireRed stacks its
             // boxes so, battle_interface.c 737-754). A single battle shows the first card of each half alone, which fills it.
@@ -2798,11 +2798,7 @@ pub(super) fn draw(
         return;
     }
     for mut text in &mut headers {
-        text.0 = if screen.battle.is_wild {
-            "WILD POKÉMON BATTLE".into()
-        } else {
-            "FIRST RIVAL BATTLE".into()
-        };
+        text.0 = panel_title(screen.battle.is_wild).into();
     }
     for mut text in &mut subtitles {
         text.0 = if screen.battle.is_wild {
@@ -2817,7 +2813,7 @@ pub(super) fn draw(
                 "Wild battle. Throw a ball with [C], fight with [1-4], switch with [6], or flee with [5].".into()
             }
         } else {
-            "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
+            if ui { trainer_line(&moves, &n(Gb::RightTrigger2)) } else { trainer_line("1-4", "6") }
         };
     }
     // FireRed's battle boxes (D-51): name, level and status; your own Pokémon also shows its HP numbers,
@@ -5202,11 +5198,11 @@ mod tests {
 
 /// The flat panel's heading, and the line under it in a trainer's battle (`moves`, `switch`: what to press).
 pub(super) fn panel_title(is_wild: bool) -> &'static str {
-    if is_wild { "WILD POKÉMON BATTLE" } else { "FIRST RIVAL BATTLE" }
+    if is_wild { "WILD POKÉMON BATTLE" } else { "TRAINER BATTLE" }
 }
 
-pub(super) fn trainer_line(_moves: &str, _switch: &str) -> String {
-    "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
+pub(super) fn trainer_line(moves: &str, switch: &str) -> String {
+    format!("Trainer battle. Fight with [{moves}] or switch with [{switch}].")
 }
 
 #[cfg(test)]
