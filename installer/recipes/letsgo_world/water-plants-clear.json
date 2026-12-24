@@ -1,0 +1,12 @@
+{
+  "id": "water-plants-clear",
+  "areas": [
+    "road022",
+    "road024",
+    "road025",
+    "town004"
+  ],
+  "changes": "A water plant stands clear of the cells that are walked",
+  "gains": "No plants over Route 24's bridge or a bank's edge",
+  "at": "2.0.2"
+}

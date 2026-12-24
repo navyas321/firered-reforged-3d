@@ -42,6 +42,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
 - The S.S. Anne lies right against Vermilion's pier.
 - Berry Forest and Pattern Bush have their trees.
+- Water plants no longer hang over Route 24's bridge.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
