@@ -258,9 +258,9 @@ fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::Test
     }
     // (an egg waiting at the Day Care, check C04: the party's first two are left there and the egg's number drawn, as the game keeps it)
     if egg_waits(spec) {
-        let data = session.data.clone();
+        let data = &session.data;
         for _ in 0..2 {
-            if let Err(e) = firered_native_prototype::breeding::store(&data, &mut session.state, 0) {
+            if let Err(e) = firered_native_prototype::breeding::store(data, &mut session.state, 0) {
                 return Err(End::NotJudged(format!("the Day Care does not take them: {e}")));
             }
         }
