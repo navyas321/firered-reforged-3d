@@ -593,3 +593,24 @@ def test_nobody_is_laid_behind_a_made_tree():
     walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
     moved = anchors.off_lines(place, cells, walked, grid, [], (1, 2), trees=[(2, 2), (3, 2)])
     assert moved == ["npc:1"] and cells["npc:1"] == (1, 1) and cells["npc:2"] == (3, 1)
+
+
+def test_a_piece_whose_points_all_lie_far_off_holds_nothing_and_is_no_fault():
+    """The Power Plant's wall has stand points for its shelves and its cells reach over a ball on the floor: the log named it each run."""
+    ball = "OBJ_EVENT_GFX_ITEM_BALL"
+    fr = place(npcs=[npc(1, (40, 22), graphics=ball)])
+    wall = {"name": "base/base_wall", "cells": [[40, 22], [41, 22]], "at": [20.0, 0.5, 20.0], "points": [[5.86, 1.16, 4.36], [30.3, 0.4, 10.55]]}
+    faults = []
+    assert anchors.on_points(fr, {"npc:1": (40, 22)}, [wall], faults) == {} and faults == []
+
+
+def test_one_past_another_step_line_still_stands_by_his_own():
+    """Pewter: the aide's cell lies past the gym guide's line, and a step's cell counted as a wall left him on the near side of it."""
+    grid = ["#########"] + ["#.......#"] * 2 + ["#########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(7, (6, 1))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [6, 2]}, {"at": [3, 1]}]
+    cells = {"npc:7": (1, 2), "trigger:6,2": (6, 2), "trigger:3,1": (3, 1)}
+    run = [{"events": ["trigger:3,1"], "cells": [(3, 1), (3, 2)]}, {"events": ["trigger:6,2"], "cells": [(6, 2)]}]
+    anchors.by_boxes(fr, cells, walked, grid, [], (1, 1), (), scenes={(6, 2): {7}}, lines=run)
+    assert cells["npc:7"] == (6, 1), "one north of his step, past the other line"

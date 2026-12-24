@@ -1181,16 +1181,16 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::furniture_plan::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
-    let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
+    let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::furniture_plan::has_beside(p, kind, cell));
     let drawn = plan(graphics, room_has, |key| catalog.has(key));
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
         let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { firered_native_prototype::people_models::resting_scale(graphics, indoor, rest) };
-        let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
+        let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::furniture_plan::thing_lift(rest) + rest), size);
         c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
             return;
@@ -1409,139 +1409,6 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
     }
     let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
     (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
-}
-/// What the fill cells of `kind` are drawn with (spawn_fill): the kind's piece (its own, or that of the kind it is drawn with: a desk under a
-/// PC) and its size, and its counter's straight bar and its size. A counter the game leaves out (RC-19) has only its bar
-/// (`RoomLook::left_out_bars`, the gatehouse counters: the Route 12 gate's showed blocks). None: blocks of the wall's picture.
-type FillArt = (Option<(Handle<Scene>, Vec3)>, Option<(Handle<Scene>, Vec3)>);
-fn fill_art(look: &models::RoomLook, kind: &str) -> Option<FillArt> {
-    let art = look.pieces.get(kind);
-    let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
-    match (art, scene) {
-        (Some(art), Some(scene)) => {
-            let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
-            Some((Some((scene, art.size)), art.run.clone()))
-        }
-        _ => look.left_out_bars.get(kind).map(|bar| (None, Some(bar.clone()))),
-    }
-}
-/// store-counters (1F): the side a run of fill cells turns its counter to. A straight bar is made lying along its own x with both ends open (a slab cut from the counter's middle:
-/// room_cover.straight_run); stretched along a run it must lie LENGTHWISE, its x along the run, or its open ends are the run's long sides and the run shows its top and its two
-/// end caps and no front (Celadon's Department Store 1F: a bar near a square, 0.8 by 0.8, so the fit cost was the same for a turn either way and the room's side decided). A bar
-/// is therefore turned by the run's own axis (south or north for a run along x, east or west for one along z); a whole piece keeps the fit by cost. `toward`: how far a side
-/// faces the room's middle (the one that does is chosen on a tie).
-fn fill_run_side(w: f32, d: f32, fit: Vec3, bar: bool, toward: &dyn Fn(firered_native_prototype::rooms::Side) -> f32) -> firered_native_prototype::rooms::Side {
-    use firered_native_prototype::rooms::Side;
-    let cost = |s: Side| {
-        let (ww, dd) = if matches!(s, Side::South | Side::North) { (w, d) } else { (d, w) };
-        (ww / fit.x.max(0.01)).ln().abs() + (dd / fit.z.max(0.01)).ln().abs()
-    };
-    let mut sides = [Side::South, Side::East, Side::North, Side::West];
-    sides.sort_by(|p, q| {
-        let lengthwise = |s: Side| !bar || (matches!(s, Side::South | Side::North) == (w >= d));
-        lengthwise(*q).cmp(&lengthwise(*p)).then((cost(*p) - 0.01 * toward(*p).signum()).total_cmp(&(cost(*q) - 0.01 * toward(*q).signum())))
-    });
-    sides[0]
-}
-/// Family R: what a fill lays on a run of `ww` by `dd` (in the piece's own turn) with a piece of `size`: each copy's place from the run's middle and its scale.
-/// One bound, the import's (run_fit.py): every side of every copy is inside FILL_SCALE (0.5 to 1.5), so a run longer than the piece allows takes more copies
-/// side by side. A kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) runs the length of its run, its depth
-/// inside the bound. None: the piece is over twice the run and is not drawn (the cells take the made block). Height kept.
-pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.5);
-pub(crate) fn fill_copies(ww: f32, dd: f32, size: Vec3, bar: bool) -> Option<Vec<(Vec2, Vec3)>> {
-    let along = |run: f32, own: f32| {
-        let own = own.max(0.01);
-        let n = (run / (own * FILL_SCALE.1) - 1e-4).ceil().max(1.);
-        let scale = run / n / own;
-        (scale >= FILL_SCALE.0 - 1e-4).then_some((n as usize, run / n, scale))
-    };
-    let (nx, wx, sx) = if bar { (1, ww, ww / size.x.max(0.01)) } else { along(ww, size.x)? };
-    let (nz, wz, sz) = along(dd, size.z)?;
-    let at = |i: usize, part: f32, run: f32| (i as f32 + 0.5) * part - run / 2.;
-    Some((0..nx).flat_map(|i| (0..nz).map(move |j| (Vec2::new(at(i, wx, ww), at(j, wz, dd)), Vec3::new(sx, 1., sz)))).collect())
-}
-/// silph-7f-arrival-hidden: a fill piece stands in the camera's way as its kind's own piece does, so it takes the same cut: the box it is drawn in
-/// (`size` scaled, turned to `side`, at `at`), its height the model's.
-fn fill_cut(at: Vec3, side: firered_native_prototype::rooms::Side, size: Vec3, scale: Vec3) -> Option<CutPiece> {
-    cut_piece_of(at, side, size.x * scale.x, size.z * scale.z, size.y)
-}
-/// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
-fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
-    use firered_native_prototype::rooms::{Class, Rect, Side};
-    let mut kinds: Vec<&str> = look.fill.iter().map(|(_, _, k)| k.as_str()).collect();
-    kinds.sort();
-    kinds.dedup();
-    let floor_mid = {
-        let n = plan.floor.len().max(1) as f32;
-        (plan.floor.iter().map(|q| q.0 as f32).sum::<f32>() / n, plan.floor.iter().map(|q| q.1 as f32).sum::<f32>() / n)
-    };
-    for kind in kinds {
-        let cells: Vec<Cell> = look.fill.iter().filter(|(_, _, k)| k == kind).map(|(q, _, _)| *q).collect();
-        let Some((whole, bar)) = fill_art(look, kind) else {
-            for q in &cells {
-                let r = Rect::of_cell(*q);
-                walls.block(Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] }, 0.9, look.wall.1);
-            }
-            continue;
-        };
-        let fit = bar.as_ref().or(whole.as_ref()).map_or(Vec3::ONE, |(_, sz)| *sz);
-        // The side of the room's nearest piece of the kind (a single cell stands as it does).
-        let nearest = |q: Cell| plan.pieces.iter().filter(|p| p.kind == kind).min_by_key(|p| p.cells.iter().map(|o| (o.0 - q.0).abs() + (o.1 - q.1).abs()).min().unwrap_or(99)).map(|p| p.stairs.map_or(p.front, |(_, e)| e)).unwrap_or(Side::South);
-        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece)
-            && (bar.is_some() || whole.as_ref().is_some_and(|(_, size)| size.z.max(size.x) > 1.6 * size.z.min(size.x)));
-        // Runs: cells that touch along a line, in one row or column.
-        let mut left: Vec<Cell> = cells.clone();
-        left.sort_by_key(|q| (q.1, q.0));
-        let mut done: Vec<Cell> = Vec::new();
-        for start in left.clone() {
-            if done.contains(&start) {
-                continue;
-            }
-            let mut run = vec![start];
-            if counter {
-                for step in [Cell(1, 0), Cell(0, 1)] {
-                    let mut n = vec![start];
-                    let mut q = start.offset(step);
-                    while cells.contains(&q) && !done.contains(&q) {
-                        n.push(q);
-                        q = q.offset(step);
-                    }
-                    if n.len() > run.len() {
-                        run = n;
-                    }
-                }
-            }
-            done.extend(run.iter().copied());
-            let (x0, x1) = (run.iter().map(|q| q.0).min().unwrap_or(0), run.iter().map(|q| q.0).max().unwrap_or(0));
-            let (z0, z1) = (run.iter().map(|q| q.1).min().unwrap_or(0), run.iter().map(|q| q.1).max().unwrap_or(0));
-            let rect = Rect { lo: [x0 as f32 - 0.5 + 0.04, z0 as f32 - 0.5 + 0.04], hi: [x1 as f32 + 0.5 - 0.04, z1 as f32 + 0.5 - 0.04] };
-            let [w, d] = rect.size();
-            let [cx, cz] = rect.centre();
-            let side = if run.len() > 1 {
-                // A run turns its counter to run along it: the side whose turn fits the run's width and length best, its front to the room.
-                let toward = |s: Side| { let st = s.step(); (floor_mid.0 - cx) * st.0 as f32 + (floor_mid.1 - cz) * st.1 as f32 };
-                fill_run_side(w, d, fit, bar.is_some(), &toward)
-            } else {
-                nearest(start)
-            };
-            let rotation = Quat::from_rotation_y(side.yaw());
-            let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-            // The counter's run is one stretched bar; a whole piece is laid once, or side by side along a run it cannot span inside the bound.
-            let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
-            let Some(copies) = fill_copies(ww, dd, size, bar.is_some()) else {
-                walls.block(Rect { lo: [rect.lo[0] + 0.02, rect.lo[1] + 0.02], hi: [rect.hi[0] - 0.02, rect.hi[1] - 0.02] }, 0.9, look.wall.1);
-                continue;
-            };
-            for (at, scale) in copies {
-                let place = Vec3::new(cx, 0., cz) + rotation * Vec3::new(at.x, 0., at.y) + origin();
-                let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(place).with_rotation(rotation).with_scale(scale)));
-                if let Some(cut) = fill_cut(place, side, size, scale) {
-                    piece.insert(cut);
-                }
-            }
-        }
-    }
-    let _ = m;
 }
 
 
@@ -2728,7 +2595,7 @@ fn kit_map_doors(m: &firered_native_prototype::Map, world: &firered_native_proto
     // #532 follow-up: the robbed house's hole is drawn even where a Let's Go house stands on its warp: that model's back wall is whole there
     // (the stills show a plain wall), so the kit's ragged hole and a dark opening are set over it.
     for d in super::world_fill::kit_doors(m, &|id| world.map(id).indoor) {
-        if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) && !doors.iter().any(|x| x.cell == d.cell) {
+        if firered_native_prototype::furniture_plan::is_broken_wall_warp(world, m, d.cell) && !doors.iter().any(|x| x.cell == d.cell) {
             doors.push(d);
         }
     }
@@ -2773,12 +2640,12 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         // As wide as the doorway: a gate two or three tiles wide is one opening (WR-17).
         let wide = WIDE + (d.span.len() as f32 - 1.);
         // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door: three cells of ragged stone, as the
-        // room inside draws them, and the way through open between them and the ground (rooms::BROKEN_WALL_HEIGHTS).
-        if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) {
+        // room inside draws them, and the way through open between them and the ground (firered_native_prototype::furniture_plan::BROKEN_WALL_HEIGHTS).
+        if firered_native_prototype::furniture_plan::is_broken_wall_warp(world, m, d.cell) {
             // The gap: over a whole wall behind it (a Let's Go house's), the dark of the room shows between the rubble and the lintel-high stones at the sides.
-            let low = firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS[1];
+            let low = firered_native_prototype::furniture_plan::BROKEN_WALL_HEIGHTS[1];
             block(c, a, at(0., (low + HIGH) / 2., 0.03), size(1., HIGH - low, 0.04), DARK);
-            for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
+            for (k, h) in firered_native_prototype::furniture_plan::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
                 block(c, a, at(k as f32 - 1., h / 2., 0.15), size(1., h, 0.3), STONE);
             }
             continue;
@@ -3454,7 +3321,7 @@ fn on_path(m: &firered_native_prototype::Map, x: f32, z: f32) -> bool {
         })
     })
 }
-fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>, own_ground: bool) {
+pub(super) fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>, own_ground: bool) {
     // On Let's Go terrain (overlay maps) the ground itself comes from the Let's Go scene;
     // only FireRed features are dressed, standing on the sampled terrain height.
     let terrain = ground.is_some();
@@ -3547,7 +3414,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             if inside {
                 if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
-                    let height = if z == 0 { 2.8 } else { firered_native_prototype::rooms::BLOCK_HIGH };
+                    let height = if z == 0 { 2.8 } else { firered_native_prototype::furniture_plan::BLOCK_HIGH };
                     block(
                         c,
                         &a,
@@ -3819,18 +3686,6 @@ const BASIN_WATER_UP: f32 = 0.18;
 /// How high a jet of the pool spouts, in cells.
 const JET_UP: f32 = 1.2;
 
-/// silph-fountains: the water over a fountain pool's cells and the rim round the whole of it.
-fn basin_quads(cells: &[Cell]) -> (Quads, Quads) {
-    let mut surface = Quads::default();
-    let mut rim = Quads::default();
-    for &c in cells {
-        surface.floor(firered_native_prototype::rooms::Rect::of_cell(c), BASIN_WATER_UP, 1.);
-    }
-    for r in firered_native_prototype::rooms::basin_rim(cells) {
-        rim.block(r, BASIN_RIM_UP, 1.);
-    }
-    (surface, rim)
-}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -3859,12 +3714,12 @@ impl Quads {
             self.idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
         }
     }
-    fn floor(&mut self, r: firered_native_prototype::rooms::Rect, y: f32, per: f32) {
+    fn floor(&mut self, r: firered_native_prototype::floor_geom::Rect, y: f32, per: f32) {
         let p = [Vec3::new(r.lo[0], y, r.lo[1]), Vec3::new(r.hi[0], y, r.lo[1]), Vec3::new(r.hi[0], y, r.hi[1]), Vec3::new(r.lo[0], y, r.hi[1])];
         self.quad(p, Vec3::Y, p.map(|v| [v.x / per, v.z / per]));
     }
     /// A wall block: its four sides and its top, the picture running along each side.
-    fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
+    fn block(&mut self, r: firered_native_prototype::floor_geom::Rect, h: f32, per: f32) {
         for side in 0..4 {
             self.face(r, h, per, side);
         }
@@ -3885,15 +3740,15 @@ impl Quads {
     }
     /// The top of a wall block. hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall wears one texel of its picture, one plain colour: laid over it, a
     /// panel's pale stripe was thin orange lines along the top.
-    fn lid(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
+    fn lid(&mut self, r: firered_native_prototype::floor_geom::Rect, h: f32, per: f32) {
         self.floor(r, h, per);
-        if h >= firered_native_prototype::rooms::WALL_HIGH - 0.01 {
+        if h >= firered_native_prototype::furniture_plan::WALL_HIGH - 0.01 {
             let lid = self.uv.len() - 4;
             self.uv[lid..].fill([0., 0.]);
         }
     }
     /// The face of a wall block that a room's wall on side `side` (0 n, 1 e, 2 s, 3 w) shows to the room: a north wall's looks south.
-    fn face(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, side: usize) {
+    fn face(&mut self, r: firered_native_prototype::floor_geom::Rect, h: f32, per: f32, side: usize) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
         let quad = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
@@ -3906,19 +3761,8 @@ impl Quads {
             _ => self.quad(quad(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z)),
         }
     }
-    /// BUG-45abca52: a wall block whose room names another wall for a side: the faces that side's wall shows go to that side's quads, with its
-    /// own picture's measure; everything else stays the room's.
-    fn block_by_sides(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, outer: [bool; 4], sides: &mut [Option<(Quads, f32)>; 4]) {
-        for side in 0..4 {
-            match &mut sides[side] {
-                Some((own, per)) if outer[side] => own.face(r, h, *per, side),
-                _ => self.face(r, h, per, side),
-            }
-        }
-        self.lid(r, h, per);
-    }
     /// The part of a wall block from `y0` up to `y1`: its four sides and its top, the picture running on from the block under it.
-    fn upper(&mut self, r: firered_native_prototype::rooms::Rect, y0: f32, y1: f32, per: f32) {
+    fn upper(&mut self, r: firered_native_prototype::floor_geom::Rect, y0: f32, y1: f32, per: f32) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
         let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, y0, a.y), Vec3::new(b.x, y0, b.y), Vec3::new(b.x, y1, b.y), Vec3::new(a.x, y1, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
@@ -3932,7 +3776,7 @@ impl Quads {
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
     /// proud of the wall so it is drawn over the paint. The picture runs along the side, once per `per` cells.
-    fn trim(&mut self, r: firered_native_prototype::rooms::Rect, band: (f32, f32), h: f32, post: f32, per: f32) {
+    fn trim(&mut self, r: firered_native_prototype::floor_geom::Rect, band: (f32, f32), h: f32, post: f32, per: f32) {
         const PROUD: f32 = 0.004;
         let (y0, y1) = (band.0.clamp(0., h), band.1.clamp(0., h));
         if y1 - y0 < 0.01 {
@@ -3972,60 +3816,11 @@ impl Quads {
         Some(c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin()))).id())
     }
 }
-/// D-861 (#828): a run of a built room's full-height wall (rooms::cut_runs), or the pane of a way out in one, that the camera cuts away
-/// while it stands between the eye and RED (`cut_walls`): `rect` is its footprint in the world's frame (x, z).
-#[derive(Component)]
-pub(super) struct CutWall {
-    rect: firered_native_prototype::rooms::Rect,
-}
 /// How far either side of the line from the eye to RED's head a wall that stands between them is cut too (cells, where the line meets the
 /// wall's plane): the floor next to him stays in sight (a doorway the line passes through, the wall left either side of it).
 pub(super) const CUT_REACH: f32 = 1.5;
-/// Which of `walls` (footprints in the world's frame) stand between the eye and RED on the floor plan: the wall rows between the camera and
-/// him, which are cut away instead of the camera going overhead (the orbit and the pitch stay, D-861). A footprint is cut when the line from
-/// the eye to his head crosses it, when it lies wholly between the two along one axis (the eye on its one side, he on the other) within
-/// `CUT_REACH` of the line, or when the line from the eye to the floor a cell from him crosses it (each of the eight cells round him that
-/// none of `walls` closes off from him: RED in a notch of the back wall, the camera turned to look along it from over the wall beside the
-/// notch; RED a row in front of a notch, the camera turned along the back wall, the end of the wall beside the notch over the notch's floor
-/// a cell from him, the Silph Co. floors). Each footprint is a
-/// whole run of wall (rooms::cut_runs), so the row goes whole: cut a cell at a time, or only where the line met it, the wall left beside the
-/// cut (or beside a doorway the line passed through) filled the picture with the camera past a side wall (BUG-2eaf883f, BUG-4d402d6b) or
-/// past the back wall (BUG-ded6b030).
-pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Vec3, head: Vec3) -> Vec<bool> {
-    let (from, to) = ([eye.x, eye.z], [head.x, head.z]);
-    let next: Vec<[f32; 2]> = [[1., 0.], [-1., 0.], [0., 1.], [0., -1.], [1., 1.], [1., -1.], [-1., 1.], [-1., -1.]]
-        .into_iter()
-        .map(|d| [to[0] + d[0], to[1] + d[1]])
-        // (a line that only touches a wall's corner closes nothing off)
-        .filter(|p| !walls.iter().any(|r| segment_crosses(&firered_native_prototype::rooms::Rect { lo: [r.lo[0] + 0.001, r.lo[1] + 0.001], hi: [r.hi[0] - 0.001, r.hi[1] - 0.001] }, to, *p)))
-        .collect();
-    let cut: Vec<bool> = walls
-        .iter()
-        .map(|r| {
-            // Wholly between them along axis k, and near the line where it meets the footprint's middle on that axis.
-            let between = || {
-                (0..2).any(|k| {
-                    let j = 1 - k;
-                    let apart = (from[k] < r.lo[k] && to[k] > r.hi[k]) || (from[k] > r.hi[k] && to[k] < r.lo[k]);
-                    apart && {
-                        let t = ((r.lo[k] + r.hi[k]) / 2. - from[k]) / (to[k] - from[k]);
-                        let p = from[j] + (to[j] - from[j]) * t;
-                        r.lo[j] <= p + CUT_REACH && r.hi[j] >= p - CUT_REACH
-                    }
-                })
-            };
-            segment_crosses(r, from, to) || between() || next.iter().any(|p| segment_crosses(r, from, *p))
-        })
-        .collect();
-    // The lower row of a back wall (standing_walls) goes with the rest of it: a row no deeper than a cell that stands right in front of a cut wall.
-    walls
-        .iter()
-        .zip(&cut)
-        .map(|(r, &mine)| mine || r.hi[1] - r.lo[1] <= 1.01 && walls.iter().zip(&cut).any(|(w, &c)| c && (w.hi[1] - r.lo[1]).abs() < 0.03 && w.hi[0].min(r.hi[0]) - w.lo[0].max(r.lo[0]) > 0.01))
-        .collect()
-}
 /// Whether the segment from `from` to `to` on the floor plan meets the rectangle `r` (by slabs).
-pub(super) fn segment_crosses(r: &firered_native_prototype::rooms::Rect, from: [f32; 2], to: [f32; 2]) -> bool {
+pub(super) fn segment_crosses(r: &firered_native_prototype::floor_geom::Rect, from: [f32; 2], to: [f32; 2]) -> bool {
     let (mut lo, mut hi) = (0f32, 1f32);
     for axis in 0..2 {
         let d = to[axis] - from[axis];
@@ -4041,45 +3836,9 @@ pub(super) fn segment_crosses(r: &firered_native_prototype::rooms::Rect, from: [
     }
     lo <= hi
 }
-/// D-562: the panes of a room's ways out, one across the outer edge of each opening a mat stands beside (the way the mat faces): the
-/// opening, the pane's centre and its size (`spawn_room` lays them, and a slab of the same light on the opening's floor).
-pub(super) fn exit_panes(plan: &firered_native_prototype::rooms::Plan) -> Vec<(Cell, Vec3, Vec3)> {
-    plan.openings
-        .iter()
-        .filter_map(|&o| {
-            // `out` is the step from the mat to the opening.
-            let out = plan.door_mats.iter().find_map(|cells| cells.iter().find(|c| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1).map(|c| (o.0 - c.0, o.1 - c.1)))?;
-            let pane = if out.0 != 0 { Vec3::new(0.04, 1.3, 1.) } else { Vec3::new(1., 1.3, 0.04) };
-            Some((o, Vec3::new(o.0 as f32 + out.0 as f32 * 0.5, 0.65, o.1 as f32 + out.1 as f32 * 0.5), pane))
-        })
-        .collect()
-}
 /// The floor plan of a box standing at `at` (its centre) with the size `size`.
-pub(super) fn footprint(at: Vec3, size: Vec3) -> firered_native_prototype::rooms::Rect {
-    firered_native_prototype::rooms::Rect { lo: [at.x - size.x / 2., at.z - size.z / 2.], hi: [at.x + size.x / 2., at.z + size.z / 2.] }
-}
-/// D-861: each frame the walls of a built room that stand between the camera and RED (`cut_walls`) are hidden, the others shown.
-pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, Option<&NearWall>, &mut Visibility)>) {
-    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
-    let head = s.displayed + Vec3::Y * 1.15;
-    let rects: Vec<_> = walls.iter().map(|(w, _, _)| w.rect).collect();
-    let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
-    for ((w, near, mut v), hide) in walls.iter_mut().zip(cut) {
-        let want = if hide || (p.third_person && near.is_some() && near_wall_cut(eye, head)) { Visibility::Hidden } else { Visibility::Inherited };
-        if *v != want {
-            *v = want;
-        }
-    }
-}
-/// A piece of furniture in a built room that stands higher than RED's chest takes the camera's cut as a wall run does (celadon-rooms-2: Celadon
-/// condo 3F's cupboard, 1.7 high, lay under the eye and its top filled the picture, with RED behind it): `rect` is its floor outline in the
-/// world's frame, `top` how high it stands.
-#[derive(Component, Clone, Copy)]
-pub(super) struct CutPiece {
-    rect: firered_native_prototype::rooms::Rect,
-    top: f32,
-    /// Whether it is hidden now: once hidden, it shows again only when the line is clear by `CUT_PIECE_KEEP`, so nothing blinks at the edge.
-    hidden: bool,
+pub(super) fn footprint(at: Vec3, size: Vec3) -> firered_native_prototype::floor_geom::Rect {
+    firered_native_prototype::floor_geom::Rect { lo: [at.x - size.x / 2., at.z - size.z / 2.], hi: [at.x + size.x / 2., at.z + size.z / 2.] }
 }
 /// How high RED's chest is above his feet: a piece that stands higher hides him (his head is 1.15 up; the fade's `above` starts under his waist).
 pub(super) const CHEST: f32 = 0.85;
@@ -4088,7 +3847,7 @@ pub(super) const CUT_PIECE_MARGIN: f32 = 0.25;
 /// A piece that is hidden shows again only when the line is clear of its outline grown by this much (the lens sees past the edge of what is close to it).
 pub(super) const CUT_PIECE_KEEP: f32 = 0.4;
 /// Where the segment from `from` to `to` on the floor plan is inside the rectangle `r`: the first and the last share of the way (by slabs).
-pub(super) fn segment_span(r: &firered_native_prototype::rooms::Rect, from: [f32; 2], to: [f32; 2]) -> Option<(f32, f32)> {
+pub(super) fn segment_span(r: &firered_native_prototype::floor_geom::Rect, from: [f32; 2], to: [f32; 2]) -> Option<(f32, f32)> {
     let (mut lo, mut hi) = (0f32, 1f32);
     for axis in 0..2 {
         let d = to[axis] - from[axis];
@@ -4104,67 +3863,10 @@ pub(super) fn segment_span(r: &firered_native_prototype::rooms::Rect, from: [f32
     }
     (lo <= hi).then_some((lo, hi))
 }
-/// Which of `pieces` (a floor outline in the world's frame and the height of its top) stand between the eye and RED's chest: the line from the eye to
-/// his chest (`head` is 1.15 up) passes through the outline grown by `CUT_PIECE_MARGIN`, and the piece's top is above the line where it leaves
-/// the outline (the line comes down toward him, so there it is lowest). A piece lower than his chest is never above that line where it
-/// matters; one the eye stands over, higher than the line, is cut. The cut's own rule for a room's furniture: the walls have `cut_walls`.
-pub(super) fn cut_pieces(pieces: &[(firered_native_prototype::rooms::Rect, f32)], was: &[bool], eye: Vec3, head: Vec3) -> Vec<bool> {
-    let chest = Vec3::new(head.x, head.y - (1.15 - CHEST), head.z);
-    pieces
-        .iter()
-        .zip(was)
-        .map(|((r, top), hidden)| {
-            let m = if *hidden { CUT_PIECE_KEEP } else { CUT_PIECE_MARGIN };
-            let grown = firered_native_prototype::rooms::Rect { lo: [r.lo[0] - m, r.lo[1] - m], hi: [r.hi[0] + m, r.hi[1] + m] };
-            segment_span(&grown, [eye.x, eye.z], [chest.x, chest.z]).is_some_and(|(_, out)| *top > CHEST && *top > eye.y + (chest.y - eye.y) * out)
-        })
-        .collect()
-}
-/// Each frame the furniture of a built room that stands between the camera and RED's chest and higher than it is hidden, the rest shown.
-pub(super) fn cut_piece_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut pieces: Query<(&mut CutPiece, &mut Visibility)>) {
-    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
-    let head = s.displayed + Vec3::Y * 1.15;
-    let rects: Vec<_> = pieces.iter().map(|(w, _)| (w.rect, w.top)).collect();
-    let was: Vec<bool> = pieces.iter().map(|(w, _)| w.hidden).collect();
-    let cut = if p.third_person { cut_pieces(&rects, &was, eye, head) } else { vec![false; rects.len()] };
-    for ((mut w, mut v), hide) in pieces.iter_mut().zip(cut) {
-        w.hidden = hide;
-        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
-        if *v != want {
-            *v = want;
-        }
-    }
-}
-/// celadon-rooms-2: which tall piece (by its outline) each of the places `at` stands inside, if any: a thing on a tall cupboard takes the cupboard's own outline and
-/// top for the cut, so it is hidden and shown with it and never floats in the air where the cupboard was. Its own top is not asked: what stands on a piece is
-/// over the piece's top, whatever it measures from the floor or from what it stands on.
-pub(super) fn ride_with(carriers: &[firered_native_prototype::rooms::Rect], at: &[[f32; 2]]) -> Vec<Option<usize>> {
-    at.iter().map(|a| carriers.iter().position(|r| a[0] > r.lo[0] && a[0] < r.hi[0] && a[1] > r.lo[1] && a[1] < r.hi[1])).collect()
-}
 /// RC-11b: one scale on all three axes, the one that fits the piece in its cells, never more than a quarter up or
 /// down (a piece the importer could find no fitting one for stays too large and is listed).
 pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32 {
     (want_w / own_w.max(0.01)).min(want_d / own_d.max(0.01)).clamp(0.75, 1.25)
-}
-/// RC-11j made whole: height is never scaled. Width and depth are each squeezed as far as each must be to stay within
-/// the cells (never stretched); a squeeze past a half is counted by the import and printed here.
-/// The scale on the piece's own width, height, depth.
-pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> Vec3 {
-    let [w, d] = firered_native_prototype::rooms::squeeze(want_w, want_d, own_w, own_d);
-    Vec3::new(w, 1., d)
-}
-/// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
-/// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
-/// corners, the near wall low), one mat across each doorway (RC-16), and each piece standing on its cells, facing its
-/// side (RC-12), at one scale (RC-11). What stands over a cell FireRed leaves open is printed (RC-11a).
-/// A cut piece with its own material animation plays it (`scene_anim::play`, the deck's player). Every drawing of a piece shares its glTF material
-/// instances, so all of them read one clock (start 0) and cannot pull a shared screen two ways.
-/// `CutPiece` for a piece of a built room standing at `centre` (the world's frame) facing `side`, `lw` wide and `ld` deep in its own frame, `top` high;
-/// None for what stands no higher than RED's chest, which the cut never takes.
-fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f32, ld: f32, top: f32) -> Option<CutPiece> {
-    use firered_native_prototype::rooms::Side;
-    let (w, d) = if matches!(side, Side::South | Side::North) { (lw, ld) } else { (ld, lw) };
-    (top > CHEST).then(|| CutPiece { rect: footprint(centre, Vec3::new(w, 0., d)), top, hidden: false })
 }
 /// How far a thing hung on a wall may stand out of it before it counts as furniture for the camera's cut: a notice, a window, a poster is a few hundredths deep;
 /// an elevator door's car is two units, a shutter's box half a unit.
@@ -4174,555 +3876,6 @@ pub(super) fn off_the_wall(depth: f32, scale: Vec3) -> f32 {
 }
 pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
     depth > WALL_PIECE_PROUD
-}
-fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
-    if let Some(d) = &art.anim {
-        piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: Some(0.) }).observe(super::scene_anim::ready);
-    }
-}
-fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
-    use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
-    // rooms-shut-doors: what a switch has opened is not drawn any longer.
-    let plan = &firered_native_prototype::gym_gates::as_opened(m, plan);
-    let mut floor = Quads::default();
-    // Design own rooms (O6, O7): the room's own floor and sides in place of the tiles and strips they cover, and its own things FireRed has no cell
-    // for. FireRed's floor signs are drawn after the floor, over everything (the import makes no shell floor for a room that has them).
-    let (mx, mz) = (look.shell.middle()[0], look.shell.middle()[1]);
-    if let Some(scene) = &look.shell_floor {
-        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
-    }
-    for (side, scene) in look.shell_sides.iter().enumerate() {
-        let (Some(scene), Some(b)) = (scene, look.shell.bounds) else { continue };
-        let mut e = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
-        // A side the camera comes to stand behind is cut as furniture is.
-        let (at, w, d) = match side {
-            0 => (Vec3::new(mx, 0., b[1] - 0.5), b[2] - b[0], 0.2),
-            1 => (Vec3::new(b[0] - 0.5, 0., mz), 0.2, b[3] - b[1]),
-            _ => (Vec3::new(b[2] - 0.5, 0., mz), 0.2, b[3] - b[1]),
-        };
-        if let Some(cut) = cut_piece_of(at + origin(), Side::South, w, d, WALL_HIGH) {
-            e.insert(cut);
-        }
-    }
-    // rooms-shut-doors: a doorway a script has shut across walked floor (Silph Co. before the CARD KEY): the room's own shutter, one to a cell across
-    // the way; a steel panel where the room has none (the League's doors).
-    for ([w, n, e, s], across_x) in firered_native_prototype::gym_gates::shut_doors(m) {
-        let (cells, mid) = if across_x { (w..=e, (n + s) as f32 / 2.) } else { (n..=s, (w + e) as f32 / 2.) };
-        for k in cells {
-            let at = if across_x { Vec3::new(k as f32, 0., mid) } else { Vec3::new(mid, 0., k as f32) };
-            if let (Some(scene), Some((_, along_x, width))) = (&look.shut_door, &look.shell.shut) {
-                let turn = Quat::from_rotation_y(if across_x == *along_x { 0. } else { std::f32::consts::FRAC_PI_2 });
-                let stretch = if *along_x { Vec3::new(1. / width, 1., 1.) } else { Vec3::new(1., 1., 1. / width) };
-                c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(stretch)));
-            } else {
-                let size = if across_x { Vec3::new(0.96, 1.2, 0.3) } else { Vec3::new(0.3, 1.2, 0.96) };
-                block(c, a, at + Vec3::Y * 0.6, size, STONE);
-            }
-        }
-    }
-    for (scene, (_, at, turn, scale)) in look.extras.iter().zip(&look.shell.extras) {
-        let turned = Quat::from_rotation_y(*turn as f32 * std::f32::consts::FRAC_PI_2);
-        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(at[0], 0., at[1]) + origin()).with_rotation(turned).with_scale(Vec3::splat(*scale))));
-    }
-    for cell in plan.floor.iter().filter(|c| !look.shell.covers_floor(**c)) {
-        floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
-    }
-    // A wall one cell thick drawn as one centred partition leaves the rest of its cell bare: floor under it (the Cinnabar Gym's long ledge).
-    for cell in firered_native_prototype::rooms::partition_floor(m, plan).iter().filter(|c| !look.shell.covers_floor(**c)) {
-        floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
-    }
-    floor.spawn(c, meshes, look.floor.0.clone());
-    // RC-27: a pool (Misty's gym) is water below the walkways: the water's surface under each of its cells, and the walkways'
-    // edges (in the floor's own picture) going down to it.
-    if !plan.water.is_empty() {
-        const DEPTH: f32 = 0.3;
-        // D-1389: a harbour names its quay's block for them; else the floor's and the walls' pictures.
-        let quay = look.water.as_ref().and_then(|w| w.bed.clone());
-        // The pool's floor and the sides down to it, seen through the water.
-        const BED: f32 = 0.9;
-        let mut surface = Quads::default();
-        let mut edges = Quads::default();
-        let mut bed = Quads::default();
-        for cell in &plan.water {
-            let r = Rect::of_cell(*cell);
-            surface.floor(r, -DEPTH, 1.);
-            bed.floor(r, -BED, 1.);
-            for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
-                let o = cell.offset(d);
-                if !plan.floor.contains(&o) {
-                    continue;
-                }
-                let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
-                let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
-                let (lo, hi) = (Vec3::new(x, -BED, z) - along, Vec3::new(x, -BED, z) + along);
-                let up = Vec3::new(0., BED, 0.);
-                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.9], [0., 0.9]]);
-            }
-        }
-        // harbor-rooms (2): where the water meets a wall (a side that is neither floor nor water) the wall goes down to the bed, in its own picture.
-        let mut skirt = Quads { rows: look.wall_rows, ..Default::default() };
-        for (cell, d) in firered_native_prototype::rooms::water_walls(plan) {
-            let r = Rect::of_cell(cell);
-            let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
-            let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
-            let (lo, hi) = (Vec3::new(x, -BED, z) - along, Vec3::new(x, -BED, z) + along);
-            let up = Vec3::new(0., BED, 0.);
-            let n = Vec3::new(-d.0 as f32, 0., -d.1 as f32);
-            let per = look.wall.1;
-            let rise = if look.wall_rows > 0. { look.wall_rows } else { per };
-            let (a0, a1) = if d.0 != 0 { (lo.z, hi.z) } else { (lo.x, hi.x) };
-            skirt.quad([lo, hi, hi + up, lo + up], n, [[a0 / per, BED / rise], [a1 / per, BED / rise], [a1 / per, 0.], [a0 / per, 0.]]);
-        }
-        skirt.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.wall.0.clone()));
-        // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
-        // has no `water` in its rooms.json and keeps the field's water colour.
-        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
-            c.entity(e).try_insert(PoolWater);
-        }
-        bed.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
-        edges.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
-    }
-    // silph-fountains (BUG-2969836b): FireRed's fountain cells are one pool: the room's own water over them and one light rim round it.
-    let basin = firered_native_prototype::rooms::basin_cells(plan);
-    if !basin.is_empty() {
-        let (surface, rim) = basin_quads(&basin);
-        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
-            c.entity(e).try_insert(PoolWater);
-        }
-        rim.spawn(c, meshes, a.colors[WHITE].clone());
-        // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
-        let mut jets = Quads::default();
-        for foot in firered_native_prototype::rooms::basin_jets(m, &basin) {
-            let at = firered_native_prototype::rooms::Rect::of_cell(foot);
-            let mid = [(at.lo[0] + at.hi[0]) / 2., (at.lo[1] + at.hi[1]) / 2.];
-            for (half, top) in [(0.12, JET_UP), (0.22, BASIN_WATER_UP + 0.08)] {
-                jets.block(firered_native_prototype::rooms::Rect { lo: [mid[0] - half, mid[1] - half], hi: [mid[0] + half, mid[1] + half] }, top, 1.);
-            }
-        }
-        jets.spawn(c, meshes, a.colors[WHITE].clone());
-    }
-    // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
-    // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
-    // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
-    // 0x56 up, 0x57 down, 0x58 stop).
-    if !look.panels.is_empty() {
-        let w = m.width();
-        let mut arrows = Quads::default();
-        let mut stops = Quads::default();
-        for (i, b) in m.behaviors.iter().enumerate() {
-            let (cx, cz) = ((i % w) as f32, (i / w) as f32);
-            let (lo, hi) = ([cx - 0.5, cz - 0.5], [cx + 0.5, cz + 0.5]);
-            let p = [Vec3::new(lo[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, hi[1]), Vec3::new(lo[0], 0.014, hi[1])];
-            let uv = match b {
-                0x54 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
-                0x55 => [[1., 0.], [0., 0.], [0., 1.], [1., 1.]],
-                0x56 => [[1., 0.], [1., 1.], [0., 1.], [0., 0.]],
-                0x57 => [[0., 1.], [0., 0.], [1., 0.], [1., 1.]],
-                0x58 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
-                _ => continue,
-            };
-            if *b == 0x58 { stops.quad(p, Vec3::Y, uv) } else { arrows.quad(p, Vec3::Y, uv) }
-        }
-        if let Some(mat) = look.panels.get("spin arrow") {
-            arrows.spawn(c, meshes, mat.clone());
-        }
-        if let Some(mat) = look.panels.get("stop pad") {
-            stops.spawn(c, meshes, mat.clone());
-        }
-    }
-    // Every other marked cell (a warp pad, a floor mark), in a room with spin panels too: a panel takes its own tile's place alone.
-    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
-        let (mw, mh) = (m.width() as f32, m.height() as f32);
-        let panelled = |cell: Cell| match m.behaviors.get(cell.1 as usize * m.width() + cell.0 as usize) {
-            Some(0x54..=0x57) => look.panels.contains_key("spin arrow"),
-            Some(0x58) => look.panels.contains_key("stop pad"),
-            _ => false,
-        };
-        let mut marks = Quads::default();
-        for cell in plan.marked.iter().filter(|c| !panelled(**c)) {
-            let r = Rect::of_cell(*cell);
-            let p = [Vec3::new(r.lo[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.hi[1]), Vec3::new(r.lo[0], 0.012, r.hi[1])];
-            marks.quad(p, Vec3::Y, p.map(|v| [(v.x + 0.5) / mw, (v.z + 0.5) / mh]));
-        }
-        marks.spawn(c, meshes, picture.clone());
-    }
-    let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
-    let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
-    let (drawn, raised) = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, &plan));
-    // O6: a side of the room's own shell stands in place of that side's strip.
-    let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
-    let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
-    // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
-    // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
-    // bedroom-desk-slab: the foot ledge at the foot of a run (and its cap) is part of that run: it is cut away with it, never left standing over RED's legs.
-    let side_quads = || -> [Option<(Quads, f32)>; 4] { std::array::from_fn(|k| look.wall_sides[k].as_ref().map(|(_, per, rows)| (Quads { rows: *rows, ..Default::default() }, *per))) };
-    let outer = |r: Rect| firered_native_prototype::rooms::outer_sides(r, &plan.floor);
-    let cut = firered_native_prototype::rooms::cut_runs(&drawn);
-    let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
-    for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
-        let mut own = Quads { rows: look.wall_rows, sheet, ..Default::default() };
-        let mut sides = side_quads();
-        for &i in &boxes {
-            own.block_by_sides(drawn[i].rect, drawn[i].height, look.wall.1, outer(drawn[i].rect), &mut sides);
-        }
-        for &i in ledges {
-            own.block(drawn[i].rect, drawn[i].height, look.wall.1);
-        }
-        for cap in firered_native_prototype::rooms::ledge_caps(&ledges.iter().map(|&i| drawn[i].clone()).collect::<Vec<_>>()) {
-            own.block(cap.rect, cap.height, look.wall.1);
-        }
-        if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).try_insert(CutWall { rect: in_world(run) });
-        }
-        for (k, side) in sides.into_iter().enumerate() {
-            if let Some(e) = side.and_then(|(q, _)| q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone())) {
-                c.entity(e).try_insert(CutWall { rect: in_world(run) });
-            }
-        }
-    }
-    // A roof room stands on its tower (rooms::roof_body): the building goes down under it, so the floor hangs on no sky.
-    if let Some(r) = firered_native_prototype::rooms::roof_body(m, &plan) {
-        let [x, z] = r.centre();
-        let [w, d] = r.size();
-        block(c, a, Vec3::new(x, -4.01, z), Vec3::new(w, 8., d), BLUE);
-    }
-    // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
-    for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
-        let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
-        upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
-        if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).try_insert((CutWall { rect: in_world(run) }, NearWall));
-        }
-    }
-    let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
-    let mut loose_sides = side_quads();
-    for (_, b) in drawn.iter().enumerate().filter(|(i, b)| b.height != WALL_HIGH && !with_wall.contains(i)) {
-        walls.block_by_sides(b.rect, b.height, look.wall.1, outer(b.rect), &mut loose_sides);
-    }
-    for (k, side) in loose_sides.into_iter().enumerate() {
-        if let Some((q, _)) = side {
-            q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone());
-        }
-    }
-    // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
-    // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
-    // lengthened with the counter's own mesh and material (turning the corner as FireRed's tiles do), anything else stands as the room's
-    // piece of its kind, one to a cell. Only a kind with no piece to stand gets a block of the room's wall, in its own picture.
-    spawn_fill(c, a, &mut walls, m, plan, look);
-    walls.spawn(c, meshes, look.wall.0.clone());
-    // The wall's second picture (a cabin's wood frame), over the sides of the wall runs that reach the band: its end strips stand at
-    // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
-    for trim in &look.trim {
-        // The runs that reach the cut-away wall height each carry their own cut (a run of trim goes with its wall); the others are one mesh (the line's batching).
-        let mut frame = Quads::default();
-        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
-            if b.height == WALL_HIGH {
-                let mut own = Quads::default();
-                own.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
-                if let Some(e) = own.spawn(c, meshes, trim.material.clone()) {
-                    c.entity(e).try_insert(CutWall { rect: in_world(b.rect) });
-                }
-            } else {
-                frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
-            }
-        }
-        frame.spawn(c, meshes, trim.material.clone());
-    }
-    // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
-    let mut caps = Quads { rows: look.wall_rows, sheet, ..Default::default() };
-    let loose: Vec<_> = drawn.iter().enumerate().filter(|(i, _)| !with_wall.contains(i)).map(|(_, b)| b.clone()).collect();
-    for b in firered_native_prototype::rooms::ledge_caps(&loose) {
-        caps.block(b.rect, b.height, look.wall.1);
-    }
-    caps.spawn(c, meshes, look.wall.0.clone());
-    // RC-16: one mat per doorway, reaching its opening; nothing else beyond the room's last row.
-    let doors: Vec<firered_native_prototype::Mat> = plan
-        .door_mats
-        .iter()
-        .map(|cells| {
-            let out = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| cells.iter().any(|c| plan.openings.contains(&c.offset(*d))));
-            firered_native_prototype::Mat { cells: cells.clone(), out }
-        })
-        .collect();
-    spawn_mats(c, a, meshes, &doors);
-    // D-562: the way out is not black: its opening cells are filled with the daylight outside, a slab on the floor and an upright pane
-    // across the outer edge (the way the mat faces), unlit, see-through (added light, never a solid) and tinted by the hour (`daynight_scene::exit_light`).
-    for (o, at, pane) in exit_panes(plan) {
-        let mut light = |at: Vec3, size: Vec3| c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster)).id();
-        light(Vec3::new(o.0 as f32, 0.02, o.1 as f32), Vec3::new(1., 0.04, 1.));
-        let e = light(at, pane);
-        c.entity(e).try_insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
-        // The pane of a way out in a full-height wall goes with that wall when the camera stands behind it (BUG-ded6b030: left standing
-        // in the cut, it was a glowing sheet over RED).
-        if firered_native_prototype::rooms::in_full_height_wall(plan, o) {
-            c.entity(e).try_insert(CutWall { rect: in_world(footprint(at, pane)) });
-        }
-    }
-    let mut corner_rows = Vec::new();
-    // celadon-rooms-2: the tall pieces that take the camera's cut, and the other pieces of the room (with the place they stand at): one that stands inside a
-    // tall piece's outline stands on it (a plant or a television on a cupboard) and goes with it (`ride_with`).
-    let mut carriers: Vec<CutPiece> = Vec::new();
-    let mut riders: Vec<(Entity, [f32; 2])> = Vec::new();
-    for (pi, p) in plan.pieces.iter().enumerate() {
-        // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
-        if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
-            continue;
-        }
-        if p.kind == "fountain" {
-            continue; // silph-fountains (BUG-2969836b): the whole pool is one basin, below (basin_quads)
-        }
-        let Some(art) = look.pieces.get(&p.kind) else { continue };
-        let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
-        // RC-11k: one piece over the whole group's box, laid once (at the group's first rectangle).
-        let whole = art.whole.and_then(|sq| p.group.map(|(g, first)| (g, first, sq)));
-        if whole.is_some_and(|(_, first, _)| !first) {
-            continue;
-        }
-        // RC-13: one piece over the cells of both kinds.
-        let partner = art.joins.as_ref().and_then(|k| {
-            plan.pieces.iter().find(|q| &q.kind == k && q.cells.iter().any(|a| p.cells.iter().any(|b| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1)))
-        });
-        let rect = whole.map(|(g, _, _)| g).unwrap_or_else(|| partner.map_or(p.rect, |q| Rect {
-            lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
-            hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
-        }));
-        let rect = firered_native_prototype::rooms::on_its_foot(&p.kind, &p.cells, rect);
-        // bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face, not on its cell's edge.
-        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, firered_native_prototype::rooms::on_raised_face(&raised, p.front, rect)) } else { rect };
-        let [w, d] = rect.size();
-        // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
-        // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
-        let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
-        let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-        // BUG-ed438ef8: the whole counter is not drawn over a group it does not fit, nor shrunk onto a single cell: the bar stands there.
-        if let Some((sx, sz)) = art.whole {
-            if !firered_native_prototype::rooms::whole_is_laid(&p.kind, p.group.map(|_| [want_w, want_d]), [art.size.x, art.size.z], [sx, sz], art.run.is_some()) {
-                continue;
-            }
-        }
-        // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
-        // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
-        let first = p.cells.iter().min_by_key(|c| (c.1, c.0)).map_or([0, 0], |c| [c.0, c.1]);
-        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| (f.0, f.3)).collect::<Vec<_>>(), want_w, want_d, first).map(|i| &art.fitted[i]);
-        let (scene, art_size, art_base_back) = fit.map_or((scene, art.size, art.base_back), |f| (f.1.clone(), f.2, 0.));
-        let mut s = if p.class == Class::Wall { (want_w / art_size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art_size.x, art_size.z) };
-        if p.stairs.is_some_and(|(up, _)| up) {
-            // RC-16: stairs rise no higher than the room's wall.
-            s = s.min(WALL_HIGH / art_size.y);
-        }
-        // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
-        // piece keeps its height and may be squeezed along its depth or width alone.
-        // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
-        // BL-3291: and so is one that would leave a thing FireRed lays on its cells in the air (rooms::laid_whole).
-        // A piece on its own cells is laid by rooms::lay_piece (repeat, squeeze, against the wall, clear of open cells): the one function the
-        // room tests lay it with too.
-        let laid = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
-            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art_size.x, art_size.z], art_base_back, art.repeat));
-        let repeat = laid.and_then(|(_, _, r)| r);
-        let mut scale = if let Some((_, [sx, sz], _)) = laid {
-            Vec3::new(sx, 1., sz)
-        } else if p.class == Class::Cover || p.class == Class::Cushion && p.stand {
-            Vec3::new(want_w / art_size.x, 1., want_d / art_size.z)
-        } else if let Some((_, _, (sx, sz))) = whole {
-            Vec3::new(sx, 1., sz)
-        } else if p.class == Class::Wall {
-            Vec3::new(s, 1., 1.)
-        } else {
-            // RC-11j made whole: height is never scaled; each floor axis is squeezed as far as it must be.
-            squeeze_scale(want_w, want_d, art_size.x, art_size.z)
-        };
-        let [cx, cz] = rect.centre();
-        let mut at = Vec3::new(cx, 0., cz);
-        if let Some(([x, z], _, _)) = laid {
-            (at.x, at.z) = (x, z);
-        }
-        let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
-        if p.class == Class::Wall {
-            // On the wall's face, its back against it.
-            at += front * off_the_wall(art_size.z, scale);
-            // RC-18: it hangs clear above what stands in front of it.
-            at.y += wall_piece_lift(plan, look, p, art.bottom, side);
-            // BUG-c0f42b3f: over a low block and no full wall it comes down onto the block (a vent hung in the air).
-            if !reaches_the_floor(&p.kind) && p.kind != "cabin door" {
-                at.y -= firered_native_prototype::rooms::hung_drop(&drawn, p.front, rect, at.y + art.bottom, at.y + art.bottom + art_size.y);
-            }
-        } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
-            // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
-            // repeated piece's rows together stand against it.
-            let rows = repeat.map_or(1, |r| r.n.1);
-            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art_size.z * scale.z, art_base_back * scale.z);
-            (at.x, at.z) = (x, z);
-        }
-        let rotation = Quat::from_rotation_y(side.yaw());
-        let mirror = partner.is_some() && {
-            let across = (Vec3::new(p.rect.centre()[0], 0., p.rect.centre()[1]) - Vec3::new(cx, 0., cz)).dot(rotation * Vec3::X);
-            across.abs() > 0.01 && across.signum() != art.react.signum()
-        };
-        let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
-        // RC-27, RC-28: a piece stands on FireRed's own cells for it: its drawn outline never covers a cell FireRed leaves open nor
-        // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
-        // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
-        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() && laid.is_none() {
-            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art_size.x, art_size.z], [scale.x, scale.z], [w, d]);
-            (at.x, at.z, scale.x, scale.z) = (x, z, sx, sz);
-        }
-        // RC-11a: the drawn outline after placing, and the open cells it stands over.
-        // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
-        if p.class == Class::Piece && !p.stand && whole.is_none() {
-            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z]);
-            let over = firered_native_prototype::rooms::open_cover(m, outline);
-            if !over.is_empty() {
-                eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
-            }
-        }
-        if scale.x < 0.5 || scale.z < 0.5 {
-            eprintln!("[rooms] squeezed past a half: {} {} at {:?} (width {:.2}, depth {:.2})", m.source, p.kind, p.cells[0], scale.x, scale.z);
-        }
-        // 0.19.0: a row of a counter cut into rectangles (an L round every Mart's clerk), in every room, released or not, is kept for
-        // `corner_bars` below: its outline as laid, and the turn that lays its bar's own x (room_cover.straight_run, made along the piece's
-        // long side: a deep piece's bar was turned a quarter to make it) along the piece's long side, turned with the piece.
-        if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
-            if whole.is_none() && partner.is_none() && p.stairs.is_none() && p.class == Class::Piece {
-                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z], repeat, want_w);
-                let deep = art_size.z > art_size.x;
-                let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
-                // The world axis the piece's long side lies along: facing south or north a deep piece's depth lies along z, else along x.
-                let piece_long = usize::from(matches!(side, Side::South | Side::North) == deep);
-                corner_rows.push((row, rotation * turn, piece_long, run.clone(), *run_size));
-            }
-        }
-        if p.stairs.is_some_and(|(up, _)| !up) {
-            // A stairwell: the floor below it, its sides in the room's wall picture, as deep as the flight goes (stairwell-box).
-            let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
-            shaft_quads([x0, z0], [x1, z1], art.bottom, look.wall.1, look.wall_rows).spawn(c, meshes, look.wall.0.clone());
-        }
-        if let Some(run) = repeat.filter(|r| r.exact) {
-            // K5: N whole pieces at true size, centred on the run; what is left of the run is the fill's (the bare cells the import lists).
-            let (pw, pd) = (art_size.x * scale.x, art_size.z * scale.z);
-            let (nw, nd) = run.n;
-            for ix in 0..nw {
-                for iz in 0..nd {
-                    let local = Vec3::new((ix as f32 + 0.5) * pw - nw as f32 * pw / 2., 0., (iz as f32 + 0.5) * pd - nd as f32 * pd / 2.);
-                    let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
-                    animate_piece(&mut piece, art);
-                    if let Some(cut) = (p.class == Class::Piece).then(|| cut_piece_of(at + rotation * local + origin(), side, pw, pd, art.bottom + art_size.y)).flatten() {
-                        carriers.push(cut);
-                        piece.insert(cut);
-                    } else if p.class == Class::Piece {
-                        riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
-                    }
-                }
-            }
-            continue;
-        }
-        if let Some(Run { n: (nw, nd), .. }) = repeat {
-            let (cw, cd) = (want_w / nw as f32, art_size.z * scale.z);
-            let used_d = nd as f32 * cd;
-            for ix in 0..nw {
-                for iz in 0..nd {
-                    let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
-                    let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
-                    animate_piece(&mut piece, art);
-                    if let Some(cut) = (p.class == Class::Piece).then(|| cut_piece_of(at + rotation * local + origin(), side, cw, cd, art.bottom + art_size.y)).flatten() {
-                        carriers.push(cut);
-                        piece.insert(cut);
-                    } else if p.class == Class::Piece {
-                        riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
-                    }
-                }
-            }
-            continue;
-        }
-        let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
-        animate_piece(&mut piece, art);
-        // elevator-door-cut: a thing hung on a wall that stands out of it (an elevator door's car, a shutter's box) is as much in the way as furniture.
-        // hideout-white-panel: and a tall thing with no full wall behind it (the Hideout's elevator door on a block in the floor) stands free in the room.
-        let proud = p.class == Class::Wall && (stands_out_of_its_wall(art_size.z * scale.z) || art_size.y > 1.5 && firered_native_prototype::rooms::stands_free(&drawn, p.front, rect));
-        if let Some(cut) = ((p.class == Class::Piece || proud) && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, if proud { at.y } else { 0. } + art.bottom + art_size.y)).flatten() {
-            carriers.push(cut);
-            piece.insert(cut);
-        } else if p.class == Class::Piece && p.stairs.is_none() {
-            riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
-        }
-        let id = piece.id();
-        // bedroom-notice-floats (BUG-75f15f3f): a thing hung flat on a full-height wall goes with that wall while the camera cuts it away (RED's notice stood in the air).
-        if p.class == Class::Wall && !proud && p.kind != "cabin door" {
-            if let Some(run) = firered_native_prototype::rooms::hung_cut_run(&drawn, p.front, rect) {
-                c.entity(id).try_insert(CutWall { rect: in_world(run) });
-            }
-        }
-        // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
-        // that wall away (it stood alone between the camera and RED when he came in).
-        if p.kind == "cabin door" {
-            if let Some(run) = firered_native_prototype::rooms::door_cut_run(&drawn, p.cells[0]) {
-                c.entity(id).try_insert(CutWall { rect: in_world(run) });
-            }
-        }
-        // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
-        // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
-        if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {
-            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art_size.x, art_size.z) } else { (art_size.z, art_size.x) };
-            let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
-            let lo = Vec3::new(at.x - hx * ox / 2., at.y + art.bottom * scale.y, at.z - hz * oz / 2.);
-            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art_size.y) * scale.y, at.z + hz * oz / 2.);
-            // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
-            let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
-            let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
-            c.entity(id).try_insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp, lamp_mesh: art.lamp_mesh.clone().map(|m| (m, Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))) });
-            if let Some(door) = &art.door {
-                let (a, z) = (turn(door.lo), turn(door.hi));
-                c.spawn((
-                    geo(),
-                    SceneRoot(door.scene.clone()),
-                    Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale),
-                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z) },
-                ));
-            }
-        }
-    }
-    let centres: Vec<[f32; 2]> = riders.iter().map(|r| r.1).collect();
-    for (rider, on) in riders.iter().zip(ride_with(&carriers.iter().map(|k| k.rect).collect::<Vec<_>>(), &centres)) {
-        if let Some(i) = on {
-            c.entity(rider.0).try_insert(carriers[i]);
-        }
-    }
-    // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
-    // meets, as deep as the row. The bar's own x lies along the row (a row may run along the piece's short side, as the Pokemon Tower's
-    // counter facing west runs along z: then the bar is turned a quarter more); its length is the gap's, its height the piece's own.
-    let rows: Vec<_> = corner_rows.iter().map(|(r, ..)| r.clone()).collect();
-    for (i, bar) in firered_native_prototype::rooms::corner_bars(plan, &rows) {
-        let (row, turned, piece_long, run, size) = &corner_rows[i];
-        let (along, across) = (bar.size()[row.long], bar.size()[1 - row.long]);
-        let rotation = if *piece_long == row.long { *turned } else { *turned * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
-        let [bx, bz] = bar.centre();
-        let s = Vec3::new(along / size.x, 1., across / size.z);
-        c.spawn((geo(), SceneRoot(run.clone()), Transform::from_translation(Vec3::new(bx, 0., bz) + origin()).with_rotation(rotation).with_scale(s)));
-    }
-}
-/// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
-/// front of it by a hand's breadth (the Center's wall map, half hidden by the shelf under it). Never past the wall's top.
-/// A door or doorway hung on a wall stands on the floor: it is never lifted over what stands before it (the Day Care's back doorway hung over
-/// the counter and read as a blackboard).
-fn reaches_the_floor(kind: &str) -> bool {
-    kind.ends_with("door") || kind.ends_with("doorway")
-}
-fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook, p: &firered_native_prototype::rooms::Piece, bottom: f32, side: firered_native_prototype::rooms::Side) -> f32 {
-    use firered_native_prototype::rooms::{Class, Side, WALL_HIGH};
-    if reaches_the_floor(&p.kind) {
-        return 0.;
-    }
-    let (along, across) = if matches!(side, Side::South | Side::North) { (0, 1) } else { (1, 0) };
-    let tallest = plan
-        .pieces
-        .iter()
-        .filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none() && !std::ptr::eq(*q, p))
-        .filter(|q| q.rect.hi[along] > p.rect.lo[along] + 0.05 && q.rect.lo[along] < p.rect.hi[along] - 0.05)
-        .filter(|q| (q.rect.centre()[across] - p.rect.centre()[across]).abs() <= 1.6)
-        .filter_map(|q| look.pieces.get(&q.kind).map(|a| a.size.y))
-        .fold(0., f32::max);
-    let lift = (tallest + 0.08 - bottom).max(0.);
-    let top = look.pieces.get(&p.kind).map_or(0., |a| a.size.y + a.bottom);
-    lift.min((WALL_HIGH - top).max(0.))
 }
 /// The kit's flower on each of a map's flower cells, at the ground's height there.
 fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_native_prototype::Map, lift: &dyn Fn(f32, f32) -> f32) {
@@ -4759,15 +3912,6 @@ fn shaft_quads(lo: [f32; 2], hi: [f32; 2], flight: f32, per: f32, rows: f32) -> 
         out.quad(corners, normal, uv);
     }
     out
-}
-/// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
-/// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
-fn step_blocks<M: Clone>(up: &[(Cell, &str)], skins: &std::collections::HashMap<String, M>) -> Vec<(M, Vec<firered_native_prototype::rooms::Rect>)> {
-    let mut by: std::collections::BTreeMap<&str, Vec<Cell>> = Default::default();
-    for &(c, kind) in up.iter().filter(|(_, kind)| skins.contains_key(*kind)) {
-        by.entry(kind).or_default().push(c);
-    }
-    by.into_iter().map(|(kind, cells)| (skins[kind].clone(), firered_native_prototype::rooms::step_runs(&cells))).collect()
 }
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     let (_, sway, transform) = piece_parts(scene, at + origin(), seed, size, sway);
@@ -5226,7 +4370,7 @@ pub(super) fn build_ahead_scenery(
     s: Res<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    (preferences, scenery, kit, rooms, catalog): (Res<Preferences>, Res<models::Scenery>, Res<models::Kit>, Res<models::RoomArt>, Res<models::Catalog>),
+    (preferences, scenery, kit, catalog): (Res<Preferences>, Res<models::Scenery>, Res<models::Kit>, Res<models::Catalog>),
     mut ahead: ResMut<SceneAhead>,
     (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
     (pieces, waiting): (Query<(Entity, &MapPiece), With<Geometry>>, Query<(Entity, &Deferred, &Transform), With<AheadPiece>>),
@@ -5297,7 +4441,7 @@ pub(super) fn build_ahead_scenery(
                 // (at the map's level as `rebuild` puts it: none with Let's Go's scenery off)
                 let base = if preferences.letsgo_scenery { scenery.level(id) } else { 0. };
                 let _stamp = AheadStamp::set(at + Vec3::Y * base, tag).held_back();
-                spawn_scenery(&mut c, &a, &mut meshes, world, &maps, id, &o, &preferences, &scenery, &kit, &rooms, &mut sp);
+                spawn_scenery(&mut c, &a, &mut meshes, world, &maps, id, &o, &preferences, &scenery, &kit, &mut sp);
             }
             let ms = started.elapsed().as_secs_f32() * 1000.;
             eprintln!("[AHEAD] {id}: scenery {ms:.2} ms");
@@ -5361,7 +4505,6 @@ fn spawn_scenery(
     preferences: &Preferences,
     scenery: &models::Scenery,
     kit: &models::Kit,
-    rooms: &models::RoomArt,
     sp: &mut super::stutter_smoke::RebuildSpans,
 ) {
     let map = world.map(id);
@@ -5372,47 +4515,11 @@ fn spawn_scenery(
     let own = lg && scenery.own_ground.contains(id.as_str());
     let tint = ground_tint(world, scenery, id);
     if !lg || overlay {
-        // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
-        let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
-        // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
-        let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
-        // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
-        let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
-        if let Some((scene, at, turn)) = whole {
-            let mut root = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
-            if let Some(d) = rooms.anims.get(&map.source) {
-
-                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
-            }
-            // Deck rule 3: FireRed's own pieces over their cells, and the deck's own files; a piece with an outline is cut away while it stands
-            // between the camera and RED (BUG-eb16ea34: the cabin's boxes, as a built room's walls).
-            for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
-                let mut at = c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
-                if let Some([x0, z0, x1, z1]) = piece.cut {
-                    let o = origin();
-                    at.insert(CutWall { rect: firered_native_prototype::rooms::Rect { lo: [x0 + o.x, z0 + o.z], hi: [x1 + o.x, z1 + o.z] } });
-                }
-            }
-        } else {
-            timed!(sp.terrain, match built {
-                Some((look, plan)) => {
-                    let missing = rooms.missing(map);
-                    if !missing.is_empty() {
-                        info!("[look] {}: built without {}", map.source, missing.join(", "));
-                    }
-                    spawn_room(c, a, meshes, map, look, &plan)
-                }
-                None => {
-                    if map.indoor {
-                        info!("[look] {}: blocks (no room row, or its plan is not complete)", map.source);
-                    }
-                    spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own)
-                }
-            });
+        if map.indoor {
+            info!("[look] {}: blocks (no made place)", map.source);
         }
-        if !panelled {
-            timed!(sp.terrain, spawn_spin_marks(c, a, meshes, map));
-        }
+        timed!(sp.terrain, spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own));
+        timed!(sp.terrain, spawn_spin_marks(c, a, meshes, map));
     }
     timed!(sp.scenery, spawn_slot_machines(c, a, map));
     let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
@@ -5676,7 +4783,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.closed_over() && !firered_native_prototype::rooms::under_sky(m)).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over() && !firered_native_prototype::open_sky::under_sky(m)).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
@@ -6130,7 +5237,7 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     let mut distance = longest;
     // D-861 (owner: "keep orbit everywhere"): in a room the game builds in Let's Go's things the wall rows between the eye and RED are cut
     // away (`CutWall`, `cut_walls`), so the back wall stops no boom: the camera keeps its pitch and orbit and the wall fades instead.
-    let cut_back = letsgo && m.indoor && firered_native_prototype::rooms::built(m);
+    let cut_back = letsgo && m.indoor && firered_native_prototype::furniture_plan::built(m);
     // D-862: the Let's Go building the player himself stands under (its eaves over a door): the boom passes over its open cells (D-1145: its blocked
     // cells below the roof stop it, as any building's do).
     let own = if letsgo && !m.indoor { building_over(world, &around, scenery, target.x, target.z).map(|b| (b.0, b.1)) } else { None };
@@ -6828,7 +5935,6 @@ pub(super) fn rebuild(
     mut scenes: Query<(Entity, &LetsGoScene, &mut Transform, &mut Visibility, Has<Unsettled>)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
-    rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood)>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
@@ -7026,7 +6132,7 @@ pub(super) fn rebuild(
             }
             // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
             if !scenery_adopted.contains(&map_tag(id)) {
-                spawn_scenery(&mut c, &a, &mut meshes, &s.world, &maps, id, o, &preferences, &scenery, &kit, &rooms, &mut sp);
+                spawn_scenery(&mut c, &a, &mut meshes, &s.world, &maps, id, o, &preferences, &scenery, &kit, &mut sp);
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
@@ -7058,47 +6164,9 @@ pub(super) fn rebuild(
     sp.scenery += t_border;
     sp.scenes_queued = made_scenes;
     sp.scenery += sp.scene_queue;
-    if !zone { timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
-        // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
-        Some((_, plan)) => {
-            // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat; a cell an
-            // escalator piece stands on (an escalator's warp cell) is the piece's: no mat there.
-            let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
-            // RC-23: going up, the warp cell's first step is the stairs' own, of the kind of the piece it belongs to. A step the room has no stairs material
-            // for gets no block, so it keeps its mat.
-            let up: Vec<(Cell, &str)> = steps
-                .iter()
-                .filter(|(c, up)| *up && m.warps.iter().any(|w| w.at == *c && s.world.maps.iter().any(|n| n.id == w.map)))
-                .map(|(c, _)| {
-                    let beside = plan.pieces.iter().find(|p| p.stairs.is_some() && (p.cells.contains(c) || [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| p.cells.contains(&c.offset(*d)))));
-                    let piece = beside.or_else(|| plan.pieces.iter().find(|p| p.stairs.is_some_and(|(way, _)| way)));
-                    (*c, piece.map_or("", |p| if p.kind == "stairs" { "stairs up" } else { p.kind.as_str() }))
-                })
-                .collect();
-            let skins = rooms.look(m).map(|(look, _)| look.step_skins.clone()).unwrap_or_default();
-            let bare_step: Vec<Cell> = up.iter().filter(|(_, kind)| !skins.contains_key(*kind)).map(|(c, _)| *c).collect();
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c).filter(|c| !bare_step.contains(c))).chain(plan.pieces.iter().filter(|p| p.kind.starts_with("escalator")).flat_map(|p| p.cells.iter().copied())).collect();
-            // RC-15a: a way that leads to a place the game does not have gets no mat.
-            let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
-            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();
-            spawn_mats(&mut c, &a, &mut meshes, &rest);
-            // RC-23 / room-low-blocks (a): one block to a run of step cells, in the stairs piece's own material (its treads'), as high as
-            // their first step, joined to them. Going down the first step is the stairwell's rim: nothing is drawn.
-            let (rows, cells) = rooms.look(m).map_or((1., 1.), |(look, _)| (look.wall_rows, look.wall.1));
-            for (skin, runs) in step_blocks(&up, &skins) {
-                let mut q = Quads { rows, ..Default::default() };
-                for r in runs {
-                    q.block(r, STEP_RISE, cells);
-                }
-                let (skin, strip) = skin;
-                if let Some(strip) = strip {
-                    q.wear(strip);
-                }
-                q.spawn(&mut c, &mut meshes, skin);
-            }
-        }
-        None => spawn_markers(&mut c, &a, &mut meshes, m),
-    }); }
+    if !zone {
+        timed!(sp.terrain, spawn_markers(&mut c, &a, &mut meshes, m));
+    }
     if zone {
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
@@ -7149,7 +6217,7 @@ pub(super) fn rebuild(
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
     let open = zone && super::zone_scene::open_sky(&mut Default::default(), zones.as_deref(), &s.world, &s.game.map, s.game.position);
-    clear.0 = super::letsgo_material::outside_at(m.indoor && !rooms.scenes.contains_key(&m.source) && !open, false, look.sky());
+    clear.0 = super::letsgo_material::outside_at(m.indoor && !open, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -7193,8 +6261,7 @@ pub(super) fn rebuild(
         character(&mut c, &a, at, false, 0, model);
     }
     // BL-3184: what a thing rests on is the furniture on its cell: the built room's piece at its measured top, else a table's height.
-    let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
-    let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
+    let plan = m.indoor.then(|| firered_native_prototype::furniture_plan::plan(m));
     let people = firered_native_prototype::people_models::table();
     // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
     let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id), s.game.position)).unwrap_or_default();
@@ -7203,16 +6270,16 @@ pub(super) fn rebuild(
             continue;
         }
         if !people.is_person(&n.graphics) {
-            // D-1122: a doll rests on the piece under it, a doll in the wall row on the piece standing against that wall (rooms::doll_rest),
+            // D-1122: a doll rests on the piece under it, a doll in the wall row on the piece standing against that wall (firered_native_prototype::furniture_plan::doll_rest),
             // and is drawn on that piece's cell.
             let under = plan.as_ref().and_then(|p| {
-                if n.is_doll() { firered_native_prototype::rooms::doll_rest(p, n.at) } else { firered_native_prototype::rooms::rest_under(p, n.at).map(|piece| (piece, n.at)) }
+                if n.is_doll() { firered_native_prototype::furniture_plan::doll_rest(p, n.at) } else { firered_native_prototype::furniture_plan::rest_under(p, n.at).map(|piece| (piece, n.at)) }
             });
             // (a piece one stands on is in `scenery.ground` already, for a thing as for a person: nothing is added for it here)
-            let rest = under.filter(|(piece, _)| !piece.stand).map_or(0., |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
+            let rest = under.filter(|(piece, _)| !piece.stand).map_or(0., |(piece, _)| firered_native_prototype::furniture_plan::SURFACE_H);
             // seel-in-armchair: a Pokemon on a seat is drawn to fit it
             let seat = under.filter(|(piece, _)| piece.stand && !n.is_doll() && people.row(&n.graphics).is_some_and(|r| r.kind == firered_native_prototype::people_models::Kind::Pokemon));
-            let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
+            let seat = seat.map(|_| firered_native_prototype::furniture_plan::SEAT_W);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let mut ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
             let mut shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
@@ -7232,7 +6299,7 @@ pub(super) fn rebuild(
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift, m.indoor);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, plan.as_ref().filter(|_| firered_native_prototype::furniture_plan::built(m)), n.is_doll(), seat, shift, m.indoor);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -7596,33 +6663,11 @@ mod tests {
     #[test]
     fn a_step_block_wears_one_strip_of_its_picture() {
         let mut q = super::Quads { rows: 1., ..Default::default() };
-        q.block(firered_native_prototype::rooms::Rect { lo: [3.5, 1.5], hi: [5.5, 2.5] }, 0.18, 2.);
+        q.block(firered_native_prototype::floor_geom::Rect { lo: [3.5, 1.5], hi: [5.5, 2.5] }, 0.18, 2.);
         q.wear([[0.0, 0.01], [0.7, 0.11]]);
         for face in q.uv.chunks(4) {
             assert!(face.iter().any(|u| *u == [0.0, 0.01]) && face.iter().all(|u| (0.0..=0.7001).contains(&u[0]) && (0.0099..=0.1101).contains(&u[1])), "{face:?}");
         }
-    }
-
-    /// BUG-45abca52: a room that names a picture for each side: every outer wall shows that side's picture on its face to the room, and a
-    /// partition with floor behind it keeps the room's.
-    #[test]
-    fn each_side_of_a_room_wears_its_own_wall() {
-        use firered_native_prototype::rooms::{outer_sides, Rect};
-        let floor: Vec<firered_native_prototype::Cell> = (0..3).flat_map(|x| (0..3).map(move |y| firered_native_prototype::Cell(x, y))).filter(|c| *c != firered_native_prototype::Cell(1, 1)).collect();
-        let at = |x0: f32, z0: f32, x1: f32, z1: f32| Rect { lo: [x0, z0], hi: [x1, z1] };
-        let walls = [at(-0.5, -1.5, 2.5, -0.5), at(2.5, -0.5, 3.5, 2.5), at(-0.5, 2.5, 2.5, 3.5), at(-1.5, -0.5, -0.5, 2.5)];
-        for (side, normal) in [Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z, Vec3::X].into_iter().enumerate() {
-            let mut room = Quads::default();
-            let mut sides: [Option<(Quads, f32)>; 4] = std::array::from_fn(|_| Some((Quads::default(), 2.)));
-            room.block_by_sides(walls[side], 2.8, 4., outer_sides(walls[side], &floor), &mut sides);
-            for (k, other) in sides.iter().enumerate() {
-                let n = other.as_ref().unwrap().0.nrm.len();
-                assert_eq!(n, if k == side { 4 } else { 0 }, "side {side} into {k}");
-            }
-            assert!(sides[side].as_ref().unwrap().0.nrm.iter().all(|n| *n == normal.to_array()));
-            assert_eq!(room.nrm.len(), 16, "three sides and the top stay the room's");
-        }
-        assert_eq!(outer_sides(at(0.5, 0.5, 1.5, 1.5), &floor), [false; 4], "a partition");
     }
 
     /// 2.0.0 BUG-14d435ba: a zone's scene spawns none of its map's old files, so a pond of it must hold its OWN made water too, or it keeps the plain tint for good.
@@ -7647,57 +6692,14 @@ mod tests {
     /// texel, one plain colour. A low block's top keeps its picture.
     #[test]
     fn a_full_walls_lid_is_one_plain_colour() {
-        let rect = firered_native_prototype::rooms::Rect { lo: [2., 0.], hi: [2.2, 5.] };
-        for (h, plain) in [(firered_native_prototype::rooms::WALL_HIGH, true), (0.6, false)] {
+        let rect = firered_native_prototype::floor_geom::Rect { lo: [2., 0.], hi: [2.2, 5.] };
+        for (h, plain) in [(firered_native_prototype::furniture_plan::WALL_HIGH, true), (0.6, false)] {
             let mut q = super::Quads { rows: 2.485, ..Default::default() };
             q.block(rect, h, 1.235);
             let top: Vec<[f32; 2]> = q.pos.iter().zip(&q.nrm).zip(&q.uv).filter(|((_, n), _)| n[1] > 0.5).map(|(_, uv)| *uv).collect();
             assert_eq!(top.len(), 4);
             assert_eq!(top.iter().all(|uv| *uv == top[0]), plain, "{h}: {top:?}");
         }
-    }
-
-    /// The gatehouse counters: a counter the game leaves out (RC-19) is drawn over its cells with its own straight bar
-    /// (`RoomLook::left_out_bars`), not with blocks of the wall's picture; a kind with neither a piece nor a bar is blocks.
-    #[test]
-    fn a_left_out_counter_s_cells_are_drawn_with_its_bar() {
-        use bevy::prelude::*;
-        use std::collections::HashMap;
-        let bar = (Handle::<Scene>::default(), Vec3::new(0.8, 0.65, 0.571));
-        let look = super::models::RoomLook {
-            floor: (Handle::default(), 1.),
-            wall: (Handle::default(), 1.),
-            wall_rows: 1.,
-            wall_once: false,
-            wall_sides: Default::default(),
-            trim: Vec::new(),
-            shell: Default::default(),
-            shell_floor: None,
-            shell_sides: Vec::new(),
-            extras: Vec::new(),
-            shut_door: None,
-            pieces: HashMap::new(),
-            panels: HashMap::new(),
-            water: None,
-            fill: Vec::new(),
-            step_skins: HashMap::new(),
-            left_out_bars: HashMap::from([("counter".to_string(), bar.clone())]),
-        };
-        let (whole, run) = super::fill_art(&look, "counter").expect("the left-out counter is drawn with its bar");
-        assert!(whole.is_none(), "not its whole piece: the game leaves that out");
-        assert_eq!(run.map(|(_, size)| size), Some(bar.1));
-        assert!(super::fill_art(&look, "desk").is_none(), "no piece and no bar: blocks");
-    }
-
-    #[test]
-    fn the_first_step_is_one_block_in_the_stairs_material() {
-        use std::collections::HashMap;
-        let skins = HashMap::from([("stairs up".to_string(), "tread")]);
-        let got = super::step_blocks(&[(Cell(9, 2), "stairs up"), (Cell(10, 2), "stairs up"), (Cell(3, 5), "stairs")], &skins);
-        assert_eq!(got.len(), 1, "a step of a kind with no stairs piece gets no block");
-        assert_eq!(got[0].0, "tread", "the stairs piece's own material, not the wall's picture");
-        assert_eq!(got[0].1.len(), 1, "one block to a run");
-        assert!((got[0].1[0].size()[0] - 2.0).abs() < 1e-6);
     }
 
     #[test]
@@ -7779,15 +6781,6 @@ mod tests {
         assert_eq!(fit_scale(0.8, 1., 1., 1.), 0.8);
         assert_eq!(fit_scale(2., 2., 1., 1.), 1.25, "never blown up beyond a quarter");
         assert_eq!(fit_scale(0.5, 1., 1., 1.), 0.75, "scaled down by a quarter at most; the rest is listed");
-    }
-
-    /// RC-11j: furniture keeps its height; its depth or its width alone may be squeezed to a half.
-    #[test]
-    fn a_piece_keeps_its_height_and_each_floor_axis_is_squeezed_alone() {
-        assert_eq!(squeeze_scale(1., 1., 1., 1.), Vec3::ONE);
-        assert_eq!(squeeze_scale(7., 3., 6.85, 4.2), Vec3::new(1., 1., 3. / 4.2), "the Centers' counter: depth alone");
-        assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone, never stretched");
-        assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
     }
 
     /// The camera as `animate` leaves it for a player at `head`: the eased view, its boom kept clear along the lifted way, the eye (over a flat ground at 0).
@@ -7878,201 +6871,8 @@ mod tests {
         (lifted, boom, eye_of(head, direction, boom, |_, _| 0.))
     }
 
-    /// D-861 (owner: "keep orbit everywhere"), a small built room: the gate house of Route 12 (Route12_NorthEntrance_1F), RED a few rows below
-    /// the back wall, the camera turned north. The back wall stops no boom: the pitch stays the player's own and the boom its full 4.6
-    /// (without Let's Go's room, the old rule lifted the camera over the wall); the full-height wall runs between the eye and him are cut
-    /// away (`cut_walls` over the game's own footprints, `cut_footprints`), all of them on the back rows, and the others are not.
-    #[test]
-    fn a_small_rooms_back_wall_is_cut_away_and_the_orbit_stays() {
-        use firered_native_prototype::rooms;
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let m = world.maps.iter().find(|m| m.source == "Route12_NorthEntrance_1F").expect("the Route 12 gate house");
-        assert!(rooms::built(m), "the gate house is a built room");
-        let plan = rooms::plan(m);
-        let first_row = plan.floor.iter().map(|c| c.1).min().unwrap();
-        let mut row: Vec<Cell> = plan.floor.iter().copied().filter(|c| c.1 == first_row + 2).collect();
-        // A column whose cell on the first floor row is wall: the door's column has no wall there for the old rule to lift over.
-        row.retain(|c| !m.terrain_walkable(Cell(c.0, first_row)));
-        row.sort_by_key(|c| c.0);
-        let at = row[row.len() / 2];
-        let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
-        let north = std::f32::consts::PI;
-        let longest = firered_native_prototype::riding::CAMERA_BOOM;
-        let scenery = models::Scenery::default();
-        // Not drawn from Let's Go's things: the back wall is solid, the camera goes overhead (the old way).
-        let (old_pitch, _) = clear_view(&world, &m.id, &scenery, false, target, north, 0.42, longest);
-        assert!(old_pitch > 0.42, "without the room's cut the wall lifts the camera: {old_pitch}");
-        // Built in Let's Go's things: orbit and pitch stay.
-        let (pitch, boom) = clear_view(&world, &m.id, &scenery, true, target, north, 0.42, longest);
-        assert_eq!((pitch, boom), (0.42, longest), "the pitch and the boom stay");
-        let eye = target + boom_direction(north, pitch) * boom;
-        let walls: Vec<rooms::Rect> = cut_footprints(m, &plan).iter().map(|f| f.0).collect();
-        let cut = cut_walls(&walls, eye, target);
-        let crossed: Vec<&rooms::Rect> = walls.iter().zip(&cut).filter(|(_, c)| **c).map(|(r, _)| r).collect();
-        assert!(!crossed.is_empty(), "the eye {eye:?} is behind the back wall: the line to RED crosses it");
-        assert!(crossed.iter().all(|r| r.hi[1] <= first_row as f32 + 0.5), "only wall on the back rows is crossed: {crossed:?}");
-        assert!(cut.iter().any(|c| !c), "the wall off the line stays");
-    }
-
-    /// The cut's test on a made-up plan: a wall the segment from the eye to the head crosses is cut, and so is one between them beside the
-    /// line, within CUT_REACH of it where the line meets its row (as a run beside a doorway the line goes through); one far beside the line,
-    /// one behind the head, one behind the eye and one the line only runs along (a side wall, the eye and the head on the same side) are not.
-    /// BUG-eb16ea34: the S.S. Anne's cabin (its north and south blocks and its body) is cut like a built room's walls: RED in the doorway, the
-    /// south block goes for a camera south of him, the body for one east of him.
-    #[test]
-    fn the_decks_cabin_boxes_are_cut_between_the_eye_and_red() {
-        let r = |x0: f32, z0: f32, x1: f32, z1: f32| firered_native_prototype::rooms::Rect { lo: [x0, z0], hi: [x1, z1] };
-        let boxes = [r(15.5, 4.5, 16.5, 7.5), r(15.5, 9.5, 16.5, 12.5), r(16.5, 4.5, 53.5, 12.5)];
-        let head = Vec3::new(16., 1.15, 9.);
-        assert_eq!(cut_walls(&boxes, Vec3::new(16., 3., 13.2), head), vec![false, true, false]);
-        assert!(cut_walls(&boxes, Vec3::new(18.2, 3., 9.), head)[2], "the body is cut");
-    }
-
-    #[test]
-    fn the_cut_takes_the_walls_between_the_eye_and_red() {
-        use firered_native_prototype::rooms::Rect;
-        let wall = |x: f32, z: f32| Rect { lo: [x - 0.5, z - 0.1], hi: [x + 0.5, z + 0.1] };
-        let side = |x: f32, z0: f32, z1: f32| Rect { lo: [x - 0.1, z0], hi: [x + 0.1, z1] };
-        let (eye, head) = (Vec3::new(5., 3., -4.), Vec3::new(5., 1.15, 4.));
-        let walls = [wall(5., 0.), wall(6.8, 0.), wall(5., 6.), wall(5., -6.), wall(4.6, 1.), wall(9., 0.), side(3.5, -6., 6.)];
-        assert_eq!(cut_walls(&walls, eye, head), vec![true, true, false, false, true, false, false]);
-        assert!(6.8 - 0.5 - 5. < CUT_REACH && 9. - 0.5 - 5. > CUT_REACH);
-    }
-
-    /// silph-7f-arrival-hidden: Silph Co. 7F, RED at (5,8), the eye behind him to the south. The machine drawn in front of him is the fill's, at (5,10)
-    /// and (5,11); it had no cut box at all (the only box in the log was the machine's own piece, cells 1 to 3, beside the line).
-    #[test]
-    fn a_fill_piece_between_the_eye_and_red_is_cut() {
-        use firered_native_prototype::rooms::Side;
-        let (eye, head) = (Vec3::new(5., 3.36, 12.04), Vec3::new(5., 1.15, 8.));
-        let size = Vec3::new(3.1, 1.94, 2.56);
-        let scale = fill_copies(1.55, 1.28, size, false).expect("a run the piece is laid on, at half its size")[0].1;
-        let cuts: Vec<_> = [10., 11.].iter().filter_map(|&z| fill_cut(Vec3::new(5., 0., z), Side::East, size, scale)).collect();
-        let boxes: Vec<_> = cuts.iter().map(|c| (c.rect, c.top)).collect();
-        assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, false], "the near one hides him; the line passes over the far one");
-        assert!(fill_cut(Vec3::new(5., 0., 10.), Side::East, Vec3::new(1., 0.65, 1.), Vec3::ONE).is_none(), "a counter lower than his chest stays");
-    }
-
-    /// celadon-rooms-2: furniture higher than RED's chest that stands between the eye and him is cut, as the walls are. Celadon condo 3F: RED at
-    /// (3, 10), the eye 2.4 behind him over a cupboard 1.7 high (cells 3,12 and 3,13); the desks at 0.65 are lower than his chest.
-    #[test]
-    fn the_cut_takes_furniture_higher_than_his_chest() {
-        use firered_native_prototype::rooms::Rect;
-        let (eye, head) = (Vec3::new(3., 1.86, 12.29), Vec3::new(3., 1.15, 10.));
-        let cupboard = Rect { lo: [2.5, 11.5], hi: [3.5, 13.5] };
-        let desk = Rect { lo: [2.5, 11.0], hi: [3.5, 12.0] };
-        let beside = Rect { lo: [6.0, 11.5], hi: [7.0, 13.5] };
-        let behind = Rect { lo: [2.5, 6.0], hi: [3.5, 7.0] };
-        let got = cut_pieces(&[(cupboard, 1.7), (desk, 0.65), (beside, 1.7), (behind, 1.7)], &[false; 4], eye, head);
-        assert_eq!(got, vec![true, false, false, false], "the cupboard under the eye, not a low desk, not one off the line, not one behind him");
-    }
-
-    /// celadon-rooms-2: how many built rooms have a piece higher than RED's chest on the camera's side of a walked cell. Over the game's own plans
-    /// (`rooms::plan`) and the heights of the pieces Setup made (rooms.json: set FIRERED_ROOMS_JSON to its path; without it the count is not made).
-    /// RED on each walked cell, the eye 2.4 behind him on each of the four sides and 1.86 up, as in Celadon condo 3F.
-    #[test]
-    fn rooms_with_a_piece_higher_than_his_chest_on_the_cameras_side_of_a_walked_cell() {
-        use firered_native_prototype::rooms::{self, Class};
-        let Some(path) = std::env::var_os("FIRERED_ROOMS_JSON") else {
-            eprintln!("FIRERED_ROOMS_JSON is not set: the rooms' piece heights are made by Setup; nothing counted");
-            return;
-        };
-        let made: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let mut hit: Vec<String> = Vec::new();
-        let mut rooms_seen = 0;
-        for m in world.maps.iter().filter(|m| m.indoor && rooms::built(m)) {
-            let Some(room) = made["rooms"].get(m.source.as_str()) else { continue };
-            rooms_seen += 1;
-            let plan = rooms::plan(m);
-            let top_of = |kind: &str| room["pieces"][kind]["y"][1].as_f64().unwrap_or(0.) as f32;
-            let tall: Vec<(rooms::Rect, f32)> = plan.pieces.iter().filter(|p| p.class == Class::Piece).map(|p| (p.rect, top_of(&p.kind))).filter(|(_, t)| *t > CHEST).collect();
-            if tall.is_empty() {
-                continue;
-            }
-            let blocked: Vec<Cell> = plan.pieces.iter().filter(|p| p.class == Class::Piece).flat_map(|p| p.cells.clone()).collect();
-            let walked = plan.floor.iter().filter(|c| !blocked.contains(c));
-            let mut found = false;
-            'cells: for c in walked {
-                let head = Vec3::new(c.0 as f32, 1.15, c.1 as f32);
-                for (dx, dz) in [(0., 2.4), (0., -2.4), (2.4, 0.), (-2.4, 0.)] {
-                    let eye = Vec3::new(head.x + dx, 1.86, head.z + dz);
-                    if cut_pieces(&tall, &vec![false; tall.len()], eye, head).contains(&true) {
-                        found = true;
-                        break 'cells;
-                    }
-                }
-            }
-            if found {
-                hit.push(m.id.clone());
-            }
-        }
-        eprintln!("{} of {} built rooms have such a piece: {hit:?}", hit.len(), rooms_seen);
-        assert!(hit.iter().any(|id| id == "celadon_condo_3f"), "Celadon condo 3F, the room the rule is made for");
-    }
-
-    /// elevator-door-cut: Rocket Hideout B2F, RED at (25, 16), the eye at (29.2, 3.03, 16): the elevator door's car (cells 27 to 29, 15 and 16, 2.31 high) stands
-    /// between the lens and him and is cut; a notice or a window hung on a wall (a few hundredths deep) is no piece for the cut, a shutter's box is.
-    #[test]
-    fn a_hung_thing_that_stands_out_of_its_wall_is_cut_like_a_piece() {
-        use firered_native_prototype::rooms::Rect;
-        let door = Rect { lo: [26.5, 14.5], hi: [29.5, 16.5] };
-        let (eye, head) = (Vec3::new(29.2, 3.03, 16.), Vec3::new(25., 1.15, 16.));
-        assert_eq!(cut_pieces(&[(door, 2.31)], &[false], eye, head), vec![true], "the door's car hides RED whole");
-        assert!(stands_out_of_its_wall(2.05) && stands_out_of_its_wall(0.5), "an elevator door's car and a shutter's box");
-        assert!(!stands_out_of_its_wall(0.2) && !stands_out_of_its_wall(0.03) && !stands_out_of_its_wall(0.0), "a window, a notice, a picture");
-    }
-
-    /// celadon-rooms-2: RED in an aisle between two tall shelves (their sides 0.5 from his middle), the eye 2.4 to 4.6 behind him, turned 0 to 3 degrees: neither
-    /// shelf is cut, they hide nothing; and a piece at the edge of the line does not change twice for a step of 0.05 there and back.
-    #[test]
-    fn a_shelf_beside_him_is_not_cut_and_a_piece_at_the_edge_does_not_blink() {
-        use firered_native_prototype::rooms::Rect;
-        let head = Vec3::new(5., 1.15, 5.);
-        let left = Rect { lo: [3.5, 4.0], hi: [4.5, 10.] };
-        let right = Rect { lo: [5.5, 4.0], hi: [6.5, 10.] };
-        for dist in [2.4f32, 3.5, 4.6] {
-            for deg in [0f32, 1., 2., 3.] {
-                let eye = Vec3::new(head.x + dist * deg.to_radians().sin(), 1.86, head.z + dist * deg.to_radians().cos());
-                assert_eq!(cut_pieces(&[(left, 1.7), (right, 1.7)], &[false, false], eye, head), vec![false, false], "boom {dist}, turned {deg}");
-            }
-        }
-        // a piece whose edge the line crosses: the eye is moved sideways 0.05 at a time and back; the line goes into the outline grown by 0.25 at x 5.75 and the piece stays hidden until it is clear of the outline grown by 0.4
-        let piece = Rect { lo: [6.0, 6.0], hi: [7.0, 8.0] };
-        let eye_at = |x: f32| Vec3::new(x, 1.86, 7.4);
-        let mut state = [false];
-        let mut changes = 0;
-        for x in [5.7f32, 5.78, 5.72, 5.78, 5.72, 5.7] {
-            let now = cut_pieces(&[(piece, 2.4)], &state, eye_at(x), head)[0];      // a tall unit: the line is under its top where it leaves the outline
-            changes += (now != state[0]) as usize;
-            state = [now];
-        }
-        assert!(changes == 1 && state[0], "{changes} changes for a step there and back (it goes once and stays)");
-    }
-
-    /// celadon-rooms-2: what stands inside a tall piece's outline (a plant on a cupboard) rides with it.
-    #[test]
-    fn a_thing_on_a_cupboard_goes_with_the_cupboard() {
-        use firered_native_prototype::rooms::Rect;
-        let cupboard = Rect { lo: [2.5, 11.5], hi: [3.5, 13.5] };
-        assert_eq!(ride_with(&[cupboard], &[[3.0, 12.0], [3.0, 10.0], [6.0, 12.]]), vec![Some(0), None, None]);
-    }
-
-    /// What a built room hides while it stands between the eye and RED, as `spawn_room` marks it (`CutWall`): each full-height wall run
-    /// (rooms::cut_runs) and the pane of each way out in a full-height wall, with how high each stands.
-    fn cut_footprints(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan) -> Vec<(firered_native_prototype::rooms::Rect, f32)> {
-        use firered_native_prototype::rooms;
-        let drawn = rooms::standing_walls(m, rooms::drawn_walls(m, plan)).0;
-        rooms::cut_runs(&drawn)
-            .into_iter()
-            .map(|(r, _)| (r, rooms::WALL_HIGH))
-            .chain(rooms::near_wall_runs(m, plan, &drawn).into_iter().map(|r| (r, rooms::WALL_HIGH)))
-            .chain(exit_panes(plan).into_iter().filter(|(o, _, _)| rooms::in_full_height_wall(plan, *o)).map(|(_, at, size)| (footprint(at, size), at.y + size.y / 2.)))
-            .collect()
-    }
-
     /// Whether the segment from `eye` to `p` passes through one of `standing` (a footprint on the floor and how high it stands) under its top.
-    fn hidden_by(standing: &[(firered_native_prototype::rooms::Rect, f32)], eye: Vec3, p: Vec3) -> bool {
+    fn hidden_by(standing: &[(firered_native_prototype::floor_geom::Rect, f32)], eye: Vec3, p: Vec3) -> bool {
         standing.iter().any(|(r, top)| {
             let (from, to) = ([eye.x, eye.z], [p.x, p.z]);
             let (mut lo, mut hi) = (0f32, 1f32);
@@ -8105,27 +6905,10 @@ mod tests {
     }
 
     /// A rule of the cut: which of the footprints go, for the eye and RED's head.
-    type Cut = fn(&[firered_native_prototype::rooms::Rect], Vec3, Vec3) -> Vec<bool>;
+    type Cut = fn(&[firered_native_prototype::floor_geom::Rect], Vec3, Vec3) -> Vec<bool>;
     /// The cut before BUG-2eaf883f: what the line from the eye to his head crosses, and nothing else.
-    fn line_only(walls: &[firered_native_prototype::rooms::Rect], eye: Vec3, head: Vec3) -> Vec<bool> {
+    fn line_only(walls: &[firered_native_prototype::floor_geom::Rect], eye: Vec3, head: Vec3) -> Vec<bool> {
         walls.iter().map(|r| segment_crosses(r, [eye.x, eye.z], [head.x, head.z])).collect()
-    }
-
-    /// The points in the picture that what stands after the cut hides from the eye: RED's head and feet, and the middle (0.6 up) of each
-    /// floor cell within `reach` of him that he himself sees from his own place (no full-height wall between). `footprints` are what the room
-    /// marks for the cut; those `cut` takes are cut (the game's `cut_walls`, or `line_only`, the old rule), the rest stand.
-    fn hidden_round_red(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, footprints: &[(firered_native_prototype::rooms::Rect, f32)], eye: Vec3, head: Vec3, reach: i32, cut: Cut) -> Vec<Vec3> {
-        let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
-        let standing: Vec<_> = footprints.iter().zip(cut(&rects, eye, head)).filter(|(_, cut)| !cut).map(|(f, _)| *f).collect();
-        let walls: Vec<_> = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, plan)).0.iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
-        let middle = Vec3::new(head.x, 0.6, head.z);
-        let camera = Transform::from_translation(eye).looking_at(head, Vec3::Y);
-        let at = Cell(head.x.round() as i32, head.z.round() as i32);
-        let mut points = vec![head, Vec3::new(head.x, 0.1, head.z)];
-        points.extend(
-            plan.floor.iter().filter(|c| (c.0 - at.0).abs() <= reach && (c.1 - at.1).abs() <= reach).map(|c| Vec3::new(c.0 as f32, 0.6, c.1 as f32)).filter(|p| !hidden_by(&walls, middle, *p)),
-        );
-        points.into_iter().filter(|p| in_picture(&camera, *p) && hidden_by(&standing, eye, *p)).collect()
     }
 
     /// nurse-dark-frame (BUG-a6e672b4): the Cerulean Center's monitor is the kit's frame shrunk along the wall (4.18 wide on two cells) and not in depth.
@@ -8139,131 +6922,6 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
-
-    /// review-1700 M3: with the camera south of him, no near-wall part left standing hides a floor cell from the eye, wherever in any room RED stands.
-    #[test]
-    fn a_near_wall_hides_no_floor_from_any_cell_he_stands_on() {
-        use firered_native_prototype::rooms;
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let mut hiding = Vec::new();
-        for m in world.maps.iter().filter(|m| rooms::built(m)) {
-            let plan = rooms::plan(m);
-            let runs = rooms::near_wall_runs(m, &plan, &rooms::standing_walls(m, rooms::drawn_walls(m, &plan)).0);
-            if runs.is_empty() {
-                continue;
-            }
-            let (_, eye, head) = room_view(&world, &m.id, m.spawn, 0.);
-            let off = eye - head;
-            let mut most = 0;
-            for red in &plan.floor {
-                let head = Vec3::new(red.0 as f32, head.y, red.1 as f32);
-                let eye = head + off;
-                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
-                most = most.max(plan.floor.iter().filter(|c| hidden_by(&standing, eye, Vec3::new(c.0 as f32, 0.6, c.1 as f32))).count());
-            }
-            if most > 0 {
-                hiding.push((m.source.clone(), most));
-            }
-        }
-        assert!(hiding.is_empty(), "{} rooms where a near wall hides floor: {hiding:?}", hiding.len());
-    }
-
-    /// BUG-2eaf883f, BUG-4d402d6b and BUG-ded6b030 (the 12-09 map tour): turned to a wall, the camera keeps its orbit (D-861) and stands past
-    /// that wall, and the picture was one wall face: the Cerulean Center's 2F and the Copycat's house turned west (the tour's "w"), the Safari
-    /// Zone's gate turned to look south over RED from past its back wall (the tour's "s"). The wall is cut away a whole run at a time
-    /// (rooms::cut_runs): at their spawns, turned each of the tour's four ways, the eye keeps the game's pitch and RED and the floor round him
-    /// are in sight; turned to that wall, the run cut is the whole wall. Cut a cell at a time (the old rule), the wall either side of the one
-    /// cell the line met hid the floor beside him.
-    #[test]
-    fn turned_to_a_wall_the_whole_wall_is_cut_and_the_room_is_in_sight() {
-        use firered_native_prototype::rooms;
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for (source, spawn, way) in [("CeruleanCity_PokemonCenter_2F", Cell(1, 7), 3), ("SaffronCity_CopycatsHouse_1F", Cell(3, 7), 3), ("FuchsiaCity_SafariZone_Entrance", Cell(4, 2), 2)] {
-            let m = world.maps.iter().find(|m| m.source == source).unwrap_or_else(|| panic!("{source}"));
-            assert!(rooms::built(m) && m.spawn == spawn, "{source}: a built room, RED at {spawn:?}");
-            let plan = rooms::plan(m);
-            let footprints = cut_footprints(m, &plan);
-            for (name, angle) in TOUR_ANGLES {
-                let (pitch, eye, head) = room_view(&world, &m.id, spawn, angle);
-                assert_eq!(pitch, 0.42, "{source} {name}: the orbit and the pitch stay");
-                let hidden = hidden_round_red(m, &plan, &footprints, eye, head, 2, cut_walls);
-                assert!(hidden.is_empty(), "{source} {name}: the eye {eye:?} has walls left standing over {hidden:?}");
-            }
-            // Turned to that wall the eye stands past it, and the run the line crosses is the whole wall, not a cell of it.
-            let (name, angle) = TOUR_ANGLES[way];
-            let (_, eye, head) = room_view(&world, &m.id, spawn, angle);
-            let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
-            let cut: Vec<_> = rects.iter().zip(cut_walls(&rects, eye, head)).filter(|(_, c)| *c).map(|(r, _)| *r).collect();
-            assert!(
-                cut.iter().any(|r| r.size()[0].max(r.size()[1]) >= 5. && (0..2).any(|k| (eye[2 * k] < r.lo[k]) != (head[2 * k] < r.lo[k]))),
-                "{source} {name}: the eye {eye:?} past a whole wall, cut {cut:?}"
-            );
-            // The proof: cut a cell at a time where the line meets it (the old rule), the wall left either side hides the floor beside him.
-            let cells: Vec<_> = rooms::drawn_walls(m, &plan).iter().filter(|b| b.height == rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
-            assert!(!hidden_round_red(m, &plan, &cells, eye, head, 2, line_only).is_empty(), "{source} {name}: a cell at a time the wall hides the floor beside him");
-        }
-    }
-
-    /// The pane of light across a way out (D-562) that stands in a full-height wall, the gate house of Route 7 (its west ways out through the
-    /// side wall): RED on the mat inside the middle one, the camera turned west, past the wall. The pane is cut with the wall: left standing,
-    /// it is a glowing sheet over his feet.
-    #[test]
-    fn a_way_out_s_light_in_a_cut_wall_goes_with_it() {
-        use firered_native_prototype::rooms;
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let m = world.maps.iter().find(|m| m.source == "Route7_EastEntrance").expect("the Route 7 gate house");
-        let plan = rooms::plan(m);
-        let mut west: Vec<_> = exit_panes(&plan).into_iter().filter(|(o, _, _)| o.0 == 0 && rooms::in_full_height_wall(&plan, *o)).collect();
-        west.sort_by_key(|(o, _, _)| o.1);
-        assert_eq!(west.len(), 3, "the gate's three ways out west: {west:?}");
-        let (o, at, size) = west[1];
-        let mat = Cell(o.0 + 1, o.1);
-        assert!(plan.floor.contains(&mat), "{mat:?} is the floor inside the way out");
-        let (pitch, eye, head) = room_view(&world, &m.id, mat, TOUR_ANGLES[3].1);
-        assert!(pitch == 0.42 && eye.x < at.x, "the eye {eye:?} stands past the west wall, the orbit kept ({pitch})");
-        let footprints = cut_footprints(m, &plan);
-        let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
-        let pane = footprint(at, size);
-        assert!(rects.iter().zip(cut_walls(&rects, eye, head)).any(|(r, c)| c && *r == pane), "the pane is cut");
-        let hidden = hidden_round_red(m, &plan, &footprints, eye, head, 2, cut_walls);
-        assert!(hidden.is_empty(), "the eye {eye:?} has things left standing over {hidden:?}");
-        // The proof: left standing, the pane covers his feet.
-        assert!(hidden_by(&[(pane, at.y + size.y / 2.)], eye, Vec3::new(head.x, 0.1, head.z)), "the pane stands between the eye and his feet");
-    }
-
-    /// Every built room, RED where one comes in (the map's spawn and the cell of each of its warps one stands on), the camera turned each
-    /// of the tour's four ways: the orbit keeps the game's pitch, and nothing the room cuts is left standing over RED or the floor next to
-    /// him that he sees from his own place.
-    #[test]
-    fn coming_into_any_built_room_the_camera_sees_red_whichever_way_it_is_turned() {
-        use firered_native_prototype::rooms;
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let (mut rooms_seen, mut views, mut faults) = (0, 0, Vec::new());
-        for m in world.maps.iter().filter(|m| rooms::built(m)) {
-            rooms_seen += 1;
-            let plan = rooms::plan(m);
-            let footprints = cut_footprints(m, &plan);
-            let mut places: Vec<Cell> = std::iter::once(m.spawn).chain(m.warps.iter().map(|w| w.at)).filter(|c| plan.floor.contains(c)).collect();
-            places.sort_by_key(|c| (c.1, c.0));
-            places.dedup();
-            for at in places {
-                for (name, angle) in TOUR_ANGLES {
-                    let (_, eye, head) = room_view(&world, &m.id, at, angle);
-                    views += 1;
-                    let hidden = hidden_round_red(m, &plan, &footprints, eye, head, 1, cut_walls);
-                    if !hidden.is_empty() {
-                        // What hides each point: the footprints left standing between the eye and it.
-                        let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
-                        let cut = cut_walls(&rects, eye, head);
-                        let by: Vec<_> = footprints.iter().zip(&cut).filter(|(f, c)| !**c && hidden.iter().any(|p| hidden_by(&[**f], eye, *p))).map(|(f, _)| f.0).collect();
-                        faults.push(format!("{} {at:?} {name}: {hidden:?}, the eye {eye:?}, behind {by:?}", m.source));
-                    }
-                }
-            }
-        }
-        assert!(rooms_seen >= 200 && views >= 4 * rooms_seen, "{rooms_seen} built rooms, {views} views");
-        assert!(faults.is_empty(), "{} of {views} views have the room's cut walls left standing over RED:\n{}", faults.len(), faults.join("\n"));
-    }
 
     /// A trainer who walks up to RED from straight ahead (or comes from behind him) stands in the camera's line of sight and is hidden behind him, through the walk-up and the talk:
     /// the camera is turned about the pair until the line between them is 65 degrees or more off its view; a trainer who already shows beside him changes nothing.
@@ -8494,40 +7152,6 @@ mod keep_scenes_ahead_tests {
         (app, dir)
     }
 
-}
-
-#[cfg(test)]
-mod piece_animation_tests {
-    use super::*;
-
-    fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
-        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, lamp_mesh: None, run: None, fitted: Vec::new() }
-    }
-
-    /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that
-    /// clip and start 0; a piece with none gets nothing.
-    #[test]
-    fn a_drawing_of_a_piece_with_a_clip_plays_it_from_zero_and_one_without_stays_still() {
-        let clip = std::sync::Arc::new(
-            super::super::scene_anim::parse(r#"{"frames":100,"fps":30,"materials":{"pc02":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,3.0]]}}}}"#).unwrap(),
-        );
-        let mut world = bevy::ecs::world::World::new();
-        let (moving, still) = {
-            let mut commands = world.commands();
-            let mut a = commands.spawn_empty();
-            animate_piece(&mut a, &piece(Some(clip.clone())));
-            let a = a.id();
-            let mut b = commands.spawn_empty();
-            animate_piece(&mut b, &piece(None));
-            (a, b.id())
-        };
-        world.flush();
-        let root = world.get::<super::super::scene_anim::SceneAnimRoot>(moving).expect("the piece with a clip plays it");
-        assert_eq!(*root.data, *clip);
-        assert_eq!(root.clock_start, Some(0.));
-        assert!(root.bound.is_none(), "bound when the scene instance is ready, not before");
-        assert!(world.get::<super::super::scene_anim::SceneAnimRoot>(still).is_none());
-    }
 }
 
 #[cfg(test)]

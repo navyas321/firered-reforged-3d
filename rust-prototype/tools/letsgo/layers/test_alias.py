@@ -36,7 +36,7 @@ def test_wave_0s_table_is_six_places():
     table = alias.read(alias.ROWS)
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert all(table.files[table.zone_of[name]]["from"] in table.zone_of for name in six), "wave 0's six say where they are entered from"
-    assert len(table.zone_of) == 226, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways); not Route 16's gate house, made of FireRed's cells as an added place"
+    assert len(table.zone_of) == 225, "every place the rule decides (make_rows.py), the Safari gate house, GO Park building by D-1507 and the Celadon Mansion roof (t007r0104, by its three ways); not Route 16's gate house nor its upper floor, made of FireRed's cells as added places"
 
 
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
@@ -75,3 +75,15 @@ def test_silph_7fs_rival_stands_a_step_from_the_line_he_walks_up_to():
     rows = alias.read(alias.ROWS).files["t011r0407"]["rows"]
     assert {"event": "npc:1", "cell": [6, 8]} in rows
     assert {"event": "npc:2", "cell": [4, 9]} in rows  # the LAPRAS giver, two left of him as in FireRed, not behind the shutter
+
+
+def test_no_place_of_the_table_is_cut_off_from_it():
+    """A place whose every way leads out of the table (to places made of FireRed's cells) is never laid, so it has no layer and a door
+    to it finds no zone: Route 16's gate upstairs, once its ground floor left the rows. Such a place is made of FireRed's cells too."""
+    table = alias.read(alias.ROWS)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data", "world.json"), encoding="utf-8") as f:
+        maps = {m["id"]: m for m in json.load(f)["maps"]}
+    ways = lambda p: [w["map"] for w in p.get("warps", [])] + [c["map"] for c in p.get("connections", [])]
+    cut = [name for name, zones in table.zones_of.items()
+           if ways(maps[name]) and not any(w in table.zone_of for w in ways(maps[name])) and not any(table.files[z].get("from") for z in zones)]
+    assert cut == []

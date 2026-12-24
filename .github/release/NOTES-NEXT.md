@@ -37,6 +37,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - You can move again when you arrive in the Safari Zone: until now the game held you there for good.
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
+- Nine more moves are drawn from Let's Go's own files: SUPERSONIC, TOXIC, REST, CALM MIND, FLARE BLITZ, AQUA JET, CLEAR SMOG, SCALD and THUNDER WAVE.
 - The opening film plays when the game starts and a button skips it.
 - A battle without a 3D stage no longer shows test wording.
 - Battles in caves are no longer dimmed.

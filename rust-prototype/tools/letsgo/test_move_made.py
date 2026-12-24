@@ -860,7 +860,7 @@ def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
 
 def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_path):
     """A mesh whose two pictures slide apart cannot be joined into one: the player joins them, so the record says how (the second's alpha
-    added or taken away). A colour that does not multiply still holds the move; a third picture is not worn, as before."""
+    added or taken away, and its colour's the same way, D-1699); a third picture is not worn, as before."""
     from PIL import Image
     os.makedirs(tmp_path / 'pictures')
     for name in ('p', 'q', 'r'):
@@ -871,12 +871,40 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     def laid(said):
         e = {'name': 'a', 'mesh': {}, 'said': said, 'picture': {**one('p'), 'frames': 1, 'second': one('q')}, 'pictures': {1: one('q'), 2: one('r')}}
         made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
-        return e['picture']['second'].get('join'), e.get('sliding_join', False)
+        return e['picture']['second'].get('join'), e['picture']['second'].get('colour_join')
 
-    assert laid({'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1, '_ColorTexture2BlendType': 1}) == ('add', False)
-    assert laid({'_AlphaTexture1BlendType': 2}) == ('subtract', False)
-    assert laid({'_AlphaTexture1BlendType': 0}) == (None, False)
-    assert laid({'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}) == (None, True)
+    assert laid({'_AlphaTexture1BlendType': 1, '_AlphaTexture2BlendType': 1, '_ColorTexture2BlendType': 1}) == ('add', None)
+    assert laid({'_AlphaTexture1BlendType': 2}) == ('subtract', None)
+    assert laid({'_AlphaTexture1BlendType': 0}) == (None, None)
+    assert laid({'_ColorTexture1BlendType': 1, '_AlphaTexture1BlendType': 1}) == ('add', 'add')
+    assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
+
+
+def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_picture(tmp_path):
+    """D-1713: TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose joined second picture leaves it cut straight at its
+    edge: that piece keeps its picture as before, and every other piece of the move is joined as its file says."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    round_ = Image.new('RGBA', (8, 8), (100, 100, 100, 0))
+    round_.paste((100, 100, 100, 100), (2, 2, 6, 6))
+    round_.save(tmp_path / 'pictures' / 'p.png')
+    Image.new('RGBA', (8, 8), (100, 100, 100, 100)).save(tmp_path / 'pictures' / 'full.png')
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in ('p', 'full')}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    said = {'_AlphaTexture1BlendType': 1}
+    tubu = {'name': 'tubu', 'said': dict(said), 'picture': {**one('p'), 'frames': 1}, 'pictures': {1: one('full')}}
+    other = {'name': 'ring', 'said': dict(said), 'picture': {**one('p'), 'frames': 1}, 'pictures': {1: one('p')}}
+    files = {'ew161_fire_tail.ptcl': [tubu, other]}
+    made.lay(files, {'ew161_fire_tail.ptcl': infos}, str(tmp_path))
+    made.open_cards(files, str(tmp_path))
+    assert tubu['picture']['file'] == 'pictures/p.png'
+    assert other['picture']['file'].startswith('made/pictures/p-x')
+    assert not any(e.get('open_card') for e in (tubu, other))
+
+
+def test_the_join_kind_is_switched_on():
+    from moves import lg_particles
+    assert 'join' in lg_particles.ON
 
 
 def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
@@ -895,3 +923,7 @@ def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
         return 'solid_edge' in files['a.ptcl'][0]['trail']
 
     assert marked([[0.0, 1.0]]) and not marked([[0.0, 1.0], [1.0, 0.0]])
+
+
+def test_thunder_wave_is_made_without_its_unnamed_command():
+    assert made.STAND_INS.get(86) == ('0x1b',)
