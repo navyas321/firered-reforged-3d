@@ -78,7 +78,10 @@ fn differs(made: &Changes, firered: &Changes) -> Option<String> {
     if let Some(k) = var {
         return Some(format!("var 0x{k:04x} made {:?} firered {:?}", made.vars.get(k), firered.vars.get(k)));
     }
-    (made.battles != firered.battles).then(|| format!("battles made {:?} firered {:?}", made.battles, firered.battles))
+    if made.battles != firered.battles {
+        return Some(format!("battles made {:?} firered {:?}", made.battles, firered.battles));
+    }
+    (firered.walked && !made.walked).then(|| "the player is walked on FireRed's maps and not here".to_owned())
 }
 /// The `seen after` column of the scene list, by scene id.
 fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
@@ -133,8 +136,8 @@ fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String
 /// `unseen`, the player's own cell asked only where the scene walked him, on the start's map (`stood`: the last cell he stood on
 /// there), where a warp took him off it.
 fn unseen_after(facts: &[Fact], people: &[(u16, Cell)], player: Cell, stood: Cell, walked: bool) -> Option<String> {
-    let _ = (stood, walked);
-    unseen(facts, people, player)
+    let asked: Vec<&Fact> = facts.iter().filter(|f| f.who.is_some() || walked && !f.cells.contains(&stood)).collect();
+    asked.into_iter().find_map(|f| unseen(std::slice::from_ref(f), people, player))
 }
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -231,6 +234,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut started = false;
     let mut boxes = 0;
     let mut sailed = false;
+    // Where the player stood last on the start's map, and whether the script walked him.
+    let (mut stood_last, mut walked, mut was) = (None, false, None::<(String, Cell)>);
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
     let came = {
         let game = &app.world().resource::<Simulation>().game;
@@ -297,6 +302,14 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         started |= !idle(&app) || battle_on(&app);
         sailed |= app.world().resource::<Field>().departure.begun();
         {
+            let game = &app.world().resource::<Simulation>().game;
+            walked |= was.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell != game.position);
+            was = Some((game.map.clone(), game.position));
+            if game.map == at {
+                stood_last = Some(game.position);
+            }
+        }
+        {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
                 stood.clear();
@@ -358,9 +371,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
-            return match stepped.take().or_else(|| unseen(facts, &people, sim.game.position)) {
+            return match stepped.take().or_else(|| unseen_after(facts, &people, sim.game.position, stood_last.unwrap_or(sim.game.position), walked)) {
                 Some(why) => End::Failed(why),
-                None => End::Ran(Changes { battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
+                None => End::Ran(Changes { battles: std::mem::take(&mut battles), walked, ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
             };
         }
     }
