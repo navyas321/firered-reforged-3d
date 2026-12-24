@@ -77,6 +77,13 @@ const F_HEDGE: u32 = 268435456;
 /// The material is drawn with its picture read from the bottom (`picture_turn`, v -> 1 - v): Rust only, the shader never reads it; the scene
 /// animation (scene_anim.rs) reads it so a moving picture keeps its turn.
 const F_V_TURNED: u32 = 536870912;
+
+/// 1 on an outdoor object, which Let's Go lights by its own second light (lights.json, default set); it rides `white.z`, which only
+/// people, Pokemon and leaves use for anything else.
+fn own_light(kind: u32, shader: &str) -> f32 {
+    let object = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"].iter().any(|s| shader.starts_with(s));
+    if kind == KIND_PLAIN && object && !shader.ends_with("_room") { 1.0 } else { 0.0 }
+}
 /// The importer's made rock worn as the plain glTF material wore it (`fade_made_rock`): the camera-line fade reaches it and nothing else of the field look does,
 /// not F_ON's gain and rim, not SWEET SCENT's red, not the weather's shade, and `toggle` leaves it alone.
 const F_PLAIN: u32 = 1 << 30;
@@ -89,6 +96,8 @@ fn is_flat_ground(material: &str) -> bool {
     static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
     KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
 }
+/// A plain object's kind (letsgo_field.wgsl names it the same).
+const KIND_PLAIN: u32 = 0;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -1350,7 +1359,7 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b,
                     tune: if flags & F_LETSGO_CHAR != 0 { CHAR_TUNE } else { TUNE },
-                    white: Vec4::new(0., 0., 0., ground_mix(lg)),
+                    white: Vec4::new(0., 0., own_light(kind, shader), ground_mix(lg)),
                     stripe: Vec4::ZERO,
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
@@ -4735,6 +4744,31 @@ mod picture_turn_tests {
 
     /// material-parts (d): a cliff's top takes its second ground as the lawn does (make_zone: `mix` on a cliff), and the edge band's own
     /// layer (`edge`) is the ground times BorderTex, as far as its alpha says, at the second coordinates.
+    #[test]
+    fn a_house_roof_reads_its_shade_table_by_lets_gos_own_light() {
+        // Pitched roofs read the toon table against the shadow light and came out lit where Let's Go shades them: its objects
+        // (LightSetNo 2) are lit by the second light of lights.json's default set, which travels (0.536618, -0.768723, -0.348003).
+        for s in ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader"] {
+            assert_eq!(own_light(0, s), 1.0, "{s}");
+        }
+        assert_eq!(own_light(0, "FieldObjectShader_room"), 0.0, "a room keeps the sun's");
+        assert_eq!(own_light(2, "FieldCliffShader01"), 0.0);
+        assert_eq!(own_light(KIND_CHAR, "FieldObjectShader"), 0.0);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("const LIGHT2_TO: vec3<f32> = vec3<f32>(-0.536618, 0.768723, 0.348003);"), "the way to that light");
+        assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "an object under an open sky only");
+        assert!(shader.contains("0.5 + 0.5 * dot(pbr_input.N, select((*light).direction_to_light.xyz, LIGHT2_TO, own))"));
+    }
+
+    #[test]
+    fn a_tree_is_lit_by_lets_gos_own_light_and_its_rim_counts_either_face() {
+        // trees-by-design (BUG-557b7d3c), R4: a tree's shade table is read against its own light (LightSetNo 2); and a leaf face
+        // whose normal points away gets an edge, not the whole rim.
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let own = fade_data.f.x < 1.0 && (lg.kind == KIND_TREE || (lg.kind == 0u && lg.white.z > 0.5));"), "trees too");
+        assert!(shader.contains("let facing_eye = dot(normalize(pbr_input.N), normalize(pbr_input.V));\n        let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));"), "a leaf's turn to the eye is absolute");
+    }
+
     #[test]
     fn a_rocks_rim_is_lit_at_the_places_own_level() {
         // Mt. Moon: every rock wore a bright yellow outline: the rim was added whole in a cave lit at 0.3. The same rim glows wherever a
