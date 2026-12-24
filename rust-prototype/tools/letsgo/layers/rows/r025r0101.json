@@ -1,1 +1,4 @@
-{"zone": "r025r0101", "firered": "route25_sea_cottage", "rows": []}
+{"zone": "r025r0101", "firered": "route25_sea_cottage", "rows": [
+  {"event": "sign:4,5", "cell": [4, 6], "why": "Let's Go's computer is the desk with the screen; the sign fell on a box between the machines"},
+  {"walk": "Route25_SeaCottage_Movement_BillWalkToMiddleOfRoom", "actor": 1, "to": [8, 6], "why": "Let's Go's BILL stands between the two machines, not on the carpet at the far right"}
+]}

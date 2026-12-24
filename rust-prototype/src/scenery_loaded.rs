@@ -780,12 +780,12 @@ mod tests {
         scenery.scenes.insert("mt_moon_1f".into(), vec!["fx/mt_moon_1f_0.glb".into(), "fx/mt_moon_1f_fills.glb".into()]);
         scenery.caves.insert("mt_moon_1f".into());
         // The places: (what it is, map). The cave without scenery is one of the shipped data's 75; the room one of its 237.
-        let kinds = |t: &str, indoor: bool| world.maps.iter().find(|m| m.map_type == t && m.indoor == indoor && !scenery.scenes.contains_key(&m.id)).map(|m| m.id.clone()).unwrap();
+        let kinds = |t: &str| world.maps.iter().find(|m| m.map_type == t && !m.indoor && !scenery.scenes.contains_key(&m.id)).map(|m| m.id.clone()).unwrap();
         let places = [
             ("outdoor map", "route1".to_string()),
             ("cave with scenery", "mt_moon_1f".to_string()),
-            ("cave without scenery", kinds("MAP_TYPE_UNDERGROUND", false)),
-            ("room", kinds("MAP_TYPE_INDOOR", true)),
+            ("cave without scenery", kinds("MAP_TYPE_UNDERGROUND")),
+            ("room", "lab".to_string()),
         ];
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin, bevy::transform::TransformPlugin))
@@ -826,7 +826,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
@@ -891,6 +890,29 @@ mod tests {
             let at = turned_true_at.unwrap_or_else(|| panic!("{what} {map}: the signal never turned true; it waits for {:?}", app.world().resource::<SceneryLoaded>().waiting));
             // (The scenery was given its frames to load before the field took the map in, so it may be true at once now.)
             let _ = (lg, at);
+            // The removal page, step 6: an indoor FireRed map is drawn by spawn_map_blocks, whatever rooms folder lies beside it.
+            if what == "room" {
+                let w = app.world_mut();
+                let stand = |w: &mut bevy::ecs::world::World| w.query_filtered::<&Transform, With<Mesh3d>>().iter(w).map(|t| format!("{:.3?} {:.3?}", t.translation, t.scale)).collect::<Vec<_>>();
+                let mut drawn = stand(w);
+                let room = w.resource::<Simulation>().world.map(&map).clone();
+                w.run_system_once(move |mut c: Commands, a: Res<presentation::Art>, mut meshes: ResMut<Assets<Mesh>>, preferences: Res<Preferences>, kit: Res<models::Kit>| {
+                    presentation::spawn_map_blocks(&mut c, &a, &mut meshes, &room, &preferences, &kit, None, false);
+                })
+                .unwrap();
+                let mut both = stand(w);
+                let blocks = both.len() - drawn.len();
+                assert!(blocks > 0, "{map}: the blocks draw something");
+                for d in &drawn {
+                    if let Some(i) = both.iter().position(|b| b == d) {
+                        both.swap_remove(i);
+                    }
+                }
+                // What is left is the blocks just drawn: every one of them stood already.
+                drawn.sort();
+                let missing = both.iter().filter(|b| drawn.binary_search(b).is_err()).count();
+                assert_eq!(missing, 0, "{map}: {missing} of {blocks} blocks were not drawn by the game");
+            }
         }
         // A warp through the real path (`warp_to`, as the game's doors and scripts make it): the place is built and its scenery drawn under the
         // dark, yet the signal stays false while the way through is not taken up by the fade, while the fade is dark or just started, and while
@@ -1011,7 +1033,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
@@ -1113,7 +1134,6 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<ClearColor>()
             .init_resource::<models::SceneResidency>()
-            .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
