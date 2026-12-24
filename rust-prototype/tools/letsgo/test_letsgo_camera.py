@@ -1,4 +1,5 @@
 import json
+import os
 import math
 import struct
 import sys
@@ -181,3 +182,39 @@ def test_one_of_the_scenes_waves_is_decoded_by_the_moves_own_decoder(tmp_path):
     got = trade.cell_waves('', str(tmp_path / 'out'), [[85, 'Play_keys']], (Banks(), wwise.decoder([sys.executable, str(program)])))
     assert got == {'Play_keys': ['made/sounds/lg-7.wav']}
     assert (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').read_bytes() == b'RIFFone wave'
+
+
+def test_the_cottages_own_room_is_not_written_over_the_made_one_and_a_one_channel_card_is_drawn_as_the_file_says(tmp_path):
+    from PIL import Image
+
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 135, 40, 0x1d) + text('data:/bin/demo/res/effect/ev/particle/smoke.ptcl')
+           + head(0, 1353, 10, 1) + text('data:/bin/demo/res/ev/r025r0101/model/ev0330_BG.gfbmdl'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    (demo / 'res' / 'effect' / 'ev' / 'particle').mkdir(parents=True)
+    (demo / 'res' / 'effect' / 'ev' / 'particle' / 'smoke.ptcl').write_bytes(b'x')
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+
+    def slots(data, out):
+        os.makedirs(out, exist_ok=True)
+        card = Image.new('L', (4, 4), 0)
+        card.putpixel((1, 1), 200)
+        card.save(os.path.join(out, 'puff.png'))
+        return [{'name': 'x', 'slots': [{'file': 'puff', 'slot': 0}]}]
+
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, lambda data: [{'name': 'x'}], slots,
+                           lambda *a: seen.append(a), read_infos=lambda data: {'puff': {'map': (2, 2, 2, 2), 'fmt': 0x1d01}})
+    assert got['models'] == [] and seen == []
+    picture = got['files']['smoke.ptcl'][0]['picture']['file']
+    drawn = Image.open(tmp_path / 'out' / picture).convert('RGBA')
+    assert drawn.getpixel((0, 0))[3] == 0 and drawn.getpixel((1, 1))[3] == 200

@@ -188,7 +188,7 @@ def cell_manifest(seq, lens):
                 camera={k: lens[k] for k in ('position', 'rotation', 'fov', 'near', 'far')}, **listed)
 
 
-def slots_of(data, out_dir, shared=None):
+def slots_of(data, out_dir, shared=None, infos=None):
     """Each emitter of a particle file's bytes with its picture slots, the pictures saved in `out_dir`; one whose picture lies
     in another effect's file is given it from the files under `shared`."""
     import import_letsgo_effects as fx
@@ -200,9 +200,23 @@ def slots_of(data, out_dir, shared=None):
     out = [dict(name=e['name'], slots=[dict(s, file=files.get((s['picture'], fx.form_of(s)))) for s in e['slots']]) for e in read['emitters']]
     if shared:
         from moves import made
-        for (i, _name), worn in made.give_borrowed(None, data, os.path.dirname(out_dir), {}, folder=shared).items():
+        for (i, _name), worn in made.give_borrowed(None, data, os.path.dirname(out_dir), {} if infos is None else infos, folder=shared).items():
             out[i]['slots'].insert(0, dict(file=os.path.splitext(os.path.basename(worn['file']))[0], across=worn['across'], down=worn['down'], frames=worn['frames']))
     return out
+
+
+def worn(name, emitters, slots, infos, out_dir):
+    """The emitters of the particle file `name` with their pictures, as the moves' maker wears and draws them (`made.merge`,
+    `made.lay`: a picture of one channel is its colour and cover, not a grey square); `infos` {picture: {map, fmt}}."""
+    from moves import made
+    files = made.merge({'steps': []}, {name: emitters}, {name: {'emitters': slots}})['files']
+    made.lay(files, {name: infos}, out_dir)
+    made.square_ends(files, out_dir)
+    return files[name]
+
+
+# The cottage's own room: the made cottage is already it (with its furniture), so its model is not written over it.
+ROOM = 'r025r0101'
 
 
 def with_pictures(emitters, slots):
@@ -306,7 +320,7 @@ def cell_waves(romfs, out_dir, cues, sounds=None):
     return {s['cue']: s['waves'] for s in steps if s.get('waves')}
 
 
-def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None):
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=None, convert_model=None, convert_actor=None, sounds=None, read_path=None, read_infos=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
     files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
     motion (models/<motion's name>.glb)."""
@@ -317,7 +331,12 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
         from moves import lg_particles
         read_particles = lg_particles.read
     demo = os.path.join(romfs, DEMO)
-    read_slots = read_slots or (lambda data, out: slots_of(data, out, os.path.join(demo, 'res', 'effect')))
+    infos = {}
+    real = read_slots is None
+    read_slots = read_slots or (lambda data, out: slots_of(data, out, os.path.join(demo, 'res', 'effect'), infos))
+    if read_infos is None:
+        import lg_particle
+        read_infos = (lambda data: dict(lg_particle.read(data)['pictures'])) if real else (lambda data: {})
     seq = open(os.path.join(demo, CELL), 'rb').read()
     paths = [p['path'] for p in sequence(seq)['paths']]
     lens = next(p for p in paths if p.endswith('_p.gfbcama'))
@@ -327,8 +346,11 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
         model = re.fullmatch(r'(.+)/([^/]+)/model/([^/]+)\.gfbmdl', p)
         if p.endswith('.ptcl'):
             data = open(os.path.join(demo, 'res', p), 'rb').read()
-            manifest['files'][os.path.basename(p)] = with_pictures(read_particles(data), read_slots(data, os.path.join(out_dir, 'pictures')))
-        elif model:
+            infos.clear()
+            infos.update(read_infos(data))
+            slots = read_slots(data, os.path.join(out_dir, 'pictures'))
+            manifest['files'][os.path.basename(p)] = worn(os.path.basename(p), read_particles(data), slots, infos, out_dir)
+        elif model and model.group(2) != ROOM:
             root, home, name = model.groups()
             # written under the name of the motion that moves it (`cell_screen` asks by the clip's), its own where none does
             clip = next((os.path.basename(q)[:-len('.gfbanmcfg')] for q in paths if q.startswith('%s/%s/' % (root, home)) and q.endswith('.gfbanmcfg')), name)
