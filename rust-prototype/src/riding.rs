@@ -259,13 +259,28 @@ pub const MADE_VIEW_SIDE: f32 = 13.9;
 pub const MADE_VIEW_AHEAD: f32 = 16.6;
 /// The turn held on an outdoor zone beside a side with no neighbour: `west` and `east` are the cells between the player and that side's
 /// edge, none where a neighbour is drawn there. A positive angle looks to the west.
-pub fn turn_to_open_sides(angle: f32, _west: Option<f32>, _east: Option<f32>) -> f32 {
-    angle
+pub fn turn_to_open_sides(angle: f32, west: Option<f32>, east: Option<f32>) -> f32 {
+    // The far corner of a view turned by `a` lies SIDE cos a + AHEAD sin a to the side of the player: held to SIDE + the cells inside.
+    let most = |inside: Option<f32>| {
+        let Some(inside) = inside else { return MADE_TURN_ARC };
+        let (corner, lean) = (MADE_VIEW_SIDE.hypot(MADE_VIEW_AHEAD), MADE_VIEW_AHEAD.atan2(MADE_VIEW_SIDE));
+        let reach = MADE_VIEW_SIDE + inside.max(0.);
+        if reach >= corner { MADE_TURN_ARC } else { (lean - (reach / corner).acos()).clamp(0., MADE_TURN_ARC) }
+    };
+    angle.clamp(-most(east), most(west))
 }
 /// The same on a place out of doors `width` cells wide, the player `x` cells from its west edge; `joined`: the directions of its
 /// connections.
-pub fn turn_beside_edges<'a>(angle: f32, _joined: impl Iterator<Item = &'a str>, _x: f32, _width: usize) -> f32 {
-    angle
+pub fn turn_beside_edges<'a>(angle: f32, joined: impl Iterator<Item = &'a str>, x: f32, width: usize) -> f32 {
+    let (mut west, mut east) = (Some(x), Some(width.saturating_sub(1) as f32 - x));
+    for direction in joined {
+        match direction {
+            "left" => west = None,
+            "right" => east = None,
+            _ => {}
+        }
+    }
+    turn_to_open_sides(angle, west, east)
 }
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
