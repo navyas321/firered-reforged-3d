@@ -822,3 +822,19 @@ def test_a_card_whose_standing_is_not_known_says_so(monkeypatch):
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('own',)))
     on = lg_particles.emitter('made', own)
     assert on['draw'] == 'own' and 'unread' not in on
+
+
+def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
+    """A mesh's random turn about z is a turn about its own length, not about the upright (Thunderbolt's bolts, made along z, swung
+    round and crossed the eye): the player is given the whole start turn (`turn3`). The emitter's own turn (0x788, by chance
+    0x794) lies about x and y with the particle's (0x700, by chance 0x710)."""
+    own = lambda floats, **e: lg_particles.own_turn({'mesh': {}, **e}, block(floats=floats))
+    assert own([(0x718, 6.2832)], turn_random=6.2832)['turn3'] == [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    lying = own([(0x788, 0.2618), (0x798, 3.1416)])['turn3']
+    assert lying[0] == [0.2618, 0.0] and lying[1] == [3.1416, 2.0], 'any way round the upright, tipped as the emitter is'
+    assert own([(0x714, 6.2832)])['turn3'][1] == [6.2832, 1.0]
+    assert 'turn3' not in own([]), 'a mesh that is born as it was made is left so'
+    assert 'turn3' not in lg_particles.own_turn({'turn_random': 1.0}, block(floats=[(0x798, 3.1416)])), 'a card turns on the screen'
+    half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
+    assert lg_particles.own_turn(dict(half), block(floats=[(0x798, 3.1416)])) == half
+

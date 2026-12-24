@@ -35,6 +35,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 **Game**
 
 - THUNDERBOLT and ten other moves show both of their colors.
+- A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - The Trainer Card shows its badges in their colors, each with its name under it.
 - Seven more moves are made as Let's Go made them, and CROSS POISON's two cuts cross.
 - A move's target is seen past a big Pokémon that uses it.

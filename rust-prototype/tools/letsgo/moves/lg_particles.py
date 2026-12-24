@@ -336,6 +336,26 @@ def half_turned(e):
     return e
 
 
+def own_turn(e, block):
+    """A mesh's turn at birth is about its own axes (`turn3`), its z by chance turning it about its own length: left to the upright,
+    a bolt made along z swung round and crossed the eye. About x and y the particle's turn (0x700, by chance 0x710) lies with the
+    emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
+    card. A mesh born half turned has its `turn3` already."""
+    if 'mesh' not in e or 'turn3' in e:
+        return e
+    born, chance = _three(block, 0x700), _three(block, 0x710)
+    emitter, either = _three(block, 0x788), _three(block, 0x794)
+    turn = []
+    for k in (0, 1):
+        high = born[k] + emitter[k] + abs(chance[k]) + abs(either[k])
+        wide = abs(chance[k]) + 2 * abs(either[k])
+        high = high if high or not wide else wide / 2
+        turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
+    if 'turn_random' in e or any(v for v, _ in turn):
+        e['turn3'] = turn + [[0.0, 0.0]]
+    return e
+
+
 def cards_stand(e):
     """Only a mesh is drawn sliding: a card's slide is left out."""
     if 'mesh' not in e:
@@ -373,5 +393,5 @@ def read(data, world=False):
             placed[e['at']] = len(out)
             if world:
                 kept_going(made, block)
-            out.append(cards_stand(half_turned(made)))
+            out.append(cards_stand(own_turn(half_turned(made), block)))
     return out
