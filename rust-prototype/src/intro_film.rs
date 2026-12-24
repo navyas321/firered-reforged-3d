@@ -270,6 +270,11 @@ pub fn tuft(frame: u32) -> Option<f32> {
     Some(1.4 - 2.9 * t as f32 / 48.)
 }
 
+/// The dust NIDORINO throws up as it lands and slides: seven pairs. -> (the puff's number, its age in seconds).
+pub fn puffs(_frame: u32) -> Vec<(u32, f32)> {
+    Vec::new()
+}
+
 pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
@@ -378,6 +383,15 @@ mod tests {
         assert_eq!((tuft(come + 15), tuft(come + 65)), (None, None));
         let (a, b) = (tuft(come + 16).unwrap(), tuft(come + 64).unwrap());
         assert!(a > 1. && b < -1., "right across and out: {a} {b}");
+    }
+
+    #[test]
+    fn seven_pairs_of_dust_puffs_follow_the_landing() {
+        let lands = cue_frame(Cue::Recoil) + 21;
+        assert!(puffs(lands - 1).is_empty());
+        assert_eq!(puffs(lands).len(), 2, "one pair");
+        assert_eq!(puffs(lands + 13).len(), 14, "seven pairs along the slide");
+        assert!(puffs(lands + 80).is_empty(), "and they are gone");
     }
 
     #[test]
