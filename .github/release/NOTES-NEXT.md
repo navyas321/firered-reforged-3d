@@ -28,22 +28,21 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Sevii's shores, Icefall's ice and the caves look right, and moves show both their colors
+### What's new in <version>: The caves and Victory Road's torches look right, moves show both their colors, and two lost items can be reached again
 
-This release fixes how many places look, among them One Island's pier, the ice in Icefall Cave, Victory Road's torches and the light in every cave. THUNDERBOLT and ten other moves are drawn in both of their colors. Two items that could not be reached since 2.0.1, the MAX ETHER behind the Power Plant and the TM on Route 12, can be picked up again. The list below is everything that changed since 2.0.1.
+This release fixes how many places look, among them Victory Road's torches, the light in every cave, Lavender Town's signs and the forest on the Sevii Islands. THUNDERBOLT and ten other moves are drawn in both of their colors, and the Trainer Card shows your badges in color with their names. Two items that could not be reached since 2.0.1, the MAX ETHER behind the Power Plant and the TM on Route 12, can be picked up again. The list below is everything that changed since 2.0.1.
 
 **Game**
 
 - THUNDERBOLT and ten other moves show both of their colors.
+- The Trainer Card shows its badges in their colors, each with its name under it.
 
 **Maps and story**
 
 - Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
-- Shores and steps on the Sevii Islands are whole: no loose pieces of bank on the grass, and the steps have closed sides.
 - The S.S. Anne lies right against Vermilion's pier.
 - Berry Forest and Pattern Bush have their trees.
 - Water plants no longer hang over Route 24's bridge.
-- The ice in Icefall Cave is a real sheet of ice, with frost at its edges and cracks where you step on thin ice.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.

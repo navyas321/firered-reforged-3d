@@ -33,7 +33,33 @@ class Badges(unittest.TestCase):
             picture = Image.open(out / ('%d.png' % (i + 1))).convert('RGBA')
             self.assertEqual(picture.size, (64, 64))
             for tile, at in ((2 * i, (0, 0)), (2 * i + 1, (63, 0)), (2 * i + 16, (0, 63)), (2 * i + 17, (63, 63))):
-                self.assertEqual(picture.getpixel(at), ((tile % 15 + 1) * 2 * 255 // 31, 0, 0, 255), (i, at))
+                # (changed: the card's badges are painted in their colours now, so the sheet's tone is read through that painting)
+                tone = ((tile % 15 + 1) * 2 * 255 // 31, 0, 0)
+                self.assertEqual(picture.getpixel(at), ii.paint(i, at[0] // 4, at[1] // 4, tone) + (255,), (i, at))
+
+    def test_each_badge_but_the_grey_one_is_painted_in_its_colour_over_firered_s_shading(self):
+        import tempfile
+        from PIL import Image
+        # FireRed's palette: 0 clear, 1 white, 2 to 4 greys, 15 black.
+        greys = {0: 0, 1: 31, 2: 26, 3: 22, 4: 15, 15: 0}
+        palette = struct.pack('<16H', *[greys.get(n, 0) * 0x421 for n in range(16)])
+        tiles = b''.join(bytes([(1 + t % 2 + 2 * (t // 16)) * 0x11]) * 32 for t in range(32))      # a badge's four tiles are the four tones
+        packed = b'\x10' + len(tiles).to_bytes(3, 'little') + b''.join(b'\x00' + tiles[i:i + 8] for i in range(0, len(tiles), 8))
+        out = Path(tempfile.mkdtemp()) / 'badges'
+        ii.badges(palette + packed, {'sKantoTrainerCardBadges_Pal': 0, 'sKantoTrainerCardBadges_Gfx': 32}, out)
+
+        def tones(n):
+            picture = Image.open(out / ('%d.png' % n)).convert('RGBA')
+            return {picture.getpixel((x, y))[:3] for x in (3, 20, 40, 60) for y in (3, 20, 40, 60)}
+
+        self.assertTrue(all(abs(r - b) < 10 for r, g, b in tones(1)), 'the Boulder badge is a grey stone')
+        self.assertTrue(any(b > r + 80 for r, g, b in tones(2)), 'Cascade is blue')
+        self.assertTrue(any(r > 200 and g > 150 and b < 100 for r, g, b in tones(3)), 'Thunder is yellow')
+        self.assertTrue(any(r > 180 and b > 100 and g < 130 for r, g, b in tones(5)), 'Soul is pink')
+        self.assertTrue(any(r > 180 and g < 110 and b < 90 for r, g, b in tones(7)), 'Volcano is red')
+        self.assertTrue(any(g > r + 50 for r, g, b in tones(8)), 'Earth is green')
+        petals = Image.open(out / '4.png').convert('RGBA')
+        self.assertGreater(len({petals.getpixel(at)[:3] for at in ((32, 6), (58, 32), (32, 58), (6, 32))}), 3, 'Rainbow has a colour to each side')
 
     def test_the_symbol_maps_name_the_badges(self):
         for name in ii.REVISIONS.values():
