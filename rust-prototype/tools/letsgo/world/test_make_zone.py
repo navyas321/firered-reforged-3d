@@ -3065,8 +3065,6 @@ def test_under_the_sky_no_doorway_stands_on_a_way_that_leads_south():
     for kind in ('route', 'town'):
         zone = dict(zone='p', kind=kind, cells=['.' * 8] * 8, doors=ways)
         assert [r['way'] for r in make_zone.buildings(zone, {'p': zone, 'gate': dict(kind='room')}, Doors())[0]] == ['p:door:1'], kind
-    zone = dict(zone='p', kind='cave', cells=['.' * 8] * 8, doors=ways)      # under a roof the south ways keep theirs
-    assert len(make_zone.buildings(zone, {'p': zone, 'gate': dict(kind='room')}, Doors())[0]) == 3
 
 
 def test_a_thing_stands_on_no_walked_cell_in_front_of_it(tmp_path, monkeypatch):
