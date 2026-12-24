@@ -175,3 +175,24 @@ def test_an_emitter_whose_picture_lies_in_a_battle_effect_s_file_wears_it(tmp_pa
     made_effects.make(str(romfs), str(world), log=lambda line: None)
     e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
     assert e['picture'] == lent
+
+
+def test_a_flat_floor_card_does_not_overwrite_the_faded_picture_of_an_upright_one(tmp_path):
+    """One effect lays flat floor mist and upright puffs from the same two pictures: each has its own composed picture. They
+    shared one name, so the flat card's whole picture was written over the faded one and the floor cut the puffs hard."""
+    from PIL import Image
+    from moves import made
+    out = tmp_path / 'effects'
+    (out / 'pictures').mkdir(parents=True)
+    Image.new('RGBA', (4, 4), (51, 51, 51, 51)).save(out / 'pictures' / 'noise.png')
+    Image.new('RGBA', (8, 8), (200, 200, 200, 200)).save(out / 'pictures' / 'puffs.png')
+    slots = [{'picture': 'noise', 'file': 'noise', 'slot': 0, 'cells': 1, 'wrap': ['repeat', 'repeat']},
+             {'picture': 'puffs', 'file': 'puffs', 'slot': 1, 'cells': 4, 'across': 2, 'down': 2, 'frames': 4}]
+    upright, flat = ({'name': 'mist', 'draw': draw, 'picture': {'file': 'pictures/noise.png'}} for draw in (None, 'flat'))
+    for e in (upright, flat):
+        made_effects.grain(made, e, slots, {}, str(out))
+    assert upright['picture']['file'] != flat['picture']['file'], upright['picture']
+    with Image.open(out / upright['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((1, 3)) == (0, 0, 0, 0)      # under the floor
+    with Image.open(out / flat['picture']['file']) as img:
+        assert img.convert('RGBA').getpixel((1, 3))[3] > 0

@@ -1,0 +1,7 @@
+{
+  "id": "mist-faded-name",
+  "areas": ["r020d0101", "r020d0102", "r020d0103", "r020d0104_1", "r020d0104_2", "r020d0105_1", "r020d0105_2", "road010_2", "t004d0101", "t004d0102", "t004d0103", "t005r0302", "t005r0303", "t005r0304", "t005r0305", "t005r0306", "t008gym01", "t009r0201", "t009r0202", "t009r0203", "t009r0204", "t010champ02", "t010champ04", "t010champ05"],
+  "changes": "Mist that stands up keeps its fade at the floor",
+  "gains": "No hard edges where mist meets a floor",
+  "at": "2.0.2"
+}

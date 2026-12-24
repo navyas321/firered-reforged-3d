@@ -110,7 +110,7 @@ def grain(made, e, slots, infos, out_dir):
             for y in range(down):
                 cover.paste(noise, (x * cell[0], y * cell[1]))
         out = ImageChops.multiply(shape, cover)
-        over = second['file']
+        over = second['file'] if e.get('draw') == 'flat' else second['file'] + '-soft'      # (its own name: the flat card wrote over it)
         picture.update(across=across, down=down, frames=second.get('frames') or 1)
         picture.pop('tiles', None)
     else:
