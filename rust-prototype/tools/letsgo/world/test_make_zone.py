@@ -4056,3 +4056,9 @@ def test_a_sign_is_cut_as_long_as_let_s_go_s_sign_and_stood_whole_on_its_cell():
         sign = json.load(f)['edges']['s']
     assert sign['length'] == 2
     assert make_zone.made_edges.through({(3, 4)}, sign['length']) == [((3.5, 4.5), 0, 0.5)]
+
+
+def test_no_block_is_drawn_where_the_dock_s_truck_lies():
+    """The truck's own ground was drawn as two wall blocks: one flat pale box inside the truck."""
+    rows = [{'cell': [44, 8], 'what': 'truck'}, {'cell': [45, 8], 'what': 'truck'}]
+    assert make_zone.made_blocked(rows, {'zone': 't'}, None, None) == ([], set())

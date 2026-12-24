@@ -70,6 +70,7 @@ def closed(zone):
     return dict(zone, cells=[''.join(r) for r in out], walls=[''.join(r) for r in letters], heights=high)
 
 
+COURSE_UP = 0.6      # the most a course's stored normal points up: flatter, the piece writer gives its triangle the ground's picture
 BANK = 0.5      # cells above the water from which a shut shore cell's bank is face enough
 
 def laid(zone, under=(), taken=(), wells=()):
@@ -381,6 +382,36 @@ def sides(zone, tops, half=None):
     return out
 
 
+def pool_rows(half, sides_, row):
+    """{(high half cell, low half cell): row} of the sides on a pool, water that touches no edge of the zone: all its walls wear one row, that
+    of most of its wet sides (sand loses a tie). Water that reaches the edge keeps each side's own. (Let's Go's sand wall stands at the sea.)"""
+    bed = {q for q in half if half[q][1] == 'bed'}
+    if not bed:
+        return {}
+    last = [max(q[n] for q in half) for n in (0, 1)]
+    out, seen = {}, set()
+    for start in sorted(bed):
+        if start in seen:
+            continue
+        seen.add(start)
+        pool, todo = {start}, [start]
+        while todo:
+            i, j = todo.pop()
+            for q in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if q in bed and q not in pool:
+                    pool.add(q)
+                    seen.add(q)
+                    todo.append(q)
+        if any(i == 0 or j == 0 or i == last[0] or j == last[1] for i, j in pool):
+            continue
+        wet = [(s, row(s['high_role'])) for s in sides_ if s['lo'] in pool and s['high_role'] not in ('waterfall', 'pit', 'out')]
+        names = [name for _, name in wet if name]
+        if names:
+            most = max(sorted(set(names)), key=lambda name: (names.count(name), name != 'sand'))
+            out.update({(s['hi'], s['lo']): most for s, name in wet if name})
+    return out
+
+
 def shore_strips(sides_, half):
     """[(the ground it wears, four corners)] of the level strip on each wet side's water wall: from the cell's line out to the wall's, at the
     land's height over that water, run on WALL_OUT past each end that no land lies at (there it would only lie under it). No point of the land
@@ -539,6 +570,7 @@ def faces(zone, tops, row=None):
 
     listed = sides(zone, tops, half) if rock or zone.get('kind') in ('town', 'route') else []
     side_at = {(s['hi'], s['lo']): s for s in listed}
+    pooled = pool_rows(half, listed, row) if row and zone.get('kind') in ('town', 'route') else {}
     high_of = lambda q, v: heights[q][ring(*q).index(v)] if q in half else 0.0
 
     def quarters(v):
@@ -642,6 +674,7 @@ def faces(zone, tops, row=None):
         stony = bool(record and record['rock'])
         role = 'waterfall' if high[1] == 'waterfall' else 'pit' if low[1] == 'pit' else 'shore' if low[1] == 'bed' else 'wall'
         name = row and zone.get('kind') in ('town', 'route') and role in ('wall', 'shore') and low[1] != 'out' and row(high[1])
+        name = name and pooled.get((qh, ql), name)
         course, bank = (('bare', name) if name == 'sand' else (name, name)) if name else (None, None)      # Let's Go has no sand cliff
 
         def face(left, right):
@@ -771,7 +804,7 @@ def cut_wall(profile, high):
 def course_mesh(courses, wear):
     """The mesh of the banded sides {role: [(left line, right line)]}: the donor course's own sets by row. The first set is the ground's by
     place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
-    rock), and each corner its row's colour. Normals are smooth over a role's sides."""
+    rock), and each corner its row's colour. Normals are smooth over a role's sides, and none is stored flatter than a side (COURSE_UP)."""
     data, polys, count = bytearray(), {}, 0
     def stacked(role, left, right):
         high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
@@ -834,9 +867,13 @@ def course_mesh(courses, wear):
             for p, row in zip(q, (rows[0], rows[0], rows[1], rows[1])):
                 n = normals[p]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
+                n = [c / length for c in n]
+                if n[1] > COURSE_UP:      # where two top bands meet in an inside corner their sum points up past the piece writer's limit
+                    level = math.sqrt(1 - COURSE_UP * COURSE_UP) / (math.hypot(n[0], n[2]) or 1.0)
+                    n = [n[0] * level, COURSE_UP, n[2] * level]
                 s = p[along]
                 fringe = (s * row['fringe'][0], row['fringe'][1]) if worn else (-0.05, 0.9)
-                data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *[c / length for c in n],
+                data += struct.pack('<12f4B', p[0] * UNITS, p[1] * UNITS, p[2] * UNITS, *n,
                                     p[0] / 3, -p[2] / 3, s * profile['rate'], row['up_value'], *fringe, *row['colour'])
             polys.setdefault(profile['material'], []).extend([count, count + 1, count + 2, count, count + 2, count + 3])
             count += 4

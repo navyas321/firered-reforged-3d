@@ -46,6 +46,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The title screen keeps its song when your last save was made on the bicycle or surfing.
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
+- Walking from one area into the next stops for a shorter moment.
 - The swimmer in Cerulean City's Gym swims in the pool, and so does everyone else who stands in water.
 - People walking out of a door or up to someone during a scene stay on the floor.
 - People in scenes walk round whoever stands in their way.
@@ -57,7 +58,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
-- You walk into a house through the doorway you see: 41 one-leaf doors in 17 places stood one cell beside their way in.
+- You walk into a house through the doorway you see: many one-leaf doors stood one cell beside their way in.
 - The PC in a Pokémon Center stands on its own desk beside the counter.
 - The S.S. Anne's first corridor is seen from a lower camera, as in Let's Go.
 - Turning the camera near an open edge of an area shows less past it.
