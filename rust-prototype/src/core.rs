@@ -970,6 +970,7 @@ impl Pokemon {
         mon.ivs = row.ivs;
         mon.nickname = Some(row.nickname.clone());
         mon.ot_name = Some(row.ot_name.clone());
+        mon.ot_female = row.ot_female;
         mon.ability_num = row.ability_num;
         mon.held_item = row.held_item;
         mon.recalculate(data)?;
@@ -3183,6 +3184,9 @@ impl State {
     /// (SetPCBoxToSendMon, field_specials.c 1975: GetPCBoxToSendMon answers it).
     pub fn give_mon(&mut self, data: &Data, mut mon: Pokemon) -> Result<GiveMonResult, String> {
         mon.ot_id = self.trainer_id;
+        if mon.ot_name.is_none() {
+            mon.ot_female = self.girl;
+        }
         // Anything that can fail comes before the Pokemon changes hands.
         mon.clone().restore_pp(data)?;
         if self.party.len() < 6 {
