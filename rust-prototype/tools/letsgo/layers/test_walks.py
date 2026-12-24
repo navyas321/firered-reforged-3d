@@ -1,4 +1,7 @@
 """The walk ends on made-up script bytes and a made-up place."""
+import json
+import os
+
 import anchors
 import walks
 
@@ -289,3 +292,11 @@ def test_a_row_may_say_where_a_named_cell_lies_on_the_zone():
     found = walks.Found([], [(3, 3), (5, 3)])
     assert walks.lay(found, fr, zone, plan).named == [[3, 3, 1, 1], [5, 3, 3, 1]]
     assert walks.lay(found, fr, zone, plan, rows=[{"named": [3, 3], "to": [6, 4]}]).named == [[3, 3, 6, 4], [5, 3, 3, 1]]
+
+
+def test_the_made_cottages_rows_lay_firereds_machines_on_lets_gos_doors():
+    """Let's Go's doors have their middles at x 6 and x 10; BILL the Pokemon, two cells under the right one, walks straight into it."""
+    with open(os.path.join(os.path.dirname(__file__), "rows", "r025r0101.json"), encoding="utf-8") as f:
+        rows = json.load(f)["rows"]
+    assert {tuple(r["named"]): r["to"] for r in rows if "named" in r} == {(3, 3): [6, 4], (10, 3): [10, 4]}
+    assert [r["cell"] for r in rows if r.get("event") == "npc:2"] == [[10, 6]]
