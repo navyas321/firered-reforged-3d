@@ -1,3 +1,4 @@
+import json
 import struct
 
 import import_letsgo_trade as trade
@@ -42,3 +43,24 @@ def test_the_cell_separators_file_holds_its_one_camera_and_its_scene():
     got = trade.cell_manifest(seq, lens)
     assert got == {'frames': 1353, 'camera': {'position': [[1, 2, 3]], 'rotation': [[0, 0, 0, 1]], 'fov': 0.5, 'near': 0.1, 'far': 100.0},
                    'effects': [], 'clips': [], 'cues': []}
+
+
+def test_the_maker_writes_the_cell_separators_file_from_a_made_up_sequence(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + head(0, 135, 40, 0x1d) + text('data:/bin/demo/res/effect/ev/particle/light.ptcl'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    (demo / 'res' / 'effect' / 'ev' / 'particle').mkdir(parents=True)
+    (demo / 'res' / 'effect' / 'ev' / 'particle' / 'light.ptcl').write_bytes(b'x')
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, lambda data: [{'name': data.decode()}])
+    assert got['files'] == {'light.ptcl': [{'name': 'x'}]} and got['effects'][0]['name'] == 'light.ptcl'
+    assert json.loads((tmp_path / 'out' / 'cell.json').read_text()) == json.loads(json.dumps(got))

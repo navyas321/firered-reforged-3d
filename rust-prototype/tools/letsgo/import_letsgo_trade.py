@@ -185,6 +185,24 @@ def cell_manifest(seq, lens):
                 camera={k: lens[k] for k in ('position', 'rotation', 'fov', 'near', 'far')}, **listed)
 
 
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None):
+    """assets/letsgo_effects/cell/cell.json: BILL's cell separator (`cell_scene`), from the player's own file. The particle files'
+    emitters are in it; their pictures and the scene's models are not made yet."""
+    if read_particles is None:
+        from moves import lg_particles
+        read_particles = lg_particles.read
+    demo = os.path.join(romfs, DEMO)
+    seq = open(os.path.join(demo, CELL), 'rb').read()
+    paths = [p['path'] for p in sequence(seq)['paths']]
+    lens = next(p for p in paths if p.endswith('_p.gfbcama'))
+    manifest = cell_manifest(seq, read_camera(os.path.join(demo, 'res', os.path.dirname(lens)), os.path.basename(lens)[:-len('.gfbcama')]))
+    manifest['files'] = {os.path.basename(p): read_particles(open(os.path.join(demo, 'res', p), 'rb').read()) for p in paths if p.endswith('.ptcl')}
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, separators=(',', ':'))
+    return manifest
+
+
 def build(romfs, out_dir):
     demo = os.path.join(romfs, DEMO)
     seq = sequence(open(os.path.join(demo, SEQUENCE), 'rb').read())

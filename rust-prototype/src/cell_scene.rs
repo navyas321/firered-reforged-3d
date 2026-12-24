@@ -53,6 +53,9 @@ pub struct Cell {
     pub effects: Vec<Effect>,
     pub clips: Vec<Clip>,
     pub cues: Vec<(u32, String)>,
+    /// Each effect's particle file as the moves' maker reads one: its emitters.
+    #[serde(default)]
+    pub files: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The camera at one moment: its place in the game, its turn, its lens (radians) and how near and far it sees.
@@ -88,6 +91,26 @@ impl Cell {
         let mixed: [f32; 4] = std::array::from_fn(|n| a[n] + (b[n] * way - a[n]) * k);
         let long = mixed.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
         Shot { pos: crate::world_zone::placed(pos), turn: mixed.map(|v| v / long), fov: c.fov.at(i), near: c.near.at(i), far: c.far.at(i) }
+    }
+
+    /// The scene's particle files as a made move, so the moves' own drawer draws them (`Made::sprites`): each effect a
+    /// particle step over its frames, placed where the sequence puts it, from a Pokemon point that is the room's corner
+    /// (`anchor`).
+    pub fn particles(&self) -> Result<crate::made_move::Made, String> {
+        let mut steps = Vec::new();
+        for (handle, e) in self.effects.iter().enumerate().filter(|(_, e)| self.files.contains_key(&e.name)) {
+            let cm = e.at.map(|v| v * 100.);
+            steps.push(serde_json::json!({"at": e.start, "to": e.end.max(e.start + 1) - 1, "do": "particle", "handle": handle, "file": e.name}));
+            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_place", "handle": handle, "who": 0, "node": 0, "pos": cm}));
+            steps.push(serde_json::json!({"at": e.start, "to": e.start, "do": "particle_scale", "handle": handle, "scale": e.scale}));
+        }
+        let made = serde_json::json!({"format": 1, "move": {"rate": 60, "end": self.frames, "steps": steps}, "files": self.files});
+        crate::made_move::Made::parse(&made.to_string())
+    }
+
+    /// Where the room stands, as the drawer asks a Pokemon for its point.
+    pub fn anchor(_who: usize, _node: u32) -> crate::made_move::Anchor {
+        crate::made_move::Anchor { pos: crate::world_zone::placed([0.; 3]), yaw: 0. }
     }
 
     /// The effects standing at `frame`, with their places in the game.
@@ -148,6 +171,17 @@ mod tests {
         assert_eq!(c.clips_at(834)[0].name, "b.gfbanmcfg");
         assert_eq!(c.cues_in(84, 85).collect::<Vec<_>>(), ["Play_01"]);
         assert_eq!(c.cues_in(85, 97).count(), 0);
+    }
+
+    #[test]
+    fn an_effects_particles_are_drawn_at_its_place_in_the_room() {
+        let mut c = cell();
+        c.files = serde_json::from_str(r#"{"ev0330_PClight.ptcl":[{"delay":0,"duration":10,"count":1,"every":5,"life":20,"size":[10,10,10],"colour":[[0,1,1,1]]}]}"#).expect("files");
+        let made = c.particles().expect("a made move");
+        let drawn = made.sprites(2., Cell::anchor);
+        let at = crate::world_zone::placed([2.95, 1.065, 5.3]);
+        assert!(!drawn.is_empty() && drawn.iter().all(|s| (0..3).all(|a| (s.pos[a] - at[a]).abs() < 0.05)), "{:?}", drawn.first().map(|s| s.pos));
+        assert!(made.sprites(400., Cell::anchor).is_empty());
     }
 
     #[test]
