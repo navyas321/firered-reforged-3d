@@ -46,4 +46,17 @@ mod tests {
         assert_eq!(maps_unfinished(None, &assets), None, "a whole world says nothing");
         std::fs::remove_dir_all(&assets).unwrap();
     }
+
+    /// Setup puts Let's Go's files into the game only when its whole run has ended: a first install that stopped has none of them, only the
+    /// folder Setup keeps beside `assets` for the next run.
+    #[test]
+    fn a_first_setup_that_stopped_is_said_at_the_start() {
+        let install = std::env::temp_dir().join(format!("fr3d-maps-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&install);
+        let assets = install.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::create_dir_all(install.join(".setup-cache")).unwrap();
+        assert!(maps_unfinished(None, &assets).is_some());
+        std::fs::remove_dir_all(&install).unwrap();
+    }
 }
