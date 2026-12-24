@@ -1,7 +1,0 @@
-{
- "id": "a-made-machine-is-one-piece-the-size-of-each-of-its-runs",
- "areas": ["CinnabarIsland_Gym", "FiveIsland_RocketWarehouse", "PokemonMansion_2F", "PokemonMansion_3F", "RocketHideout_B3F", "SilphCo_2F", "VermilionCity_Gym"],
- "changes": "One machine was stretched or shrunk over every run of machines, so they read as loose panels and boxes",
- "gains": "each machine whole and at its own size",
- "at": "1.4.0"
-}

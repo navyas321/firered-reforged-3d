@@ -49,6 +49,9 @@ pub struct Recipe {
     /// The rival's name, where a scene says it (none keeps the default).
     #[serde(default)]
     pub rival_name: Option<String>,
+    /// A story-proof scene's ask: the party's first two are at the Day Care with an egg waiting (scene_proof.rs sets it).
+    #[serde(default)]
+    pub egg_waiting: bool,
     #[serde(default)]
     pub coins: Option<u16>,
     /// A Safari game under way: the balls and steps left.
@@ -279,6 +282,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         place: None,
         healed_at: None,
         rival_name: None,
+        egg_waiting: false,
         coins: None,
         safari: None,
         rules: None,
