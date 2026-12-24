@@ -35,6 +35,7 @@ This release fixes how many places look, among them One Island's pier, the ice i
 **Game**
 
 - THUNDERBOLT and ten other moves show both of their colors.
+- The Trainer Card shows its badges in their colors, each with its name under it.
 
 **Maps and story**
 
