@@ -773,7 +773,6 @@ fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
     return (sky + (1.0 - sky) * min(l.open, cloud)) / max(sky + (1.0 - sky) * l.open, 1e-4);
 }
 
-@fragment
 // The blend picture's place from the first coordinates, counted from the picture's bottom as Let's Go counts (the file has turned them).
 fn ground_blend_at(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(GROUND_BLEND_REPEAT * uv.x, 1.0 - GROUND_BLEND_REPEAT + GROUND_BLEND_REPEAT * uv.y);
@@ -800,6 +799,7 @@ fn ground_whole(in: VertexOutput) -> vec3<f32> {
 #endif
 #endif
 
+@fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // Let's Go's materials name how much sharper their pictures are read (MipMapBias): the first picture again, at that level.
@@ -873,11 +873,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #endif
 #ifndef PREPASS_PIPELINE
 #ifndef BINDLESS
+#ifdef VERTEX_UVS_A
 #ifdef VERTEX_UVS_B
 #ifdef VERTEX_COLORS
     if (lg.kind == 1u && lg.white.w > 4.5) {
         pbr_input.material.base_color = vec4<f32>(ground_whole(in), pbr_input.material.base_color.a);
     }
+#endif
 #endif
 #endif
 #endif
@@ -1136,7 +1138,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Every rim but a person's is lit at the place's own level: added whole in a cave lit at 0.3 it drew a bright yellow outline
         // round every rock, and at night it glows on rocks, walls and trees alike.
         if (lg.kind != KIND_CHAR) {
-            edge *= min(char_light(pbr_input).full / lg.light_ref, 1.0);
+            edge *= min(char_light(pbr_input).full / lg.light_ref, vec3<f32>(1.0));
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
     }

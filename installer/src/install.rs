@@ -2834,8 +2834,20 @@ fn bd_for_world(cmd: &mut std::process::Command, bd: Option<BdFiles>, scripts: &
 /// none: the stage then makes what differs from what it made before.
 fn world_areas(cmd: &mut std::process::Command, groups: &[crate::notes::Recipe]) {
     cmd.env_remove("FR3D_LETSGO_WORLD_AREAS");
-    if let Some(areas) = groups.iter().find(|g| g.group == "letsgo_world").and_then(|g| g.areas.as_ref()).filter(|a| !a.is_empty()) {
-        cmd.env("FR3D_LETSGO_WORLD_AREAS", areas.join(","));
+    let Some(world) = groups.iter().find(|g| g.group == "letsgo_world") else { return };
+    match &world.areas {
+        Some(areas) if !areas.is_empty() => {
+            cmd.env("FR3D_LETSGO_WORLD_AREAS", areas.join(","));
+        }
+        Some(_) => {}
+        // No list: the whole world. The stage keeps a record of every place it made, so it is told to drop them all, once for these rows (a
+        // stopped run of the same rows keeps what it has made).
+        None => {
+            use std::hash::{Hash, Hasher};
+            let mut rows = std::collections::hash_map::DefaultHasher::new();
+            world.rows.iter().for_each(|r| r.id.hash(&mut rows));
+            cmd.env("FR3D_LETSGO_WORLD_AREAS", format!("all:{:016x}", rows.finish()));
+        }
     }
 }
 
@@ -2844,7 +2856,10 @@ fn world_areas(cmd: &mut std::process::Command, groups: &[crate::notes::Recipe])
 fn with_undressed_world_of(table: &[crate::notes::Recipe], dir: &Path, mut groups: Vec<crate::notes::Recipe>, has_bd: bool) -> Vec<crate::notes::Recipe> {
     let world = dir.join("assets/letsgo/world");
     if has_bd && world.join("whole").is_file() && !world.join("dressed").is_file() && !groups.iter().any(|g| g.group == "letsgo_world") {
-        groups.extend(table.iter().find(|r| r.group == "letsgo_world").cloned());
+        groups.extend(table.iter().find(|r| r.group == "letsgo_world").cloned().map(|mut r| {
+            r.areas = Some(Vec::new());      // nothing changed in the places: only their dress is added
+            r
+        }));
     }
     groups
 }
@@ -5011,8 +5026,33 @@ mod tests {
             cmd.get_envs().filter_map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())).collect::<Vec<_>>()
         };
         assert_eq!(handed(&[row("letsgo_world", Some(vec!["road001", "town001"]))]), ["road001,town001"]);
-        assert!(handed(&[row("letsgo_world", None)]).is_empty());
+        assert!(handed(&[row("letsgo_world", None)])[0].starts_with("all:"), "the whole world: every place made again");
+        assert!(handed(&[row("letsgo_world", Some(vec![]))]).is_empty(), "no place named: the records stand");
         assert!(handed(&[row("letsgo_rooms", Some(vec!["road001"]))]).is_empty());
+    }
+
+    /// An update's new rows, one of them saying "all", hand the stage the whole world by name; rows that name places hand it those alone.
+    #[test]
+    fn an_update_whose_row_names_the_whole_world_hands_it_to_the_stage() {
+        let table = crate::notes::recipes();
+        let world = table.iter().find(|r| r.group == "letsgo_world").unwrap();
+        assert!(world.rows.iter().any(|row| row.areas.iter().any(|a| a == "all")), "the table holds rows that say all");
+        let root = std::env::temp_dir().join(format!("fr3d-world-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/letsgo/world")).unwrap();
+        std::fs::write(root.join("assets/letsgo/world/index.json"), "{}").unwrap();
+        std::fs::write(root.join("assets/letsgo/world/whole"), "").unwrap();
+        let files = vec![crate::notes::Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let mut note = crate::notes::note("letsgo_world", files.clone(), "");
+        note.rows.retain(|id| id == "w1-whole-world");
+        crate::notes::write(&root, &[note]).unwrap();
+        let groups: Vec<_> = crate::notes::to_make(&root, "Let's Go", &files, false).into_iter().filter(|g| g.group == "letsgo_world").collect();
+        assert_eq!(groups.len(), 1);
+        let mut cmd = std::process::Command::new("x");
+        super::world_areas(&mut cmd, &groups);
+        let handed: Vec<String> = cmd.get_envs().filter_map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())).collect();
+        assert!(handed.len() == 1 && handed[0].starts_with("all:"), "{handed:?}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -5043,6 +5083,9 @@ mod tests {
         assert!(names(true, &[]).is_empty(), "no whole world: nothing to dress");
         std::fs::write(world.join("whole"), "").unwrap();
         assert_eq!(names(true, &[]), ["letsgo_world"]);
+        // Dressed, not made again: the places that did not change keep their records.
+        let added = super::with_undressed_world_of(std::slice::from_ref(&row), dir.path(), Vec::new(), true);
+        assert_eq!(added[0].areas.as_deref(), Some(&[][..]));
         assert!(names(false, &[]).is_empty());
         assert_eq!(names(true, std::slice::from_ref(&row)), ["letsgo_world"]);
         std::fs::write(world.join("dressed"), "").unwrap();
