@@ -39,6 +39,10 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - Nine more moves are drawn from Let's Go's own files: SUPERSONIC, TOXIC, REST, CALM MIND, FLARE BLITZ, AQUA JET, CLEAR SMOG, SCALD and THUNDER WAVE.
 - THUNDERBOLT loses the flat white band beside its bolts.
+- HYPER BEAM and HYDRO PUMP shoot from the user to the target, where they stood upright on the target.
+- The 3D pieces of 57 moves keep their own shape, where they were drawn squashed.
+- FLAMETHROWER's fire leaves the mouth the way it faces.
+- Eight more moves are drawn from Let's Go's own files: COMET PUNCH, RAZOR LEAF, PETAL DANCE, RAGE, SMOKESCREEN, SMOG, AMNESIA and POISON GAS.
 - During a move that has no camera cut of its own, the battle is seen from its wide view, so the whole move is in sight.
 - The opening film plays when the game starts and a button skips it.
 - A battle without a 3D stage no longer shows test wording.
@@ -60,6 +64,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
 - You walk into a house through the doorway you see: many one-leaf doors stood one cell beside their way in.
 - The PC in a Pokémon Center stands on its own desk beside the counter.
+- The truck on the S.S. ANNE's dock is Let's Go's own truck, where a flat pale shape stood.
 - The S.S. Anne's first corridor is seen from a lower camera, as in Let's Go.
 - Turning the camera near an open edge of an area shows less past it.
 - On a game updated from 2.0.0, the old man in Route 16's gate no longer stands where the guard stops you.

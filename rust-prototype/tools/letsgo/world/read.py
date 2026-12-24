@@ -154,6 +154,12 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     there = [(zones.arrived(w, frames), w['arrive']) for rows_ in warps.values() for w in rows_ if w['to'] in grids]
     seeds = [(z, at[0] / zones.CELL - frames[z]['origin'][0], at[1] / zones.CELL - frames[z]['origin'][1]) for z, at in there]
     walked = grid.reach(grids, frames, seeds)
+    # a story Pokemon's own island that only a surfer comes to (grid.landed)
+    stood = [(name, r['at'][0] / zones.CELL - frames[name]['origin'][0], r['at'][2] / zones.CELL - frames[name]['origin'][1])
+             for name in every for r in lists.get(name, {}).get(1, [])
+             if r and r.get('who') and r.get('mark') != spots.EEVEE_ONLY and dex.get(r['who'][1]) in spots.STORY]
+    for name, cells in grid.landed(grids, frames, walked, stood).items():
+        walked[name] |= cells
 
     def can(name, x, z):
         return (x, z) in walked[name] and (x, z) not in grids[name]['ledges']

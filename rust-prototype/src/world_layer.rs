@@ -1661,6 +1661,35 @@ mod tests {
         assert_eq!((map.elevation(Cell(0, 0)), map.encounter_type(Cell(0, 0))), (1, 2), "still water");
     }
 
+    /// Seafoam's channel as the layers lay it (D-1727 step 6): a surfer set on the head cell is on the end cell when the carrying is
+    /// over; with the current stopped he stays; a script's named cell stays on water.
+    #[test]
+    fn a_surfer_on_a_laid_channel_is_carried_to_its_end() {
+        let floor = zone("mt", &["#~#", "#~#", "#~#", "#~#", "#.#"]);
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower", "named": [[8, 0, 1, 3]],
+            "currents": [[1, 0, "south"], [1, 1, "south"], [1, 2, "south"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "current_stopped", "id": 279, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let rides = |world: &World| {
+            let mut g = crate::Game::new(world, "tower");
+            (g.position, g.elevation) = (Cell(1, 0), world.map("tower").elevation(Cell(1, 0)));
+            g.surf = Some(crate::surf::Surfer { species: 131, slot: 0, pid: 1 });
+            for _ in 0..80 {
+                g.tick(world, crate::Input::default());
+            }
+            g.position
+        };
+        assert_eq!(rides(&world), Cell(1, 3));
+        let named = world.script_cell("tower", Cell(8, 0)).unwrap();
+        assert!(world.map("tower").water(named), "{named:?}");
+        world.maps.iter_mut().find(|m| m.id == "tower").unwrap().set_layout(279);
+        assert_eq!(rides(&world), Cell(1, 0), "the current is stopped");
+    }
+
     /// A script's cell that the layer does not name is not set: its place is not known.
     #[test]
     fn a_script_s_cell_with_no_name_is_nowhere() {

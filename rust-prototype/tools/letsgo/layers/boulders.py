@@ -206,5 +206,13 @@ def lay(place, ground, cells, named, field, shut=(), opened=None, blank=(), join
     mine = [tuple(cells[n]) for n, _ in ids]
     got, bad = place_goals(ground, mine, {n: tuple(cells[n]) if n in cells else None for n in goals}, set(theirs),
                            {n: near(at) for n, at in goals.items()}, my_starts, {n: [back[c] for c in found if c in back] for n, found in opens.items()}, shut, opened, set(blank) - theirs_stand, joins)
+    # a hole FireRed fills with a boulder that names a flag is reached by one here too: one with no flag drops nothing (D-1727 step 8)
+    flagged = {tuple(n["at"]) for n in stones if n.get("flag", "0") != "0"}
+    theirs_ids = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in stones}
+    named_ones = [tuple(cells[theirs_ids[a]]) for a in flagged if theirs_ids[a] in cells]
+    for n, c in sorted(got.items()):
+        if n.startswith("hole") and theirs.get(n) in flagged and not any(
+                tuple(c) in pushes(ground - set(mine) | {box}, box, my_starts) for box in named_ones):
+            bad = bad + [n]
     made = [{"cell": list(c), "behavior": HOLE if n.startswith("hole") else BUTTON} for n, c in sorted(got.items())]
     return goals, got, bad, made

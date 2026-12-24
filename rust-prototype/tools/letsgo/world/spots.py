@@ -90,6 +90,8 @@ def spots(zone, lists, origin, width, height, grass_of=None, dex=None):
                               if 0 <= c[0] < width and 0 <= c[1] < height]
             if kind == 'mover':
                 s.update(way=row['way'], type=row['type'])
+                if row.get('half'):
+                    s['half'] = [round(v / CELL, 3) for v in row['half']]
             if kind in MODELLED:
                 model = model_of(row['strings'])
                 if model is None:

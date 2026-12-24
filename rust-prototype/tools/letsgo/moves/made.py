@@ -61,12 +61,19 @@ def merge(move, records, manifest):
         out = []
         for i, e in enumerate(emitters):
             e = dict(e)
-            slots = told[i]['slots'] if i < len(told) and told[i]['name'] == e['name'] else []
+            named = i < len(told) and told[i]['name'] == e['name']
+            if named and told[i].get('soft'):      # the game fades this card by the scene behind it
+                e['soft'] = told[i]['soft']
+            slots = told[i]['slots'] if named else []
             first = next((s for s in slots if s.get('file')), None)
             if first:
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
+                # A sheet the slot draws more than once along an axis may hold that many fewer cells there (`open_cards`).
+                (rx, ry), (across, down) = first.get('repeat') or (1, 1), (e['picture']['across'], e['picture']['down'])
+                if (rx, ry) != (1, 1) and first.get('cells', 1) > 1 and e['picture']['frames'] == 1 and not across % rx and not down % ry:
+                    e['picture']['drawn'] = [across // rx, down // ry]
                 # A sheet that repeats both ways is a grain: what shapes a mesh that wears it is in its further pictures.
                 if first.get('wrap') == ['repeat', 'repeat'] and sum(1 for s in slots if s.get('file')) > 1:
                     e['picture']['tiles'] = True
@@ -437,9 +444,17 @@ def card(e):
 
 def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
-    (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
+    (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`).
+    A sheet drawn twice along an axis is taken to hold half as many cells there where that closes the card (a reading from the
+    pictures: four told and drawn twice is a sheet of two whole puffs)."""
     for name, emitters in files.items():
         for e in emitters:
+            drawn = e.get('picture', {}).pop('drawn', None)
+            if drawn and card(e) and shows_at_border(name, e, out_dir):
+                told = e['picture']['across'], e['picture']['down']
+                e['picture']['across'], e['picture']['down'] = drawn
+                if shows_at_border(name, e, out_dir):
+                    e['picture']['across'], e['picture']['down'] = told
             if card(e) and shows_at_border(name, e, out_dir):
                 e['open_card'] = True
 
@@ -584,7 +599,8 @@ STAND_INS = {6: ('glint',),             # PAY DAY
              63: ('0x8c', 'open'),      # HYPER BEAM: its three screen-blur cards
              87: ('open',),             # THUNDER: its background clouds
              125: ('glint',),           # BONE CLUB
-             159: ('black', 'glint')}   # SHARPEN
+             159: ('black', 'glint'),   # SHARPEN
+             231: ('glint',)}           # IRON TAIL
 
 
 def leave_out(move, models, names):
@@ -593,6 +609,25 @@ def leave_out(move, models, names):
     for name in names:
         models.pop(name, None)
     move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
+
+
+def bare_models(models, out_dir, held, materials):
+    """The names of `models` with a material that lays several pictures (FxMulti01) while the made .glb holds none: the pictures
+    are its shape and cover, so drawn like that it is a flat sheet of one colour, and it is left undrawn until they are read. A
+    lookup table of its shading is no picture. (A plain body, FxDefault01, has had its picture read: its colour is the one it names.)"""
+    import struct
+    bare = []
+    for name, file in models.items():
+        if not os.path.isfile(os.path.join(out_dir, file)):
+            continue
+        with open(os.path.join(out_dir, file), 'rb') as f:
+            size = struct.unpack_from('<I', f.read(20), 12)[0]
+            if json.loads(f.read(size)).get('images'):
+                continue
+        source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
+        if any('Table' not in slot for m in materials(source) if m.get('shader') == 'FxMulti01' for slot, *_ in m.get('maps', ())):
+            bare.append(name)
+    return bare
 
 
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
@@ -930,6 +965,15 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
+        # The rest of the move plays without them.
+        bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
+        if bare:
+            print('  models left undrawn (no pictures):', number, ', '.join(bare))
+            files = [made['models'][n] for n in bare]
+            leave_out(made['move'], made['models'], bare)
+            made['animated'] = [f for f in made['animated'] if f not in files]
+            made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
+            made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
