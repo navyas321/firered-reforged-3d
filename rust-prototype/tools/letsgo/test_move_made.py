@@ -719,8 +719,9 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125, 152)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
-                                                                        125: ('glint',), 152: ('glint',)}
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+                                                                   125: ('glint',)}
+    assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 
 
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
@@ -812,6 +813,25 @@ def test_a_lets_go_pictures_alpha_comes_from_the_channel_its_block_names(tmp_pat
     assert [p[3] for p in out] == [200, 0] and e['picture']['file'] == 'made/pictures/p-r.png' and 'said' not in e
     assert [p[3] for p in lg_laid(tmp_path / 'one', {'_AlphaTexture0Channel': 2})[1]] == [255, 255]
     assert lg_laid(tmp_path / 'own', {'_AlphaTexture0Channel': 0})[0]['picture']['file'] == 'pictures/p.png'
+
+
+def test_a_second_picture_lies_once_on_each_cell_of_the_first(tmp_path):
+    """The card shows one cell of the first picture's sheet and the whole of the second over it: laid once over the sheet it was
+    stretched across the cells, and a soft spot showed cut at every card's edge (Thunderbolt's sparks)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    for name, alphas in (('p', (100, 100, 100, 100)), ('q', (100, 0))):
+        img = Image.new('RGBA', (len(alphas), 1))
+        for x, alpha in enumerate(alphas):
+            img.putpixel((x, 0), (100, 100, 100, alpha))
+        img.save(tmp_path / 'pictures' / (name + '.png'))
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in 'pq'}
+    one = lambda name, across: {'file': 'pictures/%s.png' % name, 'across': across, 'down': 1, 'frames': across}
+    for cells, expected in ((2, [200, 100, 200, 100]), (1, [209, 179, 121, 100])):     # one cell: stretched over it, as before
+        e = {'name': 'a', 'said': {'_AlphaTexture1BlendType': 1}, 'picture': one('p', cells), 'pictures': {1: one('q', 1)}}
+        made.lay({'f.ptcl': [e]}, {'f.ptcl': infos}, str(tmp_path))
+        out = Image.open(tmp_path / e['picture']['file']).convert('RGBA')
+        assert [out.getpixel((x, 0))[3] for x in range(4)] == expected, cells
 
 
 def test_a_lets_go_second_picture_joins_as_its_block_says(tmp_path):
