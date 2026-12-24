@@ -181,6 +181,7 @@ pub mod gym_beams;
 pub mod gym_gates;
 pub mod held_items;
 pub mod mail;
+pub mod intro_film;
 pub mod item_picture;
 pub mod intro;
 pub mod item_use;
