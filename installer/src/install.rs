@@ -2403,6 +2403,12 @@ fn letsgo_parts(scripts: &[&str]) -> Option<Vec<&'static str>> {
     Some(parts)
 }
 
+/// With a world made (by this run, or standing whole in the game) the old field maps are not made: the game reads a made zone in their place.
+/// -> whether the field script was taken out of the plan.
+fn without_replaced_field(_plan: &mut LetsGoPlan, _dir: &Path) -> bool {
+    false
+}
+
 /// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
 fn put_letsgo(made: &Path, game: &Path, parts: Option<&[&str]>) -> Result<(), String> {
     match parts {
@@ -4930,6 +4936,37 @@ mod tests {
         super::put_letsgo(&made, &game, super::letsgo_parts(&["import_letsgo_world.py"]).as_deref()).unwrap();
         assert_eq!(std::fs::read_to_string(game.join("world/index.json")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(game.join("a_0.glb")).unwrap(), "an old map", "what no script wrote stays where it is");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Setup's plan to its end with a world: the field script is in neither a first install's run nor an update's, and the importer is told the rest.
+    #[test]
+    fn a_setup_that_has_a_made_world_runs_no_field_script() {
+        let all = crate::notes::recipes();
+        let group = |name: &str| all.iter().find(|r| r.group == name).unwrap().clone();
+        let root = std::env::temp_dir().join(format!("fr3d-skip-field-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A first install: every group of Let's Go's.
+        let first: Vec<_> = all.iter().filter(|r| r.group.starts_with("letsgo_")).cloned().collect();
+        let mut plan = super::letsgo_plan(&first);
+        assert_eq!(plan.scripts.len(), super::LETSGO_SCRIPTS.len());
+        assert!(super::without_replaced_field(&mut plan, &root));
+        assert_eq!(plan.scripts, super::LETSGO_SCRIPTS[1..], "every other script, the kit among them");
+        let cmd = super::letsgo_import_cmd(Path::new("work"), Path::new("romfs"), &plan.scripts, false, &plan);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let only = &args[args.iter().position(|a| a == "--only").expect("--only") + 1];
+        assert!(!only.contains("field") && only.contains("import_letsgo_kit.py") && only.contains("import_letsgo_world.py"), "{only}");
+        // An update that names maps, in a game whose world stands whole: nothing of the field is left to run.
+        let mut scenery = group("letsgo_scenery");
+        scenery.areas = Some(vec!["route24".into()]);
+        let mut plan = super::letsgo_plan(std::slice::from_ref(&scenery));
+        assert!(!super::without_replaced_field(&mut plan, &root), "no world: the old maps are what the game draws");
+        assert_eq!(plan.scripts, [super::LETSGO_SCRIPTS[0]]);
+        std::fs::create_dir_all(root.join("assets/letsgo/world")).unwrap();
+        std::fs::write(root.join("assets/letsgo/world/whole"), "").unwrap();
+        assert!(super::without_replaced_field(&mut plan, &root));
+        assert!(plan.scripts.is_empty() && plan.field_maps.is_none() && plan.keyed_maps.is_none());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

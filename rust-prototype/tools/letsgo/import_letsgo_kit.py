@@ -271,6 +271,15 @@ def area_tex(field, work, area):
                 bntx.export(data, d)
     return d
 
+def area_pictures_beside(field, work, texdir):
+    """area02's pictures laid beside the kit pack's own in `texdir`, which its pieces reuse."""
+    area = os.path.join(work, 'tex', 'area02')
+    if os.path.isdir(area):
+        for f in os.listdir(area):
+            if not os.path.exists(os.path.join(texdir, f)):
+                shutil.copy2(os.path.join(area, f), texdir)
+
+
 def one_tree(mdl, texdir, out, materials, near):
     """Split the clustered tree mesh into single trees by connectivity + proximity, keep the one nearest `near`."""
     m = gfbmdl.load(mdl)
@@ -317,11 +326,7 @@ def main(romfs, out):
         for _, d in files:
             if d[:4] == b'BNTX': bntx.export(d, texdir)
     # buildmodel pieces reuse area textures too
-    area = os.path.join(work, 'tex', 'area02')
-    if os.path.isdir(area):
-        for f in os.listdir(area):
-            if not os.path.exists(os.path.join(texdir, f)):
-                shutil.copy2(os.path.join(area, f), texdir)
+    area_pictures_beside(field, work, texdir)
     wanted = {'enc_grass01': 'grass', 'flower01': 'flower', 'flowers03': 'flowers', 'iaigiri_tree01': 'cut_tree', 'kairiki_rock': 'boulder'}
     for _, d in files:
         if d[:4] != b'\x20\x00\x00\x00':
