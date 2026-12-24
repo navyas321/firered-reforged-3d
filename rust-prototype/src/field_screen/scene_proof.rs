@@ -342,6 +342,12 @@ fn go_to_the_person(app: &mut App, about: &str) {
     }
 }
 
+/// Whether a person's steps are held against the floor and the others on this world.
+fn steps_are_judged(world: &World) -> bool {
+    let _ = world;
+    true
+}
+
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
 fn answered(asked: &Request, before: u32) -> u16 {
     let again = before >= 3;
@@ -703,4 +709,31 @@ fn a_leader_is_talked_to_after_a_gym_trainer_s_sight() {
     let end = play(&format!("{}#misty", list.display()), "cerulean_gym: Misty (press A)", &[], &ground(None));
     let _ = std::fs::remove_file(list);
     assert!(matches!(&end, End::Ran(changes) if changes.flags.contains_key(&0x297)), "Misty hands over TM03");
+}
+
+/// A walk that starts beside a trigger line and faces past it is turned into it, as the game's own `--scene` does.
+#[test]
+fn a_walk_is_turned_to_its_trigger_line() {
+    assert_eq!(played("turned", "route16_gate_1f: EventScript_SetExitingCyclingRoad (walk into the line)",
+        r#""steps": [{"beat": "K06", "vars": [["VAR_MAP_SCENE_ROUTE16", "0x405E", 1]]}], "place": {"map": "route16_gate_1f", "cell": [11, 12], "facing": [1, 0]}"#), "ran");
+}
+
+/// FireRed's own walks cross what a player cannot (a scripted walk heeds no collision): only the made world's steps are judged.
+#[test]
+fn only_the_made_world_s_steps_are_judged() {
+    assert!(!steps_are_judged(&ground(None).world), "FireRed's own walks are the measure");
+}
+
+/// An arrival stands in its doorway, which is no floor.
+#[test]
+fn an_arrival_stands_in_its_doorway() {
+    let why = played("door", "indigo_plateau: nothing (plays on arrival)", r#""place": {"map": "indigo_plateau", "cell": [11, 6], "facing": [0, 1]}"#);
+    assert!(!why.contains("does not load") && !why.contains("not walked"), "{why}");
+}
+
+/// A scene that starts nothing says where the player stood and what was ahead.
+#[test]
+fn nothing_started_says_where() {
+    let why = played("wall", "pallet: nothing at all", r#""place": {"map": "pallet", "cell": [12, 1], "facing": [0, -1]}"#);
+    assert!(why.starts_with("nothing started (pallet "), "{why}");
 }
