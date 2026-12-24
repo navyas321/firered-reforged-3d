@@ -42,6 +42,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Rocks, walls and trees no longer glow at their edges in caves and at night.
 - The sea's white band slides along the shore and no longer climbs the rocks.
 - Ship decks and the island harbours stand under the sky.
+- The three POKé BALLS on Professor Oak's table are their proper size.
 
 **Maps and story**
 
