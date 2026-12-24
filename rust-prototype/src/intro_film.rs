@@ -264,6 +264,11 @@ pub fn push_in(frame: u32) -> f32 {
     (frame.saturating_sub(cue_frame(Cue::Grow)) as f32 / 8.).min(1.)
 }
 
+/// Where the clump of grass that crosses the front of shot 9 is: -1 at the left edge to 1 at the right; None while there is none.
+pub fn tuft(_frame: u32) -> Option<f32> {
+    None
+}
+
 pub fn replay_due(idle_frames: u32) -> bool {
     idle_frames >= REPLAY_AFTER
 }
@@ -364,6 +369,14 @@ mod tests {
         assert!(camera(start_of(9), true).is_none(), "the battle's own view from here");
         let (gengar, nidorino) = (camera(start_of(8), true).unwrap().1, camera(start_of(8) + 30, true).unwrap().1);
         assert!(gengar[2] > 0. && nidorino[2] < 0., "one face, then the other: {gengar:?} {nidorino:?}");
+    }
+
+    #[test]
+    fn a_clump_of_grass_crosses_the_front_from_the_16th_frame_and_is_gone_after_49() {
+        let come = start_of(9);
+        assert_eq!((tuft(come + 15), tuft(come + 65)), (None, None));
+        let (a, b) = (tuft(come + 16).unwrap(), tuft(come + 64).unwrap());
+        assert!(a > 1. && b < -1., "right across and out: {a} {b}");
     }
 
     #[test]
