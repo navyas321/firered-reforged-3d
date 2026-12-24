@@ -1,0 +1,7 @@
+{
+  "id": "moves-take-down",
+  "areas": "all",
+  "changes": "TAKE DOWN is made from Let's Go's own file; its user runs ahead of the dash",
+  "gains": "TAKE DOWN as Let's Go draws it",
+  "at": "2.0.3"
+}

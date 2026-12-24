@@ -184,7 +184,7 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u16), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 8], u8, u16), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
@@ -229,6 +229,8 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
             let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
             Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)) * Quat::from_rotation_z(s.turn)
         }
+        // In its emitter's own plane: the emitter's turn, not the eye's.
+        "own" => s.turn3.map_or_else(|| Quat::from_rotation_z(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z)),
         _ => eye * Quat::from_rotation_z(s.turn),
     };
     let translation = Vec3::from(s.pos) + rotation * (Vec3::from(pivot) * Vec3::new(wide, long, wide));
@@ -237,6 +239,11 @@ fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye:
     } else {
         Transform { translation, rotation, scale: Vec3::new(wide, long, 1.) }
     }
+}
+
+/// How a second picture joins the first, as the shader reads it (`Particle::join`): x its alpha, y its colour.
+fn joins(second: Option<&made_move::Picture>) -> Vec4 {
+    second.map_or(Vec4::ZERO, |p| Vec4::new(p.joined(), 0., 0., 0.))
 }
 
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
@@ -492,7 +499,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
             let stands: [i16; 8] = std::array::from_fn(|i| (lie[i / 4][i % 4] * 64.).round() as i16);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through), worn_as, stands, (soft * 100.).round() as u16))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8), (soft * 100.).round() as u16))
                 .or_insert_with(|| {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -501,7 +508,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let worn = picture.second.as_deref().filter(|_| s.lie.is_some()).map(|second| image_of(kit, server, root, second));
                     let [one, over] = std::array::from_fn(|k| Vec4::from_array(std::array::from_fn(|i| f32::from(stands[4 * k + i]) / 64.)));
                     let wrap = if s.lie.is_some() { Vec4::from_array(picture.wraps()) } else { Vec4::ZERO };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, soft: Vec4::new(soft, 0., 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, if worn_as[0] > 0 { f32::from(worn_as[1]) / 64. } else { 1. }), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), f32::from(worn_as[0].max(u8::from(s.cut)))), lie: one, over, wrap, join: joins(picture.second.as_deref().filter(|_| s.lie.is_some())), soft: Vec4::new(soft, 0., 0., 0.) };
                     twos.add(TwoColour { particle, picture: image, worn, through: s.through, depth: depth.clone() })
                 })
                 .clone();
@@ -610,6 +617,21 @@ mod tests {
 
     use super::*;
 
+    /// D-1668 step 4: a card that stands in its emitter's own plane keeps that turn whatever the eye does.
+    #[test]
+    fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
+        let s = made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false,
+            lens: false, strip: Vec::new(), lie: None,
+        };
+        let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
+        let [a, b] = eyes.map(|eye| drawn("own", [0.; 3], false, &s, eye).rotation);
+        assert!(a.angle_between(b) < 1e-4, "it turned with the eye: {a:?} {b:?}");
+        // With no whole turn of the emitter's it lies in the emitter's frame, turned about its own normal.
+        assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
+    }
+
     /// One mist sprite of an emitter that says `soft`, laid as the made world's effects are (`fades`) or as a move's.
     fn laid_soft(soft: Option<f32>, fades: bool) -> (f32, bool) {
         use bevy::ecs::system::RunSystemOnce;
@@ -668,6 +690,18 @@ mod tests {
         assert_eq!(anchor_at(spot, 0, 2., 2, None).pos, [1., 1.3, 2.]);
         let names = ["EffMouth01", "EffOverHead01", "EffCenter01", "EffHeadCenter01", "EffEye01", "EffTail01"];
         assert_eq!(names.map(point_of), [Some(2), Some(4), Some(5), Some(6), Some(7), None]);
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_picture_brings_the_join_of_its_alpha_and_of_its_colour() {
+        let second: made_move::Picture = serde_json::from_str(r#"{"file":"p","across":1,"down":1,"frames":1,"join":"add","colour_join":"subtract"}"#).unwrap();
+        assert_eq!(joins(Some(&second)), Vec4::new(1., 2., 0., 0.));
+        assert_eq!(joins(None), Vec4::ZERO);
     }
 }
 

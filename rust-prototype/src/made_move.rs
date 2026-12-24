@@ -12,6 +12,8 @@ const UNIT: f32 = 0.01;
 const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
+/// The games' number read as a Pokemon's run clip.
+const RUN_MOTION: u32 = 8;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
 const MOST: usize = 200;
 
@@ -153,9 +155,33 @@ pub struct Picture {
     pub second: Option<Box<Picture>>,
     #[serde(default)]
     pub wrap: Vec<[String; 2]>,
+    /// The second picture's: `add` or `subtract` where its alpha is not multiplied into the first's.
+    #[serde(default)]
+    pub join: String,
+    /// The same of its colour.
+    #[serde(default)]
+    pub colour_join: String,
 }
 
 impl Picture {
+    /// How the shader joins the second picture's alpha to the first's: 0 multiplied, 1 added, 2 taken away.
+    pub fn joined(&self) -> f32 {
+        Self::way(&self.join)
+    }
+
+    /// The same of its colour.
+    pub fn joined_colour(&self) -> f32 {
+        Self::way(&self.colour_join)
+    }
+
+    fn way(join: &str) -> f32 {
+        match join {
+            "add" => 1.,
+            "subtract" => 2.,
+            _ => 0.,
+        }
+    }
+
     /// The two pictures' wraps as the shader counts them, across and down of the first, then of the second: 0 as the sampler
     /// has it, 1 mirrored, 2 repeated, 3 the edge drawn out.
     pub fn wraps(&self) -> [f32; 4] {
@@ -828,6 +854,15 @@ impl Made {
             out[s.who.min(1)] = Some((n, hurt));
         }
         out
+    }
+
+    /// The run the move has asked of its user by a frame of hit `turn`, as (which step, seconds until the last of the user's moves
+    /// from there ends). The game's motion 8 is read as the run: only Take Down asks it, ahead of its dash.
+    pub fn run(&self, turn: u8, frame: f32) -> Option<(usize, f32)> {
+        let (from, to) = self.span(turn);
+        let (n, asked) = self.steps.iter().enumerate().rfind(|(_, s)| s.what == "motion" && s.who == 0 && s.motion == RUN_MOTION && s.at >= from && s.at <= frame)?;
+        let end = self.steps.iter().filter(|s| s.what == "move_to" && s.who == 0 && s.at >= asked.at && s.at <= to).fold(asked.at, |end, s| end.max(s.to));
+        Some((n, (end - asked.at) / self.rate))
     }
 
     /// Whether the move itself shows the target hurt, so the battle's own hurt clip and blink stand down.
@@ -2260,6 +2295,27 @@ mod tests {
         assert!(!none.hurts_target(0));
     }
 
+    /// The user's motion 8 (Take Down's, ahead of its dash) is its run, until its last move from there ends. That 8 is the run is a
+    /// reading of the number.
+    #[test]
+    fn the_users_motion_8_runs_it_until_its_dash_is_over() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":130,"steps":[
+                {"at":6,"to":6,"do":"motion","who":0,"motion":8},
+                {"at":9,"to":23,"do":"move_to","who":0},
+                {"at":30,"to":48,"do":"move_to","who":0},
+                {"at":50,"to":60,"do":"move_to","who":1},
+                {"at":90,"to":90,"do":"motion","who":1,"motion":8}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.run(0, 3.), None);
+        // (which step, and for how many seconds)
+        assert_eq!(m.run(0, 6.), Some((0, 0.7)));
+        assert_eq!(m.run(0, 100.), Some((0, 0.7)));
+        // It is no hurt and no wait.
+        assert_eq!(m.clips(0, 100.), [None, None]);
+    }
+
     #[test]
     fn a_pokemon_turns_to_face_the_one_its_step_names_from_where_it_stands() {
         let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":10,"to":20,"do":"turn_to","who":0,"toward":1}]},"files":{}}"#)
@@ -2845,6 +2901,22 @@ mod tests {
     fn brilliant(emitter: &str) -> Made {
         let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+    }
+
+    /// The guard of D-1668's steps 1 to 3: a Let's Go file that says its words is played by them.
+    #[test]
+    fn a_lets_go_particle_takes_its_files_word() {
+        let lets_go = |emitter: &str| {
+            let text = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":200,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[EMITTER]}}"#;
+            Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
+        };
+        let at = |m: &Made, frame: f32| m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. })[0].clone();
+        let two = r#"{"count":1,"life":100,"size":[1,1,1],"colour":[[0,1,0,0]],"colour_2":[[0,0,0,1]],"combine":"WORD"}"#;
+        assert_eq!(at(&lets_go(&two.replace("WORD", "picture")), 1.).second, None);
+        assert_eq!(at(&lets_go(&two.replace("WORD", "add")), 1.).combine, Combine::Add);
+        let gain = r#"{"count":1,"life":100,"size":[1,1,1],"alpha_2":[[0.22,1],[1,0]],"alpha_gain":GAIN}"#;
+        let [with, without] = ["true", "false"].map(|g| at(&lets_go(&gain.replace("GAIN", g)), 61.).rgba[3]);
+        assert!((with / without - 0.5).abs() < 0.05, "{with} {without}");
     }
 
     #[test]
