@@ -2805,9 +2805,22 @@ SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 
 
 def wall_material(world, name):
     """The name of the wall material (`wall...`) with the most faces in the zone `name`'s written model, else None."""
+    faces = material_faces(world, name)
+    faces = {m: n for m, n in faces.items() if m.startswith('wall')}
+    return max(sorted(faces), key=faces.get) if faces else None
+
+
+def garden(world, name):
+    """Whether the zone `name`'s room is walled by growing things: its model's commonest material is a tree's (Celadon Gym's hedges)."""
+    faces = material_faces(world, name)
+    return bool(faces) and max(sorted(faces), key=faces.get).startswith('tree')
+
+
+def material_faces(world, name):
+    """{material: how much of the zone `name`'s written model wears it}; {} where it has none."""
     path = os.path.join(world, 'models', name + '.glb')
     if not os.path.isfile(path):
-        return None
+        return {}
     with open(path, 'rb') as f:
         data = f.read()
     j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
@@ -2815,9 +2828,9 @@ def wall_material(world, name):
     for mesh in j.get('meshes', []):
         for prim in mesh['primitives']:
             worn_ = j['materials'][prim['material']]['name'].split('|')[0] if 'material' in prim else ''
-            if worn_.startswith('wall'):
+            if worn_:
                 faces[worn_] = faces.get(worn_, 0) + j['accessors'][prim.get('indices', 0)]['count']
-    return max(sorted(faces), key=faces.get) if faces else None
+    return faces
 
 
 HOPS = {0x3B: ((0, 1), 0), 0x38: ((1, 0), 90), 0x3A: ((0, -1), 180), 0x39: ((-1, 0), 270)}      # MB_JUMP_*: (the way hopped, a piece's turn)
@@ -2880,7 +2893,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 files.update([uri, *used])
                 continue
         letter = SHUT_EDGES.get(what)
-        if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
+        hedged = what == 'wall' and not outdoor and zone.get('source', {}).get('room') and garden(pieces.world, zone['zone'])
+        if letter and (outdoor or what == 'fence' or hedged) and dress('town').get('edges', {}).get(letter, {}).get('model'):
             lines.setdefault(letter, []).append((x, z))
             continue
         made = None if letter or what in ('tree', 'wall') else pieces.piece(what)

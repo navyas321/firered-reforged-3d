@@ -558,6 +558,30 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
 
 
+def test_a_shut_cell_in_a_garden_room_is_a_hedge_not_a_block_of_the_building_s_wall(tmp_path):
+    """Celadon Gym: a plain brown box stood in the hedge maze, the building's outer wall on the one cell FireRed shuts there."""
+    def glb(name, faces):
+        j = dict(materials=[dict(name=m) for m in faces], accessors=[dict(count=c) for c in faces.values()],
+                 meshes=[dict(primitives=[dict(material=i, indices=i) for i in range(len(faces))])])
+        data = json.dumps(j).encode()
+        (tmp_path / 'models').mkdir(exist_ok=True)
+        (tmp_path / 'models' / (name + '.glb')).write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(data)) + struct.pack('<I4s', len(data), b'JSON') + data)
+    glb('gym', {'tree06_01': 900, 'wall01|wall01': 300})
+    glb('office', {'floor01': 900, 'tree05': 200, 'wall01': 300})
+
+    class Pieces:
+        world, made = str(tmp_path), {('dress', 'town'): (dict(edges=dict(b=dict(model='pieces/hedge.glb', length=1))), set())}
+
+        def worn_rule(self, kind, zone, material):
+            return 'pieces/roomwall.glb', set()
+
+    rows = [dict(cell=[1, 1], what='wall')]
+    stood = lambda name: [r['model'] for r in make_zone.made_blocked(rows, dict(zone=name, kind='room', source=dict(room=name), cells=['...'] * 3),
+                                                                      Pieces(), lambda *a: None)[0]]
+    assert stood('gym') == ['pieces/hedge.glb']
+    assert stood('office') == ['pieces/roomwall.glb']
+
+
 def test_a_market_stall_s_goods_are_each_let_s_go_s_own_crate_pot_flower_tub_or_pole():
     # one Mart display case on every cell was no stall (the coordinator's order): each of FireRed's goods tiles takes the thing that looks like it
     asked = []
