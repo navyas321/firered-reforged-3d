@@ -34,6 +34,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 
 **Game**
 
+- The game opens with FireRed's intro film in this game's look, with its music; any button skips it, and it plays again when the title is left alone.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 
