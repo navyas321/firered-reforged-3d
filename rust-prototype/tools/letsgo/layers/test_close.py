@@ -710,3 +710,16 @@ def test_a_guard_who_goes_with_the_beat_stands_on_the_doorstep_he_shuts():
     assert close.widen([one]) == []
     stood = sorted(tuple(one["layer"]["cells"]["npc:%d" % n]) for n in (1, 2, 3))
     assert stood == [(2, 1), (8, 1), (14, 1)] and not {tuple(b["cell"]) for b in one["layer"]["blocked"]} & set(stood)
+
+
+def test_the_one_cell_between_a_trainer_who_never_leaves_and_a_switch_is_the_door():
+    """Victory Road: a trainer stands right behind the boulder's switch, each walked to from its own end, one cell between them. A switch
+    is no person to ring round, the trainer is still a thing to reach, and the door beside him shuts something."""
+    lane = floor(".......", "######.")
+    gate = {"cells": [[6, 1]], "model": None, "make": "rock_barrier"}
+    one = case("strength", lane, {"gates": [gate], "cells": {"npc:2": [2, 0], "trigger:4,0": [4, 0]}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": ["warp:0,0"], "trigger:4,0": ["warp:6,0"]},
+               gate="strength", fixed={(2, 0)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert (3, 0) in shut and not close._touches((2, 0), close._flood(lane - shut - {(2, 0)}, {(6, 0)}))
