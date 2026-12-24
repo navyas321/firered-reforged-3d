@@ -599,9 +599,13 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
     }
 }
 
-/// How a particle's mesh is turned: about the upright, or as its whole start turn says.
-fn mesh_turn(_draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
+/// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
+/// lies along its flight (which the camera has already turned, where it flies before the lens).
+fn mesh_turn(draw: &str, s: &made_move::Sprite, eye: Quat) -> Quat {
     let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+    if let Some(way) = s.along.filter(|_| draw == "stretched") {
+        return Quat::from_rotation_arc(Vec3::Y, Vec3::from(way)) * rotation;
+    }
     // Before the lens a mesh turns with the camera.
     if s.lens { eye * rotation } else { rotation }
 }
