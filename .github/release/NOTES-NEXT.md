@@ -46,6 +46,7 @@ This release fixes how many places look, among them One Island's pier, the ice i
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
+- The Ember Spa has its water.
 - Victory Road's torches burn in flames, not in stacks of orange squares.
 - Mist no longer ends in hard edges where it meets a floor.
 - Shaded walls and roofs are no longer too light.
