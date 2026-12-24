@@ -204,7 +204,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
-    triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
+    triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges, file["rows"])
     banded = bands.lay(place, zone, made, walked, fr_from, zone_from, ledges)  # a road's check lines cut it wall to wall
     used = {c for line in banded for c in line["cells"]}
     ids = {i for line in banded for i in line["events"]}

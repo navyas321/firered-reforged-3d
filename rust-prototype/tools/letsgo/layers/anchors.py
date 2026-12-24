@@ -424,7 +424,7 @@ def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), 
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
         reached = set(distances(floor - taken, entrance))
         free = sorted(floor - under - taken, key=lambda c: (steps(c, want), steps(c, ours), c[1], c[0]))
-        cell = next((c for c in free if len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1), None)
+        cell = next((c for c in free if c in reached and len(set(distances(floor - taken - {c}, entrance))) >= len(reached) - 1), None)  # never in a shut yard: he walks to the player
         if cell is not None and steps(ours, cell) < steps(ours, here):
             cells[ident] = cell
             out.append(ident)
