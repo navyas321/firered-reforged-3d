@@ -1073,8 +1073,13 @@ impl Map {
     /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
     /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
     pub fn closed_over(&self) -> bool {
-        self.indoor
+        (self.indoor && !self.on_the_sea())
             || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
+    }
+    /// A dock or a ship's deck: FireRed's map type calls it a room, but it holds the sea, and a gym's pool is not the sea.
+    pub fn on_the_sea(&self) -> bool {
+        const MB_OCEAN_WATER: u16 = 0x15;
+        self.indoor && self.behaviors.contains(&MB_OCEAN_WATER) && !self.tilesets.get(1).is_some_and(|t| t.ends_with("_gym"))
     }
     /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
     /// doorway keeps a tall Pokemon out).
