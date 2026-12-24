@@ -1,1 +1,5 @@
-{"zone": "road014", "firered": "route14", "rows": []}
+{"zone": "road014", "firered": "route14", "rows": [
+ {"ledge": [1, 48], "way": "east", "why": "FireRed's west lane by row 47 is left by a ledge: one goes out into the field that way and never back"},
+ {"block": [[1, 47]], "what": "iaigiri_tree", "with": "npc:13", "why": "FireRed's cut tree at the lane's mouth: the way back is CUT's"},
+ {"block": [[0, 49], [1, 49]], "what": "tree", "why": "the lane is parted from the field's west way below it, as FireRed's trees part them"}
+]}
