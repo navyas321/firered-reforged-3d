@@ -265,6 +265,18 @@ def lead_in(folder, names, beside=()):
             json.dump(zones[name], f)
 
 
+def drop_left_layers(folder, ids):
+    """A layer of another zone's name for a place made here is an earlier build's (the place was laid on a Let's Go room then): it goes."""
+    layers = os.path.join(folder, "layers")
+    for name in os.listdir(layers):
+        path = os.path.join(layers, name)
+        if name.endswith(".json") and name[:-5] not in ids:
+            with open(path, encoding="utf-8") as f:
+                left = json.load(f).get("firered") in ids
+            if left:
+                os.remove(path)
+
+
 def write(folder, places, dress, field=None, rooms=(), heals=()):
     """The places' zones and layers into the made world `folder`, each listed once in index.json. Returns {place: faults}, the faulty ones only.
     `rooms`: place -> the made Let's Go zone it is a copy of (copy.source_of), written after the places its door leads to. `heals`: place -> the
@@ -298,6 +310,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
             index["areas"][place["id"]] = [place["id"]]
         if wrong:
             found[place["id"]] = wrong
+    drop_left_layers(folder, {p["id"] for p in places})
     retarget(folder, [p["id"] for p in places])
     lead_in(folder, [p["id"] for p in places])
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:

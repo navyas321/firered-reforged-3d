@@ -120,3 +120,14 @@ def test_the_land_line_names_a_zone_fire_red_does_not_use_apart_and_does_not_cou
     said.clear()
     bare.report(str(world), said.append)
     assert said[-2] == 'world: walked cells with nothing drawn under them: 1 in all (town 1)'
+
+
+def test_a_walk_rock_walls_in_on_every_side_is_rock_and_owes_no_floor(tmp_path):
+    """Mt. Ember's summit path: FireRed lets two cells inside a cliff be walked that nothing comes to; they are drawn as the cliff."""
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    zone = lambda cells: dict(zone='cave', area='a', origin=[0, 0], kind='cave', cells=cells, walls=['r' * len(row) for row in cells])
+    (world / 'zones' / 'cave.json').write_text(json.dumps(zone(['####', '#..#', '####'])))
+    assert bare.report(str(world), [].append) == {}
+    (world / 'zones' / 'cave.json').write_text(json.dumps(zone(['####', '#..~', '####'])))      # a walk that reaches water is walked
+    assert bare.report(str(world), [].append) == {'cave': 3}
