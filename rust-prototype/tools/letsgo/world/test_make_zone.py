@@ -3742,3 +3742,28 @@ def test_a_loose_rock_is_stone_all_over_and_a_broad_rock_floor_keeps_its_ground(
     assert rock_drawn(tmp_path / 'boulder', 100.0, 35.0) == ['stone']
     assert rock_drawn(tmp_path / 'floor', 3000.0, 35.0) == ['soil']
     assert rock_drawn(tmp_path / 'patch', 100.0, 5.0) == ['soil'], 'a small flat piece is ground, no rock'
+
+
+def test_a_sheet_of_ground_that_is_one_layer_keeps_its_own_pictures(tmp_path):
+    """BUG-1d1559bc again (stamps 01:12): a ground drawn whole needs nothing under it, yet the sheet over Mt. Moon's floor was swapped for the
+    floor's material, laid by the sheet's own coordinates: hard squares of another mottle over the floor, and the sheet's own soil gone."""
+    data = b''
+    for y in (0.0, 0.5):
+        for x, z, u in ((100, 100, 0.1), (300, 100, 0.3), (100, 300, 0.1)):
+            x, z = (x, z) if not y else (x // 2 + 60, z // 2 + 60)
+            data += struct.pack('<3f2f2f2f4f', x, y, z, 0.25, 0.75, 9.0, 9.0, u, 0.2, 255.0, 255.0, 255.0, 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    slots = ('GrassTex01', 'GrassTex02', 'GroundTex01', 'GroundTex02', 'GrassBlendTex', 'BlendTex')
+    names = ('grass', 'grass2', 'soil', 'soil2', 'cloud', 'holes', 'track')
+    of = {'floor': list(zip(slots, (0, 1, 2, 3, 4, 5))), 'sheet': list(zip(slots, (0, 1, 6, 3, 4, 5)))}
+    model = dict(textures=list(names), materials=[dict(name=n, shader='FieldGroundShader01', maps=m, switches={}, values={'UV_tex02': 2}, colors={}) for n, m in of.items()],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2]), dict(material=1, faces=[3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name=n, shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
+                     maps=[dict(slot=s, picture=names[k], sampler={}) for s, k in m]) for n, m in of.items()]
+    tex = folder(tmp_path / 'tex', **{n: (30 * i + 20, 140, 40, 255) for i, n in enumerate(names)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    made = [j['materials'][p['material']] for p in j['meshes'][0]['primitives']]
+    assert not [m['name'] for m in made if m['name'].endswith('_under')]
+    assert [m['extras']['lg']['mix'] for m in made] == [6, 6]
+    assert made[0]['extras']['lg']['tex'] != made[1]['extras']['lg']['tex']

@@ -1,0 +1,7 @@
+{
+  "id": "ground-sheets-own-pictures",
+  "areas": ["r004d0101", "r004d0102", "r004d0103"],
+  "changes": "No square patches on Mt. Moon's floor",
+  "gains": "an even floor with its paths",
+  "at": "2.0.3"
+}

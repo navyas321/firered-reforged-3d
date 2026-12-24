@@ -937,7 +937,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     made[mid_, 'edge'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'edge']
-            if soil is False and not edge and index in on:      # BUG-1d1559bc: under a sheet's cut soil is the floor's soil, as round it
+            if soil is False and not edge and not one and index in on:      # BUG-1d1559bc: under a sheet's cut soil is the floor's soil, as round it
                 low = model['materials'][on[index]]
                 mid_ = material(on[index], gf2glb.choose(low['shader'], low, model, 1.0, 1.0)[0])
                 if (mid_, 'under') not in made:
