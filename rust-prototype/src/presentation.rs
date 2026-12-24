@@ -7440,7 +7440,8 @@ pub(super) fn animate(
         // Let's Go's own camera of the spot he stands on, where the place has one: our figures give way to it, eased over the step.
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position));
         let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
-        let snap = cut || rig.0.is_none() || rig.2 != s.game.map;
+        // (walking over a join is no cut: the camera eases from one box to the next)
+        let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
         let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
         for (held, wanted) in rig.5.iter_mut().zip(wanted) {
             *held += (wanted - *held) * part;
