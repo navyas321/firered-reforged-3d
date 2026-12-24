@@ -3319,7 +3319,7 @@ fn on_path(m: &firered_native_prototype::Map, x: f32, z: f32) -> bool {
         })
     })
 }
-fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>, own_ground: bool) {
+pub(super) fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>, own_ground: bool) {
     // On Let's Go terrain (overlay maps) the ground itself comes from the Let's Go scene;
     // only FireRed features are dressed, standing on the sampled terrain height.
     let terrain = ground.is_some();
