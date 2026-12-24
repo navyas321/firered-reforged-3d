@@ -26,10 +26,10 @@ def ground(cells, heights):
             'floor': [''.join(' ' if c == '#' else 'g' for c in row) for row in cells], 'floor_kinds': {'g': 'grass'}}
 
 
-def test_a_rock_rim_between_two_heights_is_one_slope():
+def test_a_rock_rim_between_two_heights_stands_at_the_higher():
     for row, heights in (('.#.', [131, 131, 31]), ('.#~', [131, 131, 0])):
         half = made_ground.surface(ground([row], [heights]), TOPS)
-        assert half[2, 0] == (1.06, 'face') and half[3, 1] == (0.56, 'face'), row
+        assert half[2, 0] == half[3, 1] == (1.31, 'grass'), row
 
 
 def test_a_wide_face_is_not_a_ridge():
