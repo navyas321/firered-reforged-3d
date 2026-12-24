@@ -606,6 +606,21 @@ mod tests {
 
     use super::*;
 
+    /// D-1668 step 4: a card that stands in its emitter's own plane keeps that turn whatever the eye does.
+    #[test]
+    fn a_card_in_its_emitters_plane_does_not_turn_with_the_eye() {
+        let s = made_move::Sprite {
+            file: "f".into(), emitter: 0, pos: [0.; 3], size: [1., 1.], rgba: [1.; 4], cell: 0, turn: 0.5, blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, turn3: None, cut: false, erode: None, through: false,
+            lens: false, strip: Vec::new(), lie: None,
+        };
+        let eyes = [Quat::IDENTITY, Quat::from_rotation_y(1.2)];
+        let [a, b] = eyes.map(|eye| drawn("own", [0.; 3], false, &s, eye).rotation);
+        assert!(a.angle_between(b) < 1e-4, "it turned with the eye: {a:?} {b:?}");
+        // With no whole turn of the emitter's it lies in the emitter's frame, turned about its own normal.
+        assert!(a.angle_between(Quat::from_rotation_z(0.5)) < 1e-4, "{a:?}");
+    }
+
     #[test]
     fn what_stands_before_the_lens_goes_with_the_camera() {
         // The camera looks along +x from (1, 2, 3): ahead of it is +x, its right is +z.
