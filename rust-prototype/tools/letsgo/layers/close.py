@@ -768,8 +768,17 @@ def walked_round(maps, zones, layers, gates):
     return [(place, kind, "%s (%d in all)" % (lines[0], len(lines))) for (place, kind), lines in found.items() if lines]
 
 
-def lay(world, maps, field=None):
+def keep_rowed(layers, table):
+    """Who a zone's row says stays does so: the widening takes a holder into its gap, and the way past him is judged without it."""
+    for layer in layers:
+        for row in table.files.get(layer["zone"], {}).get("rows", ()):
+            if row.get("stays") and row["event"] in layer["cells"]:
+                layer["cells"][row["event"]] = list(row["cell"])
+
+
+def lay(world, maps, field=None, hand=None):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
+    import alias
     import held
 
     def read(folder):
@@ -816,6 +825,7 @@ def lay(world, maps, field=None):
         rows = zones[layer["zone"]]["cells"]
         shut = {tuple(c) for g in layer.get("gates", []) for c in g["cells"]} | {tuple(b["cell"]) for b in layer.get("blocked", [])}
         approach(layer, maps[layer["firered"]], {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "."} - shut)
+    keep_rowed(layers, alias.read(hand or alias.ROWS))
     left += walked_round(maps, zones, layers, gates)
     for name, data in files.items():
         with open(os.path.join(world, "layers", name), "w", encoding="utf-8", newline="\n") as f:
