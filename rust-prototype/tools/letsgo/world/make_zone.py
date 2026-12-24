@@ -550,6 +550,38 @@ def tangents(positions, normals, uvs, corners, turned=False):
     return out
 
 
+LOOSE_ROCK = 3.0      # cells: a piece of rock smaller than this across, and standing up, is a loose rock
+LOOSE_RISE = 0.2      # of its width: flatter is a patch of ground
+
+
+def loose_rocks(model, mesh, area):
+    """The vertices of the mesh's loose rocks: the pieces of FieldRockShader's faces, joined where corners meet, small and standing up.
+    Let's Go's loose rocks are their own stone all over; the ground lies over the top of a broad rock floor or ledge only."""
+    faces = [p['faces'][t:t + 3] for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith('FieldRockShader')
+             for t in range(0, len(p['faces']) - 2, 3)]
+    joined = {}
+
+    def root(x):
+        while joined.setdefault(x, x) != x:
+            joined[x] = joined[joined[x]]
+            x = joined[x]
+        return x
+
+    spot = {v: tuple(round(c * 20 / UNITS) for c in area[v]) for f in faces for v in f}
+    for a, b, c in faces:
+        joined[root(spot[b])] = root(spot[a])
+        joined[root(spot[c])] = root(spot[a])
+    pieces = {}
+    for v, k in spot.items():
+        pieces.setdefault(root(k), []).append(v)
+    loose = set()
+    for vertices in pieces.values():
+        x, y, z = (max(area[v][c] for v in vertices) / UNITS - min(area[v][c] for v in vertices) / UNITS for c in range(3))
+        if max(x, z) < LOOSE_ROCK and y >= LOOSE_RISE * max(x, z):
+            loose.update(vertices)
+    return loose
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -791,6 +823,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp or (v in tree and c[3] < 0.02 and max(c[:3]) < 0.02) else c for v, c in enumerate(colours)]
         jointed = bool(motion) and 11 in cols
         stands = lambda joint: (lambda x, y, z: (x / UNITS - ox, y / UNITS, z / UNITS - oz))(*placed(bones, joint, (0, 0, 0)))
+        rocks = loose_rocks(model, mesh, area)
         # Let's Go lays a ground's grass over its soil by the alpha of BlendTex, read by the third coordinates (UV_tex02 = 2) counted from the
         # picture's bottom: its holes are the brown patches and the paths. The soil layer carries them (the game: letsgo_material::soil_mask).
         opened_by = lambda index: 5 in cols and any(m_[0] == 'BlendTex' for m_ in model['materials'][index]['maps']) and model['materials'][index]['values'].get('UV_tex02') == 2
@@ -819,7 +852,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                         continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
-                first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
+                loose = tri[0] in rocks and shader.startswith('FieldRockShader')
+                first = gf2glb.choose(shader, source, model, up, 0.0, rock_all=loose)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
                 if shape and not shape[1]:
                     first = shape[0]      # (a soft card is its own soil all over: its mask is its corners' alpha, below)
@@ -829,7 +863,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 if paved:
                     first = 'Rock_tex'
                 prims.setdefault((poly['material'], first, 'paved' if paved else False, joint), []).extend(tri)
-                if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
+                if not loose and fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
                     prims.setdefault((poly['material'], gf2glb.choose(shader, source, model, up, 1.0)[0], True, joint), []).extend(tri)
