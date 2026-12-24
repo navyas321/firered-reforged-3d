@@ -246,6 +246,11 @@ pub(super) fn title_theme(title: bool, exists: &dyn Fn(&str) -> bool) -> Option<
     (title && exists(file)).then_some(file)
 }
 
+/// The theme with the intro film's say: `film` is None while no film plays, else the song the film has asked for (`intro_film::song_at`).
+pub(super) fn with_film(theme: &'static str, _film: Option<Option<u16>>, _exists: &dyn Fn(&str) -> bool) -> &'static str {
+    theme
+}
+
 /// A song a script or the save asked for: its rendered file by number, or None where no file is installed.
 pub(super) fn script_song_file(song: u16, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
     let file = song_file(song);
@@ -652,6 +657,17 @@ mod tests {
         assert_eq!(title_theme(true, &|f: &str| f == "song-278"), Some("song-278"));
         assert_eq!(title_theme(false, &|f: &str| f == "song-278"), None, "off the title: the map's");
         assert_eq!(title_theme(true, &|_: &str| false), None, "not rendered: the title keeps what it had");
+    }
+
+    /// The launcher is up while the intro film plays, and its fight is a battle: the film's own song plays over both.
+    #[test]
+    fn the_film_s_song_wins_over_the_title_s_and_over_a_battle_s() {
+        let all = |_: &str| true;
+        assert_eq!(with_film("song-278", Some(Some(321)), &all), "song-321");
+        assert_eq!(with_film("battle_trainer", Some(Some(277)), &all), "song-277");
+        assert_eq!(with_film("song-278", Some(None), &all), NO_SONG, "silent before the star");
+        assert_eq!(with_film("song-278", Some(Some(277)), &|_| false), NO_SONG, "a song Setup has not made is silence, not the title's");
+        assert_eq!(with_film("song-278", None, &all), "song-278", "no film");
     }
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
