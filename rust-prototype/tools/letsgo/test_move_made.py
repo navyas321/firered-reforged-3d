@@ -880,6 +880,33 @@ def test_a_lets_go_sliding_mesh_says_how_its_second_pictures_alpha_joins(tmp_pat
     assert laid({'_ColorTexture1BlendType': 2}) == (None, 'subtract')
 
 
+def test_a_join_that_would_leave_a_card_open_at_its_edge_keeps_that_pieces_picture(tmp_path):
+    """D-1713: TRI ATTACK, MEGAHORN and SUPERPOWER each hold a card ('tubu') whose joined second picture leaves it cut straight at its
+    edge: that piece keeps its picture as before, and every other piece of the move is joined as its file says."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    round_ = Image.new('RGBA', (8, 8), (100, 100, 100, 0))
+    round_.paste((100, 100, 100, 100), (2, 2, 6, 6))
+    round_.save(tmp_path / 'pictures' / 'p.png')
+    Image.new('RGBA', (8, 8), (100, 100, 100, 100)).save(tmp_path / 'pictures' / 'full.png')
+    infos = {name: {'map': (2, 3, 4, 5), 'fmt': 0x1c06} for name in ('p', 'full')}
+    one = lambda name: {'file': 'pictures/%s.png' % name, 'across': 1, 'down': 1}
+    said = {'_AlphaTexture1BlendType': 1}
+    tubu = {'name': 'tubu', 'said': dict(said), 'picture': {**one('p'), 'frames': 1}, 'pictures': {1: one('full')}}
+    other = {'name': 'ring', 'said': dict(said), 'picture': {**one('p'), 'frames': 1}, 'pictures': {1: one('p')}}
+    files = {'ew161_fire_tail.ptcl': [tubu, other]}
+    made.lay(files, {'ew161_fire_tail.ptcl': infos}, str(tmp_path))
+    made.open_cards(files, str(tmp_path))
+    assert tubu['picture']['file'] == 'pictures/p.png'
+    assert other['picture']['file'].startswith('made/pictures/p-x')
+    assert not any(e.get('open_card') for e in (tubu, other))
+
+
+def test_the_join_kind_is_switched_on():
+    from moves import lg_particles
+    assert 'join' in lg_particles.ON
+
+
 def test_a_trail_that_fades_out_at_its_tail_is_not_held_for_that_end(tmp_path):
     """D-1668: the picture's right end lies at the trail's tail; where the file fades the strip to nothing there, a picture solid to that
     edge ends in nothing seen. A long side still shows."""

@@ -815,6 +815,7 @@ def test_a_kind_of_word_that_is_not_switched_on_changes_nothing(monkeypatch):
 
 def test_a_lets_go_emitters_channels_and_joins_go_with_it_once_switched_on(monkeypatch):
     b = block(bytes_=[(0x8fa, 1), (0x903, 1), (0x8f8, 0)])
+    monkeypatch.setattr(lg_particles, 'ON', frozenset())
     assert 'said' not in lg_particles.emitter('made', b)
     monkeypatch.setattr(lg_particles, 'ON', frozenset(('channel', 'join', 'colour')))
     words = lg_particles.emitter('made', b)['said']

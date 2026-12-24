@@ -1,6 +1,7 @@
 """What Setup makes for a move that is played as its own game made it: <letsgo_effects>/made/<number>.json =
 {format, move: the read move (FORM.md), files: {particle file: [emitter record with its picture]}}. The game reads it
 (src/made_move.rs); a move without the file keeps our look."""
+import copy
 import hashlib
 import json
 import os
@@ -258,33 +259,48 @@ def two_colours(e):
 def lay(files, infos, out_dir):
     """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
     alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
-    from PIL import Image
     for name, emitters in files.items():
         for e in emitters:
-            picture = e.get('picture')
-            if not picture:
+            if not e.get('picture'):
                 continue
-            if two_colours(e):      # a record with no word of its own
-                e['combine'] = 'mix'
-            mixed = e.get('combine') in ('mix', 'add')
-            mask = picture.pop('mask', None)
-            shapes = picture.pop('shapes', ())
             words, further = e.pop('said', None), e.pop('pictures', {})
-            for one in (picture, picture.get('second')):
-                if one:
-                    sampled(one, infos.get(name, {}), out_dir, mixed)
-            if words:
-                if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
-                    mask, shapes = None, ()
-                bake(e, words, further, infos.get(name, {}), out_dir)
-            if mask:
-                shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
-            elif shapes and shows_at_border(name, e, out_dir):
-                for later in shapes:
-                    info = infos.get(name, {}).get(later.split('-')[0])
-                    if not shows_at_border(name, {**e, 'picture': {'file': 'pictures/%s.png' % later}}, out_dir, info):
-                        shape(picture, later, info, out_dir)
-                        break
+            apart = {k: v for k, v in (words or {}).items() if 'BlendType' not in k}
+            if apart == (words or {}):
+                draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
+                continue
+            # D-1713: a card the joined pictures would leave with a straight edge keeps its picture as without the join.
+            kept = copy.deepcopy(e)
+            draw_picture(name, e, words, further, infos.get(name, {}), out_dir)
+            if card(e) and shows_at_border(name, e, out_dir):
+                draw_picture(name, kept, apart, further, infos.get(name, {}), out_dir)
+                if not shows_at_border(name, kept, out_dir):
+                    e.clear()
+                    e.update(kept)
+
+
+def draw_picture(name, e, words, further, infos, out_dir):
+    """The picture of one emitter `e` of the particle file `name`, as its block's `words` say (`lay`)."""
+    picture = e['picture']
+    if two_colours(e):      # a record with no word of its own
+        e['combine'] = 'mix'
+    mixed = e.get('combine') in ('mix', 'add')
+    mask = picture.pop('mask', None)
+    shapes = picture.pop('shapes', ())
+    for one in (picture, picture.get('second')):
+        if one:
+            sampled(one, infos, out_dir, mixed)
+    if words:
+        if any('BlendType' in k for k in words):      # the file says how its pictures join: none is picked for it
+            mask, shapes = None, ()
+        bake(e, words, further, infos, out_dir)
+    if mask:
+        shape(picture, mask, infos.get(mask.split('-')[0]), out_dir)
+    elif shapes and shows_at_border(name, e, out_dir):
+        for later in shapes:
+            info = infos.get(later.split('-')[0])
+            if not shows_at_border(name, {**e, 'picture': {'file': 'pictures/%s.png' % later}}, out_dir, info):
+                shape(picture, later, info, out_dir)
+                break
 
 
 def bake(e, words, further, infos, out_dir):
@@ -413,15 +429,18 @@ def shows_at_border(name, e, out_dir, info=None):
     return False
 
 
+def card(e):
+    """Whether the emitter `e` is drawn as a flat card with a picture: a mesh has its own shape, a trail its own rule (`square_ends`), and
+    a streak's ends are its own shape."""
+    return bool(e.get('picture')) and 'mesh' not in e and 'trail' not in e and e.get('draw') != 'stretched'
+
+
 def open_cards(files, out_dir):
     """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
     (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
     for name, emitters in files.items():
         for e in emitters:
-            picture = e.get('picture')
-            if not picture or 'mesh' in e or 'trail' in e or e.get('draw') == 'stretched':    # a streak's ends are its own shape
-                continue
-            if shows_at_border(name, e, out_dir):
+            if card(e) and shows_at_border(name, e, out_dir):
                 e['open_card'] = True
 
 
