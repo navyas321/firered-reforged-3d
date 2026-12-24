@@ -183,8 +183,8 @@ def test_a_flight_wears_let_s_go_s_stair_a_cell():
     cuts = {part: (part, 0.0) for part in ('left', 'middle', 'right', 'narrow_left', 'narrow_right')}
     got = make_zone.stair_pieces(zone, cuts)
     assert sorted((r['model'], r['at'], r['scale']) for r in got) == [
-        ('left', [0.4, 0.32, 2.5], [1, 1, 1]), ('left', [0.4, 0.82, 1.5], [1, 1, 1]),
-        ('right', [1.6, 0.32, 2.5], [1, 1, 1]), ('right', [1.6, 0.82, 1.5], [1, 1, 1])]
+        ('left', [0.5, 0.32, 2.5], [1, 1, 1]), ('left', [0.5, 0.82, 1.5], [1, 1, 1]),
+        ('right', [1.5, 0.32, 2.5], [1, 1, 1]), ('right', [1.5, 0.82, 1.5], [1, 1, 1])]
 
 
 def test_past_a_shut_edge_the_face_s_last_height_is_carried_on(monkeypatch):
