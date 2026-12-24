@@ -2909,13 +2909,13 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
     assert taken == {(2, 2)} and [r['model'] for r in rows] == ['pieces/r010d01014.glb']
 
 
-def test_a_cut_stands_on_a_side_only_where_its_cliff_is_near_the_side_s_height(tmp_path, monkeypatch):
-    """A cliff taken over its whole height (made_edges) stands on a mass 1 cell high where it is 0.75 to 1.25 high, stretched to it."""
+def test_every_cut_of_a_cliff_says_its_height_for_the_side_it_stands_on(tmp_path, monkeypatch):
+    """Which side a cut dresses is judged at the side (rock_on_sides): every length is kept, each with its own height."""
     monkeypatch.setattr(make_zone, 'edge_source', lambda *a: ({}, None, None, None))
     monkeypatch.setattr(make_zone.made_edges, 'straights', lambda model, placed, material, length, *a: [({'height': {4: 3.0, 2: 0.8, 1: 1.0}[length]}, length)])
     monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: ('cut%d' % found[1], set(), 0.5))
     made, _ = make_zone.edge_shapes('romfs', str(tmp_path), str(tmp_path), dict(material='cliff', lengths=[4, 2, 1], top=1.0))
-    assert made['lengths'] == {2: [('cut2', 0.5)], 1: [('cut1', 0.5)]} and made['rises'] == {'cut2': 1.25, 'cut1': 1.0}
+    assert sorted(made['lengths']) == [1, 2, 4] and made['heights'] == {'cut4': 3.0, 'cut2': 0.8, 'cut1': 1.0}
     assert made['model'] == 'cut4' and made['tall'] == 3.0      # a wall the layers shut still wears one
 
 
@@ -3115,15 +3115,12 @@ def test_a_place_whose_record_is_2_0_0_s_is_made_again(tmp_path, monkeypatch):
 
 
 def test_a_cliff_over_water_sinks_its_grass_fringe_under_the_sea():
-    """A cliff length carries a fringe of grass at its foot, made to meet a lawn: 0.2 under the floor it still stood out of the sea, which lies
-    0.12 under the ground, as torn green strips (Navel Rock's pier)."""
-    dress = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
-    for below, sink in (('~', make_zone.SEA_SINK), ('.', make_zone.FOOT_SINK)):
-        zone = dict(zone='p', kind='route', cells=['.', '#', below], walls=[' ', 'r', ' '], heights=[[100], [100], [100]])
-        up = round(1 + sink - make_zone.TOP_UNDER, 4)
-        cliffs = [r for r in make_zone.dressed(zone, dress, set(), set(), ground=False) if r['model'] == 'cliff' and r['turn'] == 0]
-        assert [(round(r['at'][1], 3), r['scale'][1]) for r in cliffs] == [(round(1 - sink - up, 3), up)], below
-    assert make_zone.SEA_SINK >= 0.12 + 0.17 * make_zone.SEA_SINK + 0.17      # the fringe, stretched with its cliff, under the sea
+    """A cliff length carries a fringe of grass at its foot, made to meet a lawn: it stood out of the sea, which lies 0.12 under the ground, as
+    torn green strips (Navel Rock's pier). However high the face, the fringe stretched with it lies under the sheet."""
+    for side in (1.0, 1.31, 1.8):
+        sink = make_zone.foot_sink(side, 1.0, True)
+        assert 0.17 * (side - make_zone.TOP_UNDER + sink) - sink <= -0.12 + 1e-3, side
+    assert make_zone.foot_sink(1.0, 1.0, False) == make_zone.FOOT_SINK
 
 
 def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, monkeypatch):
@@ -3254,3 +3251,75 @@ def test_a_run_that_goes_on_skips_an_added_room_and_an_added_place_that_are_unch
     assert run() == ['house'] and at()[1] == first[1]
     monkeypatch.setattr(make_zone, 'ADDED', make_zone.ADDED + 1)
     assert sorted(run()) == ['house', 'yard']
+
+
+def test_a_thing_named_by_a_word_is_one_thing_however_many_the_model_holds(tmp_path, monkeypatch):
+    """Pallet's model holds two signs far apart and the word names both: cut together they were 9 cells wide, shrunk to a ninth to fit a
+    cell, and every sign by rule was a white speck on the road."""
+    corners = [(0, 0, 0), (100, 0, 0), (0, 80, 20), (100, 80, 20), (900, 0, 700), (1000, 0, 700), (900, 80, 700)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    model = dict(textures=['wood'], materials=[dict(name='sign', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0), dict(bone=1, mesh=1)],
+                 bones=[dict(part(), name='signboard01'), dict(part(), name='signboard_town001')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])], attrs=attrs, data=data),
+                         dict(polys=[dict(material=0, faces=[4, 5, 6])], attrs=attrs, data=data)])
+    settings = [dict(name='sign', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', wood=(120, 80, 40, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'town001.json').write_text(json.dumps(dict(source=dict(town='town001'))))
+    zone = dict(zone='B', cells=['...', '...'])
+    pieces = make_zone.Pieces('romfs', str(tmp_path), str(tmp_path))
+    out, _ = make_zone.make_things([('act', dict(cell=[1, 1], behavior=0x87))], zone, None, None, None, pieces, str(tmp_path), lambda *a: None)
+    sign, = out
+    assert sign['scale'] == [1, 1, 1], 'one sign fits its cell at its own size'
+
+
+def shore_place(**more):
+    return dict(zone='p', kind='town', cells=['...', '###', '~~~'], walls=['   ', 'rrr', '   '], heights=[[131] * 3, [131] * 3, [0] * 3], **more)
+
+
+SHORE_DRESS = dict(floor={'ground': 'floor'}, wall='wall', edges={'r': dict(model='cliff', length=1, top=1.0, lift=-1)})
+
+
+def rock_rows(zone, turn=None):
+    """(foot, top, stretch) of every cliff length dressed() stands on a made ground, those of `turn` alone when given."""
+    rows = [r for r in make_zone.dressed(zone, SHORE_DRESS, set(), set(), ground=False) if r['model'] == 'cliff' and (turn is None or r['turn'] == turn)]
+    return [(round(r['at'][1] + r['scale'][1], 3), round(r['at'][1] + 2 * r['scale'][1], 3), r['scale'][1]) for r in rows]
+
+
+def test_a_bank_takes_no_rock_its_ground_does_not_raise():
+    """One Island's pier: the block was taken off a shore cell and its rock stayed, loose pieces on the lawn."""
+    assert rock_rows(shore_place(), turn=180) == []
+
+
+def test_a_bank_s_rock_covers_the_whole_bank_and_sinks_its_fringe_under_the_sea():
+    rows = rock_rows(shore_place(), turn=0)
+    assert rows
+    for foot, top, stretch in rows:
+        assert foot < 0 and top == round(1.31 - make_zone.TOP_UNDER, 3), (foot, top)
+        assert 0.17 * stretch + foot <= -0.12 + 1e-3, 'the grass fringe lies under the sheet'
+
+
+STEPS = dict(zone='p', kind='town', cells=['...', '#.#', '~.~'], walls=['   ', 'r r', '   '], floor=['ggg', 'gxg', 'gkg'],
+             floor_kinds={'g': 'grass', 'x': 'stairs', 'k': 'plank'}, heights=[[131] * 3, [131, 81, 131], [0, 31, 0]])
+
+
+def test_the_flanks_of_a_flight_of_steps_are_dressed_from_under_its_foot():
+    for turn in (90, 270):
+        rows = [row for row in rock_rows(STEPS, turn) if row[1] == round(1.31 - make_zone.TOP_UNDER, 3)]
+        assert rows and all(foot < 0.31 for foot, _, _ in rows), (turn, rock_rows(STEPS, turn))
+
+
+def test_the_risers_of_a_flight_wear_the_treads_rock(tmp_path, monkeypatch):
+    worn_by = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append(dict((role, wear[role]) for role in shapes)))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    rock, grass = ('rock',), ('grass',)
+    make_zone.ground_of_place(str(tmp_path), STEPS, dict(ground=[(grass, dict(ground=1, wall=1, shore=1)), (rock, dict(stairs=2))]))
+    worn = {role: material for each in worn_by for role, material in each.items()}
+    assert worn['stairs'] == 2, worn
+    zone = make_zone.made_ground.faces(STEPS, {'r': 1.0})
+    riser = [q for q in zone['stairs'] if max(p[1] for p in q) - min(p[1] for p in q) > 0.1 and all(1 <= p[0] <= 2 for p in q) and len({p[2] for p in q}) == 1
+             and q[0][2] == 1.5]
+    assert riser, 'the face between the two treads is the stairs\' own'
