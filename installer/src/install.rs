@@ -5006,6 +5006,31 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// An update from 2.0.0, whose world stands whole: what the rows it lacks ask for runs, and no old field map is made.
+    #[test]
+    fn an_update_of_a_2_0_0_game_makes_no_old_field_map() {
+        let root = std::env::temp_dir().join(format!("fr3d-from-2-0-0-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/letsgo/world")).unwrap();
+        std::fs::write(root.join("assets/letsgo/world/whole"), "").unwrap();
+        let files = vec![crate::notes::Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let groups = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items", "letsgo_world"];
+        for lacking in ["letsgo_world", "letsgo_scenery"] {
+            let mut notes: Vec<_> = groups.iter().map(|g| crate::notes::note(g, files.clone(), "")).collect();
+            notes.iter_mut().filter(|n| n.group == lacking).for_each(|n| {
+                n.rows.pop();
+            });
+            crate::notes::write(&root, &notes).unwrap();
+            let made = crate::notes::to_make(&root, "Let's Go", &files, false);
+            assert!(made.iter().any(|g| g.group == lacking), "{lacking}");
+            let mut plan = super::letsgo_plan(&made);
+            super::without_replaced_field(&mut plan, &root);
+            assert!(!plan.scripts.contains(&super::LETSGO_SCRIPTS[0]) && plan.field_maps.is_none(), "{lacking}: {:?}", plan.scripts);
+            assert_eq!(plan.scripts.contains(&super::WORLD_SCRIPT), made.iter().any(|g| g.group == "letsgo_world"), "{lacking}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn key_material_never_reaches_the_log() {
         assert_eq!(scrub("Failed to match key \"titlekek_00\", (value \"00112233445566778899aabbccddeeff\")"), "[line hidden]");
