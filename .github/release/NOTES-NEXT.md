@@ -44,6 +44,9 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Victory Road's torches burn in flames, not in stacks of orange squares.
 - Mist no longer ends in hard edges where it meets a floor.
 - Shaded walls and roofs are no longer too light.
+- The hidden MAX ETHER behind the Power Plant can be picked up again.
+- The TM on a rock in the sea on Route 12 is back on its rock, not on the shore.
+- In Silph Co., your rival waits a step from where he stops you, with the man who gives you LAPRAS beside him.
 
 **Setup**
 
