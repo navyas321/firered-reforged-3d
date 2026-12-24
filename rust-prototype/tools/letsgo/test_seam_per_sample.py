@@ -106,22 +106,3 @@ def test_census_every_border_of_world_json_meets_sample_by_sample():
     print('census: %d borders (each connection from its own side), first rows meet at every sample' % checked)
 
 
-def test_the_frozen_importer_levels_by_the_live_seam_blend():
-    """BUG-ddda6afb (design SEAM-RELEASED-MAPS-DESIGN): tools/letsgo_released (Pallet Town, Route 1) takes edge_level and blend_edges from
-    tools/letsgo/seam_blend.py, not from its own copies; the `terrain` seam_blend reads is the frozen folder's own."""
-    import subprocess
-    here = os.path.dirname(os.path.abspath(__file__))
-    released = os.path.join(here, '..', 'letsgo_released')
-    code = ("import sys; sys.path.insert(0, %r); import import_letsgo_field as f, terrain; "
-            "print(f.edge_level.__module__, f.blend_edges.__module__, terrain.__file__)" % released)
-    env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
-    for attempt in range(2):
-        out = subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, text=True, env=env, cwd=released, timeout=120)
-        if out.returncode == 0 or out.stdout or out.stderr:
-            break       # a child that ends with exit 1 and no word at all could not start under memory pressure: it is started once more, never a second time after it spoke
-    # The message names the exit code and both streams: a child that ends with exit 1 and nothing printed (a process that could not start or load
-    # under memory pressure) once failed this test with an empty message and nothing to read.
-    assert out.returncode == 0, f"exit {out.returncode}; stdout {out.stdout[-300:]!r}; stderr {out.stderr[-600:]!r}"
-    mod_a, mod_b, terrain_file = out.stdout.split(None, 2)
-    assert (mod_a, mod_b) == ('seam_blend', 'seam_blend'), out.stdout
-    assert os.path.samefile(os.path.dirname(terrain_file.strip()), released), terrain_file

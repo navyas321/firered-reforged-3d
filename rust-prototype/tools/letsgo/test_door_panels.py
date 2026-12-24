@@ -635,9 +635,6 @@ def test_a_building_with_no_doorway_of_its_own_has_no_panel_and_the_other_doors_
 def test_the_released_maps_the_pass_touches_are_the_importers_own():
     released = sorted(m for m, v in field.MAPS.items() if v.get('released'))
     assert released == sorted(field.RELEASED_MODEL) == ['pallet', 'route1']
-    text = open(os.path.join(HERE, '..', 'letsgo_released', 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'PALLET = %r' % (field.RELEASED_ROOT,) in text
-    assert "('town001_00', None)" in text and "('road001_00', None)" in text
 
 
 if __name__ == '__main__':

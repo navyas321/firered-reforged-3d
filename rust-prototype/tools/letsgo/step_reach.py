@@ -261,7 +261,7 @@ def literals(roots, folder=HERE, suffixes=('.json', '.tbl', '.txt', '.bin', '.cs
 def call_path(roots, folder=HERE):
     """The functions a step CALLS, read from the call path (the narrow reach: no guess at an untyped object): a list of (module, 'name' or
     'Class.method') for every function called by name, as `mod.name(...)`, or as `self.name(...)` inside a class, from the roots down. Used by the
-    tests to notice a new dependency: the key's named lists (import_cache.DOOR_TABLE_FUNCTIONS, RELEASED_FUNCTIONS) must contain each of them."""
+    tests to notice a new dependency: the key's named lists (import_cache.DOOR_TABLE_FUNCTIONS) must contain each of them."""
     local = _local_modules(folder)
     mods = {}
 

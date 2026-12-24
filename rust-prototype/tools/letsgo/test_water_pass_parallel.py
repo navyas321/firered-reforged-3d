@@ -135,14 +135,6 @@ def test_the_walls_of_each_map_go_through_the_pool_and_say_their_lines(tmp_path,
     assert walls == ['field: walls a (1 of 3)', 'field: walls b (2 of 3)', 'field: walls c (3 of 3)']
 
 
-def test_a_worker_takes_this_folders_importer_with_the_released_one_ahead_on_the_path(tmp_path, monkeypatch):
-    """The released importer has a module of the same name: with its folder first on the path the workers imported it and died at start (12-21)."""
-    monkeypatch.setattr(sys, 'path', [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'letsgo_released')] + sys.path)
-    before = list(sys.path)
-    test_two_real_worker_processes_run_the_real_wet_rules_over_made_up_maps(tmp_path, monkeypatch)
-    assert sys.path == before
-
-
 def test_two_real_worker_processes_run_the_real_wet_rules_over_made_up_maps(tmp_path, monkeypatch):
     """The pool really spawns (no stand-ins: they cannot cross into a worker): each worker gets the parent's world table, runs wet_unit, and the entries come back."""
     out = str(tmp_path)

@@ -183,21 +183,14 @@ def test_a_tree_standing_on_a_walkable_cell_of_a_released_map_loses_its_low_crow
 
 # ---- c7f94c15: the frame. The released files hold Let's Go units (100 a tile); a map's model is placed at its own root (Route 1's is not Pallet Town's) ----
 
-ROUTE1_ROOT = (-8.86, 40.09, 0.01)       # Pallet Town's (-8.86, 0.09) moved 40 tiles north: letsgo_released.same_frame over Pallet's 'up' connection to Route 1 (40 rows)
+ROUTE1_ROOT = (-8.86, 40.09, 0.01)       # Pallet Town's (-8.86, 0.09) moved 40 tiles north over Pallet's 'up' connection to Route 1 (40 rows)
 
 
-def test_a_released_maps_root_is_the_one_the_released_importer_places_it_at():
-    import importlib.util
+def test_a_released_maps_root_is_the_one_its_files_were_placed_at():
     fms = ilf.world()
     assert ilf.released_root('pallet', fms) == (-8.86, 0.09, 0.01)
     got = ilf.released_root('route1', fms)
     assert [round(c, 4) for c in got] == [round(c, 4) for c in ROUTE1_ROOT], got
-    # and it is what the released importer itself computes (its same_frame over the same world table)
-    spec = importlib.util.spec_from_file_location('released_importer_for_root', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py'))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    want = mod.same_frame(fms, mod.PALLET, 'pallet', 'route1')
-    assert [round(c, 4) for c in got] == [round(c, 4) for c in want], (got, want)
 
 
 def _raw_of(tile_tris, root):

@@ -14,16 +14,13 @@ import step_reach  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 F = 'import_letsgo_field'
 DOOR_ROOTS = [(F, 'door_table'), (F, 'plan')]
-RELEASED_ROOTS = [(F, 'released_tree_cut'), (F, 'add_roof_heights'), (F, 'released_door_panels'), (F, 'world'), ('mips', 'rewrite_glb'), ('mips', 'rehash_manifest'),
-                  (F, 'released_cache_restore'), (F, 'released_cache_store'), (F, 'released_cache_snapshot'), (F, 'keep_entries')]
 
 
 @pytest.fixture
 def copy(tmp_path):
-    """A copy of tools/letsgo and tools/letsgo_released (and the data files) to edit: {'letsgo': path}."""
+    """A copy of tools/letsgo (and the data files) to edit: {'letsgo': path}."""
     root = tmp_path / 'tools'
     shutil.copytree(HERE, root / 'letsgo', ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc'))
-    shutil.copytree(os.path.join(HERE, '..', 'letsgo_released'), root / 'letsgo_released', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     return str(root / 'letsgo')
 
 
@@ -36,8 +33,7 @@ def _edit(folder, module, old, new):
         f.write(s.replace(old, new, 1))
 
 
-@pytest.mark.parametrize('digest, names', [(import_cache.door_table_digest, import_cache.DOOR_TABLE_FUNCTIONS),
-                                           (import_cache.released_digest, import_cache.RELEASED_FUNCTIONS)])
+@pytest.mark.parametrize('digest, names', [(import_cache.door_table_digest, import_cache.DOOR_TABLE_FUNCTIONS)])
 def test_an_unrelated_importer_change_keeps_the_key_and_a_named_one_changes_it(copy, digest, names):
     base = digest(copy)
     # an unrelated function of a module the step reads (a rule the step does not call), and a whole unrelated file
@@ -61,10 +57,9 @@ def test_an_unrelated_importer_change_keeps_the_key_and_a_named_one_changes_it(c
 
 
 def test_the_version_constants_move_the_keys(monkeypatch):
-    a, b = import_cache.door_table_digest(), import_cache.released_digest()
+    a = import_cache.door_table_digest()
     monkeypatch.setattr(import_cache, 'DOOR_TABLE_CACHE_VERSION', 99)
-    monkeypatch.setattr(import_cache, 'RELEASED_CACHE_VERSION', 99)
-    assert import_cache.door_table_digest() != a and import_cache.released_digest() != b
+    assert import_cache.door_table_digest() != a
 
 
 def test_a_data_file_the_step_reads_moves_the_key(copy):
@@ -74,16 +69,7 @@ def test_a_data_file_the_step_reads_moves_the_key(copy):
     assert import_cache.door_table_digest(copy) != base
 
 
-def test_a_pinned_released_file_moves_only_the_released_key(copy):
-    door, rel = import_cache.door_table_digest(copy), import_cache.released_digest(copy)
-    pinned = os.path.join(copy, '..', 'letsgo_released', 'world_fit.py')
-    with open(pinned, 'a', encoding='utf-8') as f:
-        f.write('\n# changed\n')
-    assert import_cache.door_table_digest(copy) == door and import_cache.released_digest(copy) != rel
-
-
-@pytest.mark.parametrize('roots, names, what', [(DOOR_ROOTS, import_cache.DOOR_TABLE_FUNCTIONS, 'DOOR_TABLE_FUNCTIONS'),
-                                                (RELEASED_ROOTS, import_cache.RELEASED_FUNCTIONS, 'RELEASED_FUNCTIONS')])
+@pytest.mark.parametrize('roots, names, what', [(DOOR_ROOTS, import_cache.DOOR_TABLE_FUNCTIONS, 'DOOR_TABLE_FUNCTIONS')])
 def test_every_function_the_step_calls_is_on_its_named_list(roots, names, what):
     """A new dependency is noticed: a function the call path reaches that the list lacks fails, named. Rule modules (wet, trees, stone, fence...) too."""
     missing = sorted(set(step_reach.call_path(roots, HERE)) - set(names) - {m for m in names if False})
@@ -92,7 +78,7 @@ def test_every_function_the_step_calls_is_on_its_named_list(roots, names, what):
 
 
 def test_the_named_lists_name_only_functions_that_exist():
-    for m, q in import_cache.DOOR_TABLE_FUNCTIONS + import_cache.RELEASED_FUNCTIONS:
+    for m, q in import_cache.DOOR_TABLE_FUNCTIONS:
         step_reach.source_of(m, q, HERE)
 
 

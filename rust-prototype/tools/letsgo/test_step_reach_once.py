@@ -30,8 +30,8 @@ def _reference_digest(names, folder):
 
 
 def test_the_digests_are_those_of_the_whole_text_cut():
-    for names in (import_cache.DOOR_TABLE_FUNCTIONS, import_cache.RELEASED_FUNCTIONS):
-        assert step_reach.named_digest(names, HERE) == _reference_digest(names, HERE)
+    names = import_cache.DOOR_TABLE_FUNCTIONS
+    assert step_reach.named_digest(names, HERE) == _reference_digest(names, HERE)
 
 
 def test_every_node_of_a_module_is_cut_as_ast_cuts_it():
