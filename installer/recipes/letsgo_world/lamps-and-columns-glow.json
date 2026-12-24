@@ -1,0 +1,7 @@
+{
+  "id": "lamps-and-columns-glow",
+  "areas": ["town005", "r023d0101", "r023d0102", "r023d0103"],
+  "changes": "What glows is no longer shaded flat",
+  "gains": "Lavender Town's lamps glow blue and Victory Road's columns glow",
+  "at": "2.1.0"
+}
