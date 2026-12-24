@@ -1,6 +1,7 @@
 import json
 import math
 import struct
+import sys
 
 import import_letsgo_trade as trade
 
@@ -163,3 +164,20 @@ def test_the_path_one_pokemon_is_moved_on_is_read_frame_by_frame_for_another_to_
     motion = dict(frames=4, fps=60, bones={'Waist': dict(trans=keys, rot=turn)})
     got = trade.path_of(motion, 10.0, (0.0, 0.0, 0.0, 1.0))
     assert [[round(abs(v), 3) for v in f] for f in got] == [[1.0, 0.36, 2.0, round(math.pi, 3), 0], [1.0, 0.0, 1.9, round(math.pi, 3), 1], [1.0, 0.0, 1.9, round(math.pi, 3), 0]]
+
+
+def test_one_of_the_scenes_waves_is_decoded_by_the_moves_own_decoder(tmp_path):
+    from moves import wwise
+    program = tmp_path / 'vgm.py'     # run as the moves run vgmstream: `<program> -o <wav> <wem>`
+    program.write_text("import sys\nwav, wem = sys.argv[2], sys.argv[3]\nopen(wav, 'wb').write(b'RIFF' + open(wem, 'rb').read())\n")
+
+    class Banks:
+        def waves(self, event):
+            return [7]
+
+        def wave(self, wid):
+            return b'one wave'
+
+    got = trade.cell_waves('', str(tmp_path / 'out'), [[85, 'Play_keys']], (Banks(), wwise.decoder([sys.executable, str(program)])))
+    assert got == {'Play_keys': ['made/sounds/lg-7.wav']}
+    assert (tmp_path / 'out' / 'made' / 'sounds' / 'lg-7.wav').read_bytes() == b'RIFFone wave'
