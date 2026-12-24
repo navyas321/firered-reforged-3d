@@ -11,12 +11,13 @@ import json
 import os
 import shutil
 
-import map_keys
 
 RECORDS = '.made'
 WHOLE = '.whole'
 REMAKE = '.remake.json'
-LISTS = ('scenery.json', map_keys.FILE, map_keys.UNPASSED)
+# map_keys.py's two files. It is the field maps' own and is imported where one is read: the world's maker imports this module for its records and loads none of it.
+KEYS, UNPASSED = 'maps.keys.json', 'maps.unpassed.json'
+LISTS = ('scenery.json', KEYS, UNPASSED)
 
 
 def on():
@@ -106,6 +107,7 @@ def forget_rows(dest):
             names = json.load(f)
     except (OSError, ValueError):
         return []
+    import map_keys
     if '*' in names:
         names = sorted(set(map_keys.load(dest)) | set(map_keys.unpassed(dest)['maps']))
     map_keys.forget(dest, names, fragments=False)
@@ -127,7 +129,7 @@ def restore(dest):
     for f in [f for f in _files(dest, maps) if f not in sizes]:
         os.remove(os.path.join(dest, f))
     # the list of maps not passed yet says 'passing' until it is put back, so it goes last: a stop in here puts everything back again
-    for f in sorted(sizes, key=lambda f: (f == map_keys.UNPASSED, f)):
+    for f in sorted(sizes, key=lambda f: (f == UNPASSED, f)):
         into = os.path.join(dest, f)
         shutil.copyfile(os.path.join(root, f), into + '.part')
         os.replace(into + '.part', into)

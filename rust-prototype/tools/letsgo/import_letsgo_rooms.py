@@ -6500,6 +6500,15 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             continue      # (no lumps of a thing that carries others: cut into its lumps they were lost)
         things.append({"bone": bone, "e": e, "words": own_room.words_carried(bone, found, carried, mdl.under), "class": "piece", "box": outline(e)})
 
+    def parts_of(t):
+        """The parts thing `t` is made of on a run: its own, what rides on it, and what holds it (a thing's case, top or stem may be another
+        part's). The check of a window and the cut both make this set: made() leaves faces out by the whole set it is given."""
+        bones = [t["bone"]] + carried.get(t["bone"], [])
+        case = mdl.held_by(t["bone"])
+        if case is not None and case not in bones:
+            bones.append(case)
+        return bones
+
     def stands(t, r):
         """(turn, window, cost) of thing `t` on run `r`, or None where it cannot stand there (O5)."""
         # review-1700 M2: a thing standing at its run's place faces as the run does, so it is measured (and written) turned from that side to the south,
@@ -6523,8 +6532,13 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             return None
         window = tuple((a * UNIT, b * UNIT) for a, b in what) if how == "window" else None
         # (the window is laid by the part's raw faces; the piece as made leaves some out, and a window that holds none of the rest is no cut)
-        if window and not clip_to_window(made(mdl, [t["bone"]] + carried.get(t["bone"], []), False)[0], window)[0]:
-            return None
+        if window:      # made as the cut makes it: the run's kind sets what is tidied and trimmed (make_rooms sets both anew for each kind)
+            was = TIDY[0], TRIM[0]
+            TIDY[0], TRIM[0] = True, r["kind"] == "counter"
+            cut = clip_to_window(made(mdl, parts_of(t), False)[0], window)[0]
+            TIDY[0], TRIM[0] = was
+            if not cut:
+                return None
         # (what is drawn of a windowed thing is its cells; the cut is a small loss beside a thing that stands whole)
         return q, window, (0.25 if window else size_cost(e, q, r["size"])) - 0.001 * len(carried.get(t["bone"], []))      # on a tie, the thing that carries the more
     stood = {}
@@ -6542,10 +6556,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         if not how:
             continue
         q, window, _ = how
-        bones = [t["bone"]] + carried.get(t["bone"], [])
-        case = mdl.held_by(t["bone"])      # (a thing's case, top or stem may be another part's)
-        if case is not None and case not in bones:
-            bones.append(case)
+        bones = parts_of(t)
         at = min(r["cells"], key=lambda c: (c[1], c[0]))
         picks.setdefault(r["kind"], {})[(r["size"][0], r["size"][1], at[0], at[1])] = dict(
             item=(0, mdl, t["bone"], t["e"], None, None, 1.0), e=t["e"], q=q, place="own room, the run's own thing", order=0, bones=bones, window=window)
