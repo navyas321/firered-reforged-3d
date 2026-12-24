@@ -22,6 +22,7 @@ STAGES = [("the start", []), ("the Pokedex", ["dex"]), ("BROCK's badge", ["badge
 THINGS = {"OBJ_EVENT_GFX_CUT_TREE": "cut", "OBJ_EVENT_GFX_ROCK_SMASH_ROCK": "smash", "OBJ_EVENT_GFX_PUSHABLE_BOULDER": "strength",
           "OBJ_EVENT_GFX_SNORLAX": "flute"}
 # people who stand in a way until the story moves them: by their flag, or by their script's name
+THINGS_ONLY = ("cut", "smash", "strength")  # no person: a gate is judged with these gone
 FLAGS = {"FLAG_HIDE_SAFFRON_ROCKETS": "silph", "FLAG_HIDE_CERULEAN_ROCKET": "ticket", "FLAG_HIDE_CERULEAN_CAVE_GUARD": "champion"}
 PEOPLE = {"CeruleanCity_EventScript_Policeman": "ticket"}
 BADGES = ["Boulder", "Cascade", "Thunder", "Rainbow", "Soul", "Marsh", "Volcano", "Earth"]
@@ -453,6 +454,11 @@ def puzzles(maps, zones, layers):
     return out
 
 
+def _beat(need):
+    """The step of the story's order that brings `need` (STAGES)."""
+    return next(i for i, (_, adds) in enumerate(STAGES) if need in adds)
+
+
 def late(maps, zones, layers):
     """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
     later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
@@ -502,6 +508,10 @@ def leaks(maps, zones, layers, gates, cases=None):
             grids, edges, events = plan_world(maps, {zone: zones[zone]}, mine, have)
             walked, ledges = fr_grids[name]
             ground, plan_ledges = grids[zone]
+            # the cell of a person who goes only with a later beat is no floor to reach from at this gate's (Route 12's Snorlax, when Cut is new)
+            ground = ground - {tuple(layer["cells"]["npc:%d" % n["local_id"]]) for n in place.get("npcs", [])
+                               if needs(n) and needs(n) not in THINGS_ONLY and _beat(needs(n)) > _beat(kind) and "npc:%d" % n["local_id"] in layer["cells"]}
+            grids[zone] = (ground, plan_ledges)
             own = {zone: [e for e in edges.get(zone, []) if e[1] == zone]}
             ways = {}
             for w in place.get("warps", []):
