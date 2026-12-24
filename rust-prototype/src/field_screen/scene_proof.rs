@@ -320,6 +320,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
     let mut trail: Vec<(u16, Cell)> = Vec::new();
     let mut speakers = std::collections::BTreeSet::new();
+    // (every line said, named or not, and where the run went quiet: what the log did not keep for pewter-4, ssanne_2f_corridor-3
+    // and safari_zone_entrance-4)
+    let mut heard = String::new();
     let mut battles = Vec::new();
     let mut started = false;
     let mut boxes = 0;
@@ -445,6 +448,13 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || waits_for_a_message(&app) || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
+        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref() {
+            let line = said(&app).unwrap_or_default().replace('\n', " ");
+            if line != heard {
+                println!("PROOF LINE {tag:?} at {} | {line}", app.world().resource::<Field>().standing_at());
+                heard = line;
+            }
+        }
         if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
             if speakers.insert(tag.clone()) {
                 println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
@@ -465,6 +475,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
+            let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+            println!("PROOF END {spec} | at {} {},{} | last script at {:?} | pending {:?}", sim.game.map, sim.game.position.0, sim.game.position.1, field.script_label, sim.game.pending_script);
             let hers = app.world().resource::<Field>().actor_data.maps.get("ssanne_exterior").and_then(|m| m.objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_SS_ANNE"));
             let gone = hers.map(|o| o.flag != 0 && app.world().resource::<Session>().state.events.flag_get(o.flag));
             if let Some(said) = ship_line(&app.world().resource::<Simulation>().game.map, sailed, gone) {
