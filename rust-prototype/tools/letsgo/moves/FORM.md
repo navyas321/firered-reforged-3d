@@ -85,6 +85,9 @@ A reader passes over keys and kinds it does not know.
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
+A particle file of the camera (`_cam` in its name) that no `particle_place` or `particle_follow_model` puts beside a Pokemon stands in
+the lens's own space: x right, y up, z ahead of the camera, in the move's centimetres. Its solid card is a tint over the whole view.
+
 A move's file also holds `looks`: for each of its models' .glb, the materials the game draws unshaded, by name (`rim`: the colour added at the edge; `power`; `inner`: added where the surface faces the eye instead). Let's Go's effect shaders with a white shadow colour are these (`made.look_of`); a material not named is drawn as any other model's.
 
 
