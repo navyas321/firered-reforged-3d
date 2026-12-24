@@ -442,6 +442,12 @@ mod tests {
         assert!(replay_due(2700));
     }
 
+    /// D-1669 (the owner): the film plays at every start of the game, not only an install's first.
+    #[test]
+    fn a_second_start_plays_it_again() {
+        assert!(plays_at_start(true, false, false), "a start after the one that showed it");
+    }
+
     #[test]
     fn a_test_run_never_sees_it() {
         assert!(plays_at_start(false, false, false), "an install's first start");

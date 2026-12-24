@@ -883,6 +883,18 @@ mod tests {
         assert!(app.world().resource::<super::Launcher>().cried, "the next one is");
     }
 
+    /// D-1669: any button skips it, a pad's too (not only the ones the pad's keys are made from).
+    #[test]
+    fn a_pad_button_skips_the_film() {
+        let mut app = with_a_film();
+        app.world_mut().resource_mut::<super::super::intro_film_play::Film>().pending = true;
+        frame(&mut app, 0.016, None);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::LeftTrigger);
+        frame(&mut app, 0.016, None);
+        assert!(!playing(&app));
+    }
+
     #[test]
     fn the_launcher_takes_no_input_while_the_film_plays_and_the_film_comes_back_when_it_is_left_alone() {
         let mut app = with_a_film();
