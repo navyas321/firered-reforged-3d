@@ -785,3 +785,13 @@ def test_one_a_row_says_stays_is_back_on_his_cell():
                                                   {"event": "npc:3", "cell": [9, 9]}, {"event": "npc:4", "cell": [0, 0], "stays": True}]}})
     close.keep_rowed(layers, table)
     assert layers[0]["cells"] == {"npc:1": [4, 3], "npc:2": [8, 1], "npc:3": [1, 1]}
+
+
+def test_a_person_moved_to_his_side_never_takes_the_cell_that_shuts_the_road():
+    """Route 12's bridge is two wide: a fisher and a man laid on it by their gates' widening shut the road south once the SNORLAX was gone."""
+    bridge = floor("..",
+                   "..",
+                   "..")
+    ways = {"the north join": {(0, 0), (1, 0)}, "the south join": {(0, 2), (1, 2)}}
+    assert not close.shuts_a_way(bridge, ways, (0, 1)), "one of the two cells stays free"
+    assert close.shuts_a_way(bridge - {(0, 1)}, ways, (1, 1)), "the second one stood shuts the road"
