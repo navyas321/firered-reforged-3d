@@ -347,7 +347,7 @@ def test_an_open_air_side_is_courses_and_a_cave_s_is_a_wall():
     shapes = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
     assert all(q[0][0] <= 0 or q[0][2] <= 0 for q in shapes['wall'])      # only the sides past the zone's edge stay walls
     assert shapes['course_grass'] and shapes['bank_grass']
-    assert all(set(side) == {'slope', 'foot', 'high'} for side in shapes['course_grass'])      # rock nobody walks is a face
+    assert all(set(side) == {'slope', 'foot', 'high', 'along'} for side in shapes['course_grass'])      # rock nobody walks is a face
     assert all(line[-1][1] <= 0.31 + 1e-6 for side in shapes['bank_grass'] for line in side)      # the water's face stops at the ledge
     plain = made_ground.faces(zone, {'r': 1.0})
     assert 'wall' in plain and not any(role.startswith(('course_', 'bank_')) for role in plain)
@@ -487,3 +487,19 @@ def test_a_face_wears_the_bare_row_in_a_grassy_place_too():
     zone = rock_zone(['.####~'], [[131, 131, 131, 131, 131, 0]])
     faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare' if role == 'rock' else 'grass')
     assert faces['course_bare'] and not [s for s in faces.get('course_grass', []) if isinstance(s, dict)]
+
+
+def test_every_corner_of_a_face_wears_the_side_picture_whatever_its_tilt():
+    """The game reads the side set where a triangle is steeper than a line (0.6) and set 0 elsewhere: a face near that line drew smooth soil with
+    dark shards in it."""
+    zone = rock_zone(['.##~', '.##~'], [[131, 131, 131, 0]] * 2)
+    faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare')
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    got = made_ground.model_of({'course_bare': faces['course_bare']}, {'course_bare': (None, dict(whole=fringed(1.0), half=fringed(0.5)), 1.0)}, donor)
+    points = list(struct.iter_unpack('<12f4B', got['meshes'][0]['data']))
+    assert points and all(abs(p[6] - p[8]) < 1e-5 and abs(p[7] - (1 - p[9])) < 1e-5 for p in points)
+    by_cell = {}
+    for side in faces['course_bare']:
+        cell = tuple(int(sum(p[i] for p in side['slope']) / 3) for i in (0, 2))
+        by_cell.setdefault(cell, set()).add(side['along'])
+    assert all(len(v) == 1 for v in by_cell.values()), 'one way along for a whole cell'
