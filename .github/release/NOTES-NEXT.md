@@ -46,6 +46,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 **Maps and story**
 
 - Gyms, the Rocket Hideout, Silph Co. and other places are seen from Let's Go's own camera for each spot.
+- A Pokémon Center no longer carries you up to an old upper floor from a bare spot of its floor.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
