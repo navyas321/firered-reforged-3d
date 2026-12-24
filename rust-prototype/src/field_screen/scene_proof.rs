@@ -969,7 +969,8 @@ fn used(app: &mut App, item: &str) -> Result<(), String> {
     }
     let mut game = sim.game.clone();
     // (the model catalogue, which says how fast a mount goes, is not in the rig: the BICYCLE is one of them)
-    crate::ride_field::answer(&mut game, &sim.world, &party, &session.data, &|_| Some(1.), crate::ride_field::Ask::Bicycle, "refused".into());
+    let on_road = session.state.events.flag_get(firered_native_prototype::riding::FLAG_SYS_ON_CYCLING_ROAD);
+    crate::ride_field::answer_on_road(&mut game, &sim.world, &party, &session.data, &|_| Some(1.), crate::ride_field::Ask::Bicycle, "refused".into(), on_road);
     if game.dialogue.is_some() || game.mount.is_some() == sim.game.mount.is_some() {
         return Err(format!("the BICYCLE is refused at {place}"));
     }
