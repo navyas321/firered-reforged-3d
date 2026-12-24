@@ -247,8 +247,11 @@ pub(super) fn title_theme(title: bool, exists: &dyn Fn(&str) -> bool) -> Option<
 }
 
 /// The theme with the intro film's say: `film` is None while no film plays, else the song the film has asked for (`intro_film::song_at`).
-pub(super) fn with_film(theme: &'static str, _film: Option<Option<u16>>, _exists: &dyn Fn(&str) -> bool) -> &'static str {
-    theme
+pub(super) fn with_film(theme: &'static str, film: Option<Option<u16>>, exists: &dyn Fn(&str) -> bool) -> &'static str {
+    match film {
+        None => theme,
+        Some(song) => song.and_then(|n| script_song_file(n, exists)).unwrap_or(NO_SONG),
+    }
 }
 
 /// A song a script or the save asked for: its rendered file by number, or None where no file is installed.
