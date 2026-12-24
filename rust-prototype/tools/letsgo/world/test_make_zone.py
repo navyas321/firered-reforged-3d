@@ -1428,6 +1428,34 @@ def test_a_black_picture_of_soft_alpha_laid_over_a_room_is_a_shade_and_is_blende
     assert j['materials'][0]['alphaMode'] == 'BLEND'
 
 
+def test_a_shade_over_a_room_is_read_as_its_picture_is_stored(tmp_path):
+    """Viridian Gym's walkway: the gym's darkness stood solid black over the player, where Let's Go shows him whole on the carpet. The game turns
+    every object picture's V, so the maker writes a shade's V turned: the two cancel, and the clear end stays where the piece's coordinates say."""
+    from PIL import Image
+    colours = {}
+    model = dict(textures=['dark'], materials=[dict(name='ShaderfxShader27', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={'BlendMode': 5}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='ShaderfxShader27', shader='FieldObjectShader', switches={}, values={'BlendMode': 5}, colors=colours, render={},
+                     maps=[dict(slot='Texture01', picture='dark', sampler={})])]
+    tex = folder(tmp_path / 'tex', dark=(0, 0, 0, 255))
+    im = Image.new('RGBA', (4, 4), (0, 0, 0, 255))
+    for x in range(4):
+        im.putpixel((x, 0), (0, 0, 0, 0))
+        im.putpixel((x, 1), (0, 0, 0, 90))
+    im.save(os.path.join(tex, 'dark.png'))
+
+    def first_v(picture_colour=None):
+        if picture_colour:
+            Image.new('RGBA', (4, 4), picture_colour).save(os.path.join(tex, 'dark.png'))
+        j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / ('world%s' % (picture_colour is not None))), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        primitive, = j['meshes'][0]['primitives']
+        return [v for _, v in rows(primitive['attributes']['TEXCOORD_0'])]
+
+    shade = first_v()
+    plain = first_v((200, 40, 40, 255))      # no shade: the file's V as it is, which the game turns
+    assert shade == pytest.approx([1.0 - v for v in plain])
+
+
 def test_a_rock_with_a_flat_shadow_ramp_carries_its_light_ramp_and_colour(tmp_path):
     def said_of(switches):
         colours = {'lightColor': (0.3, 0.25, 0.15), 'Base_Color1': (0.5, 0.5, 0.5)}
