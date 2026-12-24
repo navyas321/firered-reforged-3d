@@ -622,24 +622,22 @@ pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut 
     *was = heals;
 }
 
-/// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
-const AT_DOOR: f32 = 1.2;
-
-/// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
-/// out of the way.
+/// A door's leaf shuts the doorway but while the player walks in or out through it, as FireRed's door: one with a motion swings or
+/// slides open and back, one without is taken out of the way.
 pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
-    let at = Vec2::new(s.displayed.x, s.displayed.z);
+    use firered_native_prototype::door_anim::Door;
     for (e, leaf, mut visibility) in &mut leaves {
-        let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        let door = s.game.door_moving(&|c| leaf.cells.contains(&c));
+        let opening = matches!(door, Door::Opening(_) | Door::Open);
         let Some(motion) = &leaf.motion else {
-            visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+            visibility.set_if_neq(if door != Door::Closed { Visibility::Hidden } else { Visibility::Inherited });
             continue;
         };
         let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
         for part in children.iter_descendants(e) {
             if let Ok((mut player, node)) = players.get_mut(part) {
-                swing(&mut player, node.0, near, end);
+                swing(&mut player, node.0, opening, end);
             }
         }
     }
@@ -868,17 +866,30 @@ mod tests {
         }
     }
 
+    /// Puts the door at (3, 4) of the drawn map where FireRed's door sequence would have it; None: no sequence is under way.
+    fn walking_through(app: &mut App, door: Option<firered_native_prototype::door_anim::Door>) {
+        use firered_native_prototype::{Cell, DoorExit, door_anim};
+        let game = &mut app.world_mut().resource_mut::<crate::Simulation>().game;
+        game.door_exit = door.map(|door| {
+            let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
+            exiting.door = door;
+            DoorExit { map: game.map.clone(), cell: Cell(3, 4), out: Cell(3, 5), exiting }
+        });
+    }
+
     #[test]
-    fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
+    fn a_doors_leaf_is_out_of_the_way_only_while_he_walks_through() {
         use crate::{Simulation, presentation};
+        use firered_native_prototype::door_anim;
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
             std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/leaf.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}, {"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
         });
         app.add_systems(PostUpdate, open_doors);
-        let mut hidden_with_him_at = |app: &mut App, at: Vec3| {
+        let mut hidden_with_him_at = |app: &mut App, at: Vec3, door: Option<door_anim::Door>| {
             app.world_mut().resource_mut::<Simulation>().displayed = at;
+            walking_through(app, door);
             app.update();
             let w = app.world_mut();
             let mut out: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
@@ -887,17 +898,20 @@ mod tests {
             out.sort();
             out.into_iter().map(|(_, hidden)| hidden).collect::<Vec<_>>()
         };
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "four cells off: the door is shut");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.)), [true, false], "before it: the leaf is out of the way, the tree stands");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.)), [true, false], "in it");
-        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "gone again: shut");
+        use door_anim::Door::{Closing, Open, Opening};
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.), None), [false, false], "four cells off: the door is shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), None), [false, false], "standing before it: still shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), Some(Opening(0))), [true, false], "walking in: the leaf is out of the way, the tree stands");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.), Some(Open)), [true, false], "in it");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.), Some(Closing(0))), [true, false], "not yet shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.), None), [false, false], "out and past it: shut");
     }
 
     /// FORM.md: where Let's Go's files hold the leaf's motion, its model has one animation, `open`: the game plays it as the player comes
     /// to the door and back as he goes, and the leaf stays in the picture.
     #[test]
     fn a_leaf_with_a_motion_swings_open_and_shut() {
-        use crate::Simulation;
+        use firered_native_prototype::door_anim;
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
             std::fs::create_dir_all(world.join("zones")).unwrap();
             std::fs::create_dir_all(world.join("pieces")).unwrap();
@@ -918,16 +932,17 @@ mod tests {
         // The player and its motion are what the loaded model brings (no model loads in a test).
         let node = AnimationNodeIndex::new(1);
         let moving = w.spawn((AnimationPlayer::default(), LeafNode(node), ChildOf(leaf))).id();
-        let mut with_him_at = |app: &mut App, at: Vec3| {
-            app.world_mut().resource_mut::<Simulation>().displayed = at;
+        let mut with_the_door = |app: &mut App, door: Option<door_anim::Door>| {
+            walking_through(app, door);
             app.update();
             let w = app.world();
             (w.get::<AnimationPlayer>(moving).unwrap().animation(node).map(|a| a.speed()), *w.get::<Visibility>(leaf).unwrap() == Visibility::Hidden)
         };
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (None, false), "four cells off: nothing has moved");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 5.)), (Some(1.), false), "before it: it opens, and is seen to");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (Some(-1.), false), "gone again: it shuts");
-        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 4.)), (Some(1.), false), "back: it opens again");
+        use door_anim::Door::{Closing, Opening};
+        assert_eq!(with_the_door(&mut app, None), (None, false), "nobody going through: nothing has moved");
+        assert_eq!(with_the_door(&mut app, Some(Opening(0))), (Some(1.), false), "he walks in: it opens, and is seen to");
+        assert_eq!(with_the_door(&mut app, Some(Closing(0))), (Some(-1.), false), "behind him: it shuts");
+        assert_eq!(with_the_door(&mut app, Some(Opening(0))), (Some(1.), false), "out again: it opens again");
         // Run out past its end, then turned round: it goes back from the end.
         let mut run_out = AnimationPlayer::default();
         run_out.play(node).set_seek_time(1.02);

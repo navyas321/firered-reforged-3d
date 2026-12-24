@@ -11714,3 +11714,16 @@ mod solid_camera_tests {
         assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
     }
 }
+
+#[cfg(test)]
+mod room_pitch_tests {
+    /// The maker builds a room's walls for the angles its dress file names; the camera holds the same two.
+    #[test]
+    fn the_room_camera_s_angles_are_the_dress_file_s() {
+        let dress: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/dress.json")).unwrap();
+        let degrees = |key: &str| (dress[key].as_f64().unwrap() as f32).to_radians();
+        let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
+        assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
+        assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
+    }
+}
