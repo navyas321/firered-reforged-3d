@@ -32,6 +32,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Maps and story**
 
+- Signs at Pokémon Centers, shops and routes, and posters and shelves, stand at their proper size where you read them.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 
