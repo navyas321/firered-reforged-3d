@@ -244,6 +244,33 @@ def fx_shape(m, mat, texdir):
     return out
 
 
+def fx_multi(m, mat, texdir):
+    """The cover of a card or piece whose material lays several pictures (FxMulti01): their first channels laid over one
+    another, written as white with that alpha beside the first; its path, or None. (A reading: one set of coordinates for all
+    of them, no scroll and no scale.)"""
+    if mat['shader'] != 'FxMulti01':
+        return None
+    from PIL import Image, ImageChops
+    cover, first = None, None
+    for slot, _ in mat['maps']:
+        if 'Table' in slot:
+            continue
+        name = tex_name(m, mat, slot)
+        path = os.path.join(texdir, name + '.png') if name else None
+        if not (path and os.path.exists(path)):
+            continue
+        with Image.open(path) as img:
+            one = img.convert('RGB').split()[0]
+        cover = one if cover is None else ImageChops.multiply(cover, one.resize(cover.size))
+        first = first or name
+    if cover is None:
+        return None
+    white = Image.new('L', cover.size, 255)
+    out = os.path.join(texdir, first + '__multi.png')
+    Image.merge('RGBA', (white, white, white, cover)).save(out)
+    return out
+
+
 def char_extras_drawn(mat, m):
     """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
     shader = mat['shader'] or ''
@@ -1321,7 +1348,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
                 # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
                 # A card drawn in one colour keeps its picture's shape (a leaf, not a square board).
-                card = fx_shape(m, mat, texdir) if fx_factor and not tn else None
+                card = (fx_shape(m, mat, texdir) or fx_multi(m, mat, texdir)) if fx_factor and not tn else None
                 if card:
                     ex['tex'][0] = g.wrapped(g.image(card), None)
                 mid = g.material(mat['name'] + ('__blend' if blend else ''), card or (os.path.join(texdir, tn + '.png') if tn else None),
