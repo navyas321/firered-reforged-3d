@@ -38,13 +38,15 @@ pub struct Battler {
 
 /// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
 /// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
-pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, _walls: &[[[f32; 3]; 3]]) -> (Vec<Clip>, Vec<bool>) {
+pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, walls: &[[[f32; 3]; 3]]) -> (Vec<Clip>, Vec<bool>) {
+    // Only what stands high enough to stand in front of a body: the floor and what lies on it hide no one.
+    let walls: Vec<[[f32; 3]; 3]> = walls.iter().copied().filter(|t| t.iter().any(|v| v[1] > WALL_OVER)).collect();
     let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
     clips
         .iter()
         .map(|clip| {
             if clip.subject == 0 {
-                return (clip.clone(), keeps(clip, &pokemon, safe));
+                return (clip.clone(), keeps(clip, &pokemon, safe) && clear(clip, &pokemon, &walls));
             }
             let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
             let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
@@ -52,13 +54,47 @@ pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe, _walls: &[[[f32;
             let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
             for b in by {
                 let carried = carry(clip, b);
-                if inside(&carried, &[(b.at, b.height)], safe, false) {
+                if inside(&carried, &[(b.at, b.height)], safe, false) && clear(&carried, &[(b.at, b.height)], &walls) {
                     return (carried, true);
                 }
             }
             (clip.clone(), false)
         })
         .unzip()
+}
+
+/// How high over the arena's middle a face must reach to count as a wall (metres).
+const WALL_OVER: f32 = 1.0;
+/// How many frames of a clip apart the walls are asked for (the last frame always).
+const WALL_EVERY: usize = 6;
+
+/// Whether nothing of `walls` stands between the camera and the middle of any of `battlers`, along the clip's whole slide: a camera
+/// behind a Gym's wall shows the wall and none of the fight, whatever its lens would hold.
+fn clear(clip: &Clip, battlers: &[([f32; 3], f32)], walls: &[[[f32; 3]; 3]]) -> bool {
+    let last = clip.position.len().saturating_sub(1);
+    (0..clip.position.len()).filter(|i| i % WALL_EVERY == 0 || *i == last).all(|i| {
+        let eye = clip.position[i];
+        battlers.iter().all(|&(feet, height)| !walls.iter().any(|t| meets(eye, [feet[0], feet[1] + height / 2., feet[2]], t)))
+    })
+}
+
+/// Whether the line from `a` to `b` passes through the triangle (Moller and Trumbore's test).
+fn meets(a: [f32; 3], b: [f32; 3], t: &[[f32; 3]; 3]) -> bool {
+    let sub = |p: [f32; 3], q: [f32; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let dot = |p: [f32; 3], q: [f32; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let cross = |p: [f32; 3], q: [f32; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    let (dir, one, two) = (sub(b, a), sub(t[1], t[0]), sub(t[2], t[0]));
+    let across = cross(dir, two);
+    let det = dot(one, across);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let from = sub(a, t[0]);
+    let u = dot(from, across) / det;
+    let turned = cross(from, one);
+    let v = dot(dir, turned) / det;
+    let along = dot(two, turned) / det;
+    u >= 0. && v >= 0. && u + v <= 1. && (0. ..=1.).contains(&along)
 }
 
 /// The height in metres at which each size of Pokemon but the first begins (a reading: Let's Go's own sizes are not read).
