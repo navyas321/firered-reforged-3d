@@ -93,3 +93,16 @@ def test_a_walked_cell_walled_in_by_rock_is_rock():
     assert got['cells'][3:] == ['###.#', '###..'] and zone['cells'][1] == '#.###'      # a walk to the zone's edge is a walk; the given zone stays
     for held in ({'spots': [{'cell': [1, 2]}]}, {'doors': [{'cells': [[1, 1]]}]}):
         assert made_ground.closed(dict(zone, **held))['cells'] == zone['cells']
+
+
+def test_the_ground_raises_no_rock_under_a_building(monkeypatch):
+    """A cave's arch stands over shut cells: their tops showed as a block of grass inside the arch."""
+    import make_zone
+    seen = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: seen.append(shapes) or {})
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: ({}, set()))
+    zone = {'kind': 'route', 'cells': ['###', '###', '#.#'], 'walls': ['rrr', 'rrr', 'r r'], 'heights': [[0] * 3] * 3, 'doors': [{'cells': [[1, 2]]}], 'spots': []}
+    wear = {role: (None, None, 1.0) for role in ('ground', 'wall', 'lid')}
+    make_zone.ground_of_place('', zone, {'ground': [(('donor',), wear)]}, under={(1, 1)})
+    tops = {(int(min(p[0] for p in q)), int(min(p[2] for p in q))): max(p[1] for p in q) for q in seen[0]['lid']}
+    assert (1, 1) not in tops and tops[0, 0] == 1.0 and zone['cells'][1] == '###'
