@@ -16,6 +16,31 @@ import game_data
 REF = ii.ROOT / 'reference' / 'pokefirered'
 
 
+class Badges(unittest.TestCase):
+    """BUG-640ee246: the Trainer Card's eight badges are FireRed's own pictures. A made-up file: no game file."""
+
+    def test_each_badge_is_its_four_tiles_of_the_sheet_in_the_kanto_palette(self):
+        import tempfile
+        from PIL import Image
+        palette = struct.pack('<16H', *[n * 2 for n in range(16)])      # colour n is red n * 2 of 31
+        tiles = b''.join(bytes([(t % 15 + 1) * 0x11]) * 32 for t in range(32))      # tile t is one colour
+        packed = b'\x10' + len(tiles).to_bytes(3, 'little') + b''.join(b'\x00' + tiles[i:i + 8] for i in range(0, len(tiles), 8))
+        rom = palette + packed
+        out = Path(tempfile.mkdtemp()) / 'badges'
+        ii.badges(rom, {'sKantoTrainerCardBadges_Pal': 0, 'sKantoTrainerCardBadges_Gfx': 32}, out)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ['%d.png' % n for n in range(1, 9)])
+        for i in range(8):
+            picture = Image.open(out / ('%d.png' % (i + 1))).convert('RGBA')
+            self.assertEqual(picture.size, (64, 64))
+            for tile, at in ((2 * i, (0, 0)), (2 * i + 1, (63, 0)), (2 * i + 16, (0, 63)), (2 * i + 17, (63, 63))):
+                self.assertEqual(picture.getpixel(at), ((tile % 15 + 1) * 2 * 255 // 31, 0, 0, 255), (i, at))
+
+    def test_the_symbol_maps_name_the_badges(self):
+        for name in ii.REVISIONS.values():
+            symbols = {l.split('\t')[-1] for l in (ii.ROOT / 'data/symbols' / name).read_text().splitlines() if '\t' in l}
+            self.assertTrue({'sKantoTrainerCardBadges_Gfx', 'sKantoTrainerCardBadges_Pal'} <= symbols, name)
+
+
 class Icons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
