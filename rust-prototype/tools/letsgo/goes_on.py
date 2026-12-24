@@ -1,39 +1,17 @@
 """Setup goes on after a stop (D-1426). Setup keeps what a stopped run made and hands it to the next one, and says so with FR3D_LETSGO_GOES_ON=1.
 Without that word nothing here reads or writes anything: a developer's import into a folder that is used again makes everything, as ever.
 
-Rooms: a room is whole once its record is written, after all its files, by a temporary name and a rename. The record holds what the room adds to
-rooms.json and each file's size; a file that is gone or of another size means the room is made again.
-Maps: the keys the field importer already writes as each map's files are whole (map_keys.py).
-The steps after the maps (water, borders, walls) change the finished maps' files, so before them the whole made folder is copied into `.whole`
-beside them; a run that stopped inside those steps gets the copy back and runs them again.
-Models: record_model and read_model, the same record as a room's."""
+A piece (a model, an effect, an item) is whole once its record is written, after all its files, by a temporary name and a rename. The record
+holds what the piece adds to its list and each file's size; a file that is gone or of another size means the piece is made again."""
 import json
 import os
-import shutil
 
 
 RECORDS = '.made'
-WHOLE = '.whole'
-REMAKE = '.remake.json'
-# map_keys.py's two files. It is the field maps' own and is imported where one is read: the world's maker imports this module for its records and loads none of it.
-KEYS, UNPASSED = 'maps.keys.json', 'maps.unpassed.json'
-LISTS = ('scenery.json', KEYS, UNPASSED)
 
 
 def on():
     return os.environ.get('FR3D_LETSGO_GOES_ON') == '1'
-
-
-def standing_maps(carried, keys, remade):
-    """The maps a stopped run finished that this run takes as they are: `carried` its maps.unpassed.json names, `keys` the maps with a key,
-    `remade` those the keys say to make again."""
-    return sorted(m for m in carried if m in keys and m not in remade)
-
-
-def stage_done(carried, covered, keys, remade):
-    """The field stage of the stopped run ran to its end (its passes too): nothing is listed as not passed, and every map the keys cover has a
-    key that stands. Passes are never run a second time over passed files, so anything less makes every map."""
-    return not carried and bool(covered) and all(m in keys and m not in remade for m in covered)
 
 
 def _path(dest, name):
@@ -66,80 +44,6 @@ def read_model(folder, name):
         return None
 
 
-def _files(top, maps):
-    """The files under `top` that the steps after the maps change: the maps' own and the three lists. The other stages write into the same folder
-    while those steps run (the rooms, the arenas, the spawns, the kit), and their files are never touched."""
-    heads = tuple(m + '_' for m in maps)
-    return [f for f in os.listdir(top) if (f in LISTS or (heads and f.startswith(heads))) and os.path.isfile(os.path.join(top, f))]
-
-
-def _maps(folder):
-    with open(os.path.join(folder, 'scenery.json'), encoding='utf-8') as f:
-        return list(json.load(f))
-
-
-def snapshot(dest):
-    """The made folder as it is, copied into `.whole`; the list of the copies and their sizes is written last, so a copy that stops is none."""
-    root = os.path.join(dest, WHOLE)
-    drop_snapshot(dest)
-    try:
-        sizes = {}
-        os.makedirs(os.path.join(root, 'files'))
-        for f in _files(dest, _maps(dest)):
-            into = os.path.join(root, 'files', f)
-            shutil.copyfile(os.path.join(dest, f), into)      # a copy, not a link: some steps write a file in place
-            sizes[f] = os.path.getsize(into)
-        listed = os.path.join(root, 'sizes.json')
-        with open(listed + '.part', 'w', encoding='utf-8') as fh:
-            json.dump(sizes, fh)
-        os.replace(listed + '.part', listed)
-    except (OSError, ValueError) as e:      # no room for it: the steps run as ever, and a stop inside them makes the maps again
-        print(f'field: no copy of the maps kept: {e}', flush=True)
-        drop_snapshot(dest)
-
-
-def forget_rows(dest):
-    """D-1457: a newer Setup handed this folder back and named the maps its new recipe rows touch (`.remake.json`, `*` is every map): their keys
-    are forgotten, so they are made again. Called after `restore`, which would bring the keys back."""
-    path = os.path.join(dest, REMAKE)
-    try:
-        with open(path, encoding='utf-8') as f:
-            names = json.load(f)
-    except (OSError, ValueError):
-        return []
-    import map_keys
-    if '*' in names:
-        names = sorted(set(map_keys.load(dest)) | set(map_keys.unpassed(dest)['maps']))
-    map_keys.forget(dest, names, fragments=False)
-    os.remove(path)
-    return names
-
-
-def restore(dest):
-    """Puts the made folder back as `snapshot` saw it. False, with nothing changed, when there is no copy or it does not agree with its list."""
-    root = os.path.join(dest, WHOLE, 'files')
-    try:
-        with open(os.path.join(dest, WHOLE, 'sizes.json'), encoding='utf-8') as fh:
-            sizes = json.load(fh)
-        if any(os.path.getsize(os.path.join(root, f)) != size for f, size in sizes.items()):
-            return False
-        maps = _maps(root)
-    except (OSError, ValueError, AttributeError):
-        return False
-    for f in [f for f in _files(dest, maps) if f not in sizes]:
-        os.remove(os.path.join(dest, f))
-    # the list of maps not passed yet says 'passing' until it is put back, so it goes last: a stop in here puts everything back again
-    for f in sorted(sizes, key=lambda f: (f == UNPASSED, f)):
-        into = os.path.join(dest, f)
-        shutil.copyfile(os.path.join(root, f), into + '.part')
-        os.replace(into + '.part', into)
-    return True
-
-
-def drop_snapshot(dest):
-    shutil.rmtree(os.path.join(dest, WHOLE), ignore_errors=True)
-
-
 def record(dest, name, made, files):
     """The record of a room whose files are all written. `files`: paths inside the rooms' folder."""
     os.makedirs(os.path.join(dest, RECORDS), exist_ok=True)
@@ -169,8 +73,3 @@ def read(dest, name):
         return made, set(got['sizes'])
     except (OSError, ValueError, KeyError, TypeError):
         return None
-
-
-def keeps(standing):
-    """The field parts' `keep`: a part whose maps were all finished by the stopped run is not made."""
-    return lambda part, made, snaps=None: 'finished by the run that stopped' if all(m in standing for m in part) else None

@@ -8,7 +8,7 @@
 - **Modern rules or FireRed's original:** one setting, your choice.
 - **One file to install.** No game files come with it: setup uses your own copies (see [your game files](#your-game-files)).
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are Let's Go's own everywhere: see [how far you can go today](#how-far-you-can-go-today).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, with two people of the town">
 
@@ -159,32 +159,30 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 ## How far you can go today
 
-**Done:** the story plays there, the outdoors wear Let's Go's scenery, and every room is furnished. **Partly done:** some of that. No area is left untouched.
+**Done:** the area's story plays there. **Partly done:** not all of it has been played through yet. Every place is drawn with Let's Go's look.
 
-| Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
-|---|---|---|---|---|---|
-| Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | Yes | All 4 | No wild Pokémon |
-| Route 1 | Done | Yes | Yes | No buildings | Yes |
-| Viridian City | Done | OAK's PARCEL | Yes | All 6 | No wild Pokémon |
-| Route 22 | Done | Your rival | Yes | All 1 | Yes |
-| Route 2 | Done | Yes | Yes | All 4 | Yes |
-| Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
-| Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
-| Route 3 | Done | Yes | Yes | No buildings | Yes |
-| Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
-| Route 4 | Done | Yes | Yes | All 2 | Yes |
-| Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 10 | No wild Pokémon |
-| Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
-| Route 5 and Route 6 | Done | The Rocket behind the robbed house and the Underground Path | Yes | All 6 | Yes |
-| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
-| The rest of Kanto | Partly done | The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's | In part | All 107 | In part |
-| One, Two and Three Island | Done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | Yes | All 20 | Yes |
-| Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes | All 8 | Yes |
-| The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes | All 42 | Yes |
+| Area | State | Story | Wild battles |
+|---|---|---|---|
+| Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | No wild Pokémon |
+| Route 1 | Done | Yes | Yes |
+| Viridian City | Done | OAK's PARCEL | No wild Pokémon |
+| Route 22 | Done | Your rival | Yes |
+| Route 2 | Done | Yes | Yes |
+| Viridian Forest | Done | Its trainers | Yes |
+| Pewter City | Done | Brock and the BOULDERBADGE | No wild Pokémon |
+| Route 3 | Done | Yes | Yes |
+| Mt. Moon | Done | TEAM ROCKET and the fossils | Yes |
+| Route 4 | Done | Yes | Yes |
+| Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | No wild Pokémon |
+| Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes |
+| Route 5 and Route 6 | Done | The Rocket behind the robbed house and the Underground Path | Yes |
+| Vermilion City | Done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | No wild Pokémon |
+| The rest of Kanto | Done | The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's | In part |
+| One, Two and Three Island | Done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | Yes |
+| Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes |
+| The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes |
 
-- **Scenery:** fitted to every outdoor place and cave in Kanto. Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
-- **Sevii Islands:** Let's Go has none, so they are built from its other pieces.
-- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's pieces, with pieces made to size where Let's Go has none (the deck is Let's Go's own; the Sevii Islands' harbors are simple quays). Pokémon Centers heal your team and their PCs hold your boxes.
+- **The world:** every place, indoors and out, is drawn with Let's Go's own scenery and rooms; where Let's Go has no such place (the Sevii Islands among them) it is built from Let's Go's pieces. Pokémon Centers heal your team and their PCs hold your boxes.
 - **On foot:** every place from Pallet Town to Vermilion City is reached from your bedroom through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, done or not.
 - **By SURF:** the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave.
 - **Past Route 23's badge guards:** Victory Road and the Indigo Plateau. **By ferry from Vermilion City:** the Sevii Islands.

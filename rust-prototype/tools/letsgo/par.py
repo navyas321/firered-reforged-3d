@@ -347,19 +347,13 @@ class MemoryGate:
         self.kept_file = gate_file(os.environ.get(FIGURE_FILE_ENV) or None, gate)
         self.kept = read_figure(self.kept_file)
         self.own = read_units(self.kept_file)      # each unit's own peak in an earlier run, by name (a part of the field, a map of the wet rules)
-        # A first install has measured nothing: the field parts start from the last whole import's peak of each map (field_peaks.py), so a map not yet made is
+        # A first install has measured nothing: the world's zones start from the last whole import's peak of each (field_peaks.py), so a zone not yet made is
         # never taken for a small one. What this PC measures stands before it, and only that is kept.
         self.shipped = {}
         self.floor = 0      # the least one unit is ever taken for, whatever this run has measured so far
-        if gate == 'field-parts':
+        if gate == 'world':      # its units are 'world:<zone>'
             import field_peaks
-            self.shipped = field_peaks.PEAKS
-        elif gate == 'rooms':      # a room worker grows to its peak over many rooms: never start from the first, small one
-            import field_peaks
-            self.floor = field_peaks.ROOMS
-        elif gate in ('wet', 'borders', 'world'):      # their units are 'wet:<map>', 'borders:<map>' and 'world:<zone>'
-            import field_peaks
-            self.shipped = {'%s:%s' % (gate, m): b for m, b in getattr(field_peaks, gate.upper()).items()}
+            self.shipped = {'world:%s' % m: b for m, b in field_peaks.WORLD.items()}
 
     def measure(self, peak, unit=None):
         """A unit's peak. `unit` (a name): the unit's own peak is kept by name too (read_units), so the next run reserves each unit's own figure."""
