@@ -3930,6 +3930,9 @@ pub(super) fn update(
                     if hurt {
                         root.action = Some((4, now + HURT_SECS));
                         root.acting = true;
+                        if director.player.made_blink[i] {
+                            root.hit_at = Some(now);
+                        }
                     } else if root.action.is_some_and(|(m, _)| m == 4) {
                         root.action = None;
                         root.acting = false;
