@@ -418,9 +418,10 @@ def widen_one(case):
     for c, what in sorted(stood.items()):
         if what:  # FireRed has it there for good: it stands so, whatever the gate does
             layer.setdefault("blocked", []).append({"cell": list(c), "what": what})
-    open_floor = floor - more - (case.get("fixed", set()) - at_ways)  # a cell one stands on is no way through
+    open_floor = floor - more
     regions = [_flood(open_floor, c, pads) for c in cells]
-    pocket = open_floor - set().union(*regions) if regions else open_floor
+    passed = [_flood(open_floor - (case.get("fixed", set()) - at_ways), c, pads) for c in cells]  # a cell one stands on is no way through
+    pocket = open_floor - set().union(*passed) if passed else open_floor
     walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
     for ident, reaching in sorted(case["things"].items()):
@@ -439,7 +440,7 @@ def widen_one(case):
                 layer["cells"][ident] = list(min(both, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0])))
                 taken.add(tuple(layer["cells"][ident]))
                 continue
-        elsewhere = set().union(*(r for i, r in enumerate(regions) if i not in own)) - region if regions else set()  # unparted ways are one side
+        elsewhere = set().union(*(r for i, r in enumerate(passed) if i not in own)) - region if regions else set()  # unparted ways are one side
         if _touches(at, region) and not _touches(at, elsewhere) and at not in more:
             continue
         standing = at in case["floor"]
