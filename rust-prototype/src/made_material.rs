@@ -13,13 +13,16 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::view_transformations::depth_ndc_to_view_z
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
+// The scene's depth, copied ahead of the see-through pass (scene_depth.rs).
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var depth: texture_depth_2d;
 
 // A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
 fn wrapped(x: f32, mode: f32) -> f32 {
@@ -79,9 +82,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.w > 1.5) {
         alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
     }
+    // A soft particle thins as the solid scene comes up behind it.
+    var fade = 1.0;
+    if (p.soft.x > 0.0) {
+        let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(textureLoad(depth, vec2<i32>(in.position.xy), 0));
+        fade = clamp(behind / p.soft.x, 0.0, 1.0);
+        alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
+    }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
     if (p.added.x > 2.5) {
-        return vec4<f32>(colour * p.first.a, alpha);
+        return vec4<f32>(colour * p.first.a * fade, alpha);
     }
     if (p.added.x > 1.5) {
         return vec4<f32>(colour, 1.0);
@@ -109,6 +119,14 @@ pub(super) struct Particle {
     pub wrap: Vec4,
     /// x: how the second picture's alpha joins the first's (`made_move::Picture::joined`); y: its colour (`joined_colour`).
     pub join: Vec4,
+    /// x: the cells over which the particle thins as the solid scene comes up behind it (0: it does not).
+    pub soft: Vec4,
+}
+
+/// How much of a soft particle is left with the solid scene `behind` cells behind it along the eye's line, `distance` its own.
+#[cfg(test)]
+pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
+    if distance > 0. { (behind / distance).clamp(0., 1.) } else { 1. }
 }
 
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
@@ -137,6 +155,9 @@ pub(super) struct TwoColour {
     pub worn: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
+    /// The scene's depth (`scene_depth`), read by a soft particle alone.
+    #[texture(5, sample_type = "depth")]
+    pub depth: Handle<Image>,
 }
 
 impl Material for TwoColour {
@@ -326,5 +347,17 @@ mod cut_tests {
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
         assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_fades_as_the_scene_comes_up_behind_it() {
+        assert_eq!((soft_fade(0., 2.), soft_fade(1., 2.), soft_fade(2., 2.), soft_fade(5., 2.)), (0., 0.5, 1., 1.));
+        assert_eq!((soft_fade(-1., 2.), soft_fade(0., 0.)), (0., 1.), "behind the scene it is gone; with no distance it is whole");
+        assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);"));
     }
 }

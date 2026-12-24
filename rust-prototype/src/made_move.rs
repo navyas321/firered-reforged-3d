@@ -352,6 +352,8 @@ pub struct Emitter {
     pub radial: f32,
     pub orbit: [f32; 3],
     pub speed_share: Option<f32>,
+    /// Its particles thin where the solid scene is closer than this many cells behind them (Let's Go's mist).
+    pub soft: Option<f32>,
 }
 
 /// How a particle's picture and its two colours make its colour.

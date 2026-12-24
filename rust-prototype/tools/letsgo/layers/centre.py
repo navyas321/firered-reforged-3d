@@ -27,3 +27,29 @@ def lay(place, zone, plan):
         east += 1
     cell = (east + 1, row - 1)
     return {"cell": cell, "from": (cell[0], row)} if cell in zone["walked"] and (cell[0], row) in zone["walked"] else None
+
+
+def under(pc, walked, held, faced):
+    """The cell east of the PC's, to be shut under its desk (the desk is nearly two cells wide), or None: FireRed shuts it already, something is
+    there (`held`), or a walk needs it: everything reached from `from` is still reached, and every thing faced (`faced`) still from some side."""
+    x, z = pc["cell"]
+    east = (x + 1, z)
+    if east not in walked or east in held or east in faced:
+        return None
+
+    def around(c):
+        return [(c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)]
+
+    def reached(cells):
+        seen, todo = {tuple(pc["from"])}, [tuple(pc["from"])]
+        while todo:
+            for n in around(todo.pop()):
+                if n in cells and n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        return seen
+
+    before, after = reached(walked), reached(walked - {east})
+    if after != before - {east} or any(before & set(around(c)) and not after & set(around(c)) for c in faced):
+        return None
+    return east

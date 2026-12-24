@@ -296,6 +296,28 @@ def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path,
     assert os.listdir(records) == ['b.json']
 
 
+def test_an_update_that_names_the_whole_world_makes_every_place_again_once(tmp_path, monkeypatch):
+    """A row that says "all" takes every record, though no zone file changed. The same rows handed again (a stopped run going on) keep what
+    that run has made since."""
+    out = game(tmp_path)
+    records = os.path.join(out, 'world', '.made')
+    os.makedirs(records)
+
+    def lay(*names):
+        for name in names:
+            open(os.path.join(records, name + '.json'), 'w').close()
+
+    def run(token):
+        monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', token)
+        stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+        return sorted(n for n in os.listdir(records) if n.endswith('.json'))
+    lay('a', 'b')
+    assert run('all:rows1') == []
+    lay('a')
+    assert run('all:rows1') == ['a.json']
+    assert run('all:rows2') == []
+
+
 def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_path):
     said = []
     stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([], []))
