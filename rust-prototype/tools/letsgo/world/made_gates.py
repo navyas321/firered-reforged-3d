@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'hole_dark': (16, 12, 14, 255), 'ladder_wood': (156, 112, 68, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255)}
+OWN = {'bm_combg_made': (0, 0, 0, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
@@ -34,15 +34,14 @@ def parts(kind, length):
         return [(kind + '_stone', (-0.14, 0.14, 0.86, 1.14, 0.46, 0.6))]
     if kind == 'lit_screen':      # a screen's light on the machine's front
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
-    if kind in ('ladder_down', 'ladder_up'):      # a ladder's two rails and rungs on the north part of its cell, going down in a dark opening
-        rails = [('ladder_wood', (x - 0.04, x + 0.04, 0.0, 0.75, -0.46, -0.38)) for x in (-0.2, 0.2)]
-        return ([('hole_dark', (-0.3, 0.3, 0.0, 0.014, -0.48, -0.08))] if kind == 'ladder_down' else []) + rails + [('ladder_wood', (-0.2, 0.2, y, y + 0.05, -0.44, -0.4)) for y in (0.18, 0.4, 0.62)]
     if kind == 'floor_hole':      # a dark mouth in the floor with a broken rim about it
         return [('hole_soft', (-0.46, 0.46, 0.0, 0.012, -0.46, 0.46))]
     if kind == 'stall_pole':      # a market awning's thin post
         return [('stall_pole', (-0.06, 0.06, 0.0, 1.25, -0.06, 0.06))]
     if kind == 'awning':      # a market stall's cloth at its poles' height, its edge hanging in front; its middle a quarter cell north of them
         return [('awning_cloth', (a, b, 1.25, 1.33, -0.75, 0.75)), ('awning_edge', (a, b, 1.07, 1.25, 0.69, 0.75))]
+    if kind == 'bm_combg_made':      # a room's black, as Let's Go lays its own (made_rooms.lid): the material alone is taken
+        return [(kind, (a, b, 0.0, 0.0, 0.0, 0.0))]
     if kind == 'dress_floor':
         return [(kind, (a, b, -0.02, 0.0, -0.5, 0.5))]
     if kind == 'dress_wall':
@@ -95,11 +94,12 @@ def faces(x0, x1, y0, y1, z0, z1):
             ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)])]
 
 
-def built(kind, blocks, textures, materials):
+def built(kind, blocks, textures, materials, cut=()):
     """A model (as gfbmdl.load gives one) of `blocks` [(material index, block, (u0, v0, u1, v1))]."""
     data, by = bytearray(), {}
     for material, block, (u0, v0, u1, v1) in blocks:
-        for normal, corners in faces(*block):
+        flat = block[3] - block[2] < 0.02      # a picture on the floor: its top alone, or its sides show the picture as a square line round it
+        for normal, corners in faces(*block)[:1 if flat and material in cut else None]:
             at = len(data) // 32
             for corner, (p, q) in zip(corners, ((0, 0), (1, 0), (1, 1), (0, 1))):
                 data += struct.pack('<8f', *[c * UNITS for c in corner], *normal, u0 + (u1 - u0) * p, v0 + (v1 - v0) * q)
@@ -145,5 +145,5 @@ def own(kind, length):
     cut = lambda n: (dict(DiscardEnable=True), dict(DiscardValuie=0.5)) if n == 'hole_soft' else ({}, {})      # clear round the hole
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches=cut(n)[0], values=cut(n)[1], colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches=cut(n)[0], values=cut(n)[1], colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
-    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials)
+    model = built(kind, [(names.index(n), block, (0, 0, 1, 1)) for n, block in parts(kind, length)], names, materials, [i for i, n in enumerate(names) if n == 'hole_soft'])
     return model, settings, folder

@@ -29,7 +29,7 @@ def _point(folder):
     return back
 
 
-_OURS = re.compile(r'fr3d-tests-(\d+)$')
+_OURS = re.compile(r'fr3d-(?:tests-|run-[A-Za-z0-9_.-]+-)(\d+)$')
 
 
 def _alive(pid):

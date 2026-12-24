@@ -82,3 +82,23 @@ def test_a_waterfall_s_cells_are_falling_water_not_lawn():
     """Cape Brink: FireRed's nine waterfall cells were made as walked grass between the two pools."""
     got = added_cells.table(place(['...', '...', '...'], {(x, 1): 0x13 for x in range(3)}), zone(['~~~', '...', '~~~']))
     assert [kind_of(got, x, 1) for x in range(3)] == ['waterfall'] * 3
+
+
+def _fall():
+    """A pool under high land, a fall of one cell into a lower pool, and a flight of stairs that sets the high land over the low."""
+    rows = ['.......', '.~~~.#.', '##.###.', '.~~~.#.', '.......']
+    fm = place(['       '] * 5, {(6, 1): STAIRS, (6, 2): STAIRS, (6, 3): STAIRS, (2, 2): 0x13},
+               elevations={(x, z): 4 for z in (0, 1) for x in range(7)})
+    return added_cells.table(fm, zone(rows))
+
+
+def test_a_pool_above_a_fall_keeps_its_own_shore_s_level():
+    got = _fall()
+    high, low = got['heights'][0][0], got['heights'][4][0]
+    assert (high, low) == (181, 31)
+    assert [got['heights'][1][2], got['heights'][3][2]] == [high - 31, low - 31]
+
+
+def test_a_fall_runs_from_the_upper_water_to_the_lower():
+    got = _fall()
+    assert got['heights'][2][2] == (got['heights'][1][2] + got['heights'][3][2]) // 2

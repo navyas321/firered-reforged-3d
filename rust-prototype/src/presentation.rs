@@ -1179,7 +1179,7 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, seat: Option<f32>, shift: Vec2, indoor: bool) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
@@ -1187,7 +1187,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { 1. };
+        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { firered_native_prototype::people_models::resting_scale(graphics, indoor, rest) };
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
         c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
@@ -6534,6 +6534,12 @@ fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
     u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
 }
 
+/// The boom while the way behind RED is `clear()` long: in the open air (D-1561) and in a made room with its one angle (D-1569)
+/// the camera keeps its `distance`.
+pub(super) fn boom_kept(open_air: bool, room: bool, distance: f32, clear: impl FnOnce() -> f32) -> f32 {
+    if open_air || room { distance } else { distance.min(clear().max(MIN_BOOM)) }
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -7156,7 +7162,7 @@ pub(super) fn rebuild(
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
         if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
-            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, None, Vec2::ZERO);
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, None, Vec2::ZERO, false);
             continue;
         }
         let pkey = (map_tag(&p.map), p.local_id);
@@ -7217,7 +7223,7 @@ pub(super) fn rebuild(
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift, m.indoor);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -7468,7 +7474,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = if open_air { distance } else { distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM)) };
+        let distance = boom_kept(open_air, room.is_some(), distance, || clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -11624,6 +11630,16 @@ mod solid_camera_tests {
     const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
     fn seen_as(place: &str) -> firered_native_prototype::riding::View {
         firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
+    }
+
+    /// Cerulean's gym: something of the room stands behind RED, and the camera came in from 11.4 cells to 2.2, against the mural, with
+    /// him out of the view. A room's angle is chosen for the whole room, so its distance stays the place's too.
+    #[test]
+    fn a_made_room_keeps_its_distance_whatever_stands_behind_him() {
+        assert_eq!(super::boom_kept(false, true, 11.4, || 0.5), 11.4);
+        assert_eq!(super::boom_kept(true, false, 10.5, || 0.5), 10.5, "the open air too");
+        assert_eq!(super::boom_kept(false, false, 4.6, || 0.5), MIN_BOOM, "anywhere else the boom still comes in");
+        assert_eq!(super::boom_kept(false, false, 4.6, || 3.), 3.);
     }
 
     /// Let's Go's camera in a room stays behind the player up to the side walls, so the wall's cut edge and the dark past it show (a

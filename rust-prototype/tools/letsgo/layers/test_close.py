@@ -577,3 +577,122 @@ def test_a_ball_on_a_rock_out_at_sea_is_left_on_it():
                water=water, walls={(7, 1), (3, 2), (3, 3)})
     assert close.widen([one]) == []
     assert one["layer"]["cells"]["npc:2"] == [9, 1]
+
+
+def town():
+    """Cerulean's shape: the town's ground (west, north, a door) over the outside (east, south) with a ledge down and open ground past its end."""
+    room = floor(*["." * 9] * 7) - {(x, 3) for x in range(3)}
+    ledge = {(x, 3) for x in range(3)}
+    hops = [((x, 2), (x, 4)) for x in range(3)]
+    town_, out = ["the west join", "the north join", "warp:4,1"], ["the east join", "the south join"]
+    ways = {"the west join": (0, 1), "the north join": (4, 0), "warp:4,1": (4, 1), "the east join": (8, 5), "the south join": (4, 6)}
+    connected = {w: set(town_) | set(out) for w in town_}
+    connected.update({w: set(out) for w in out})
+    own = {c: set(town_) if c[1] < 3 else set(out) for c in room}
+    one = case("cut", room, {"trees": [], "cells": {}}, ways, {}, connected, pads=hops, ledges=ledge, own=own,
+               fr_shut=lambda c: "tree" if c[1] == 3 else None, never={(a, b) for a in out for b in town_})
+    return one, room, town_, out, ways, hops
+
+
+def test_two_sides_whose_walks_cross_open_ground_are_still_parted():
+    one, room, town_, out, ways, hops = town()
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    open_ = room - shut
+    for a in out:
+        for b in town_:
+            assert ways[b] not in close._flood(open_, {ways[a]}, hops), (a, b)
+    for side in (town_, out):
+        for a in side:
+            assert all(ways[b] in close._flood(open_, {ways[a]}) for b in side), a
+    assert ways["the east join"] in close._flood(open_, {ways["the west join"]}, hops), "by the hop"
+    assert len(shut) <= 9, shut
+
+
+def test_a_hop_firered_has_keeps_its_landing():
+    """The only ground walk down is the hop: a door FireRed never walks from must not shut the landings of the hop FireRed has."""
+    room = {(x, y) for x in range(4) for y in (0, 2, 3)}
+    hops = [((x, 0), (x, 2)) for x in (1, 2, 3)]
+    ways = {"the north join": (0, 0), "warp:3,0": (3, 0), "the south join": (0, 2)}
+    one = case("cut", room, {"trees": [], "cells": {}}, ways, {}, pads=hops, ledges={(x, 1) for x in (1, 2, 3)},
+               connected={"the north join": {"the north join", "the south join"}, "warp:3,0": {"warp:3,0"}, "the south join": {"the south join"}},
+               own={c: {"the north join", "warp:3,0"} if c[1] == 0 else {"the south join"} for c in room})
+    assert close._one_way(one)["floor"] == room
+
+
+def test_a_side_is_only_what_firered_joins_both_ways():
+    room = floor(".......", ".......", ".......") - {(3, 0)}
+    one = case("cut", room, {"trees": [], "cells": {}}, {"the west join": (0, 0), "the east join": (6, 0)}, {},
+               connected={"the west join": {"the west join", "the east join"}, "the east join": {"the east join"}},
+               pads=[((2, 0), (4, 0))], ledges={(3, 0)}, never={("the east join", "the west join")},
+               own={c: {"the west join"} if c[0] < 4 else {"the east join"} for c in room})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert (6, 0) not in close._flood(room - shut, {(0, 0)}), "not by the ground"
+    assert (6, 0) in close._flood(room - shut, {(0, 0)}, [((2, 0), (4, 0))]), "by the hop"
+
+
+def test_where_a_made_ledge_gives_the_one_way_hop_the_ground_beside_it_is_parted():
+    """Cerulean: FireRed gets from the east to the town by a ledge and never back; the made ledge is there, the ground beside it is not shut."""
+    room = floor(".......",
+                 ".......",
+                 ".......") - {(3, 0)}
+    one = case("cut", room, {"trees": [], "cells": {}}, {"the west join": (0, 0), "the east join": (6, 0)}, {},
+               connected={"the west join": {"the west join", "the east join"}, "the east join": {"the east join"}}, hops=[((2, 0), (4, 0))],
+               never={("the east join", "the west join")})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert (6, 0) not in close._flood(room - shut, {(0, 0)}), "not by the ground"
+    assert (6, 0) in close._flood(room - shut, {(0, 0)}, [((2, 0), (4, 0))]), "by the hop"
+    assert (0, 0) not in close._flood(room - shut, {(6, 0)}, [((2, 0), (4, 0))])
+
+
+def test_the_side_that_may_hop_is_cut_on_the_ground_only():
+    """Cerulean: the cut of the side FireRed hops from was asked to stop that very hop, an edge no wall takes, so it found no cells."""
+    room = floor(".......",
+                 ".......",
+                 ".......") - {(3, 0)}
+    one = case("cut", room, {"trees": [], "cells": {}}, {"the west join": (0, 0), "the east join": (6, 0)}, {},
+               connected={"the west join": {"the west join", "the east join"}, "the east join": {"the east join"}}, hops=[((2, 0), (4, 0))],
+               pads=[((2, 0), (4, 0))], never={("the east join", "the west join")})
+    assert close.widen_one(one) == []
+
+
+def test_the_ring_round_a_person_leaves_out_the_cell_another_stands_on():
+    """Route 12: the camper is shut behind the gate; the one standing beside him needs no tree and no cell of his is a way to the camper."""
+    room = floor(".......", ".......", ".......")
+    one = case("cut", room, {"trees": [[1, 0]], "cells": {"npc:1": [3, 1], "npc:2": [3, 0]}}, {"warp:3,2": (3, 2)}, {"npc:2": []}, fixed={(3, 1)})
+    assert close.widen([one]) == []
+    shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    assert not close._touches((3, 0), close._flood(room - shut - {(3, 1)}, {(3, 2)}))
+
+
+def test_two_things_behind_smash_rocks_do_not_share_one_spare_rock():
+    """Cerulean Cave 2F: three items ringed, each taking the same spare rock: only the last kept it, the others' rings stood open there."""
+    room = floor(*["..........."] * 5)
+    for spares in (["npc:1", "npc:3"],):
+        cells = {r: [10, i] for i, r in enumerate(spares)}
+        cells.update({"npc:2": [3, 2], "npc:4": [7, 2]})
+        one = case("smash", room, {"cells": cells}, {"warp:0,0": (0, 0)}, {"npc:2": [], "npc:4": []}, people=spares)
+        assert close.widen([one]) == []
+        shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"][r]) for r in spares}
+        assert not close._flood(room - shut, {(0, 0)}) & {(3, 2), (7, 2)}, spares
+
+
+def test_a_barrier_narrower_than_the_made_floor_keeps_the_cell_beside_who_stands_in_the_gap():
+    """Victory Road's shape: two trainers who never leave stand in the made floor, wider than FireRed's barrier. The cell beside one of
+    them that takes the rest of the gap is a door only if he counts as the wall he is."""
+    room = floor("....",
+                 "....",
+                 "#..#",
+                 "#...",
+                 "...#")
+    gate = {"cells": [[3, 3]], "model": None, "make": "rock_barrier", "opens": [{"var": 1, "op": "==", "value": 100}], "shut": True}
+    one = case("strength", room, {"gates": [gate], "cells": {"npc:1": [0, 1], "npc:2": [1, 3], "hidden:2,2": [2, 2]}},
+               {"warp:0,0": (0, 0), "warp:2,4": (2, 4)}, {"npc:1": ["warp:0,0"], "npc:2": ["warp:2,4"], "hidden:2,2": ["warp:0,0"]},
+               gate="strength", fixed={(0, 1), (1, 3)})
+    assert close.widen([one]) == []
+    gates = one["layer"]["gates"]
+    shut = {tuple(c) for g in gates for c in g["cells"]}
+    assert all(g["opens"] == gate["opens"] for g in gates)
+    assert (2, 4) not in close._flood(room - shut - {(0, 1), (1, 3)}, {(0, 0)})

@@ -403,6 +403,7 @@ def by_boxes(place, cells, walked, grid, furniture, entrance, held=(), keep=(), 
     """One whose scene a step box starts stands by that box, the offset FireRed gives him, on a walked cell (BUG-4496652c: Pewter's gym
     guide spoke from 50 cells away); Let's Go's own person spots are for the others. Moves `cells`; -> the events moved."""
     boxes = [tuple(c["at"]) for c in place.get("coords", []) if "trigger:%d,%d" % tuple(c["at"]) in cells]
+    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] or "/wall/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
     under = furnished(furniture)
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     steps = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
@@ -501,8 +502,9 @@ def leaders(place, cells, spots, walked):
     out = {}
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]
-        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) for s in own):
-            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for c in cells.values()}]
+        # already at the back: on a leader spot no more than two rows below the northmost (Celadon's second one is by the door)
+        if own and ident in cells and str(n.get("graphics", "")).endswith(LEADERS) and not any(tuple(s["cell"]) == tuple(cells[ident]) and s["cell"][1] <= own[0]["cell"][1] + 2 for s in own):
+            free = [s for s in own if tuple(s["cell"]) not in {tuple(c) for i, c in cells.items() if i != ident}]
             if free:
                 cells[ident], out[ident] = tuple(free[0]["cell"]), free[0]["id"]
     return out
@@ -512,6 +514,7 @@ def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep
     """No person stands in Let's Go's furniture (BUG-8b3af8da): he goes to the nearest free walked cell, of two as near the one on FireRed's
     side of the room. `walked`: the zone's; `held`: cells that hold something no event names; `keep`: events placed by a hand row or behind a counter.
     Moves `cells`; -> the events moved."""
+    pillars = {tuple(c) for f in furniture if "/pillar/" in f["name"] or "/wall/" in f["name"] for c in f["cells"]}  # a shut cell the zone opens may hold one, or a wall's piece
     under = furnished(furniture) | {tuple(s["cell"]) for s in spots if str(s.get("pose", "")).startswith("chair")}  # a seat is for one who sits
     floor = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "." and (x, y) in walked}
     if not floor:
@@ -527,7 +530,7 @@ def off_furniture(place, cells, walked, grid, furniture, entrance, held=(), keep
         x, y = n["at"]  # one FireRed has on walked ground never stands on a shut cell, whatever stands there
         theirs = place.get("cells")
         shut = bool(theirs) and not (theirs[y * len(place["tiles"][0]) + x] >> 10) & 3 and grid[here[1]][here[0]] == "#" and tuple(here) not in walked
-        if tuple(here) not in under and not shut:
+        if tuple(here) not in under and not shut and not (grid[here[1]][here[0]] == "#" and tuple(here) in pillars):
             continue
         side = [n["at"][i] - fr_middle[i] for i in (0, 1)]
         taken = {tuple(c) for c in cells.values()} | {tuple(c) for c in held} | {tuple(entrance)}
@@ -543,6 +546,19 @@ LIE = 1.2  # cells above the floor: the highest thing something is laid on
 
 
 ON_FLOOR = 0.3  # cells: a lower stand is the floor's
+
+
+def papers(place, cells, spots):
+    """A clipboard nobody presses, on FireRed's cell of a sign (the letter on a table), is the paper Let's Go's room lays there: it is drawn
+    on that paper, not on the floor beside it. Moves `cells`; -> {event: [x, y, z]} where it is drawn."""
+    signs = {tuple(s["at"]) for s in place.get("signs", [])}
+    lying = [s for s in spots if str(s.get("model", "")).startswith("obj_paper") and "at" in s]
+    out = {}
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        if lying and ident in cells and str(n.get("graphics", "")).endswith("CLIPBOARD") and n.get("script", "0x0") == "0x0" and tuple(n["at"]) in signs:
+            cells[ident], out[ident] = tuple(lying[0]["cell"]), list(lying[0]["at"])
+    return out
 
 
 def _held(things, cells, holders, faults):

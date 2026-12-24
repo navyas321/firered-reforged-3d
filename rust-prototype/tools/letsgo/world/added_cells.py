@@ -23,7 +23,8 @@ LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r'
            'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
-FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs
+FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs in a cave
+OPEN_STEP = 50      # in a town or on a route a flight climbs this for each cell of its length (Let's Go's ramps)
 BANK = 31      # how far the land of a place with water lies over it: made_water's SINK and the band's rise
 SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
@@ -125,6 +126,13 @@ def _raised(asked):
     return heights
 
 
+def _climbs(zone, cells):
+    """(climb, step) of a flight `cells` long."""
+    if zone.get('kind') in ('town', 'route'):
+        return OPEN_STEP * cells, OPEN_STEP * cells
+    return FLIGHT_CLIMB, FLIGHT_STEP
+
+
 def _walked_heights(place, zone, walked, ledges, stairs):
     """{walked cell: height in hundredths, 0 the lowest land}."""
     level = _levels(place, zone['width'], walked - set(ledges) - stairs)
@@ -132,7 +140,7 @@ def _walked_heights(place, zone, walked, ledges, stairs):
     for x, z0, z1 in _flights(stairs):
         low, high = level.get((x, z1 + 1)), level.get((x, z0 - 1))
         if low is not None and high is not None and low != high:
-            asked.append((low, high, FLIGHT_CLIMB, FLIGHT_STEP))
+            asked.append((low, high, *_climbs(zone, z1 - z0 + 1)))
     for (x, z), (dx, dz) in sorted(ledges.items()):
         low, high = level.get((x + dx, z + dz)), level.get((x - dx, z - dz))
         if low is not None and high is not None and low != high:
@@ -141,8 +149,9 @@ def _walked_heights(place, zone, walked, ledges, stairs):
     out = {c: raised.get(n, 0) for c, n in level.items()}
     for x, z0, z1 in _flights(stairs):
         low, high = out.get((x, z1 + 1)), out.get((x, z0 - 1))
-        south = low if low is not None else (high - FLIGHT_STEP if high is not None else 0)
-        north = high if high is not None else south + FLIGHT_STEP
+        step = _climbs(zone, z1 - z0 + 1)[1]
+        south = low if low is not None else (high - step if high is not None else 0)
+        north = high if high is not None else south + step
         for z in range(z0, z1 + 1):      # the cell's middle on the slope
             out[(x, z)] = round(south + (north - south) * (z1 - z + 0.5) / (z1 - z0 + 1))
     for (x, z), (dx, dz) in sorted(ledges.items()):
@@ -176,9 +185,14 @@ def table(place, zone):
     heights = _walked_heights(place, zone, walked, ledges, stairs)
     if wet:
         heights = {c: h + BANK for c, h in heights.items()}
+        falls = {c for c in walked if kinds[c] == 'waterfall'}      # FireRed's fall is walked water: it is no shore of either pool
         for body in _bodies(wet):
-            shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet]
+            shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet and n not in falls]
             heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
+        for x, z0, z1 in _flights(falls):      # down from the upper water (north) to the lower, the cell's middle on the slope
+            if (x, z0 - 1) in wet and (x, z1 + 1) in wet:
+                upper, lower = heights[x, z0 - 1], heights[x, z1 + 1]
+                heights.update({(x, z): round(lower + (upper - lower) * (z1 - z + 0.5) / (z1 - z0 + 1)) for z in range(z0, z1 + 1)})
     walls = zone.get('walls')
     # outwards, a ring at a time: first from the walked cells through the shut ones, then from the water what no walk reaches (a rock in the sea)
     for ring, reaches in ((set(heights) - wet, lambda c: not (walls and walls[c[1]][c[0]] == 'w')), (None, lambda c: True)):

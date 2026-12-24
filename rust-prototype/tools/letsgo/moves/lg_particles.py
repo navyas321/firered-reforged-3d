@@ -7,6 +7,8 @@ import struct
 
 import lg_particle
 
+from . import bd_particles
+
 BLOCK = 0xac0
 # (count word, table): keys of four floats, the last the time within a life (0 to 1)
 COLOUR, ALPHA, COLOUR_2, ALPHA_2, GROW = (0x60, 0x3c0), (0x64, 0x440), (0x68, 0x4c0), (0x6c, 0x540), (0x70, 0x600)
@@ -45,6 +47,45 @@ SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ba
 STANDS = {2: 'upright', 4: 'flat', 5: 'stretched'}
 
 
+# The words of an emitter's material, plain bytes of the block, under Brilliant Diamond's names for the same numbers (read against its twin
+# emitters; 0x901, 0x902, 0x904 and 0x905 by their place in the run).
+SAID = ((0x8f8, '_ColorTextureExpression'), (0x8f9, '_AlphaExpression'), (0x8fa, '_ColorTexture1BlendType'), (0x8fd, '_AlphaTexture1BlendType'),
+        (0x8fb, '_ColorTexture2BlendType'), (0x8fe, '_AlphaTexture2BlendType'), (0x900, '_ColorTexture0Channel'),
+        (0x903, '_AlphaTexture0Channel'), (0x901, '_ColorTexture1Channel'), (0x902, '_ColorTexture2Channel'),
+        (0x904, '_AlphaTexture1Channel'), (0x905, '_AlphaTexture2Channel'), (0x995, '_FresnelAlphaType'))
+
+
+def said(block):
+    """{name: number} of the words the block's material says."""
+    return {name: block[at] for at, name in SAID}
+
+
+# D-1668: a kind of word is drawn once a look at a move of that kind has been seen right: 'colour', 'picture', 'mix', 'add' (how the two colours
+# meet), 'gain', 'cut', 'erode' (how the alpha is made), 'channel' (which channel of each picture), 'join' (how the further pictures
+# join the first), 'trail' (the strip's alpha at its ends) and 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part
+# first). Until then the word is read and changes nothing.
+ON = frozenset()
+
+
+def switched(words):
+    """The colour and alpha words of `words` whose kind is on; a number with no kind is kept, so its emitter says it."""
+    colour, alpha = words['_ColorTextureExpression'], words['_AlphaExpression']
+    out = {}
+    if bd_particles.COMBINES.get(colour) in ON or colour not in bd_particles.COMBINES:
+        out['_ColorTextureExpression'] = colour
+    if {1: 'gain', 2: 'cut', 3: 'erode', 4: 'erode'}.get(alpha) in ON or alpha > 4:
+        out['_AlphaExpression'] = alpha
+    return out
+
+
+def baked(words):
+    """The channels and joins `made.lay` bakes into the picture, for the kinds that are on; none where neither is."""
+    keys = [k for kind, part in (('channel', 'Channel'), ('join', 'BlendType')) if kind in ON for k in words if part in k]
+    if keys and 'colour' in ON:
+        keys.append('_ColorTextureExpression')      # 0: the picture's colour is not used (bd_particles.picture_of)
+    return {k: words[k] for k in keys}
+
+
 def _motion(block):
     """Falling, drag, turning, laying on and the shape of birth: what an emitter says only where it is not the usual."""
     e = {}
@@ -59,9 +100,10 @@ def _motion(block):
         if 0 < _f(block, 0x72c) < 1:
             e['spin_drag'] = _f(block, 0x72c)
     size = _three(block, 0x9c0)
-    if block[0x8aa] in STANDS and (STANDS[block[0x8aa]] != 'stretched' or size[1] > size[0]):
+    stands = {**STANDS, **({3: 'own'} if 'own' in ON else {})}
+    if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
-        e['draw'] = STANDS[block[0x8aa]]
+        e['draw'] = stands[block[0x8aa]]
     e['blend'] = BLENDS[block[0x89e]] if block[0x89e] < len(BLENDS) else 'over'
     if _f(block, 0x3b0) not in (0.0, 1.0):
         e['bright'] = _f(block, 0x3b0)
@@ -88,6 +130,8 @@ def emitter(name, block):
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
+    if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
+        e['count'] *= max(1, _i(block, 0x880))
     e.update(_motion(block))
     slide = _slide(block)
     if slide:
@@ -117,6 +161,20 @@ def emitter(name, block):
     second = _three(block, 0x9b0)                       # white is the usual, black what an unset block holds
     if second not in ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]):
         e.setdefault('colour_2', [[0.0] + second])
+    unread = set()
+    if block[0x8aa] and block[0x8aa] not in STANDS and not (block[0x8aa] == 3 and 'own' in ON):
+        unread.add('stand %d' % block[0x8aa])      # only said: the card faces the eye
+    words = said(block)
+    bd_particles.words(e, switched(words), unread)
+    kept = baked(words)
+    if kept:
+        e['said'] = kept
+        if any(v >= len(bd_particles.ALPHA_CHANNELS if 'Alpha' in k else bd_particles.COLOUR_CHANNELS) for k, v in kept.items() if 'Channel' in k):
+            unread.add('picture channel')
+        if any(v > 2 for k, v in kept.items() if 'BlendType' in k):
+            unread.add('combine')
+    if unread:
+        e['unread'] = sorted(unread)
     return e
 
 
@@ -131,6 +189,8 @@ TAKES = ((0x7da, 'rotation'), (0x7de, 'colour'))
 # The plugin parts that are taken for trails, and where each says how many frames its trail holds (a reading of the parts'
 # values over the game's files)
 TRAILS = {'EP02': 0x14, 'EP03': 0x18}
+# Where each says the strip's alpha at its head, then at its tail: the two numbers after the history and the divide count (a reading)
+TRAIL_ENDS = {'EP02': 0x1c, 'EP03': 0x20}
 
 
 def trail(e, tag, body):
@@ -141,6 +201,9 @@ def trail(e, tag, body):
     if frames:
         e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
                       'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+        if 'trail' in ON and len(body) >= TRAIL_ENDS[tag] + 8:
+            head, tail = (round(v, 4) for v in struct.unpack_from('<2f', body, TRAIL_ENDS[tag]))
+            e['trail']['alpha'] = [[0.0, head], [1.0, tail]]
         e['trail_part'] = tag
 
 
@@ -268,10 +331,30 @@ def half_turned(e):
     at birth holds its move (the two cannot both be said)."""
     if 'rotation' in e and 'mesh' in e:
         if 'turn_random' in e:
-            e['unread'] = ['starting half turn']
+            e['unread'] = sorted(set(e.get('unread', ())) | {'starting half turn'})
         else:
             turn = e.pop('rotation')
             e['turn3'] = [[0, 0], [0, 0], [turn, turn]]
+    return e
+
+
+def own_turn(e, block):
+    """A mesh's turn at birth is about its own axes (`turn3`), its z by chance turning it about its own length: left to the upright,
+    a bolt made along z swung round and crossed the eye. About x and y the particle's turn (0x700, by chance 0x710) lies with the
+    emitter's own (0x788, by chance 0x794, either way); about z the player turns it by the particle's turn and chance as it does a
+    card. A mesh born half turned has its `turn3` already."""
+    if 'mesh' not in e or 'turn3' in e:
+        return e
+    born, chance = _three(block, 0x700), _three(block, 0x710)
+    emitter, either = _three(block, 0x788), _three(block, 0x794)
+    turn = []
+    for k in (0, 1):
+        high = born[k] + emitter[k] + abs(chance[k]) + abs(either[k])
+        wide = abs(chance[k]) + 2 * abs(either[k])
+        high = high if high or not wide else wide / 2
+        turn.append([round(high, 4) + 0.0, round(wide / high, 4) if wide else 0.0])
+    if 'turn_random' in e or any(v for v, _ in turn):
+        e['turn3'] = turn + [[0.0, 0.0]]
     return e
 
 
@@ -312,5 +395,5 @@ def read(data, world=False):
             placed[e['at']] = len(out)
             if world:
                 kept_going(made, block)
-            out.append(cards_stand(half_turned(made)))
+            out.append(cards_stand(own_turn(half_turned(made), block)))
     return out

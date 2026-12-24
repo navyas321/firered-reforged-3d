@@ -1,0 +1,26 @@
+{
+  "id": "made-cave-tops",
+  "areas": [
+    "icefall_cave_1f",
+    "icefall_cave_b1f",
+    "icefall_cave_back",
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa",
+    "mt_ember_exterior",
+    "mt_ember_ruby_path_1f",
+    "mt_ember_ruby_path_b1f",
+    "mt_ember_ruby_path_b1f_stairs",
+    "mt_ember_ruby_path_b2f",
+    "mt_ember_ruby_path_b2f_stairs",
+    "mt_ember_ruby_path_b3f",
+    "mt_ember_ruby_path_b4f",
+    "mt_ember_ruby_path_b5f",
+    "mt_ember_summit",
+    "mt_ember_summit_path_1f",
+    "mt_ember_summit_path_2f",
+    "mt_ember_summit_path_3f"
+  ],
+  "changes": "The tops of the rock in Mt. Ember and Icefall Cave wear the same stone as the lips of their walls, not the darker stone of the wall's foot",
+  "gains": "Rock tops on Mt. Ember and in Icefall Cave match their walls' edges",
+  "at": "2.0.3"
+}
