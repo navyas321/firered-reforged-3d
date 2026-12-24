@@ -946,6 +946,8 @@ pub(super) fn update(
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
             }
         }
+        // (another arena, other walls: the clips are fitted again even where the same battlers stand)
+        state.arc.key.clear();
         state.spawned = true;
         state.started = time.elapsed_secs();
         state.shake_seen = director.player.shake_serial;
