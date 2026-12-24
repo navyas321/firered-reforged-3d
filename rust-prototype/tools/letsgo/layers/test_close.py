@@ -722,6 +722,20 @@ def test_a_barrier_narrower_than_the_made_floor_keeps_the_cell_beside_who_stands
     assert (2, 4) not in close._flood(room - shut - {(0, 1), (1, 3)}, {(0, 0)})
 
 
+def test_a_guard_who_goes_with_the_beat_stands_on_the_doorstep_he_shuts():
+    """Saffron's grunts: each stands before a door. Kept off the doorsteps, the three doors wanted fifteen cells for three people."""
+    street = floor(*["." * 17] * 4)
+    doors = [(2, 0), (8, 0), (14, 0)]
+    ways = {"warp:%d,0" % x: (x, y) for x, y in doors}
+    ways["the south join"] = (8, 3)
+    one = case("silph", street, {"cells": {"npc:%d" % (i + 1): [5 + i, 0] for i in range(3)}}, ways, {}, people=["npc:1", "npc:2", "npc:3"],
+               steps={(x, 1) for x, _ in doors})
+    one["ways"]["the south join"] = {(x, 3) for x in range(17)}  # the street's whole edge
+    assert close.widen([one]) == []
+    stood = sorted(tuple(one["layer"]["cells"]["npc:%d" % n]) for n in (1, 2, 3))
+    assert stood == [(2, 1), (8, 1), (14, 1)] and not {tuple(b["cell"]) for b in one["layer"]["blocked"]} & set(stood)
+
+
 def test_the_one_cell_between_a_trainer_who_never_leaves_and_a_switch_is_the_door():
     """Victory Road: a trainer stands right behind the boulder's switch, each walked to from its own end, one cell between them. A switch
     is no person to ring round, the trainer is still a thing to reach, and the door beside him shuts something."""
@@ -733,3 +747,14 @@ def test_the_one_cell_between_a_trainer_who_never_leaves_and_a_switch_is_the_doo
     assert close.widen([one]) == []
     shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
     assert (3, 0) in shut and not close._touches((2, 0), close._flood(lane - shut - {(2, 0)}, {(6, 0)}))
+
+
+def test_two_joins_that_touch_on_the_plan_are_parted_on_their_seam():
+    """Cerulean: two of FireRed's north joins lie side by side on the made edge, a wall of FireRed's between them. A guard elsewhere
+    holds the same gate: the seam is walled, not given to him to stand in."""
+    edge = floor("......", ".#..##")
+    one = case("flute", edge, {"cells": {"npc:1": [0, 1]}}, {"the north join 1": (0, 0), "the north join 4": (5, 0)}, {}, people=["npc:1"])
+    one["ways"] = {"the north join 1": {(0, 0), (1, 0), (2, 0)}, "the north join 4": {(3, 0), (4, 0), (5, 0)}}
+    assert close.widen([one]) == []
+    shut = {tuple(b["cell"]) for b in one["layer"]["blocked"]} | {tuple(one["layer"]["cells"]["npc:1"])}
+    assert not close._flood(edge - shut, {(0, 0)}) & {(5, 0)} and one["layer"]["cells"]["npc:1"] == [0, 1]

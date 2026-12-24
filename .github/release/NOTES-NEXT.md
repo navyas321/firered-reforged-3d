@@ -38,6 +38,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
 - TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 - Nine more moves are drawn from Let's Go's own files: SUPERSONIC, TOXIC, REST, CALM MIND, FLARE BLITZ, AQUA JET, CLEAR SMOG, SCALD and THUNDER WAVE.
+- THUNDERBOLT loses the flat white band beside its bolts.
 - During a move that has no camera cut of its own, the battle is seen from its wide view, so the whole move is in sight.
 - The opening film plays when the game starts and a button skips it.
 - A battle without a 3D stage no longer shows test wording.
@@ -45,9 +46,12 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The title screen keeps its song when your last save was made on the bicycle or surfing.
 - A Pokémon knocked back by a move blinks.
 - A way blocked by a person opens once they have moved on.
+- The swimmer in Cerulean City's Gym swims in the pool, and so does everyone else who stands in water.
 - People walking out of a door or up to someone during a scene stay on the floor.
 - People in scenes walk round whoever stands in their way.
 - The rock barrier on Victory Road's first floor can no longer be walked round.
+- In Cerulean City the way east and to the house behind the fence stays shut until the story opens it.
+- Team Rocket's grunts in Saffron stand in the doorways they guard, and can no longer be walked round.
 - In Bill's cottage the two machines light up, open and pass the ball along again.
 
 **Maps and story**
@@ -62,6 +66,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 - The Pokémon Center on One Island and the lobby of the Trainer Tower have their healing machine.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
 - Berry Forest and Pattern Bush have whole fir trees, where bare black trunks stood.
+- Cerulean Cave's second floor is in the game again.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.

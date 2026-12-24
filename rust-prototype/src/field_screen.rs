@@ -34,8 +34,8 @@ pub(super) fn white_out(
     };
     state.quest_warped = true;
     let home = map == "home";
-    // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
-    simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
+    // Turned north, to the nurse behind her counter and at home to Mom (field_screen_effect.c Task_RushInjuredPokemonToCenter).
+    simulation.place(&map, cell, Some(firered_native_prototype::Cell(0, -1)));
     field.last_step_cell = Some((map, cell));
     // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
     // (white_out.inc), run by the same script engine as talking to her.
@@ -4542,6 +4542,10 @@ pub(super) fn update(
     if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
         session.standing = (field.actors.map.clone(), field.actors.where_they_stand());
     }
+    // Who healed him looks at him from the first of the whiteout's lines (white_out.inc turns her as the room is shown).
+    if field.after_whiteout.is_some() {
+        field.actors.face_talker(&simulation.game, true);
+    }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
         if let Some(script) = field.after_whiteout.take() {
@@ -7177,6 +7181,9 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
             }
         };
         let g = &simulation.game;
+        if g.facing != Cell(0, -1) {
+            return Err(format!("whiteout {respawn}: FireRed turns him north, not {:?}", g.facing));
+        }
         if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
             return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
         }
