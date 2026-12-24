@@ -501,6 +501,9 @@ def leaks(maps, zones, layers, gates, cases=None):
             kinds.add(gate_needs(name))
         for kind in sorted(k for k in kinds if k):
             have = everything - {kind}
+            # a gate from before SURF is judged on foot: the water way round it is not there yet, in FireRed or here
+            if _beat(kind) < _beat("surf"):
+                have.discard("surf")
             mine = [x for x in layers if x["zone"] == zone]
             fr_grids, fr_edges, fr_events = fr_world({name: place}, gates, have)
             # FireRed's own pads within the place (Silph Co's) lead on there as the zone's doors to itself do here
