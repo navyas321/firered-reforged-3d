@@ -667,6 +667,26 @@ def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
     assert made.lacks(move, {'p.ptcl': []}, models) == []
 
 
+def test_setup_makes_sharpen_without_its_black_part_and_holds_any_other_move_with_the_same_parts(tmp_path, monkeypatch):
+    # the whole of `make` on a made-up move: the file is written for 159 with the cube alone; 160 with the same models is held
+    part = lambda **said: {'name': 'm', 'shader': 'FxDefault02', 'colors': {}, 'switches': {}, 'values': {}, 'maps': [], **said}
+    materials = {'cube': [part(switches={'Tex01Enable': True}, maps=[('HighLightTableTex', 0)])],
+                 'black': [part(colors={'ConstantColor01': (0.0, 0.0, 0.0)})]}
+    held = {name: {'file': 'models/%s.glb' % name, 'complete': True, 'source': name} for name in materials}
+    monkeypatch.setattr(made, 'materials_of', lambda waza, source: materials[source])
+    monkeypatch.setattr(made.lg, 'read', lambda data, number: {'number': number, 'unread': [], 'steps': [
+        {'do': 'model', 'at': 0, 'handle': 1, 'file': 'cube.gfbmdl'}, {'do': 'model', 'at': 0, 'handle': 2, 'file': 'black.gfbmdl'},
+        {'do': 'model_scale', 'at': 1, 'handle': 2}]})
+    (tmp_path / 'waza' / 'sequence').mkdir(parents=True)
+    for number in (159, 160):
+        (tmp_path / 'waza' / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(b'')
+    out = tmp_path / 'out'
+    assert made.make(str(tmp_path / 'waza'), str(out), {'particles': {}, 'models': held, 'moves': {'159': {}, '160': {}}}) == [159]
+    wrote = json.loads((out / 'made' / '159.json').read_text())
+    assert wrote['models'] == {'cube.gfbmdl': 'models/cube.glb'}
+    assert [(s['do'], s['handle']) for s in wrote['move']['steps']] == [('model', 1)]
+
+
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
     # lost in the white light behind it. A plain effect model (a light table only) is not held.
