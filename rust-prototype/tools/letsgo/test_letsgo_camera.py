@@ -107,7 +107,7 @@ def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_sce
     archive = tmp_path / 'romfs' / 'bin' / 'archive'
     assert got['models'] == ['ev0330_tr0001', 'ev0330_pm0033']     # the partner is left out: FireRed's player has none
     assert [(a[0], a[1], a[2]) for a in seen] == [
-        (str(archive / 'chara' / 'data' / 'tr' / 'tr0001_00_hero.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
+        (str(archive / 'chara' / 'data' / 'tr' / 'tr0022_00_red.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
          str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
         # FireRed's CLEFAIRY stands where Let's Go moves NIDORINO, with its own motions
         (str(archive / 'pokemon' / 'pm0035_00.gfpak'), None, str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
