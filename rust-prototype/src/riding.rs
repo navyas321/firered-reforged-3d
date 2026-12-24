@@ -282,6 +282,35 @@ pub fn made_turn(angle: f32, quiet: f32, dt: f32) -> f32 {
     let back = held * (-4. * dt).exp();
     if back.abs() < 0.005 { 0. } else { back }
 }
+/// What Let's Go's own view out of doors takes in at its far edge, in cells: this far to either side of the player and this far ahead of
+/// him (OUT_OF_DOORS on a wide screen).
+pub const MADE_VIEW_SIDE: f32 = 13.9;
+pub const MADE_VIEW_AHEAD: f32 = 16.6;
+/// The turn held on an outdoor zone beside a side with no neighbour: `west` and `east` are the cells between the player and that side's
+/// edge, none where a neighbour is drawn there. A positive angle looks to the west.
+pub fn turn_to_open_sides(angle: f32, west: Option<f32>, east: Option<f32>) -> f32 {
+    // The far corner of a view turned by `a` lies SIDE cos a + AHEAD sin a to the side of the player: held to SIDE + the cells inside.
+    let most = |inside: Option<f32>| {
+        let Some(inside) = inside else { return MADE_TURN_ARC };
+        let (corner, lean) = (MADE_VIEW_SIDE.hypot(MADE_VIEW_AHEAD), MADE_VIEW_AHEAD.atan2(MADE_VIEW_SIDE));
+        let reach = MADE_VIEW_SIDE + inside.max(0.);
+        if reach >= corner { MADE_TURN_ARC } else { (lean - (reach / corner).acos()).clamp(0., MADE_TURN_ARC) }
+    };
+    angle.clamp(-most(east), most(west))
+}
+/// The same on a place out of doors `width` cells wide, the player `x` cells from its west edge; `joined`: the directions of its
+/// connections.
+pub fn turn_beside_edges<'a>(angle: f32, joined: impl Iterator<Item = &'a str>, x: f32, width: usize) -> f32 {
+    let (mut west, mut east) = (Some(x), Some(width.saturating_sub(1) as f32 - x));
+    for direction in joined {
+        match direction {
+            "left" => west = None,
+            "right" => east = None,
+            _ => {}
+        }
+    }
+    turn_to_open_sides(angle, west, east)
+}
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
 /// RED's head clears the mount's top by this much (metres), and a point must be inside this share of the half view (the margin).
@@ -423,6 +452,39 @@ mod turn_tests {
     use super::*;
 
     /// On a made zone the camera turns no further than the arc either side of Let's Go's direction, and comes back when let go.
+    #[test]
+    fn a_side_with_no_neighbour_is_one_with_no_left_or_right_connection() {
+        let arc = MADE_TURN_ARC;
+        // Pallet: neighbours above and below only, 21 cells wide.
+        let joined = ["up", "down"];
+        assert_eq!(turn_beside_edges(arc, joined.into_iter(), 0., 21), 0., "the west edge is bare");
+        assert_eq!(turn_beside_edges(-arc, joined.into_iter(), 20., 21), 0., "and the east one");
+        assert_eq!(turn_beside_edges(arc, ["left"].into_iter(), 0., 21), arc);
+        assert_eq!(turn_beside_edges(-arc, ["right"].into_iter(), 20., 21), -arc);
+    }
+
+    #[test]
+    fn a_turn_toward_a_side_with_no_neighbour_narrows_at_that_edge() {
+        let arc = MADE_TURN_ARC;
+        // At the edge itself no turn toward it: the view reaches no further past the zone than Let's Go's own does.
+        assert_eq!(turn_to_open_sides(arc, Some(0.), None), 0.);
+        assert_eq!(turn_to_open_sides(-arc, None, Some(0.)), 0.);
+        // Turning away from that edge is whole, and so is a side a neighbour is drawn on.
+        assert_eq!(turn_to_open_sides(-arc, Some(0.), None), -arc);
+        assert_eq!(turn_to_open_sides(arc, None, Some(0.)), arc);
+        assert_eq!(turn_to_open_sides(arc, None, None), arc);
+        // It widens with the distance from the edge and is the whole arc ten cells in.
+        let (near, far) = (turn_to_open_sides(arc, Some(3.), None), turn_to_open_sides(arc, Some(6.), None));
+        assert!(near > 0. && far > near && far < arc, "{near} {far}");
+        assert_eq!(turn_to_open_sides(arc, Some(10.), Some(10.)), arc);
+        // The far corner of the view is then as far past the edge as Let's Go's own from the edge cell, no more.
+        for inside in [1., 3., 5.] {
+            let a = turn_to_open_sides(arc, Some(inside), None);
+            let reach = MADE_VIEW_SIDE * a.cos() + MADE_VIEW_AHEAD * a.sin();
+            assert!((reach - inside - MADE_VIEW_SIDE).abs() < 0.01, "{inside}: {reach}");
+        }
+    }
+
     #[test]
     fn a_made_zone_s_camera_turns_within_the_arc_and_eases_back() {
         let turned = |a: f32| made_turn(a, 0., 1. / 60.);
