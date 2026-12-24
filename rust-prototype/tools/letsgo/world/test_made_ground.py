@@ -81,3 +81,15 @@ def test_a_ladder_cell_has_an_opening_and_a_ladder_and_thin_ice_its_three_states
     assert len({r['model'] for r in shown}) == 3 and {p['model'] for p in placed_ + shown} <= files
     corners = [c for _, three in make_zone.made_triangles((tmp_path / placed_[0]['model']).read_bytes()) for c in three]
     assert max(c[1] for c in corners) >= 0.7 and max(c[2] for c in corners) <= 0.0 + 1e-6      # the ladder stands, on the cell's north part
+
+
+def test_a_shut_cell_sunk_inside_a_mass_is_filled_to_its_rim():
+    """FireRed writes no level for a shut cell: one left low among high ones was a square pit in the mass. What opens onto a walked cell or
+    the zone's edge stays as it is."""
+    zone = {'kind': 'route', 'cells': ['#####', '#####', '#####', '##.##'], 'walls': ['rrrrr'] * 3 + ['rr rr'],
+            'heights': [[131] * 5, [131, 31, 31, 131, 131], [131, 131, 31, 131, 131], [131, 131, 131, 131, 131]]}
+    faces = made_ground.faces(zone, TOPS)
+    assert at(faces, 1.5, 1.5) == at(faces, 2.5, 1.5) == at(faces, 2.5, 2.5) == [('lid', 2.31)]
+    zone['heights'][3][2] = 31      # the pocket now opens onto a walked cell at its own level: it is a bay of that floor, not a pit
+    faces = made_ground.faces(zone, TOPS)
+    assert at(faces, 1.5, 1.5) == at(faces, 2.5, 2.5) == [('lid', 1.31)] and at(faces, 3.5, 1.5) == [('lid', 2.31)]

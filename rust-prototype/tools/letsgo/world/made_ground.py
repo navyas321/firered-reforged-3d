@@ -1,6 +1,7 @@
 """The made ground of an added place (FORM.md, "Added zones"), by rule from its zone file: a face over every half of every cell at its height
 (walked ground by its kind, a mass of rock's lid, the bed under water) and a closed wall on every side where two heights differ. Pure but for
 the material it is given to wear."""
+import heapq
 import math
 import struct
 
@@ -25,11 +26,29 @@ def stair_rise(zone, stairs, x, z):
     return (north - south) / (z1 - z0 + 1)
 
 
+def filled(cells, heights):
+    """`heights` with every sunk shut cell raised to the rim of its pit (FireRed writes no level for a shut cell): from the walked and wet
+    cells and the zone's edge inwards, lowest first, a shut cell stands no lower than the way out."""
+    out = [list(row) for row in heights]
+    down, across = len(cells), len(cells[0]) if cells else 0
+    seen = {(x, z) for z in range(down) for x in range(across) if cells[z][x] != '#' or x in (0, across - 1) or z in (0, down - 1)}
+    queue = [(out[z][x], x, z) for x, z in seen]
+    heapq.heapify(queue)
+    while queue:
+        level, x, z = heapq.heappop(queue)
+        for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if 0 <= a < across and 0 <= b < down and (a, b) not in seen:
+                seen.add((a, b))
+                out[b][a] = max(out[b][a], level)
+                heapq.heappush(queue, (out[b][a], a, b))
+    return out
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
     cells, walls, kinds = zone['cells'], zone.get('walls'), zone.get('floor_kinds', {})
-    heights = zone.get('heights') or [[0] * len(row) for row in cells]
+    heights = filled(cells, zone.get('heights') or [[0] * len(row) for row in cells])
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
     floor = zone.get('floor')
     kind_at = lambda x, z: kinds.get(floor[z][x], plain) if floor else plain
