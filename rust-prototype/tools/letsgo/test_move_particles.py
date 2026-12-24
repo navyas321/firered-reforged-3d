@@ -569,6 +569,27 @@ def test_a_dissolve_keeps_its_first_picture_whole():
     assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
 
 
+def test_a_dissolve_with_keys_wears_its_picture_away_and_keeps_its_second_colour():
+    """The dissolve's stand-in once the material says its keys: the picture wears away (`alpha_erode`), more as the second key falls,
+    the fade the first colour had multiplies what is left, the second colour draws the dark parts, and the move is no longer held."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    words = {'_ColorTextureExpression': 1.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    keys = [(0.9, 2.0, 1.0, 0.0), (0.88, 1.5, 1.0, 0.5), (0.85, 0.5, 1.0, 1.0), (0.85, 0.5, 1.0, 1.0)]
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': keys})
+    assert e['alpha_erode'] == 1 and e['alpha'] == [[0.0, 0.0], [0.5, 0.25], [1.0, 0.75]] and 'alpha_low' not in e
+    assert e['alpha_2'] == [[0.0, 1.0]], "the first colour's own fade"
+    assert e['combine'] == 'mix' and e['mix'] is True and e['colour_2'] == [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]]
+    assert 'unread' not in e
+    # keys whose second number does not fall: it wears by our own curve
+    still = bd_particles.emitter('made', system(CustomDataModule=colours), {**words, '_dissolve_keys': [(0.95, 0.8, 1.0, 0.0)] * 2})
+    assert still['alpha'] == bd_particles.WEAR and still['alpha_erode'] == 1 and 'unread' not in still
+    # without keys it is held as before, and a material without the keyword is left alone
+    bare = bd_particles.emitter('made', system(CustomDataModule=colours), words)
+    assert bare['unread'] == ['combiner dissolve_tex01_col_multi'] and 'alpha_erode' not in bare
+    plain = bd_particles.emitter('made', system(CustomDataModule=colours), {'_ColorTextureExpression': 1.0, '_dissolve_keys': keys})
+    assert 'alpha_erode' not in plain and 'colour_2' not in plain and 'unread' not in plain
+
+
 def test_the_alpha_expression_says_whether_the_second_alpha_joins():
     """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and the three others."""
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
