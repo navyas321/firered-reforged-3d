@@ -61,3 +61,9 @@ def test_route_12s_tm_ball_lies_on_lets_gos_own_item_spot():
     the far side of the Snorlax. It is picked up from the water beside it."""
     rows = alias.read(alias.ROWS).files["road012"]["rows"]
     assert {"event": "npc:10", "cell": [18, 37]} in rows
+
+
+def test_route_10s_way_up_to_the_power_plants_door_is_a_ledge_one_drops_from():
+    """FireRed goes south only from that door, over a ledge; Let's Go's corridor there is one cell wide and flat, so it was walked up."""
+    rows = alias.read(alias.ROWS).files["road010_2"]["rows"]
+    assert {"ledge": [3, 45], "way": "south"} in rows
