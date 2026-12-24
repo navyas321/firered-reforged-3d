@@ -8,7 +8,7 @@
 - **Modern rules or FireRed's original:** one setting, your choice.
 - **One file to install.** No game files come with it: setup uses your own copies (see [your game files](#your-game-files)).
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are Let's Go's own everywhere: see [how far you can go today](#how-far-you-can-go-today).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, with two people of the town">
 
@@ -159,7 +159,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 ## How far you can go today
 
-**Done:** the story plays there, the outdoors wear Let's Go's scenery, and every room is furnished. **Partly done:** some of that. No area is left untouched.
+**Done:** the area's story plays there. **Partly done:** not all of it has been played through yet. Every place is drawn with Let's Go's look.
 
 | Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
@@ -182,9 +182,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 | Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes | All 8 | Yes |
 | The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes | All 42 | Yes |
 
-- **Scenery:** fitted to every outdoor place and cave in Kanto. Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
-- **Sevii Islands:** Let's Go has none, so they are built from its other pieces.
-- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's pieces, with pieces made to size where Let's Go has none (the deck is Let's Go's own; the Sevii Islands' harbors are simple quays). Pokémon Centers heal your team and their PCs hold your boxes.
+- **The world:** every place, indoors and out, is drawn with Let's Go's own scenery and rooms; where Let's Go has no such place (the Sevii Islands among them) it is built from Let's Go's pieces. Pokémon Centers heal your team and their PCs hold your boxes.
 - **On foot:** every place from Pallet Town to Vermilion City is reached from your bedroom through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, done or not.
 - **By SURF:** the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave.
 - **Past Route 23's badge guards:** Victory Road and the Indigo Plateau. **By ferry from Vermilion City:** the Sevii Islands.
