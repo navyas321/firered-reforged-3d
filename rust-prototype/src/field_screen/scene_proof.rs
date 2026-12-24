@@ -351,7 +351,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
 fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
     let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.script.clone(), a.at)).collect();
-    let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return };
+    let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return go_to_the_sign(app, name) };
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter)
@@ -372,6 +372,27 @@ fn go_to_the_person(app: &mut App, about: &str) {
 /// Whether a person's steps are held against the floor and the others on this world.
 fn steps_are_judged(world: &World) -> bool {
     world.laid.is_some()
+}
+
+/// The player is set before the sign (or thing of the map's header) a talk's recipe names, facing it from the side FireRed asks.
+fn go_to_the_sign(app: &mut App, name: &str) {
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    let map = sim.world.map(&sim.game.map);
+    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)) else { return };
+    let asked = match sign.facing.as_deref() {
+        Some("north") => vec![Cell(0, -1)],
+        Some("south") => vec![Cell(0, 1)],
+        Some("west") => vec![Cell(-1, 0)],
+        Some("east") => vec![Cell(1, 0)],
+        _ => vec![Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)],
+    };
+    let found = asked.into_iter().map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
+    if let Some((near, d)) = found {
+        let elevation = map.elevation(near);
+        (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
+        let free = firered_native_prototype::free::Controller::new(&sim.game);
+        sim.free = free;
+    }
 }
 
 /// What a box that asks is answered with, `before` boxes having been answered in this scene.
