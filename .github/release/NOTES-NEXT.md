@@ -28,4 +28,17 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: Things in shade are no longer drawn black, and scenes no longer walk people through doors
+
+Signs, bushes and trees standing in shade came out almost black; they keep their colour now. In several story scenes a person walking to their place went through a door and ended up on top of somebody else: that is mended.
+
+**Game**
+
+- Signs, bushes and other things standing in shade are no longer drawn almost black.
+- In scenes, a person walking to their place no longer walks through a door and onto other people.
+
+**Maps**
+
+- Viridian Gym: the walkway to GIOVANNI is no longer covered in black.
+- In Lavender Town the stone path past the western house is back.
+- In Vermilion City the gym's sign stands where a fir tree stood.
