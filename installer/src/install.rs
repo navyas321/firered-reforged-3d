@@ -2257,6 +2257,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
         let bring = |folder: &str| -> Result<(), String> {
             let have = dir.join("assets").join(folder);
+            // Only the folders the scripts write, and the kit the people's script reads, where the scripts say which.
+            if let (true, Some(parts)) = (folder == "letsgo", letsgo_parts(scripts)) {
+                let read = parts.iter().copied().chain(made("letsgo_people").then_some("kit").filter(|k| !parts.contains(k)));
+                std::fs::create_dir_all(assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                for part in read.filter(|p| have.join(p).is_dir() && !(*p == "rooms" && clear_rooms)) {
+                    system::copy_dir(&have.join(part), &assets.join(folder).join(part)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                }
+                return Ok(());
+            }
             if have.is_dir() {
                 // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
                 let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
@@ -2354,7 +2363,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         crate::goes_on::strip(work);
         cx.mark("Let's Go: copying what was made into the game's folder");
         if writes_letsgo {
-            replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
+            put_letsgo(&assets.join("letsgo"), &dir.join("assets/letsgo"), letsgo_parts(scripts).filter(|_| !whole).as_deref())?;
         }
         if writes_models {
             replace_dir(&assets.join("models"), &dir.join("assets/models"))?;
@@ -2378,8 +2387,20 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
 /// The folders of `assets/letsgo` that the scripts write, when none of them writes beside them (the field and spawns scripts write at its
 /// top, among the scenery's files); None then, and the whole folder is copied there and back.
-fn letsgo_parts(_scripts: &[&str]) -> Option<Vec<&'static str>> {
-    None
+fn letsgo_parts(scripts: &[&str]) -> Option<Vec<&'static str>> {
+    let mut parts = Vec::new();
+    for script in scripts {
+        match *script {
+            "import_letsgo_kit.py" => parts.push("kit"),
+            "import_letsgo_rooms.py" => parts.push("rooms"),
+            "import_letsgo_battle.py" => parts.push("battle"),
+            "import_letsgo_world.py" => parts.push("world"),
+            // (these write outside `assets/letsgo`)
+            "import_letsgo_trainers.py" | "import_letsgo_pokemon.py" | "import_letsgo_effects.py" | "import_letsgo_items.py" => {}
+            _ => return None,
+        }
+    }
+    Some(parts)
 }
 
 /// The finished work copy put into the game: each written folder alone where the scripts say which, else the whole of `letsgo`.
