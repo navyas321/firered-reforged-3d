@@ -508,6 +508,11 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 /// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
+/// The bias a decal's pipeline gets, from what the material's own `depth_bias` had put there.
+fn decal_bias(_own: DepthBiasState) -> DepthBiasState {
+    DECAL_BIAS
+}
+
 /// Where a made world's sea stands in the order of the see-through things: before them all.
 /// Past the highest `priority` (3), so no see-through ground of the zone is drawn before it.
 const SEA_FIRST: f32 = -8.;
@@ -565,7 +570,7 @@ impl MaterialExtension for LgExt {
         }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
-                depth.bias = DECAL_BIAS;
+                depth.bias = decal_bias(depth.bias);
             }
         }
         Ok(())
@@ -3850,6 +3855,14 @@ mod decal_tests {
 
     /// A BlendMode 5 ground or object card drawn blended is the decal; water, cut-out cards and cards without BlendMode 5 are not (the census
     /// of the 562 imported files: 23 FieldGrassShader02 and 52 blended FieldObjectShader materials carry BlendMode 5).
+    #[test]
+    fn of_two_laid_on_layers_in_one_place_the_higher_priority_keeps_the_depth() {
+        let own = |constant| super::decal_bias(DepthBiasState { constant, slope_scale: 0.0, clamp: 0.0 });
+        assert!(own(2).constant > own(1).constant && own(1).constant > own(0).constant, "rockmask on roadstone at one height: the priority says which");
+        assert_eq!(own(0), super::DECAL_BIAS, "a layer that says none: as before");
+        assert_eq!(own(3).slope_scale, super::DECAL_BIAS.slope_scale);
+    }
+
     #[test]
     fn a_blend_mode_5_card_laid_on_is_the_decal_blended_or_cut_out_and_nothing_else() {
         for mode in [AlphaMode::Blend, AlphaMode::Mask(0.35)] {
