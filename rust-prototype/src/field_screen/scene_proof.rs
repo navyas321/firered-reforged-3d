@@ -24,6 +24,8 @@ struct Changes {
     battles: Vec<String>,
     /// How far each of them is from where they were first seen, by number (0: the player).
     moved: std::collections::BTreeMap<u16, (i32, i32)>,
+    /// The speaker's tags the boxes were given.
+    speakers: std::collections::BTreeSet<String>,
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -53,18 +55,26 @@ enum Verdict {
     NotJudged,
 }
 
+const TAGGED: &str = "a box is tagged ";
+
 /// `firered` is the same scene on FireRed's own maps, where it was played.
 fn verdict(made: &End, firered: Option<&End>) -> Verdict {
     match (made, firered) {
         (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
         (End::Ran(_), _) => Verdict::Played,
         (End::NotJudged(_), _) => Verdict::NotJudged,
+        (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
         (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Both,
         (End::Unlisted { .. }, Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Unlisted { .. }, Some(_)) => Verdict::Both,
     }
+}
+
+/// A tag that reads a picture variable ("VAR 0") names no one: the game's fault on either grid.
+fn bad_tag(tag: &str) -> bool {
+    tag.starts_with("VAR ")
 }
 
 fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
@@ -75,6 +85,9 @@ fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
     Changes { flags, vars, ..Default::default() }
 }
 fn differs(made: &Changes, firered: &Changes) -> Option<String> {
+    if made.speakers != firered.speakers {
+        return Some(format!("speakers made {:?} firered {:?}", made.speakers, firered.speakers));
+    }
     let flag = made.flags.keys().chain(firered.flags.keys()).find(|k| made.flags.get(k) != firered.flags.get(k));
     if let Some(k) = flag {
         return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made.flags.get(k), firered.flags.get(k)));
@@ -139,6 +152,19 @@ fn unheld(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Vec<(u16, Str
         (!f.cells.contains(&at) && !beside).then(|| (f.who.unwrap_or(0), format!("{name} is at {},{}, not where the list has them", at.0, at.1)))
     }).collect()
 }
+/// `unseen` for a scene as it was played: `trail` is every cell each person stood on, `start` the player's cell when the scene began.
+fn not_seen(facts: &[Fact], people: &[(u16, Cell)], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Option<String> {
+    unseen(&asked(facts, player, trail, start), people, player)
+}
+/// The facts still to ask after the walk: not one a person has already stood on, nor the player's beside where the scene began.
+fn asked(facts: &[Fact], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Vec<Fact> {
+    let next_to = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1;
+    facts.iter().filter(|f| match f.who {
+        Some(n) => !trail.iter().any(|t| t.0 == n && f.cells.contains(&t.1)),
+        None => !(player == start && f.cells.iter().any(|c| next_to(*c, start))),
+    }).map(|f| Fact { who: f.who, cells: f.cells.clone(), beside: f.beside }).collect()
+}
+
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
     let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
@@ -153,6 +179,9 @@ enum Line {
     A,
     Talk,
     Wait(u32),
+    /// An item used, as the BAG's USE uses it (`use ITEM_SUPER_ROD`).
+    Use(String),
+    Save,
 }
 
 
@@ -231,6 +260,8 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut on_map = String::new();
     let mut stepped = None;
     let mut first: std::collections::HashMap<u16, Cell> = Default::default();
+    let mut trail: Vec<(u16, Cell)> = Vec::new();
+    let mut speakers = std::collections::BTreeSet::new();
     let mut battles = Vec::new();
     let mut started = false;
     let mut boxes = 0;
@@ -303,9 +334,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if on_map != sim.game.map {
                 stood.clear();
                 first.clear();
+                trail.clear();
                 on_map = sim.game.map.clone();
             }
             let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            for p in &here { if !trail.contains(p) { trail.push(*p); } }
             for &(id, at) in &here {
                 first.entry(id).or_insert(at);
                 if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() && steps_are_judged(&on.world) {
@@ -340,6 +373,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
         let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
+        if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
+            speakers.insert(tag.clone());
+        }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
             let world = app.world().resource::<Simulation>().world.clone();
@@ -358,15 +394,16 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             }
             let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
             let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            let tagged = speakers.iter().find(|t| bad_tag(t)).map(|t| format!("{TAGGED}{t}"));
             let gone = |at: Cell, was: Cell| (at.0 - was.0, at.1 - was.1);
             let moved = people.iter().filter_map(|&(id, at)| first.get(&id).map(|&was| (id, gone(at, was)))).chain([(0, gone(sim.game.position, came.1))]).collect();
-            let did = Changes { battles: std::mem::take(&mut battles), moved, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
-            if let Some(why) = stepped.take() {
+            let did = Changes { speakers: std::mem::take(&mut speakers), battles: std::mem::take(&mut battles), moved, ..changes((&before.0, &before.1), (&after.0, &after.1)) };
+            if let Some(why) = tagged.or_else(|| stepped.take()) {
                 return End::Failed(why);
             }
-            let off = unheld(facts, &people, sim.game.position);
+            let off = unheld(&asked(facts, sim.game.position, &trail, stood_at.1), &people, sim.game.position);
             return match off.first() {
-                Some((_, why)) => End::Unlisted { why: why.clone(), who: off.iter().map(|o| o.0).collect(), did },
+                Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
                 None => End::Ran(did),
             };
         }
@@ -650,6 +687,8 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             Some("a") => Line::A,
             Some("talk") => Line::Talk,
             Some("wait") => Line::Wait(count(words.get(1))?),
+            Some("use") => Line::Use(words.get(1).ok_or_else(|| format!("no item: {raw}"))?.to_string()),
+            Some("save") => Line::Save,
             Some(_) => return Err(format!("the rig has no such line: {raw}")),
         });
     }
@@ -676,6 +715,33 @@ fn settled(app: &mut App) -> bool {
         key(app, None, false, press);
     }
     false
+}
+
+/// The item used as the BAG's USE uses it: the BICYCLE gets the player on or off; a rod is cast where the game lets it be.
+/// (The screens themselves are not opened: the rig has none of them.)
+fn used(app: &mut App, item: &str) -> Result<(), String> {
+    let state = &app.world().resource::<Session>().state;
+    let party = state.party.clone();
+    let session = app.world().resource::<Session>();
+    let id = *session.data.ids.get(item).ok_or_else(|| format!("no item {item}"))?;
+    if !session.state.bag.has(&session.data, id, 1) {
+        return Err(format!("{item} is not in the bag"));
+    }
+    let sim = app.world().resource::<Simulation>();
+    let place = format!("{} {},{}", sim.game.map, sim.game.position.0, sim.game.position.1);
+    if item != "ITEM_BICYCLE" {
+        return match crate::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, false) {
+            Some(crate::fishing_scene::RodUse::Cast(_)) => Ok(()),
+            _ => Err(format!("the rod is refused at {place}")),
+        };
+    }
+    let mut game = sim.game.clone();
+    crate::ride_field::answer(&mut game, &sim.world, &party, &session.data, &|_| None, crate::ride_field::Ask::Bicycle, "refused".into());
+    if game.dialogue.is_some() || game.mount.is_some() == sim.game.mount.is_some() {
+        return Err(format!("the BICYCLE is refused at {place}"));
+    }
+    app.world_mut().resource_mut::<Simulation>().game = game;
+    Ok(())
 }
 
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
@@ -721,6 +787,19 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+            Line::Use(ref item) => {
+                if let Err(why) = used(&mut app, item) {
+                    return End::Failed(format!("line {}: {why}", number + 1));
+                }
+                settled(&mut app);
+            }
+            Line::Save => {
+                let state = &app.world().resource::<Session>().state;
+                let kept = serde_json::to_value(state).ok().and_then(|saved| serde_json::from_value::<firered_native_prototype::core::State>(saved).ok());
+                if !kept.is_some_and(|k| k.girl == state.girl && k.party.len() == state.party.len()) {
+                    return End::Failed(format!("line {}: the save does not come back as it was", number + 1));
+                }
+            }
         }
     }
     if !settled(&mut app) {
@@ -836,6 +915,53 @@ fn the_puzzle_walks_are_fed_to_the_rig() {
         let beside = firered.as_ref().filter(|_| !matches!(on_made, End::NotJudged(_))).map(run);
         println!("{}", line(&id, verdict(&on_made, beside.as_ref()), &on_made, beside.as_ref()));
     }
+}
+
+/// The BAG's USE and SAVE, with no screen: what is refused is told, and a girl's save stays hers.
+#[test]
+fn the_bot_uses_the_bicycle_and_a_rod_and_saves() {
+    let list = std::env::temp_dir().join(format!("fr3d-proof-menus-{}.json", std::process::id()));
+    let scene = |name: &str, map: &str, x: i32, y: i32, facing: &str| format!(r#""{name}": {{"about": "a test", "girl": true, "starter": "CHARMANDER", "place": {{"map": "{map}", "cell": [{x}, {y}], "facing": {facing}}}, "steps": [{{"beat": "girl", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"]], "items": [["ITEM_BICYCLE", 1], ["ITEM_SUPER_ROD", 1]]}}]}}"#);
+    std::fs::write(&list, format!(r#"{{"scenes": {{{}, {}, {}}}}}"#, scene("shore", "pallet", 8, 17, "[-1, 0]"), scene("road", "route1", 9, 30, "[0, -1]"), scene("indoors", "viridian_center", 7, 5, "[0, -1]"))).unwrap();
+    let on = ground(None);
+    let run = |name: &str, lines: &str| match walk(&format!("{}#{name}", list.display()), &bot_lines(lines).unwrap(), &on) {
+        End::Ran(_) => "ran".to_owned(),
+        End::Failed(why) | End::NotJudged(why) => why,
+    };
+    assert_eq!(run("shore", "use ITEM_SUPER_ROD\nsave\n"), "ran");
+    assert_eq!(run("road", "use ITEM_BICYCLE\nwalk up 1\nuse ITEM_BICYCLE\n"), "ran");
+    assert_eq!(run("road", "use ITEM_SUPER_ROD\n"), "line 1: the rod is refused at route1 9,30");
+    assert!(run("indoors", "use ITEM_BICYCLE\n").starts_with("line 1: the BICYCLE is refused at viridian_center"));
+    assert_eq!(run("road", "use ITEM_OLD_ROD\n"), "line 1: ITEM_OLD_ROD is not in the bag");
+    let _ = std::fs::remove_file(list);
+}
+
+/// The proof reads the tag each box is given: another than FireRed's grid gives is a fault of the game's, and so is a variable's name.
+#[test]
+fn a_box_s_tag_is_part_of_the_verdict() {
+    let ran = |tag: &str| End::Ran(Changes { speakers: [tag.to_string()].into(), ..Default::default() });
+    assert_eq!(verdict(&ran("OLD MAN"), Some(&ran("OLD MAN"))), Verdict::Played);
+    assert_eq!(verdict(&ran("BOY"), Some(&ran("OLD MAN"))), Verdict::GameFault);
+    assert!(bad_tag("VAR 0") && !bad_tag("OAK") && !bad_tag(""));
+    let wrong = End::Failed("a box is tagged VAR 0".into());
+    assert_eq!(verdict(&wrong, Some(&wrong)), Verdict::GameFault, "the same on both grids is still the game's");
+}
+
+/// The list is cut from a chain of walks: a person may end where a later one leaves him, and a box that walks the player back
+/// leaves him on the cell he began on.
+#[test]
+fn a_list_s_places_are_read_along_the_way_not_at_the_end_alone() {
+    let facts = &[Fact { who: Some(3), cells: vec![Cell(16, 13)], beside: false }, Fact { who: None, cells: vec![Cell(12, 15)], beside: false }];
+    let start = Cell(12, 14);
+    // He passed the listed cell and stands elsewhere now; the player was walked back one step.
+    assert_eq!(not_seen(facts, &[(3, Cell(16, 16))], start, &[(3, Cell(16, 10)), (3, Cell(16, 13)), (3, Cell(16, 16))], start), None);
+    // One the list walks who never left his own cell is still a fault: that is what the player is here to find.
+    assert!(not_seen(facts, &[(3, Cell(38, 21))], Cell(12, 15), &[(3, Cell(38, 21))], start).expect("never walked").contains("person 3"));
+    assert!(not_seen(facts, &[(3, Cell(16, 13))], Cell(1, 1), &[], start).expect("player off").contains("the player"));
+    // One who walked, and never by the listed cell.
+    assert!(not_seen(facts, &[(3, Cell(2, 2))], Cell(12, 15), &[(3, Cell(2, 1)), (3, Cell(2, 2))], start).expect("far off").contains("person 3"));
+    // Two steps off the listed cell is no walk back.
+    assert!(not_seen(facts, &[(3, Cell(16, 13))], Cell(12, 13), &[], Cell(12, 13)).expect("two off").contains("the player"));
 }
 
 /// A box that asks is answered: yes, or the first row; one asked over and over is closed, so the scene ends.
