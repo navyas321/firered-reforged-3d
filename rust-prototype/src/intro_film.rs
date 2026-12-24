@@ -271,8 +271,10 @@ pub fn tuft(frame: u32) -> Option<f32> {
 }
 
 /// The dust NIDORINO throws up as it lands and slides: seven pairs. -> (the puff's number, its age in seconds).
-pub fn puffs(_frame: u32) -> Vec<(u32, f32)> {
-    Vec::new()
+pub fn puffs(frame: u32) -> Vec<(u32, f32)> {
+    // 5 frames of crouch and 16 in the air, then a pair every other frame; a puff lives 0.7 s (field_fx's dust).
+    let lands = cue_frame(Cue::Recoil) + 21;
+    (0..14).filter_map(|k| frame.checked_sub(lands + 2 * (k / 2)).map(|age| (k, age as f32 / 60.)).filter(|(_, age)| *age <= 0.7)).collect()
 }
 
 pub fn replay_due(idle_frames: u32) -> bool {
