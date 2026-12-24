@@ -297,15 +297,14 @@ pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<
 }
 
 /// `route` for a person a script walks: the way goes round `him` (a cell of the same map), as FireRed's own lists go round the player;
-/// where there is no way round, the way there is.
+/// where there is no way round, the way there is. A walker takes no door, pad or ledge: his way is replayed a cell a step (world_layer.rs).
 pub fn route_past(world: &World, from: &At, map: &str, cell: Option<Cell>, him: Cell) -> Option<Vec<Cell>> {
-    let round = |w: &World, at: &At, d: Cell| step(w, at, d).filter(|next| !(next.map == from.map && next.cell == him));
-    route_by(world, from, map, cell, &round).or_else(|| route(world, from, map, cell))
+    route_round(world, from, map, cell, &[him]).or_else(|| route_round(world, from, map, cell, &[]))
 }
 
 /// A way for a person a script walks round every one of `people` (cells of the same map); None where there is none.
 pub fn route_round(world: &World, from: &At, map: &str, cell: Option<Cell>, people: &[Cell]) -> Option<Vec<Cell>> {
-    let round = |w: &World, at: &At, d: Cell| step(w, at, d).filter(|next| !(next.map == from.map && people.contains(&next.cell)));
+    let round = |w: &World, at: &At, d: Cell| step(w, at, d).filter(|next| next.map == at.map && next.cell == at.cell.offset(d) && !(next.map == from.map && people.contains(&next.cell)));
     route_by(world, from, map, cell, &round)
 }
 
