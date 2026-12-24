@@ -1631,8 +1631,23 @@ const EXIT_STOPPED: i32 = 3;
 
 /// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
 /// The last screen's sentence about the places a helper stopped on.
-fn stopped_sentence(_game: &Path, stopped: &[(String, String)]) -> String {
-    format!("{} area(s) could not be finished; the next update makes them again (the log names them).", stopped.len())
+/// Up to five are named by the game's own name for the place (data/world.json); the rest, and any place the game has no name for, are counted.
+fn stopped_sentence(game: &Path, stopped: &[(String, String)]) -> String {
+    let world: serde_json::Value = std::fs::read_to_string(game.join("data/world.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let maps = world["maps"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut places: Vec<&str> = Vec::new();
+    for (place, _) in stopped {
+        if !places.contains(&place.as_str()) {
+            places.push(place);
+        }
+    }
+    let names: Vec<&str> = places.iter().filter_map(|place| maps.iter().find(|m| m["id"] == **place)?["name"].as_str()).take(5).collect();
+    let listed = match (names.len(), places.len() - names.len()) {
+        (0, _) => String::new(),
+        (_, 0) => format!(" ({})", names.join(", ")),
+        (_, more) => format!(" ({} and {more} more)", names.join(", ")),
+    };
+    format!("{} area(s) could not be finished{listed}; the next update makes them again (the log names them).", places.len())
 }
 
 fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
