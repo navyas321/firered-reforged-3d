@@ -807,3 +807,9 @@ fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A talk with a thing on the wall (a statue, a computer): the player stands before it, facing it as FireRed asks.
+#[test]
+fn a_talk_with_a_sign_stands_before_it() {
+    assert_eq!(played("statue", "pokemon_mansion_2f: Statue (press A)", r#""place": {"map": "pokemon_mansion_2f", "cell": [28, 3], "facing": [1, 0]}"#), "ran");
+}
