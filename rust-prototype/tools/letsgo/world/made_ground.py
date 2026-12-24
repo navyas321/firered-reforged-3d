@@ -319,33 +319,73 @@ def stack(high, whole, half):
     return [whole] * full + ([half] if rest >= 0.25 - 1e-6 or not full else [])
 
 
-def banded(left, right, courses):
+def shared_whole(sides_):
+    """The upright lines (as tuples) that two or more of `sides_` [(left line, right line)] stand on whole, and no side on a part or a bend of:
+    there alone a course may leave the straight line by its own shape, for the sides there leave it alike. Elsewhere a row that left the
+    line opened a wedge to the neighbour."""
+    used, at = {}, {}
+    for side in sides_:
+        for line in side:
+            line = tuple(line)
+            used[line] = used.get(line, 0) + 1
+            for p in line:
+                at.setdefault(p, set()).add(line)
+    return {line for line, n in used.items() if n > 1 and all(at[p] == {line} for p in line)}
+
+
+def banded(left, right, courses, straight=(False, False)):
     """The bands of one side of a made ground: `left` and `right` its two upright lines (points from the foot up, x and z leaning as the side
     does), `courses` the profiles that make its height, bottom first, each its share of it. A row's point stands on the straight line
     between its course's two ends on that upright line, at the row's share of the height, drawn back by the row's share of the course's own
-    lean: two sides that share a line share every row point. A list of dict(course, band, points (left low, right low, right high, left
-    high), rows (the two profile rows))."""
+    lean: two sides that share a line share every row point. An end marked `straight` keeps its rows on the line itself. Every point a line
+    bends at is a row of both ends. A list of dict(course, band, points (left low, right low, right high, left high), rows (the two rows
+    the points carry))."""
     def at(line, y):
         for a, b in zip(line, line[1:]):
             if y <= b[1] + EDGE and b[1] - a[1] > EDGE:
                 t = max(0.0, (y - a[1]) / (b[1] - a[1]))
                 return a[0] + (b[0] - a[0]) * t, y, a[2] + (b[2] - a[2]) * t
         return line[-1]
+
+    def row_at(rows, u):
+        """The profile's row at the share `u` of its height: one of its own, else mixed from the two round it."""
+        for a, b in zip(rows, rows[1:]):
+            if u <= b['up'] + 1e-6:
+                if abs(u - a['up']) < 1e-6:
+                    return a
+                if abs(u - b['up']) < 1e-6:
+                    return b
+                t = (u - a['up']) / (b['up'] - a['up'])
+                mix = lambda m, n: m + (n - m) * t
+                return dict(up=u, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
+                            fringe=a['fringe'] and b['fringe'] and (a['fringe'][0], mix(a['fringe'][1], b['fringe'][1])),
+                            colour=tuple(int(round(mix(m, n))) for m, n in zip(a['colour'], b['colour'])))
+        return rows[-1]
     total = sum(c['high'] for c in courses)
+    lines = (left, right)
+    bends = [(p[1] - line[0][1]) / (line[-1][1] - line[0][1]) for line in lines if line[-1][1] - line[0][1] > EDGE for p in line[1:-1]]
     out, done = [], 0.0
     for n, course in enumerate(courses):
-        ends = []
-        for line in (left, right):
-            foot, top = line[0][1], line[-1][1]
-            ends.append([at(line, foot + (top - foot) * share / total) for share in (done, done + course['high'])])
-        full = course['rows'][-1]['back'] or 1.0
+        low, high = done / total, (done + course['high']) / total
+        rows = course['rows']
+        ups = sorted({r['up'] for r in rows} | {round((s - low) / (high - low), 6) for s in bends if low + 1e-4 < s < high - 1e-4})
+        worn = [row_at(rows, u) for u in ups]
+        full = rows[-1]['back']
         points = []
-        for row in course['rows']:
-            points.append([(round(a[0] + (b[0] - a[0]) * row['back'] / full, 4), round(a[1] + (b[1] - a[1]) * row['up'], 4),
-                            round(a[2] + (b[2] - a[2]) * row['back'] / full, 4)) for a, b in ends])
-        for k in range(len(course['rows']) - 1):
-            out.append(dict(course=n, band=k, points=(points[k][0], points[k][1], points[k + 1][1], points[k + 1][0]),
-                            rows=(course['rows'][k], course['rows'][k + 1])))
+        for u, row in zip(ups, worn):
+            here = []
+            for line, held in zip(lines, straight):
+                foot, top = line[0][1], line[-1][1]
+                y = foot + (top - foot) * (low + (high - low) * u)
+                p = at(line, y)
+                if not held and abs(full) > 0.05:      # a wall in water stands upright: its rows are the line's
+                    a, b = at(line, foot + (top - foot) * low), at(line, foot + (top - foot) * high)
+                    off = row['back'] / full - u
+                    p = p[0] + (b[0] - a[0]) * off, p[1], p[2] + (b[2] - a[2]) * off
+                here.append((round(p[0], 4), round(p[1], 4), round(p[2], 4)))
+            points.append(here)
+        for k in range(len(ups) - 1):
+            out.append(dict(course=n, band=k, points=(points[k][0], points[k][1], points[k + 1][1], points[k + 1][0]), rows=(worn[k], worn[k + 1])))
         done += course['high']
     return out
 
@@ -530,6 +570,7 @@ def course_mesh(courses, wear):
     place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
     rock), and each corner its row's colour. Normals are smooth over a role's sides."""
     data, polys, count = bytearray(), {}, 0
+    whole = shared_whole([side for sides_ in courses.values() for side in sides_])
     for role, sides_ in sorted(courses.items()):
         profiles = wear[role][1]
         faces_, normals = [], {}
@@ -540,7 +581,7 @@ def course_mesh(courses, wear):
                 high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
                 made = stack(high, profiles.get('whole'), profiles.get('half'))
             along = 0 if abs(right[0][0] - left[0][0]) >= abs(right[0][2] - left[0][2]) else 2
-            for band in banded(left, right, made):
+            for band in banded(left, right, made, (tuple(left) not in whole, tuple(right) not in whole)):
                 q = band['points']
                 u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
                 n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
