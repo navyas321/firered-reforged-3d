@@ -188,6 +188,8 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
 #[derive(Debug, PartialEq)]
 enum Line {
     Walk(Cell, u32),
+    /// A walk the recipe means to end against something (`bump up 8`: up to eight steps, as far as the way goes).
+    Bump(Cell, u32),
     Face(Cell),
     A,
     Talk,
@@ -871,6 +873,9 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
     assert!(matches!(talked, End::Ran(_)), "{talked:?}");
     // The man stands in the way: a walk into him is told.
     let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
+    // Meant as far as the way goes, the same walk ends there and the script goes on.
+    let bumped = walk(&spec, &bot_lines(&format!("bump {toward} 2\nwait 1\n")).unwrap(), &on);
+    assert!(matches!(bumped, End::Ran(_)), "{bumped:?}");
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
 }
@@ -892,6 +897,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             None | Some("capture" | "log" | "camera") => continue,
             Some("end") => break,
             Some("walk") => Line::Walk(way(words.get(1))?, count(words.get(2))?),
+            Some("bump") => Line::Bump(way(words.get(1))?, count(words.get(2))?),
             Some("face") => Line::Face(way(words.get(1))?),
             Some("a") => Line::A,
             Some("talk") => Line::Talk,
@@ -1001,7 +1007,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     settled(&mut app);
     for (number, line) in lines.iter().enumerate() {
         match *line {
-            Line::Walk(way, steps) => {
+            Line::Walk(way, steps) | Line::Bump(way, steps) => {
                 for _ in 0..steps {
                     let from = place(&app);
                     // (the QA bot's own patience, story_bot.rs: a boulder pushed stands him still while it rolls)
@@ -1018,6 +1024,9 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         break;
                     }
                     if !moved {
+                        if matches!(line, Line::Bump(..)) {
+                            break;
+                        }
                         let at = place(&app);
                         return End::Failed(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
                     }
