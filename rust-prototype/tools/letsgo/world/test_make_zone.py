@@ -3658,3 +3658,31 @@ def test_a_thing_hung_behind_a_tall_shelf_goes_to_the_nearest_free_column_of_the
     assert make_zone.hung_place(tall, cells, 2, 2, 0.43, taken={3}) == (0, 0.43), "not where another hangs"
     assert make_zone.hung_place(box(0.91, 2), cells, 2, 2, 0.43) == (2, 0.91), "where FireRed has it when the wall above is free"
     assert make_zone.hung_place(sum((box(3.0, c) for c in range(5)), []), cells, 2, 2, 0.43) == (2, 0.43), "nowhere free: it stays"
+
+
+def rock_drawn(tmp_path, across, rise):
+    """A rock of four faces that meet in one top, `across` units wide and `rise` high, of FieldRockShader, made into a zone: its pictures."""
+    maps = [('GroundTex01', 'soil'), ('Rock_tex', 'stone')]
+    tmp_path.mkdir()
+    a, b = 100.0, 100.0 + across
+    top = ((a + b) / 2, rise, (a + b) / 2)
+    foot = [(a, 0.0, a), (b, 0.0, a), (b, 0.0, b), (a, 0.0, b)]
+    data = b''.join(struct.pack('<3f3f2f4B', *p, 0.0, 1.0, 0.0, 0.25, 0.75, 255, 255, 255, 255) for p in foot + [top])
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
+    source = dict(name='m', shader='FieldRockShader', maps=[(slot, k) for k, (slot, _) in enumerate(maps)], switches={}, values={}, colors={})
+    faces = [v for k in range(4) for v in (k, 4, (k + 1) % 4)]
+    model = dict(textures=[n for _, n in maps], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=faces)], attrs=attrs, data=data)])
+    settings = [dict(name='m', shader='FieldRockShader', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
+    pictures = make_zone.Pictures(str(tmp_path / 'world'), folder(tmp_path / 'tex', soil=(200, 150, 70, 255), stone=(180, 170, 120, 255)))
+    j, _ = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 40, 40)})[0])
+    return [first_picture(j, j['materials'][p['material']]) for p in j['meshes'][0]['primitives']]
+
+
+def test_a_loose_rock_is_stone_all_over_and_a_broad_rock_floor_keeps_its_ground(tmp_path):
+    """Route 4's boulders were flat orange: every face that looks up wore the ground's soil, and a small rock is nearly all such faces. Let's Go's
+    loose rocks are their own stone."""
+    assert rock_drawn(tmp_path / 'boulder', 100.0, 35.0) == ['stone']
+    assert rock_drawn(tmp_path / 'floor', 3000.0, 35.0) == ['soil']
+    assert rock_drawn(tmp_path / 'patch', 100.0, 5.0) == ['soil'], 'a small flat piece is ground, no rock'
