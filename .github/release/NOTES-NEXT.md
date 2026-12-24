@@ -33,11 +33,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps and story**
 
 - Icefall Cave has its rock walls on every side.
-- Rooms Let's Go never had, such as One Island's Pokémon Center and Celadon City's Prize Room, have their walls.
+- Rooms Let's Go never had, such as One Island's Pokémon Center, have their walls.
 - The S.S. ANNE's harbor has the sky behind it by day.
-- Places the story keeps shut can no longer be walked around: the roads where SNORLAX sleeps, the tree before Vermilion City's Gym, Cerulean City's river and Victory Road's barrier.
+- Places the story keeps shut can no longer be walked around: the roads where SNORLAX sleeps, the tree before Vermilion City's Gym and Victory Road's barrier.
 - GIOVANNI at SILPH CO., the master of Saffron City's Dojo and the thief behind Cerulean City's robbed house stand where FireRed has them.
-- The light in Viridian Forest falls in soft streaks.
+- The light in Viridian Forest no longer washes the picture out in white.
 
 **Pokémon Centers and battles**
 
