@@ -612,8 +612,9 @@ def leave_out(move, models, names):
 
 
 def bare_models(models, out_dir, held, materials):
-    """The names of `models` whose material names a picture while the made .glb holds none: drawn like that the piece is a flat
-    sheet of one colour, so it is left undrawn until its pictures are read. A lookup table of its shading is no picture."""
+    """The names of `models` with a material that lays several pictures (FxMulti01) while the made .glb holds none: the pictures
+    are its shape and cover, so drawn like that it is a flat sheet of one colour, and it is left undrawn until they are read. A
+    lookup table of its shading is no picture. (A plain body, FxDefault01, has had its picture read: its colour is the one it names.)"""
     import struct
     bare = []
     for name, file in models.items():
@@ -624,7 +625,7 @@ def bare_models(models, out_dir, held, materials):
             if json.loads(f.read(size)).get('images'):
                 continue
         source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
-        if any('Table' not in slot for m in materials(source) for slot, *_ in m.get('maps', ())):
+        if any('Table' not in slot for m in materials(source) if m.get('shader') == 'FxMulti01' for slot, *_ in m.get('maps', ())):
             bare.append(name)
     return bare
 
