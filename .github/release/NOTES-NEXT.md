@@ -50,6 +50,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Celadon Gym has no brown box among its hedges.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
 - The waterfalls on the Sevii Islands are drawn as water, not grass.
+- Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.
 - The Trainer Tower's lobby is made on every install.
 - A person the story swaps in no longer shows another person's name above their words.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
