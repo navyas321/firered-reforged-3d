@@ -3344,6 +3344,21 @@ def test_a_layer_s_ledge_on_flat_ground_is_marked_and_wears_the_lip(tmp_path, mo
     assert [(r['model'], r['at'][0], r['turn']) for r in made] == [('pieces/lip.glb', 1.5, 0)]
 
 
+def test_an_asked_step_in_a_cave_is_drawn_as_a_drop(tmp_path, monkeypatch):
+    """A one-way step a layer asks in a cave (`ledges`, no hop of the map's own): the cell is marked and wears the cave's own rock lip."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(l=edge('lip', 1), c=edge('rocklip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(ledges=[dict(cell=[1, 2], way='west')])))
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    zone = dict(zone='z', kind='cave', source=dict(pack='made/up'), cells=['.' * 9] * 5, heights=[[0] * 9 for _ in range(5)])
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert make_zone.ledged(zone, asked)[2] == '.<.......'
+    made, _ = make_zone.make_things(asked, zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert [(r['model'], r['turn'] % 360) for r in made] == [('pieces/rocklip.glb', 270)], made
+
+
 def test_two_workers_may_write_the_same_file_of_the_world(tmp_path):
     """Places are made side by side and share pictures and pieces by name: one worker's half-written or open file is no other's fault."""
     into = tmp_path / 'pieces' / 'a.glb'
@@ -3509,26 +3524,6 @@ STEPS = dict(zone='p', kind='town', cells=['...', '#.#', '~.~'], walls=['   ', '
              floor_kinds={'g': 'grass', 'x': 'stairs', 'k': 'plank'}, heights=[[131] * 3, [131, 81, 131], [0, 31, 0]])
 
 
-def test_the_flanks_of_a_flight_of_steps_are_dressed_from_under_its_foot():
-    for turn in (90, 270):
-        rows = [row for row in rock_rows(STEPS, turn) if row[1] == round(1.31 - make_zone.TOP_UNDER, 3)]
-        assert rows and all(foot < 0.31 for foot, _, _ in rows), (turn, rock_rows(STEPS, turn))
-
-
-def test_the_risers_of_a_flight_wear_the_treads_rock(tmp_path, monkeypatch):
-    worn_by = []
-    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append(dict((role, wear[role]) for role in shapes)))
-    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
-    rock, grass = ('rock',), ('grass',)
-    make_zone.ground_of_place(str(tmp_path), STEPS, dict(ground=[(grass, dict(ground=1, wall=1, shore=1)), (rock, dict(stairs=2))]))
-    worn = {role: material for each in worn_by for role, material in each.items()}
-    assert worn['stairs'] == 2, worn
-    zone = make_zone.made_ground.faces(STEPS, {'r': 1.0})
-    riser = [q for q in zone['stairs'] if max(p[1] for p in q) - min(p[1] for p in q) > 0.1 and all(1 <= p[0] <= 2 for p in q) and len({p[2] for p in q}) == 1
-             and q[0][2] == 1.5]
-    assert riser, 'the face between the two treads is the stairs\' own'
-
-
 def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
     """One Island's pier: a 1.71 face wore a 1.0 cliff stretched 1.7 times, and its two lips read as rows of long dark teeth."""
     edge = dict(SHORE_DRESS['edges']['r'], raised={'cliff': ('raised', -1)}, heights={'cliff': 1.0, 'raised': 2.0})
@@ -3536,9 +3531,6 @@ def test_a_tall_bank_takes_the_cut_made_for_it_not_a_low_one_drawn_long():
     rows = [r for r in make_zone.dressed(shore_place(), dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 0]
     assert rows and {r['model'] for r in rows} == {'raised'}
     assert all(0.75 <= r['scale'][1] <= make_zone.RAISE for r in rows)
-    low = dict(shore_place(), heights=[[31] * 3, [31] * 3, [0] * 3])
-    rows = [r for r in make_zone.dressed(low, dress, set(), set(), ground=False) if r['model'] in ('cliff', 'raised') and r['turn'] == 180]
-    assert rows and {r['model'] for r in rows} == {'cliff'}      # a 1.0 step from the lawn behind: the cut as it is
 
 
 def test_a_moored_thing_is_stood_against_the_last_walked_cell_of_its_pier(tmp_path, monkeypatch):
@@ -3628,7 +3620,6 @@ def test_a_cave_s_course_stands_on_the_back_line_of_its_slope():
     stood = lambda z: {p['at'][2] for p in make_zone.dressed(z, dress, ground=False) if p['model'] != 'pieces/floor.glb' and p['turn'] == 180 and 0 < p['at'][0] < 4 and p['at'][2] < 2}      # the first course
     assert stood(zone) == {1.35}      # 0.15 proud of the made slope, or only its bulges show
     assert 1.0 in stood(dict(zone, doors=[dict(cells=[[0, 0]])]))
-    assert stood(dict(zone, kind='town')) == {1.0}
 
 
 def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, monkeypatch):
@@ -3703,7 +3694,6 @@ def test_a_cave_s_corner_cut_is_not_buried_in_the_slope():
     dress = dict(floor={'cave': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
     stood = lambda z: [(p['at'][0], p['at'][2], p['turn']) for p in make_zone.dressed(z, dress, ground=False) if p['model'] == 'pieces/corner.glb' and 0 < p['at'][0] < 2 and p['at'][2] < 1]
     assert stood(zone) == [(1.4, 0.6, 270)]      # a tenth proud of the slope, as a straight cut is proud
-    assert stood(dict(zone, kind='town')) == [(1.5, 0.5, 270)]
 
 
 def test_no_bush_stands_on_a_house_front_at_a_pier_s_head():

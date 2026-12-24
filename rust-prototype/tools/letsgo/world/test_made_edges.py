@@ -32,7 +32,7 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
         data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
         return dict(polys=[dict(material=material, faces=list(range(len(corners))))], attrs=attrs, data=data)
 
-    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 1, 5))]      # six cells of straight cliff
+    face = [p for i in range(12) for x in (i / 2,) for p in ((x, 0, 5), (x + 0.5, 0, 5), (x, 0.5, 5))]      # six cells of straight half course
     meshes = [shape(0, [(1, 0, 8), (2, 0, 8), (1, 0, 9)]), shape(1, [(9, 0, 9), (9.4, 0, 9), (9, 2, 9)]), shape(2, [(9, 2, 9), (9.4, 2, 9), (9, 3, 9)]),
               shape(3, face)]
     model = dict(textures=['leaf'], materials=materials, bones=[part()], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(4)])
@@ -47,11 +47,11 @@ def test_an_added_route_s_rock_wears_let_s_go_s_cliff_along_its_run_with_ground_
     pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
     worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
     cliffs = [(p['at'], p['turn'], p['scale']) for p in pieces if 'cliff01_com_grass01_com' in worn_by[p['model']]]
-    assert ([2.0, -0.2, 1], 0, [1.0, 1.195, 1]) in cliffs      # one length under the four rock cells, facing the floor: its flat foot sunk under
-    # the floor and the water (it lay over the sea as saw teeth), its top a hair under the ground's (its own flat soil there fought the grass)
+    assert ([2.0, 0.0, 0.9], 0, [1, 1, 1]) in cliffs      # one half course along the four rock cells, facing the floor, never stretched,
+    # its top line a tenth back into the rock: proud of the made slope behind it
     lid = [corners for p in pieces if p['at'] == [0, 0, 0] for _, corners in make_zone.made_triangles((tmp_path / p['model']).read_bytes())
-           if all(abs(c[1] - 1.0) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
-    assert lid and {(min(c[0] for c in t), max(c[0] for c in t)) for t in lid} == {(0, 1), (1, 2), (2, 3), (3, 4)}
+           if all(abs(c[1] - 0.5) < 1e-4 for c in corners)]      # the made ground's top of the rock (made_ground.py)
+    assert lid and (min(c[0] for t in lid for c in t), max(c[0] for t in lid for c in t)) == (0, 3.75)      # its end beside the tree leans too
     trees = [p for p in pieces if 'tree004_sha' in worn_by[p['model']]]
     assert len(trees) == 6      # the one wall cell of the first row that is a tree, and the last row's five: none on rock
 
