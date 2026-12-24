@@ -290,3 +290,14 @@ def test_a_raised_cut_is_the_whole_course_with_its_lip_and_foot_at_their_own_siz
     assert made_edges.raised(shape(lower, upper), placed, 1.0, 0.4, 2.0, 0.0) is None      # one course: nothing to leave out
     short = [(x * 0.5, y, z) for x, y, z in lower]
     assert made_edges.raised(shape(short, [(1, 1.5, 0), (0, 1.5, 0), (1, 1.98, 0)]), placed, 1.0, 0.98, 2.0, 0.0) is None
+
+
+def test_the_half_of_a_side_no_neighbour_lies_beside_is_carried_on():
+    """Three Island (3,32) and Two Island (13,6): sky past the edge. The neighbour covered half the side, so the whole side counted as closed."""
+    import skirt
+    zone = dict(zone='z', kind='town', width=4, height=4, cells=['....'] * 4, joins=[dict(to='n', side='west', offset=[-9, 0])])
+    zones = dict(n=dict(width=9, height=2))
+    cells, _ = skirt.skirt(zone, skirt.open_sides(zone, set(), zones), zones=zones)
+    past = {(x, z) for x, z, _ in cells if x < 0}
+    assert {(-1, 2), (-1, 3)} <= past and not {(-1, 0), (-1, 1)} & past
+    assert 'west' not in skirt.open_sides(dict(zone, joins=[dict(to='n', side='west', offset=[-9, 0])]), set(), dict(n=dict(width=9, height=4)))

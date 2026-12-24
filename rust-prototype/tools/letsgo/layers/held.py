@@ -34,13 +34,20 @@ LIFTS = {"rocket_hideout_elevator": "liftkey", "silph_co_elevator": None, "celad
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
 
-def round_ways(place, maps):
-    """The doors of `place` that FireRed joins through a gate house, outside the place (walked inside the house from one to the other: a house of
-    two corridors joins each corridor's own): {warp: {the others}}."""
+def stands(npc, held):
+    """Where this one stands in the way: where the place's OnTransition posts him (`posted`, walks.posted) while his need is not held."""
+    return tuple(npc.get("posted", npc["at"]) if needs(npc) not in held else npc["at"])
+
+
+def round_ways(place, maps, held=None):
+    """The doors of `place` that FireRed joins through a house or gate house, outside the place (walked inside from one door to the other: a house
+    of two corridors joins each corridor's own): {warp: {the others}}. A door whose step is shut by one not yet moved (`held`) leads nowhere."""
+    posts = set() if held is None else {stands(n, held) for n in place.get("npcs", []) if needs(n) and needs(n) not in held}
     houses = {}
     for w in place.get("warps", []):
-        if "_gate" in w["map"] and w["map"] in maps and w.get("to") is not None:
-            houses.setdefault(w["map"], []).append(("warp:%d,%d" % tuple(w["at"]), tuple(w["to"])))
+        x, y = w["at"]
+        if w["map"] != place.get("id") and w["map"] in maps and w.get("to") is not None and not posts & {(x, y), (x, y + 1)}:
+            houses.setdefault(w["map"], []).append(("warp:%d,%d" % (x, y), tuple(w["to"])))
     out = {}
     for name, doors in houses.items():
         house = maps[name]
@@ -114,7 +121,7 @@ def fr_world(maps, gates, held):
             walked = walked | gates.get(name, set())
         else:
             walked = walked - gates.get(name, set())
-        shut = {tuple(n["at"]) for n in place.get("npcs", []) if needs(n) and needs(n) not in held}
+        shut = {stands(n, held) for n in place.get("npcs", []) if needs(n) and needs(n) not in held}
         line = {tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) and line_needs(t.get("script")) not in held}
         # who stands beside a line closes the way's last cell (checks.closers: Pewter's guide)
         shut |= line | {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in line)}
@@ -540,7 +547,8 @@ def leaks(maps, zones, layers, gates, cases=None):
             for ident in [i for i, (at, _) in targets.items() if i in own_lines or i.startswith("trigger:") and at not in opened[0]]:
                 del targets[ident]
                 reaching.pop(ident, None)
-            never, rounds = set(), round_ways(place, maps)
+            never, rounds = set(), round_ways(place, maps, have)
+            fr_ground = {}  # FireRed's ground walked both ways from each way, no ledge hopped
 
             def got(far, cells):
                 if isinstance(cells, frozenset):
@@ -559,6 +567,9 @@ def leaks(maps, zones, layers, gates, cases=None):
                 for cell in ours:
                     far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
+                seeds = [(name, c) for cell in [*theirs, *(c for b in sorted(through) for c in ways[b][0])]
+                         for c in (cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)) if c in walked]
+                fr_ground[a] = set(reach({name: (walked, {})}, fr_own, seeds).get(name, {}))
                 whole = {}
                 for cell in theirs:
                     whole.update(reach({name: opened}, fr_own, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
@@ -578,7 +589,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 rows = zones[zone]["cells"]
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
-                    "round": rounds, "ledges": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in "<>^v"}, "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]) | {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == zone and zones[zone].get("kind") in ("town", "route")},
+                    "round": rounds, "fr_ground": fr_ground, "ledges": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c in "<>^v"}, "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]) | {tuple(d["arrive"]) for z in zones.values() for d in z.get("doors", []) if d["to"] == zone and zones[zone].get("kind") in ("town", "route")},
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down

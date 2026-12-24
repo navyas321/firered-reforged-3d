@@ -512,6 +512,31 @@ def test_a_grass_card_takes_its_shape_from_its_second_picture_read_by_the_second
     assert material['name'] == 'edge|grass__leaves__cards'
 
 
+def test_a_soft_soil_card_is_its_own_soil_all_over_and_fades_out_at_its_rim(tmp_path):
+    """Routes 2, 4 and 10: straight-edged pale cobble patches in the dirt road. The card's inside was drawn with its soil picture and its rim
+    with that picture's mean colour, so the inside's triangles showed as a shape. It is one soil all over, as see-through at each corner as
+    the mask says."""
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, 0.25, 0.75, u, v) for x, z, u, v in ((100, 100, 0.1, 0.8), (200, 100, 0.3, 0.2), (100, 200, 0.3, 0.2)))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    maps = [('TextureMap01', 0), ('green_hikari', 1)]
+    values = {'BlendMode': 5}
+    model = dict(textures=['soil', 'mask'], materials=[dict(name='rockmask', shader='FieldGrassShader02', maps=maps, switches={}, values=values, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='rockmask', shader='FieldGrassShader02', switches={}, values=values, colors={}, render={},
+                     maps=[dict(slot='TextureMap01', picture='soil', sampler={}), dict(slot='green_hikari', picture='mask', sampler={})])]
+    tex = folder(tmp_path / 'tex', soil=(150, 130, 90, 255), mask=(255, 255, 255, 0))
+    shape = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    shape.paste((255, 255, 255, 255), (0, 4, 8, 8))      # solid where v is under a half (V from the picture's bottom)
+    shape.save(os.path.join(tex, 'mask.png'))
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    primitive, = j['meshes'][0]['primitives']
+    material = j['materials'][primitive['material']]
+    assert j['images'][j['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name'] == 'soil'
+    assert material['alphaMode'] == 'BLEND'
+    assert [round(c[3], 2) for c in rows(primitive['attributes']['COLOR_0'])] == [0.0, 1.0, 1.0]
+    assert rows(primitive['attributes']['TEXCOORD_0'])[0] == pytest.approx((0.25, 0.75))
+
+
 def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_it(tmp_path):
     """Let's Go's window shader: the picture is a grey streak on black, the glass's colour is Color02. Drawn as the picture it was black."""
     colours = {'Color01': (0.63, 0.79, 1.0), 'Color02': (0.4, 0.8, 1.0)}
@@ -531,6 +556,30 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
     assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
+
+
+def test_a_shut_cell_in_a_garden_room_is_a_hedge_not_a_block_of_the_building_s_wall(tmp_path):
+    """Celadon Gym: a plain brown box stood in the hedge maze, the building's outer wall on the one cell FireRed shuts there."""
+    def glb(name, faces):
+        j = dict(materials=[dict(name=m) for m in faces], accessors=[dict(count=c) for c in faces.values()],
+                 meshes=[dict(primitives=[dict(material=i, indices=i) for i in range(len(faces))])])
+        data = json.dumps(j).encode()
+        (tmp_path / 'models').mkdir(exist_ok=True)
+        (tmp_path / 'models' / (name + '.glb')).write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(data)) + struct.pack('<I4s', len(data), b'JSON') + data)
+    glb('gym', {'tree06_01': 900, 'wall01|wall01': 300})
+    glb('office', {'floor01': 900, 'tree05': 200, 'wall01': 300})
+
+    class Pieces:
+        world, made = str(tmp_path), {('dress', 'town'): (dict(edges=dict(b=dict(model='pieces/hedge.glb', length=1))), set())}
+
+        def worn_rule(self, kind, zone, material):
+            return 'pieces/roomwall.glb', set()
+
+    rows = [dict(cell=[1, 1], what='wall')]
+    stood = lambda name: [r['model'] for r in make_zone.made_blocked(rows, dict(zone=name, kind='room', source=dict(room=name), cells=['...'] * 3),
+                                                                      Pieces(), lambda *a: None)[0]]
+    assert stood('gym') == ['pieces/hedge.glb']
+    assert stood('office') == ['pieces/roomwall.glb']
 
 
 def test_a_market_stall_s_goods_are_each_let_s_go_s_own_crate_pot_flower_tub_or_pole():
@@ -1301,12 +1350,26 @@ def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append)
     pieces = json.loads((tmp_path / 'models' / 'z.json').read_text())['pieces']
     by = {tuple(box_of(tmp_path / p['model'])[1]): p for p in pieces if not p.get('dress')}
-    switch, hole = by[('switch_rim', 'switch_plate')], by[('hole_rim', 'hole_dark')]
+    switch, hole = by[('switch_rim', 'switch_plate')], by[('hole_soft',)]
     assert switch['at'] == [1.5, 0.0, 1.5] and hole['at'] == [2.5, 0.0, 1.5], said
     for piece in (switch, hole):      # flat on the floor, inside its own cell
         box, _ = box_of(tmp_path / piece['model'])
         assert box[3] <= 0.08 and -0.5 <= box[0] and box[1] <= 0.5 and not [line for line in said if 'nothing made' in line]
 
+
+
+def test_a_floor_hole_is_a_soft_dark_opening_with_no_frame():
+    """Seafoam 1F: two flat squares read as a black box in a brown frame where Let's Go's hole is soft and dark."""
+    import made_gates
+    model, settings, folder = made_gates.own('floor_hole', 1)
+    assert [m['name'] for m in model['materials']] == ['hole_soft'] and settings[0]['switches'].get('DiscardEnable')
+    picture = Image.open(os.path.join(folder, 'hole_soft.png')).convert('RGBA')
+    wide = picture.width
+    at = lambda x, y: picture.getpixel((int(x * (wide - 1)), int(y * (wide - 1))))
+    assert [at(x, y)[3] for x in (0, 1) for y in (0, 1)] == [0] * 4 and at(0.04, 0.5)[3] == 0      # round: nothing at the corners or the sides' edge
+    assert max(at(0.5, 0.5)[:3]) <= 20 and at(0.5, 0.5)[3] == 255
+    ring = [max(at(0.5 + d, 0.5)[:3]) for d in (0.0, 0.26, 0.34, 0.39)]
+    assert ring == sorted(ring) and 30 <= ring[-1] <= 90, ring      # the dark goes over into the floor in steps, no bright rim
 
 
 def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_path, monkeypatch):

@@ -392,3 +392,19 @@ def test_a_house_s_way_out_takes_no_wall():
     cases = []
     held.leaks(maps, zones, layers, {}, cases)
     assert (3, 1) in cases[0]["steps"]
+
+
+def test_a_house_with_a_door_on_each_side_joins_the_two_sides():
+    maps = {"a": place("a", ["..#..", "..#.."], warps=[{"at": [1, 0], "map": "h", "to": [0, 0]}, {"at": [3, 0], "map": "h", "to": [2, 0]}]),
+            "h": place("h", ["..."])}
+    assert held.round_ways(maps["a"], maps, set()) == {"warp:1,0": {"warp:3,0"}, "warp:3,0": {"warp:1,0"}}
+
+
+def test_who_holds_a_door_stands_on_its_step_until_his_flag():
+    police = dict(thing(1, 0, 1), script="CeruleanCity_EventScript_Policeman", posted=[1, 1])
+    maps = {"a": place("a", ["..#..", "..#.."], npcs=[police], warps=[{"at": [1, 0], "map": "h", "to": [0, 0]}, {"at": [3, 0], "map": "h", "to": [2, 0]}]),
+            "h": place("h", ["..."])}
+    assert held.round_ways(maps["a"], maps, set()) == {}
+    assert held.round_ways(maps["a"], maps, {"ticket"})
+    assert (1, 1) not in held.fr_world(maps, {}, set())[0]["a"][0] and (0, 1) in held.fr_world(maps, {}, set())[0]["a"][0]
+    assert (1, 1) in held.fr_world(maps, {}, {"ticket"})[0]["a"][0]

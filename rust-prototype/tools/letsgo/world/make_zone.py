@@ -60,7 +60,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 0      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 5      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 9      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -767,8 +767,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 ground = shader.startswith('FieldGroundShader')
                 first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
-                if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
-                    first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
+                if shape and not shape[1]:
+                    first = shape[0]      # (a soft card is its own soil all over: its mask is its corners' alpha, below)
                 joint = leaf_bone(cols, tri) if jointed else None
                 # BUG-69834ce4: paving's stones lie on the flat where the third coordinates lay their mask; the ground is the layer over them
                 paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
@@ -798,7 +798,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     if turns and kind == 3:      # the second set stays the file's: the game's shader turns it where it reads it
                         values = [(u, 1.0 - w) for u, w in values]
                     attributes[name] = acc(values, width, target=34962)
-            if colours:
+            soft = card(index)[1] if 4 in cols and card(index) else None
+            if soft:      # one soil all over, as see-through at each corner as the mask says: a second picture for the rim showed the inside's shape
+                attributes['COLOR_0'] = acc([(*(colours[v][:3] if colours else (1.0, 1.0, 1.0)), (colours[v][3] if colours else 1.0) * soft(*cols[4][v][:2]) / 255.0)
+                                             for v in order], 4, target=34962)
+            elif colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
             if card(index) and first == card(index)[0]:
@@ -2484,6 +2488,10 @@ def ground_wear(romfs, world, work, entry, table):
             donor, material, repeat = worn_of(world, model, settings, texdir, found)
             out.append((donor, {role: (material, None, repeat) for role in ('wall', 'lid', 'shore', 'stairs')}))
         let_go(source)
+    steps, settings, folder_ = made_ice.step_edge()
+    out.append(((steps, settings, Pictures(world, folder_)), {'nose': (0, None, 1.0)}))
+    water, settings, folder_ = made_ice.falls()
+    out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
     return out + kind_ground(romfs, world, work, entry, table)
 
 
@@ -2521,7 +2529,7 @@ def ground_of_place(world, zone, dress, under=()):
     plain = chosen.get('ground')
     by_donor = {}
     for role in shapes:
-        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore', 'frost') else None)      # a kind with no row of its own wears the floor
+        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore', 'frost', 'nose', 'waterfall') else None)      # a kind with no row of its own wears the floor
         if found:
             by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
     for donor, wear in by_donor.values():
@@ -2799,9 +2807,22 @@ SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 
 
 def wall_material(world, name):
     """The name of the wall material (`wall...`) with the most faces in the zone `name`'s written model, else None."""
+    faces = material_faces(world, name)
+    faces = {m: n for m, n in faces.items() if m.startswith('wall')}
+    return max(sorted(faces), key=faces.get) if faces else None
+
+
+def garden(world, name):
+    """Whether the zone `name`'s room is walled by growing things: its model's commonest material is a tree's (Celadon Gym's hedges)."""
+    faces = material_faces(world, name)
+    return bool(faces) and max(sorted(faces), key=faces.get).startswith('tree')
+
+
+def material_faces(world, name):
+    """{material: how much of the zone `name`'s written model wears it}; {} where it has none."""
     path = os.path.join(world, 'models', name + '.glb')
     if not os.path.isfile(path):
-        return None
+        return {}
     with open(path, 'rb') as f:
         data = f.read()
     j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
@@ -2809,9 +2830,9 @@ def wall_material(world, name):
     for mesh in j.get('meshes', []):
         for prim in mesh['primitives']:
             worn_ = j['materials'][prim['material']]['name'].split('|')[0] if 'material' in prim else ''
-            if worn_.startswith('wall'):
+            if worn_:
                 faces[worn_] = faces.get(worn_, 0) + j['accessors'][prim.get('indices', 0)]['count']
-    return max(sorted(faces), key=faces.get) if faces else None
+    return faces
 
 
 HOPS = {0x3B: ((0, 1), 0), 0x38: ((1, 0), 90), 0x3A: ((0, -1), 180), 0x39: ((-1, 0), 270)}      # MB_JUMP_*: (the way hopped, a piece's turn)
@@ -2874,7 +2895,8 @@ def made_blocked(rows, zone, pieces, log, hops=None):
                 files.update([uri, *used])
                 continue
         letter = SHUT_EDGES.get(what)
-        if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
+        hedged = what == 'wall' and not outdoor and zone.get('source', {}).get('room') and garden(pieces.world, zone['zone'])
+        if letter and (outdoor or what == 'fence' or hedged) and dress('town').get('edges', {}).get(letter, {}).get('model'):
             lines.setdefault(letter, []).append((x, z))
             continue
         made = None if letter or what in ('tree', 'wall') else pieces.piece(what)

@@ -64,9 +64,9 @@ def open_sides(zone, covered, zones=None):
     joined = beside(zone, zones)
     out = []
     for side in SIDES:
-        count = len(edge_cells(zone, side))
-        past = [outside(zone, side, i, d) for i in range(count) for d in range(1, NEAR + 1)]
-        if len(joined.get(side, ())) * 2 < count and sum(c in covered for c in past) * 2 < len(past):
+        lone = [i for i in range(len(edge_cells(zone, side))) if i not in joined.get(side, ())]      # no neighbour lies beside these
+        past = [outside(zone, side, i, d) for i in lone for d in range(1, NEAR + 1)]
+        if past and sum(c in covered for c in past) * 2 < len(past):
             out.append(side)
     return out
 

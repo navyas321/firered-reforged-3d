@@ -184,6 +184,19 @@ def stops(field, label):
     return None
 
 
+def posted(field, label):
+    """Who a map's on-load script stands elsewhere while a flag is not set: {local id: (x, z)}."""
+    if label not in field["labels"]:
+        return {}
+    data, names, flag, out = bytes(field["bytes"]), [h.replace("ScrCmd_", "") for h in field["handlers"]], None, {}
+    for name, arg in _block(data, names, field["labels"][label]):
+        if name == "checkflag":
+            flag = arg(0)
+        elif name == "call_if" and flag and arg(0, 1) == 0:
+            out.update({a(0): (a(2), a(4)) for inner, a in _block(data, names, arg(1, 4)) if inner == "setobjectxyperm"})
+    return out
+
+
 def opened(field, label, walked, doors=()):
     """What a map's on-load script shuts and opens: {cell: what is true when it is open}: a flag ({"flag", "set"}), a variable
     ({"var", "op", "value"}) or trainers beaten ({"trainers"}: a count the script makes of them). `walked`: the template's walked cells.

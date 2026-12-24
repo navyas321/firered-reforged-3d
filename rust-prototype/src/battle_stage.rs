@@ -171,6 +171,8 @@ pub(super) struct StageState {
     /// The clips as this battle can play them and which of them it may (`battle_waiting::fitted`), made with the arc's table.
     wait_clips: Vec<battle_waiting::Clip>,
     wait_ok: Vec<bool>,
+    /// The faces of the arena this battle stands in, which its waiting clips must see past; none on the world's floor or the far set.
+    wait_walls: Vec<[[f32; 3]; 3]>,
     started: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
@@ -939,6 +941,7 @@ pub(super) fn update(
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
+        state.wait_walls = arena.as_ref().filter(|_| state.world.is_none()).and_then(|name| stages.files.get(name)).map_or_else(Vec::new, |file| firered_native_prototype::world_zone::model_faces(&super::models::asset_root().join(file)));
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
         } else if let (None, Some(name)) = (state.world, arena) {
@@ -947,6 +950,8 @@ pub(super) fn update(
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
             }
         }
+        // (another arena, other walls: the clips are fitted again even where the same battlers stand)
+        state.arc.key.clear();
         state.spawned = true;
         state.started = time.elapsed_secs();
         state.shake_seen = director.player.shake_serial;
@@ -1969,7 +1974,7 @@ pub(super) fn camera(
         battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
             .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
-        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe);
+        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe, &state.wait_walls);
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).

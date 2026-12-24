@@ -146,15 +146,6 @@
       "in_readme": false
     },
     {
-      "id": "route20-far-sea-layers",
-      "area": "Maps",
-      "sees": "On Route 20 the far sea lies in layers and grey wedges with straight edges, some of them see-through.",
-      "since": "1.3.1",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "far-sea-flat-sheet",
       "area": "Maps",
       "sees": "Past some maps' edges the sea is a flat sheet or ends in a hard straight line, as on Route 14 and past Vermilion City's harbor.",
@@ -234,15 +225,6 @@
       "in_readme": false
     },
     {
-      "id": "pond-bank-smear",
-      "area": "Pallet Town",
-      "sees": "The pond's bank wall is two flat tones, with a flat bright green slab at its foot.",
-      "since": "1.3.0",
-      "kind": "fault",
-      "in_readme": false,
-      "mended": true
-    },
-    {
       "id": "map-crossing-pause",
       "area": "Game",
       "sees": "A short pause can show as you cross between maps, most of all when a town with many buildings comes into view.",
@@ -258,14 +240,6 @@
       "kind": "fault",
       "in_readme": false,
       "mended": true
-    },
-    {
-      "id": "triggers-missed-when-slow",
-      "area": "Game",
-      "sees": "When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.",
-      "since": "1.3.2",
-      "kind": "fault",
-      "in_readme": false
     },
     {
       "id": "audio-not-firered",

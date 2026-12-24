@@ -165,3 +165,24 @@ def test_the_sides_are_the_walls_the_ground_draws():
     listed = [(s['low'], s['high']) for s in made_ground.sides(zone, {'r': 1.0})]
     drawn = [(round(min(p[1] for p in q), 4), round(max(p[1] for p in q), 4)) for role, q in walls(made_ground.faces(zone, {'r': 1.0}))]
     assert sorted(listed) == sorted(drawn)
+
+
+def test_a_flight_of_stairs_is_drawn_with_the_edge_of_each_step():
+    """One Island's pier: two treads of one rock under flat light read as a plain tan box where FireRed draws a flight."""
+    zone = dict(kind='town', cells=['...'] * 3, walls=['   '] * 3, floor=['ggg', 'gxg', 'ggg'], floor_kinds={'g': 'grass', 'x': 'stairs'},
+                heights=[[131] * 3, [131, 81, 131], [31] * 3])
+    noses = made_ground.faces(zone, {'r': 1.0})['nose']
+    assert len(noses) == 4
+    at = sorted((round(max(p[2] for p in q), 3), q[0][1]) for q in noses)
+    assert [z for z, _ in at] == [1.25, 1.5, 1.75, 2.0]
+    assert at[0][1] == at[1][1] > at[2][1] == at[3][1]      # on the two treads, the north one higher
+    assert all(max(p[2] for p in q) - min(p[2] for p in q) < 0.08 for q in noses)
+    assert 'nose' not in made_ground.faces(dict(zone, floor=['ggg'] * 3), {'r': 1.0})
+
+
+def test_a_waterfall_is_drawn_as_water_on_its_top_and_down_its_drop():
+    zone = dict(kind='route', cells=['~', '.', '~'], walls=[' '] * 3, floor=['g', 'a', 'g'], floor_kinds={'g': 'grass', 'a': 'waterfall'},
+                heights=[[31], [31], [0]])
+    faces = made_ground.faces(zone, {'r': 1.0})
+    assert 'waterfall' in faces and 'ground' not in faces and 'grass' not in faces
+    assert any(max(p[1] for p in q) - min(p[1] for p in q) > 0.3 for q in faces['waterfall']), 'the drop into the lower pool'
