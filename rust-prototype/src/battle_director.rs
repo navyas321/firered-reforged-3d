@@ -3240,7 +3240,7 @@ pub(super) fn film_beats() -> Vec<Beat> {
         from(swipe, hit),
         Beat::Act(Act::Hit { side: 1 }),
         from(hit, leap),
-        Beat::Act(Act::Attack { side: leaper, class: AttackClass::Physical, at_self: false, move_id: leapt }),
+        Beat::MoveLook { side: leaper, target: 0, move_id: leapt, class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
         // (the film ends the battle; this only keeps the queue from running out)
         Beat::Wait(600.),
     ]
