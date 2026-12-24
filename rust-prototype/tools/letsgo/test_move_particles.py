@@ -859,3 +859,14 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
     half = {'mesh': {}, 'turn3': [[0, 0], [0, 0], [3.1416, 3.1416]]}
     assert lg_particles.own_turn(dict(half), block(floats=[(0x798, 3.1416)])) == half
 
+
+
+
+
+def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
+    assert of(2, 8) == 16.0
+    assert of(2, 0) == of(2, 1) == 2.0
+    assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
+

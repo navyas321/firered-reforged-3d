@@ -130,6 +130,8 @@ def emitter(name, block):
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
+    if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
+        e['count'] *= max(1, _i(block, 0x880))
     e.update(_motion(block))
     slide = _slide(block)
     if slide:

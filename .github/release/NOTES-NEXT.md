@@ -37,6 +37,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - THUNDERBOLT and ten other moves show both of their colors.
 - With Brilliant Diamond, FLAME WHEEL, OVERHEAT, ERUPTION and the other moves whose flames tear apart are drawn from the game's own effect.
 - A move's bolts and other shaped pieces point the way Let's Go points them, instead of swinging across the view.
+- CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 - The Trainer Card shows its badges in their colors, each with its name under it.
 - Seven more moves are made as Let's Go made them, and CROSS POISON's two cuts cross.
 - A move's target is seen past a big Pokémon that uses it.
@@ -56,6 +57,7 @@ This release fixes how many places look, among them Victory Road's torches, the 
 - Dirt roads have no straight-edged pale patches.
 - Paths meet the lawn as in Let's Go, without a pale stripe along them.
 - No more open sky past the edges of the Sevii Islands, the Safari Zone, Berry Forest and Mt. Ember: trees, hedges, rock or sea stand there.
+- On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
 - Caves are dim, as in Let's Go, without hard shadows across their floors and walls.
 - Victory Road's torches burn in flames, not in stacks of orange squares.
 - The hidden MAX ETHER behind the Power Plant can be picked up again.

@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 13      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 14      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2782,6 +2782,18 @@ def material_of(model, prefix):
     return max(counts, key=counts.get) if counts else None
 
 
+def top_of(model, prefix):
+    """The number of the material of `model` whose name begins `prefix` that lies flat over the most ground: a cliff's top wears its upper
+    picture, not its foot's. None where none lies flat (or `prefix` is a list of names)."""
+    areas = {}
+    for material, (a, b, c), _ in triangles(model, (0, 0)) if isinstance(prefix, str) else ():
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        if model['materials'][material]['name'].startswith(prefix) and abs(n[1]) > 0.97 * math.hypot(*n):
+            areas[material] = areas.get(material, 0) + abs(n[1])
+    return max(areas, key=areas.get) if areas else None
+
+
 def kind_ground(romfs, world, work, entry, table):
     """[(donor, {role: (material, rows, repeat)})] of the ground kinds Let's Go lays itself (sand, plank, mountain rock, ice): the material under
     the kind's own donor's cells of that floor kind, else dress.json `ground_from`'s. Ice with no sheet of its own (the same material as the
@@ -2845,10 +2857,14 @@ def ground_wear(romfs, world, work, entry, table):
         found = material_of(model, asked['material'])
         if found is not None:
             donor, material, repeat = worn_of(world, model, settings, texdir, found)
-            # the top of a mass wears the course's own flat pictures where the donor has some
-            name = model['materials'][found]['name']
+            roles = {role: (material, None, repeat) for role in ('wall', 'lid', 'shore', 'pit')}
+            # the top of a mass wears the upper picture of a cave's course (`rock`), and its own flat pictures where the donor has some
+            top = top_of(model, asked['material']) if entry.get('rock') else None
+            name = model['materials'][found if top is None else top]['name']
             said = made_land.sample(model, lambda m: m['name'] == name)
-            out.append((donor, {role: (material, said and said[1] if role == 'lid' else None, repeat) for role in ('wall', 'lid', 'shore', 'pit')}))
+            over = (material, repeat) if top is None or top == found else (top, repeat_of(triangles(model, (0, 0)), top))
+            roles['lid'] = over[0], said and said[1], over[1]
+            out.append((donor, roles))
         let_go(source)
     water, settings, folder_ = made_ice.falls()
     out.append(((water, settings, Pictures(world, folder_)), {'waterfall': (0, None, 0.5)}))
