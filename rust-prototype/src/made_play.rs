@@ -615,7 +615,7 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 /// How large a particle's mesh is made: each of Let's Go's three sizes its own way (a beam grows ten times as long as it grows wide); a file of
 /// Brilliant Diamond's (`screen`) keeps the one size it was looked at with.
 fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
-    Vec3::splat(s.size[0])
+    if s.screen { Vec3::splat(s.size[0]) } else { Vec3::new(s.size[0], s.size[1], s.deep) }
 }
 
 /// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and

@@ -1560,7 +1560,7 @@ impl Made {
                 let yaw = origin(if follows { frame } else { born }).1;
                 let way = Anchor { pos: [0.; 3], yaw }.place(std::array::from_fn(|i| b[i] - a[i]));
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
-                (far > 1e-5).then(|| (way.map(|v| v / far), far))
+                (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
             let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT * sized;
             let bright = if e.bright > 0. { e.bright } else { 1. };
