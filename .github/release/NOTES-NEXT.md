@@ -53,6 +53,7 @@ Entering the Safari Zone held you in place for good, which stopped the story the
 **Maps and story**
 
 - Viridian Forest's light beams and the mists fade into the ground instead of ending in a straight line.
+- You walk into a house through the doorway you see: 41 one-leaf doors in 17 places stood one cell beside their way in.
 - The PC in a Pokémon Center stands on its own desk beside the counter.
 - The S.S. Anne's first corridor is seen from a lower camera, as in Let's Go.
 - Turning the camera near an open edge of an area shows less past it.
