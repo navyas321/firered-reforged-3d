@@ -2448,18 +2448,21 @@ mod tests {
         assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
     }
 
-    /// The Safari Zone's meadow is a place of our own with no script of FireRed's: its entry asks find none, instead of an error
-    /// every frame that held the player on arrival for good.
+    /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an
+    /// error every frame that held the player on arrival for good.
     #[test]
     fn a_place_of_our_own_has_no_entry_script_to_miss() {
         let mut laid = Laid::default();
-        laid.layers = serde_json::from_value(json!([{"zone": "mm", "firered": "safari_meadow"}])).unwrap();
+        laid.layers = serde_json::from_value(serde_json::Value::Array(OWN_PLACES.iter().map(|p| json!({"zone": "mm", "firered": p.0})).collect())).unwrap();
         let mut data = actors::Data::source();
         laid.lay_actors(&mut data);
         let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
         let scripts = crate::field::Data::source();
-        for tag in 1..=5 {
-            assert_eq!(data.table(&scripts, "safari_meadow", tag, &state), Ok(None), "table {tag}");
+        for (own, _) in OWN_PLACES {
+            for tag in 1..=5 {
+                assert_eq!(data.table(&scripts, own, tag, &state), Ok(None), "{own}: table {tag}");
+            }
+            assert_eq!(data.frame_scenes(&scripts, own), Ok(Vec::new()), "{own}: its frame table");
         }
     }
 
