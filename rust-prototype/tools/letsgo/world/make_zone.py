@@ -666,6 +666,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         else:
             first = gf2glb.tex_name(model, source, sampler) if sampler else None
         lg = gf2glb.lg_extras(shim, model, source, shader, pictures.texdir, first)
+        # LightProjMap is the drifting cloud's picture, but the lamps' globes name the light table, black nearly all over: laid as a
+        # cloud it shaded them dark grey all day.
+        if lg['cloud'] >= 0 and not (gf2glb.tex_name(model, source, 'LightProjMap') or '').startswith('cloud'):
+            lg['cloud'] = -1
         ground = shader.startswith('FieldGroundShader')
         if ground and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
             lg['mix'] = 1      # Let's Go lays GrassTex02 over the first grass by GrassBlendTex (the game: letsgo_material::ground_mix)

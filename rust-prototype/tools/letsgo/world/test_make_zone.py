@@ -551,6 +551,19 @@ def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_
     assert Image.open(os.path.join(tex, name + '.png')).getpixel((0, 0)) == (122, 224, 255, 255)
 
 
+@pytest.mark.parametrize('light, laid', [('lighttable01_t', False), ('cloud01', True)])
+def test_only_a_cloud_picture_is_laid_as_a_cloud_shadow(tmp_path, light, laid):
+    """A material's light-projection picture is the drifting cloud's, but the street lamps' globes name the light table (13 of 255): laid as a
+    cloud it stood them dark grey all day."""
+    model = dict(textures=['pane', light], materials=[dict(name='globe', shader='FieldObjectShader', maps=[('Texture01', 0), ('LightProjMap', 1)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='globe', shader='FieldObjectShader', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot='Texture01', picture='pane', sampler={}), dict(slot='LightProjMap', picture=light, sampler={})])]
+    tex = folder(tmp_path / 'tex', pane=(200, 200, 200, 255), **{light: (13, 13, 13, 255)})
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    assert (j['materials'][0]['extras']['lg']['cloud'] >= 0) == laid
+
+
 def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_where_it_ends():
     zone = dict(zone='house', width=3, height=3, cells=['###', '#.#', '###'], floor_kinds={'f': 'ground'}, floor=['...', '.f.', '...'])
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
