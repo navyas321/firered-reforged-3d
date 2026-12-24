@@ -171,6 +171,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         player.mon_pose = rest;
         player.boxes_hidden = [false; move_tasks::SIDES];
         player.made_hurt = [false; move_tasks::SIDES];
+        player.made_blink = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -214,6 +215,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let frame = m.frame(look.turn, look.t);
         out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
         player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
+        player.made_blink = hurt_stood_down(target_side, m.blinks_target(look.turn));
         hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
     }
     player.mon_pose = out.pose;

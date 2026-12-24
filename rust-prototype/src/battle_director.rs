@@ -1456,6 +1456,8 @@ pub(super) struct Player {
     /// move itself shows, so the battle's own hurt clip and blink stand down.
     pub made_clip: [(u32, bool); 4],
     pub made_hurt: [bool; 4],
+    /// The battlers whose made move's knock back blinks them as the battle's own hit does (`Made::blinks_target`).
+    pub made_blink: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.

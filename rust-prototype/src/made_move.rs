@@ -835,8 +835,10 @@ impl Made {
     }
 
     /// Whether the battle's own hit blink is owed on the target (D-1668 choice 2).
-    pub fn blinks_target(&self, _turn: u8) -> bool {
-        false
+    pub fn blinks_target(&self, turn: u8) -> bool {
+        let (from, to) = self.span(turn);
+        let on_it = |what: &str| self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && s.what == what);
+        on_it("knock_back") && !on_it("tint") && !on_it("visible")
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
