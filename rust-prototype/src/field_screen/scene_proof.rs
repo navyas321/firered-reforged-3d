@@ -222,6 +222,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     let mut battles = Vec::new();
     let mut started = false;
     let mut boxes = 0;
+    let mut sailed = false;
     // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
     let came = {
         let game = &app.world().resource::<Simulation>().game;
@@ -286,6 +287,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
     }
     for n in 0..CAP {
         started |= !idle(&app) || battle_on(&app);
+        sailed |= app.world().resource::<Field>().departure.begun();
         {
             let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
             if on_map != sim.game.map {
@@ -333,6 +335,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         }
         if n > 8 && quiet(&app) && !battle_on(&app) {
             println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
+            let hers = app.world().resource::<Field>().actor_data.maps.get("ssanne_exterior").and_then(|m| m.objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_SS_ANNE"));
+            let gone = hers.map(|o| o.flag != 0 && app.world().resource::<Session>().state.events.flag_get(o.flag));
+            if let Some(said) = ship_line(&app.world().resource::<Simulation>().game.map, sailed, gone) {
+                println!("{said} {spec}");
+            }
             if !started {
                 let (map, from, way) = &stood_at;
                 let ahead = from.offset(*way);
@@ -426,14 +433,19 @@ fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
 
 /// One walk a script gave: who, which movement, from where, and the end of the way the zone's layer gave in its place.
 pub(super) fn walk_line(who: u16, movement: u32, from: Option<Cell>, way: Option<&[Cell]>) -> String {
-    let _ = (who, movement, from, way);
-    String::new()
+    let who = if who == 0xff { "the player".to_owned() } else { format!("person {who}") };
+    let cell = |c: Cell| format!("{},{}", c.0, c.1);
+    let from = from.map_or_else(|| "nowhere".to_owned(), cell);
+    let how = way.and_then(|w| w.last()).map_or_else(|| "as FireRed steps it".to_owned(), |&end| format!("on the layer's way to {}", cell(end)));
+    format!("WALK {who} movement {movement:#x} from {from} {how}")
 }
 
 /// The S.S. Anne after a scene that could move it: whether it sailed and whether her object is gone; None for a scene elsewhere.
 fn ship_line(map: &str, sailed: bool, gone: Option<bool>) -> Option<String> {
-    let _ = (map, sailed, gone);
-    None
+    (sailed || map == "ssanne_exterior" || map == "vermilion").then(|| {
+        let object = match gone { Some(true) => "her object gone", Some(false) => "her object still there", None => "no object of hers" };
+        format!("SHIP {}, {object}", if sailed { "sailed" } else { "did not sail" })
+    })
 }
 
 fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String {

@@ -1032,8 +1032,30 @@ fn beside(about: &str, session: &mut Session, game: &mut Game, world: &World) {
 /// Where a scene that walks into a trigger line starts when `at`, facing `facing`, is not before it: a free cell beside one of the
 /// line's cells and the way to step onto it; None where the start stands before it already, or no cell beside it is free.
 fn before_trigger(line: &[Cell], at: Cell, facing: Cell, free: impl Fn(Cell) -> bool) -> Option<(Cell, Cell)> {
-    let _ = (line, at, facing, free);
-    None
+    if line.contains(&at.offset(facing)) && free(at) {
+        return None;
+    }
+    [facing, Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find_map(|d| {
+        let mut sides: Vec<Cell> = line.iter().map(|c| Cell(c.0 - d.0, c.1 - d.1)).filter(|c| !line.contains(c) && free(*c)).collect();
+        sides.sort_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs());
+        sides.first().map(|&c| (c, d))
+    })
+}
+
+/// A scene that walks into a trigger line (`<map>: <trigger's name> (walk into the line)`) starts before the line where this world has
+/// it: a zone's trigger lies where the layer laid it, not beside FireRed's cell.
+fn walked_into(about: &str, session: &Session, game: &mut Game, world: &World) {
+    let Some(name) = about.split_once(" (walk into the line)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
+    let Some(laid) = &world.laid else { return };
+    let mut data = actors::Data::source();
+    laid.lay_actors(&mut data);
+    let Some(people) = data.maps.get(&game.map) else { return };
+    let cells: Vec<Cell> = people.coords.iter().filter(|c| c.script.ends_with(name)).map(|c| c.at).collect();
+    let map = world.map(&game.map);
+    let free = |c: Cell| map.terrain_walkable(c) && !people.objects.iter().any(|o| o.at == c && o.here(&session.state));
+    if let Some((at, facing)) = before_trigger(&cells, game.position, game.facing, free) {
+        (game.position, game.facing, game.elevation) = (at, facing, map.elevation(at));
+    }
 }
 
 /// The recipe's place is the thing talked to (a notebook on its table): the player stands on a free cell beside it, facing it.
@@ -1059,6 +1081,7 @@ pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Resul
     let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
     apply(recipe, None, &mut session, &mut made, world)?;
     beside(&recipe.about, &mut session, &mut made, world);
+    walked_into(&recipe.about, &session, &mut made, world);
     // A Trainer Tower floor is stood on by a run that has cleared the floors under it, of the box's own kind.
     if let Some(floor) = made.map.strip_prefix("trainer_tower_").and_then(|f| f.strip_suffix('f')).and_then(|n| n.parse::<u8>().ok()) {
         session.state.tower.stand_on(floor, recipe.about.contains("DoubleBattleTrigger"));
