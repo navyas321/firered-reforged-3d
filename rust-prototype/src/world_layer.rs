@@ -85,6 +85,37 @@ pub struct Gate {
     pub at: [f32; 3],
     #[serde(default)]
     pub turn: f32,
+    /// When it is open, where the layer says it (true of any one opens it).
+    #[serde(default)]
+    pub opens: Vec<Opens>,
+}
+
+/// One condition of a gate's `opens`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Opens {
+    Flag { flag: u16, set: bool },
+    Var { var: u16, op: String, value: u16 },
+    Trainers { trainers: Vec<u16> },
+}
+
+impl Opens {
+    pub(crate) fn holds(&self, events: &crate::core::Events) -> bool {
+        match self {
+            Opens::Flag { flag, set } => events.flag_get(*flag) == *set,
+            Opens::Var { var, op, value } => events.var_get(*var).is_ok_and(|v| match op.as_str() {
+                "==" => v == *value,
+                "!=" => v != *value,
+                "<" => v < *value,
+                "<=" => v <= *value,
+                ">" => v > *value,
+                ">=" => v >= *value,
+                _ => false,
+            }),
+            // (a trainer's flag: TRAINER_FLAGS_START + its number)
+            Opens::Trainers { trainers } => trainers.iter().all(|t| events.flag_get(0x500 + t)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -737,6 +768,21 @@ fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
     let named = |c: Cell| layer.named.iter().find(|n| (n[2], n[3]) == (c.0, c.1)).map(|n| Cell(n[0], n[1]));
     let first = |g: &Gate| g.cells.iter().copied().find(|&c| named(c).is_some());
     for gate in &layer.gates {
+        // A gate none of whose cells a script sets (a holder's own) is the save's to open: `Map::open_held`.
+        if !gate.opens.is_empty() && first(gate).is_none() {
+            for &cell in &gate.cells {
+                if !map.in_bounds(cell) {
+                    continue;
+                }
+                let i = cell.1 as usize * width + cell.0 as usize;
+                map.held.push((i, gate.opens.clone()));
+                map.cells[i] |= BLOCKED;
+                for alt in &mut map.alt_layouts {
+                    alt.cells[i] |= BLOCKED;
+                }
+            }
+            continue;
+        }
         let lead = first(gate).or_else(|| layer.gates.iter().find_map(first));
         for &cell in &gate.cells {
             if !map.in_bounds(cell) {
@@ -1936,6 +1982,32 @@ mod tests {
     fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
         let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "gates": [{"cells": [[1, 1]], "model": null, "make": "rock_barrier"}]})).unwrap();
         assert_eq!(row.gates.len(), 1);
+    }
+
+    /// D-1670: a gate laid for a person's flag has no script of FireRed's to open it; the save's flags and variables do.
+    #[test]
+    fn a_gate_cell_laid_for_a_holder_opens_with_his_flag() {
+        let (_, mut layers, present) = made();
+        let zones = ZonePlaces(vec![zone("mt", &["..", ".."])]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "gates": [
+            {"cells": [[1, 1]], "model": null, "make": "barrier", "opens": [{"flag": 17, "set": true}]},
+            {"cells": [[0, 1]], "model": null, "make": "barrier", "opens": [{"var": 16433, "op": ">=", "value": 2}]},
+            {"cells": [[1, 0]], "model": null, "make": "barrier", "opens": [{"trainers": [5]}]}]})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.maps.iter_mut().find(|m| m.id == "town").unwrap();
+        let mut events = crate::core::Events::default();
+        let walked = |m: &Map| [Cell(1, 1), Cell(0, 1), Cell(1, 0)].map(|c| m.terrain_walkable(c));
+        town.open_held(&events);
+        assert_eq!(walked(town), [false; 3], "shut while he stands");
+        events.flag_set(17);
+        events.var_set(16433, 2).unwrap();
+        events.flag_set(0x500 + 5);
+        town.open_held(&events);
+        assert_eq!(walked(town), [true; 3], "open with the flag, the variable and the beaten trainer");
+        events.flag_clear(17);
+        town.open_held(&events);
+        assert_eq!(walked(town), [false, true, true], "and shut again where the flag is cleared");
     }
 
     /// A zone shut all over until its layer opens it (the Safari's meadow): its start is a cell the layer opened.
