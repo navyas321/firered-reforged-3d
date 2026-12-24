@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 14      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 15      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1902,7 +1902,7 @@ def foot_sink(side, cut, wet):
 
 
 OPEN = ('town', 'route')      # the zone kinds whose made sides wear Let's Go's courses (cliff_courses)
-WALL_OUT, WALL_TALL = 0.2, 1.0      # cells: how far out from its line the upright wall in water stands, and how high its cut is
+WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
 STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
 
 
@@ -1947,6 +1947,19 @@ def cliff_cuts(romfs, world, work, asked):
             if not lengths:
                 continue
             rows.setdefault(row, {})[part] = lengths
+            if part != 'wall':      # the lengths of a cell and half a cell again, mitred for an inside corner at one end or both
+                for end, ends in (('west', (True, False)), ('east', (False, True)), ('both', (True, True))):
+                    size, founds = next(((n, f) for n in (1, 2, 4) for f in [cut(model, placed_at, name, n, 3, high, ends)] if f), (None, []))
+                    for piece, (mx, level, mz) in founds:
+                        for wide in (1, 0.5):
+                            if wide > size or (end == 'both' and wide != size):
+                                continue
+                            part_, middle = piece, mx
+                            if wide < size:
+                                middle = mx + (size - wide) / 2 * (1 if end == 'east' else -1)
+                                keep = (0, middle - wide / 2, True) if end == 'east' else (0, middle + wide / 2, False)
+                                part_ = made_edges.clipped(piece, made_edges.faced(piece, placed_at, ''), (0, 1), (keep,))
+                            rows[row].setdefault(part + '_inside', {}).setdefault(end, {}).setdefault(wide, []).append(kept(from_, (part_, (middle, level, mz)), -level))
             found = made_edges.course_corner(model, placed_at, name, high, back, part == 'wall')
             if found:
                 over = WALL_TALL - found[0]['height'] if part == 'wall' else 0
@@ -1995,29 +2008,44 @@ def courses_on(sides, zone, dress):
         wet = side['low_role'] == 'bed'
         foot = round(side['low'] + made_ground.BED + added_cells.BANK / made_ground.UNITS if wet else side['low'], 4)
         row = cliff_row(side['high_role'], zone, sets)
-        have = cuts.get(row) or {}
-        if wet and side['high'] >= foot - 1e-6 and have.get('wall'):
-            parts.setdefault((row, 'wall'), []).append(dict(side, line=moved(side, -WALL_OUT), lean=0, foot=foot, high=foot, low_role='bed'))
-        back = side['lean'] and side['lean'] - PROUD
+        beach, row = (row, 'bare') if row == 'sand' else (row, row)      # Let's Go has no sand cliff: the bare rock's courses on the sand's wall
+        have, walls = cuts.get(row) or {}, cuts.get(beach) or {}
+        if wet and side['high'] >= foot - 1e-6 and walls.get('wall'):
+            parts.setdefault((beach, 'wall', 1.0), []).append(dict(side, line=moved(side, -WALL_OUT), edge=side['line'], lean=0, foot=foot, high=foot, low_role='bed'))
         height = side['high'] - foot
         whole = int(height + 1e-6) if have.get('whole') else 0
-        for part, size, count in (('whole', 1.0, whole), ('half', 0.5, int((height - whole + 1e-6) / 0.5))):
-            for n in range(count if have.get(part) else 0):
-                base = round(foot + (n if part == 'whole' else whole + n * size), 4)
-                parts.setdefault((row, part), []).append(dict(side, line=moved(side, back), lean=back, foot=base, high=round(base + size, 4), low_role='land'))
+        half = int((height - whole + 1e-6) / 0.5) if have.get('half') else 0
+        stack = [('whole', foot + n, 1.0) for n in range(whole)] + [('half', foot + whole + 0.5 * n, 0.5) for n in range(half)]
+        for n, (part, base, size) in enumerate(stack):
+            # the courses of one side share its lean, each stepped back onto the crest of the one below
+            share = side['lean'] / len(stack)
+            deep = min(1.0, round(share / (size / 2), 4)) if side['lean'] else 1.0
+            if deep < 0.5 - 1e-6:
+                continue      # drawn steeper than that it is no course: the made slope shows
+            back = side['lean'] and share * (n + 1) - PROUD
+            parts.setdefault((row, part, deep), []).append(dict(side, line=moved(side, back), edge=side['line'], lean=back, foot=round(base, 4),
+                                                              high=round(base + size, 4), low_role='land'))
     out = []
-    for (row, part), mine in sorted(parts.items()):
+    courses = [s for (_, part, _), mine in parts.items() if part != 'wall' for s in mine]
+    for (row, part, deep), mine in sorted(parts.items()):
         every, corner = cuts[row][part], cuts[row].get(part + '_corner')
+        inside = cuts[row].get(part + '_inside') or {}
         fitting = [n for n, kept in every.items() if kept]
-        for (x, z), turn, scale, which, foot, high, wet in made_edges.on_sides(mine, lambda *_: fitting, bool(corner)):
+        for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(mine, lambda *_: fitting, bool(corner), bool(inside),
+                                                                                   None if part == 'wall' else courses):
             kept = [corner] if which == 'corner' else every[which]
+            # the piece's own west end is the run's first where it looks south or west, its last where north or east
+            west, east = ends if turn in (0, 270) else ends[::-1]
+            if which != 'corner' and (west or east):
+                kept = (inside.get('both' if west and east else 'west' if west else 'east') or {}).get(which) or kept
             uri, lift = kept[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(kept)]
             if which == 'corner':      # by its two crest lines, on the back lines of the cell's two sides, as the lengths beside it
                 two = [s for s in mine if s['cell'] == (int(x // 1), int(z // 1)) and s['high'] == high]
                 x = next((s['line'] for s in two if s['turn'] in (90, 270)), x)
                 z = next((s['line'] for s in two if s['turn'] in (0, 180)), z)
             y = foot - WALL_TALL if part == 'wall' else foot
-            out.append(dict(model=uri, at=[x, round(y + lift, 4), z], turn=turn, scale=[int(scale) if scale == 1 else scale, 1, 1], dress='wall'))
+            sx = int(scale) if scale == 1 else scale
+            out.append(dict(model=uri, at=[x, round(y + lift, 4), z], turn=turn, scale=[sx if which != 'corner' or deep == 1 else deep, 1, int(deep) if deep == 1 else deep], dress='wall'))
     return out
 
 
@@ -2072,7 +2100,7 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
-    for (x, z), turn, scale, which, foot, high, wet in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):
+    for (x, z), turn, scale, which, foot, high, wet, _ in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):
         cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
         if not cuts:
             continue
