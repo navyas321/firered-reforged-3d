@@ -39,7 +39,7 @@ for folder in ('layers', 'world'):
 # What a step must be able to take before it starts. The largest single zone seen (a route or town of the real world, read on a dozen zones)
 # held 1.5 GB: that is what a PC must be able to give, and twice it is asked, for the zones not read.
 NEEDS = 3 << 30
-LARGEST = 3 << 29
+LARGEST = 21 * (1 << 30) // 10      # its whole step's measured peak, 2.1 GB committed, all 414 places
 
 
 @contextlib.contextmanager
