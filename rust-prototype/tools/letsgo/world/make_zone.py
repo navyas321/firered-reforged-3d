@@ -506,6 +506,17 @@ def shut_water(cells, under, named):
     return [''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)], kept
 
 
+def is_shape(texdir, name):
+    """Whether the picture `name` is a card's shape and no grass: white all over, its alpha what is cut."""
+    from PIL import Image
+    path = os.path.join(texdir, (name or '') + '.png')
+    if not os.path.exists(path):
+        return False
+    with Image.open(path) as img:
+        image = img.convert('RGBA')
+    return image.getchannel('A').getextrema()[0] < 255 and image.convert('RGB').getextrema() == ((255, 255), (255, 255), (255, 255))
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -575,6 +586,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         ground = shader.startswith('FieldGroundShader')
         if ground and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
             lg['mix'] = 1      # Let's Go lays GrassTex02 over the first grass by GrassBlendTex (the game: letsgo_material::ground_mix)
+        # A grass card names the lawn's two pictures and its blend picture (green_blend): the second lies over it as over the ground.
+        # (a second picture that is a mask is the card's shape, not a grass)
+        if shader.startswith('FieldGrassShader') and lg['kind'] == gf2glb.KIND_BLEND2 and lg['tex'][1] >= 0 and lg['tex'][4] >= 0 \
+                and not is_shape(pictures.texdir, gf2glb.tex_name(model, source, 'TextureMap02')):
+            lg['mix'] = 1
         if scenery_kinds.is_foliage(source['name']):
             lg['foliage'] = 1
         if sampler == 'GroundTex01' and lg['kind'] == gf2glb.KIND_CLIFF and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:

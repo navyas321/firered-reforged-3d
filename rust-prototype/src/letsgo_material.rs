@@ -5496,7 +5496,9 @@ mod ground_mix_tests {
         // Read with one kind of line end: a checkout may write two bytes for it, and the lines below are matched across a break.
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         // A cliff's top takes the second ground as a ground does (material-parts d), so the line names both kinds.
-        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF) && lg.white.w > 0.5) {"), "only a ground or a cliff that says so");
+        // (A grass card takes it too since the dark leaves on the lawns: it names the same two pictures and blend picture.)
+        assert!(shader.contains("if ((lg.kind == 1u || lg.kind == KIND_CLIFF || lg.kind == KIND_BLEND2) && lg.white.w > 0.5) {"), "only a ground, a cliff or a card that says so");
+        assert!(shader.contains("const KIND_BLEND2: u32 = 4u;") && KIND_BLEND2 == 4);
         assert!(shader.contains("var at = in.world_position.xz * GROUND_MIX_SCALE;") && shader.contains("srgb_encode(textureSampleBias(t4_tex, t4_smp, at, lg.mip_bias).rgb).r"), "the blend picture's own value");
         assert!(shader.contains("if (lg.white.w > 3.5) {\n            at = in.uv_b;"), "a battle floor's at its second coordinates");
         // (5, not 4: a made world's object names its second picture of light 4.)
