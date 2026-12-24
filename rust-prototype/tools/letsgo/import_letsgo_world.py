@@ -123,6 +123,14 @@ def added(world, data, say):
     faults = maker_of_added.write(world, [maps[name] for name in lacking], {'floor': 'ground', 'light': 'room'}, field, rooms, heals)
     with open(os.path.join(world, 'lights.json'), encoding='utf-8') as f:
         sets = json.load(f)['sets']
+    open_air = []
+    for name in lacking:
+        path = os.path.join(world, 'zones', name + '.json')
+        if name not in rooms and os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                if json.load(f)['kind'] in ('town', 'route'):
+                    open_air.append(maps[name])
+    topped = wall_kinds.tops(open_air)      # the tiles of a mass of rock's flat top, by these places' own cells
     for name in lacking:      # each added place: the light of its kind, and what FireRed draws on each blocked cell of an open-air one (the maker's edges)
         path = os.path.join(world, 'zones', name + '.json')
         if not os.path.isfile(path):
@@ -132,6 +140,7 @@ def added(world, data, say):
         zone.update(light_keys(zone['kind'], sets))
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+            zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
         if name not in rooms and zone['kind'] in skirt.OUTDOOR and (block := wall_kinds.border(maps[name], game['metatile_attributes'])):
             zone['border'] = block      # what FireRed draws past its edge (world/skirt.py past)
         if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
