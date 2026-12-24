@@ -445,6 +445,10 @@ pub fn plan(graphics: &str, room_has_it: bool, has: impl Fn(&str) -> bool) -> Pl
 pub fn pic_key(pic: &str) -> Option<&'static str> {
     table().pics.get(pic).and_then(Row::key)
 }
+/// What a placed thing's model is drawn at, of its own size, where it lies (`rest` high over the floor, `indoor`: in a room).
+pub fn resting_scale(_graphics: &str, _indoor: bool, _rest: f32) -> f32 {
+    1.
+}
 /// The catalog key that draws a picture.
 pub fn model_key(graphics: &str) -> Option<&'static str> {
     match table().drawn(graphics) {
@@ -850,6 +854,17 @@ mod tests {
         for kind in &placed {
             assert!(t.kinds.contains_key(*kind), "{kind} is placed and has no row");
         }
+    }
+    /// Oak's lab, beside the owner's photo of Let's Go: the three balls on the table were 1.7 times its size. A ball on furniture in a room
+    /// is drawn at that; one on the floor, out of doors, or any other thing keeps its size.
+    #[test]
+    fn a_ball_on_furniture_in_a_room_is_the_size_lets_go_shows_it() {
+        let ball = "OBJ_EVENT_GFX_ITEM_BALL";
+        let on_the_table = resting_scale(ball, true, 0.49);
+        assert!((1.6..=1.8).contains(&(1. / on_the_table)), "{on_the_table}");
+        assert_eq!(resting_scale(ball, true, 0.), 1., "on the floor");
+        assert_eq!(resting_scale(ball, false, 0.49), 1., "a rock out of doors");
+        assert_eq!(resting_scale("OBJ_EVENT_GFX_CLIPBOARD", true, 0.49), 1.);
     }
     /// The keys follow the rule at the top of this file (the importer's model_key is the same rule).
     #[test]
