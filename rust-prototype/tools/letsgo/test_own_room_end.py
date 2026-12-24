@@ -58,16 +58,21 @@ def test_a_window_that_holds_nothing_of_the_made_piece_is_not_cut(tmp_path, monk
     def shapes(self, bones, drop=()):
         out = Study.plain(self, bones, drop)
         if 1 in bones:      # the desk part carries a far, larger block
-            v, faces = box(3.2, 4.8, 0, 0.8, 1.0, 2.0)
+            v, faces = box(5.5, 6.5, 0, 0.8, 1.0, 2.0)
+            faces = faces * 30      # (far more face than the desk: the window is laid here)
             out += [(1, f, {0: v, 3: [(0.0, 0.0)] * len(v)}, None) for f in faces]
-        return out
+        return [(b, f, cols, nr or [(0.0, 1.0, 0.0)] * len(cols[0])) for b, f, cols, nr in out]      # (a cut reads the normals)
+    monkeypatch.setattr(Study, "lump_groups", lambda *a, **k: [], raising=False)      # (one thing, as a pinned part is: no smaller lump stands for it)
     monkeypatch.setattr(Study, "plain", Study.triangles, raising=False)
     monkeypatch.setattr(Study, "triangles", shapes)
     monkeypatch.setattr(R, "without_floating", lambda tris: [t for t in tris if not (t[0] == 1 and min(t[2][0][v][0] for v in t[1]) > 3 * U)])
-    test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch)
+    made = made_up_room(tmp_path, monkeypatch)
+    # the room is made to its end, and no run is fitted from a window that holds nothing of the made part
+    assert made["shell"]["floor"]["box"] and not made["pieces"].get("desk", {}).get("fitted")
 
 
-def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
+def made_up_room(tmp_path, monkeypatch):
+    """The made-up study, made by the importer's own make_rooms."""
     monkeypatch.setattr(R, "Model", Study)
     monkeypatch.setattr(R, "own_room_named", lambda name: name == NAME)
     monkeypatch.setattr(R, "textures_for", lambda romfs, folder, work: str(tmp_path))
@@ -94,7 +99,11 @@ def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
              "tilesets": ["gTileset_Building", "gTileset_GenericBuilding1"], "warps": []}
     run = types.SimpleNamespace(romfs=str(tmp_path / "romfs"), proto=PROTO, rooms_data=rooms_data, plans={NAME: plan}, pinned={}, table=table, world={NAME: world},
                                 work=str(tmp_path / "work"), dest=str(tmp_path / "out" / "rooms"), folders=["r000"], cache={})
-    made = R.make_rooms(run, [{"map": NAME, "building": "house", "letsgo": "r000/room"}], log=lambda *_: None)["rooms"][NAME]
+    return R.make_rooms(run, [{"map": NAME, "building": "house", "letsgo": "r000/room"}], log=lambda *_: None)["rooms"][NAME]
+
+
+def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
+    made = made_up_room(tmp_path, monkeypatch)
     # T8: the floor and the north side are the model's own; a standing thing is drawn only on blocked cells, so here (all walked) none is.
     assert made["shell"]["floor"]["box"] == [[0, 0], [8, 8]] and "N" in made["shell"]["sides"]
     assert not made.get("extras"), made.get("extras")
