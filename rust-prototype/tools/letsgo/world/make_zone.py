@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 22      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 23      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1970,7 +1970,7 @@ def foot_sink(side, cut, wet):
 
 OPEN = ('town', 'route')      # the zone kinds whose made sides are Let's Go's courses (made_ground.banded)
 WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
-STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
+STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narrow_right': 0.75}      # where each cut's middle lies over its cell
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -1991,10 +1991,10 @@ def cliff_cuts(romfs, world, work, asked):
             x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
             level, mz = min(p[1] for p in points), (min(p[2] for p in points) + max(p[2] for p in points)) / 2
             middle = (x0 + x1) / 2
-            # the source is two cells wide with a cheek past each side: its halves, and the run between the cheeks' insides for a middle cell
+            # the source is two cells wide with a cheek past each side, which is left out: a stair is as wide as its flight
             over = (x1 - x0 - 2) / 2
-            for part, (a, b) in (('left', (x0, middle)), ('right', (middle, x1)), ('middle', (middle - 0.5, middle + 0.5)),
-                                 ('narrow_left', (x0, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1))):
+            for part, (a, b) in (('left', (x0 + over, middle)), ('right', (middle, x1 - over)), ('middle', (middle - 0.5, middle + 0.5)),
+                                 ('narrow_left', (x0 + over, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1 - over))):
                 piece = made_edges.clipped(model, faces, (0, 2), ((0, a, True), (0, b, False)))
                 stairs[part] = kept((piece, ((a + b) / 2, level, mz)))
         let_go(from_)

@@ -2478,6 +2478,12 @@ fn input(
     if let Some(rest) = *rested {
         if p.third_person && !s.world.map(&s.game.map).heights.is_empty() {
             p.angle = firered_native_prototype::riding::made_turn(p.angle, rest, time.delta_secs().min(0.1));
+            // Out of doors, a side with no neighbour narrows the turn toward it as the player nears its edge (riding::turn_to_open_sides).
+            let map = s.world.map(&s.game.map);
+            if !map.indoor {
+                let joined = map.connections.iter().map(|c| c.direction.as_str());
+                p.angle = firered_native_prototype::riding::turn_beside_edges(p.angle, joined, s.displayed.x, map.width() as usize);
+            }
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.

@@ -1,6 +1,6 @@
 # FireRed Reforged 3D
 
-**Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
+**Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's story, people, wild Pokémon and battle rules on Let's Go's Kanto.
 
 - **FireRed's own game, rule for rule.** Not the flat original made to run on a PC, and not a new 3D game with battle rules of its own.
 - **Battles right where you stand,** against wild Pokémon you can see in the grass.
@@ -8,7 +8,7 @@
 - **Modern rules or FireRed's original:** one setting, your choice.
 - **One file to install.** No game files come with it: setup uses your own copies (see [your game files](#your-game-files)).
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are Let's Go's own everywhere: see [how far you can go today](#how-far-you-can-go-today).
+The game is built from Pallet Town to Vermilion City and far past it: the whole story is in it, through the League, the Sevii Islands, MEWTWO and the second League run. Scenery and rooms are Let's Go's own everywhere: see [how far you can go today](#how-far-you-can-go-today).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, with two people of the town">
 
@@ -48,7 +48,7 @@ Setup and the game work entirely offline.
 No game files are included. Setup only reads your own copies. Please don't ask for game files or share them.
 
 - **Pokémon FireRed** (.gba): from your own cartridge, USA version (original or Rev 1). Adds the battle sprites, the music, and FireRed's sound effects, fanfares and cries (volume: OPTION, SOUND).
-- **Pokémon: Let's Go game** (.nsp): Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery, rooms' furniture, battle arenas and the Poké Balls. Cartridge copies (.xci) don't work yet.
+- **Pokémon: Let's Go game** (.nsp): Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds Kanto's own towns, routes, caves and rooms, the 3D characters, battle arenas and the Poké Balls. Cartridge copies (.xci) don't work yet.
 - **Let's Go update** (.nsp): update 1.0.2 (v131072), the version setup was tested with. Others may work.
 - **Keys** (prod.keys): the keys file from your own Switch, needed to open the Let's Go files.
 - **Pokémon Brilliant Diamond** (.nsp, optional): Takes your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go. Adds animated 3D models of the Pokémon beyond the first 151 (Chikorita to Deoxys) in battle and in the world, in their shiny colours, with Unown's letters and Castform's and Deoxys's forms, and Brilliant Diamond's own models of the seven balls Let's Go has none of. It also adds Brilliant Diamond's own people for eleven trainer classes (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more). Without it the Pokémon beyond the first 151 are drawn with FireRed's own pictures. Tested with Brilliant Diamond only; Shining Pearl has not been tried.
@@ -57,7 +57,7 @@ With none of them you can still play, with simpler 3D characters and textures an
 
 ## Update, change files, uninstall
 
-- **Update:** download the newer setup and open it. Your save, settings and added files stay. With Let's Go added, Setup remakes the maps and rooms the new version changed, which takes a while.
+- **Update:** download the newer setup and open it. Your save, settings and added files stay. With Let's Go added, Setup makes Kanto's maps again with the new version's changes, which takes a while.
 - **Add or change game files:** open **FireRed Reforged 3D Setup** from the Start menu.
 - **Uninstall:** Windows Settings → Apps → Installed apps → FireRed Reforged 3D → Uninstall. Setup asks whether to keep your save.
 - **After an update, most Pokémon show as a tuft of grass:** your Let's Go files were added by an older version. In Setup click **Add or change game files** (it says *Added by an older version*), choose your Let's Go files and keys again, and click **Add files**.
@@ -109,7 +109,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 **FireRed, faithfully**
 
-- **FireRed's real rules.** The same maps, people, wild Pokémon, odds, and catch and damage numbers, as in the original game.
+- **FireRed's real rules.** The same places, people, wild Pokémon, odds, and catch and damage numbers, as in the original game.
 - **FireRed's own battles.** An engine plays FireRed's battle scripts for all 354 moves, double battles included (SPIKES, PERISH SONG, SNATCH, MAGIC COAT, METRONOME and the rest). A move it cannot fully play yet fails cleanly ("But it failed!").
 - **FireRed's story.** From Professor Oak's welcome, your name, your rival's and your first Pokémon to the eight badges, the League, the Hall of Fame, the Sevii Islands and MEWTWO, with each scene's music and fades. Teleport pads, spin tiles, holes and lifts work as in FireRed, and the legendary Pokémon in the world start their battles.
 - **Scenes where FireRed has them.** The Center's machine takes your team's balls one by one, an evolution gathers its lights and bursts, the old man catches his WEEDLE, people face you and gesture as they speak, and the Pewter Museum shows its fossils close up. TEACHY TV plays the POKé DUDE's four lessons on its own screen. The two starters you did not choose are given to you later, in Cerulean City and on Route 24.
@@ -123,18 +123,18 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 **A 3D world**
 
 - **The Sevii Islands in 3D, for the first time.** Let's Go left them out. Sail there and walk One Island to Seven Island, with their caves, people and wild Pokémon where FireRed puts them.
-- **Let's Go's look.** All 151 Pokémon as animated 3D models, not sprites; Let's Go's model of every person, walking in step with the ground; its scenery where fitted; 3D portraits in the PC's boxes.
-- **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break. Past a route's edge the land goes on, with FireRed's border of trees.
+- **Let's Go's look.** All 151 Pokémon as animated 3D models, not sprites; Let's Go's model of every person, walking in step with the ground; Kanto's own maps as Let's Go made them; 3D portraits in the PC's boxes.
+- **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A world that holds together.** One sea level along every coast, rivers at their banks, foam at the shore, grass in its own tufts, real cliff pieces, and swimmers lying along the surface.
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
-- **Real rooms.** Built from Let's Go's furniture on FireRed's floor plans, with Let's Go's thin walls. OAK's lab, the Pokémon Centers and the Marts are Let's Go's own rooms; where Let's Go has no such piece, one is made to size. The table below says how many of each area's are done.
+- **Real rooms.** Houses, Marts, Pokémon Centers, Gyms, gates and the League are Let's Go's own rooms; places Let's Go does not have are made from its pieces.
 - **Doors, lights and tickets.** Let's Go's doors open as RED walks in, at every FireRed door of a drawn building: two leaves at a Center or a Gym, a sliding panel at a Mart. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's).
-- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you, fades a tree so you still see yourself, and keeps behind RED when he comes out of a door.
+- **A camera you control.** Outdoors you turn it with the mouse or the right stick; rooms and Gyms are seen from Let's Go's own camera, and nothing turns see-through.
 
 **Battles and wild Pokémon**
 
-- **Battles right where you stand.** No separate battle screen: the battle plays on the route's own ground and you walk on from the same spot. Turns, the HP bar and the button waits keep FireRed's pace. The battle opens as Let's Go opens it, in FireRed's reds and oranges; Let's Go's Poké Ball opens, rocks and clicks; the experience bar fills after a win. A trainer stands behind their Pokémon and throws each ball.
-- **Almost every move has its own look and sound.** The attacker's lunge or step, Let's Go's effects where it has the move, and FireRed's sound cues, shakes and flashes.
+- **Battles right where you stand.** With your Let's Go files a battle takes place in Let's Go's own arena for the ground you stand on, and you walk on from the same spot. Turns, the HP bar and the button waits keep FireRed's pace. The battle opens as Let's Go opens it, in FireRed's reds and oranges; Let's Go's Poké Ball opens, rocks and clicks; the experience bar fills after a win. A trainer stands behind their Pokémon and throws each ball.
+- **Almost every move has its own look and sound.** The attacker's lunge or step, more than a hundred moves drawn from Let's Go's own files (the others have the game's own effects), and FireRed's sound cues, shakes and flashes.
 - **Wild Pokémon live in the world.** They walk and fly in the tall grass, as many and as often as in Let's Go, and now and then one steps out. Walk into one to battle it. They are the Pokémon FireRed puts in that grass, and FireRed's hidden encounters are one setting away.
 
 **Your team**
@@ -155,7 +155,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 - **FireRed's menu in a modern look.** Your team with their pictures, each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup and prompts show your controller's buttons. Borderless fullscreen draws at your screen's resolution, up to 4K.
-- **An automatic play test.** It walks the whole story, photographs the maps and writes down the bugs it hits. If the game ever closes by itself, the next start says so and offers to report it.
+- **A test plays the story's scenes.** If the game ever closes by itself, the next start says so and offers to report it.
 
 ## How far you can go today
 

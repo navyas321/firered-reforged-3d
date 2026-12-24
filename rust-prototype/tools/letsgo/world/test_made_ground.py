@@ -552,3 +552,113 @@ def test_the_feet_of_two_sides_that_meet_at_a_corner_stand_on_one_line():
     zone = rock_zone(['##', '~.'], [[31, 31], [0, 31]], ['TT', '  '])
     feet = {(p[0], p[2]) for p in (line[0] for line in course_lines(made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare'))) if 0.5 < p[0] < 1.5 and 0.5 < p[2] < 1.5 and p[1] == 0.31}
     assert len(feet) == 1, feet
+
+
+def a_fall_beside_a_lawn():
+    """A lawn at 1.81, a rock face, and a fall from 1.56 to 0.31 over three cells east of it."""
+    zone = rock_zone(['.#.', '.#.', '.#.', '.#.', '.#.'], [[181, 181, 156], [181, 181, 135], [181, 181, 94], [181, 181, 52], [181, 181, 31]])
+    zone['floor'] = ['ggg', 'ggf', 'ggf', 'ggf', 'ggg']
+    zone['floor_kinds'] = {'g': 'grass', 'f': 'waterfall'}
+    return zone
+
+
+def a_lawn_beside_a_top_over_water():
+    """A lawn at 1.81, a top at 2.81 east of it, water south of both."""
+    return rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])
+
+
+def beside_the_fall(zone):
+    return [s for s in made_ground.sides(zone, {'r': 1.0}) if s['turn'] == 90 and s['line'] == 2.0 and s['high'] == 1.81]
+
+
+def slanted_outline(shapes):
+    """The edges of level ground that one face alone has and that run along neither axis."""
+    used = {}
+    for quads in shapes.values():
+        for q in quads:
+            if max(p[1] for p in q) - min(p[1] for p in q) < 1e-9:
+                for a, b in zip(q, q[1:] + q[:1]):
+                    if a != b:
+                        used[frozenset((a, b))] = used.get(frozenset((a, b)), 0) + 1
+    return [sorted(e) for e, n in used.items() if n == 1 and all(abs(a - b) > 1e-4 for a, b in (zip(*[(p[0], p[2]) for p in e])))]
+
+
+def flats(faces):
+    return {role: quads for role, quads in faces.items() if not role.startswith(('course_', 'bank_'))}
+
+
+def lines_of(zone):
+    return [s for role, sides in made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass').items() if role.startswith('course_') for s in sides]
+
+
+def test_the_sides_of_one_run_share_one_lean_and_one_stack():
+    run = beside_the_fall(a_fall_beside_a_lawn())
+    assert len(run) == 10 and {(s['lean'], s['foot']) for s in run} == {(0.5, min(s['low'] for s in run))}, run
+
+
+def test_a_lawn_s_crest_beside_a_fall_is_one_straight_line():
+    zone = a_fall_beside_a_lawn()
+    crest = {p[0] for left, right in lines_of(zone) for p in (left[-1], right[-1]) if left[-1][1] == 1.81 and 1.0 < p[0] < 2.0 and 1.0 <= p[2] <= 4.0}
+    assert crest == {1.5}, crest
+
+
+def test_a_fall_s_water_reaches_under_the_face_beside_it():
+    faces = made_ground.faces(a_fall_beside_a_lawn(), {'r': 1.0}, lambda role: 'grass')
+    edge = [p for q in faces['waterfall'] for p in q if p[0] < 2.0 and 1.5 <= p[2] <= 3.5]
+    assert edge and {p[0] for p in edge} == {1.5}, edge
+
+
+def test_a_crest_runs_straight_to_the_foot_of_a_higher_side():
+    faces = made_ground.faces(a_lawn_beside_a_top_over_water(), {'r': 1.0}, lambda role: 'grass')
+    south = {p[2] for q in faces['grass'] for p in q if p[1] == 1.81 and 1.0 < p[0] <= 2.0 and p[2] > 0.0}
+    assert south == {0.5} and max(p[0] for q in faces['grass'] for p in q if p[1] == 1.81) == 2.5, south
+
+
+def test_no_level_ground_has_a_slanted_outline():
+    for zone in (a_lawn_beside_a_top_over_water(), a_fall_beside_a_lawn()):
+        found = slanted_outline(flats(made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')))
+        assert not found, found
+
+
+def test_a_hip_runs_from_its_corner_to_the_lowest_foot():
+    hip = [(2.0, 0.31, 1.0), (2.5, 2.81, 0.5)]
+    assert sum(hip == [line[0], line[-1]] for side in lines_of(a_lawn_beside_a_top_over_water()) for line in side) >= 2
+
+
+def test_a_side_whose_low_ground_falls_away_is_closed_under_its_foot():
+    ends = [(left, right) for left, right in lines_of(a_lawn_beside_a_top_over_water())
+            if all(p[0] == 2.0 and line[0][2] == p[2] for line in (left, right) for p in line)]
+    assert ends and {p[2] for side in ends for line in side for p in line} == {0.5, 1.0}
+    assert {p[1] for side in ends for line in side for p in line} == {0.31, 1.81}
+
+
+def test_the_lower_face_runs_under_the_higher_side():
+    under = [side for side in lines_of(a_lawn_beside_a_top_over_water()) if side[0][-1][1] == 1.81 and max(line[0][0] for line in side) == 2.5]
+    assert under, lines_of(a_lawn_beside_a_top_over_water())
+
+
+def pool_in_a_lawn():
+    return rock_zone(['...', '.~.', '...'], [[31] * 3, [31, 0, 31], [31] * 3])
+
+
+def test_the_shore_moves_no_point_of_the_land():
+    faces = made_ground.faces(pool_in_a_lawn(), {'r': 1.0}, lambda role: 'grass')
+    for q in faces['grass']:
+        wide, deep = (max(p[n] for p in q) - min(p[n] for p in q) for n in (0, 2))
+        if min(wide, deep) > 0.25:      # not a strip on the wall
+            assert all(float(2 * p[0]).is_integer() and float(2 * p[2]).is_integer() for p in q), q
+
+
+def test_the_strip_on_the_water_wall_wears_the_ground_above_it():
+    lawn = rock_zone(['.#', '~~'], [[131, 131], [0, 0]])
+    top = rock_zone(['.#', '~~'], [[31, 31], [0, 0]], [' T', '  '])
+    for zone, x, role, high in ((lawn, 1.75, 'grass', 0.31), (top, 1.75, 'rock', 0.31)):
+        faces = made_ground.faces(zone, {'r': 1.0}, lambda role: 'grass')
+        assert at(flats(faces), x, 1.1) == [(role, high)], at(flats(faces), x, 1.1)
+        assert 'shore' not in faces or all(max(p[1] for p in q) > min(p[1] for p in q) for q in faces['shore'])
+
+
+def test_two_strips_cover_a_pool_s_corner():
+    headland = rock_zone(['.~', '~~'], [[31, 0], [0, 0]])
+    faces = made_ground.faces(headland, {'r': 1.0}, lambda role: 'grass')
+    assert [(role, high) for role, high in at(flats(faces), 1.1, 1.1) if high > 0] == [('grass', 0.31)]
