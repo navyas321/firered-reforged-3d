@@ -114,6 +114,9 @@ pub struct Zone {
     pub cells: Vec<String>,
     /// The floor's height at each cell's centre, in hundredths of a cell.
     pub heights: Vec<Vec<i32>>,
+    /// Let's Go's own cameras of parts of the place (placement list 6).
+    #[serde(default)]
+    pub cameras: Vec<crate::riding::PlaceCamera>,
     /// The cells of tall grass.
     #[serde(default)]
     pub grass: Vec<Cell>,
@@ -465,6 +468,7 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        map.cameras = self.cameras.clone();
         map.arenas = self.arenas_by_cell(width, height);
         for (name, form) in &self.forms {
             let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
@@ -1977,5 +1981,23 @@ mod kept_glb_tests {
         assert_eq!(stood(&dir, &placed)[0][0][1], 3.);
         std::fs::remove_file(&file).unwrap();
         assert!(motions(&file).is_empty() && !animated(&file) && stood(&dir, &placed).is_empty(), "a file that is gone is not answered");
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use crate::riding::camera_in;
+    use crate::Cell;
+
+    /// A zone file's own camera is in force on the cells whose middle its box holds, the smaller of two where they overlap, and on no other.
+    #[test]
+    fn a_zone_s_own_camera_is_in_force_inside_its_box_only() {
+        let zone: super::Zone = serde_json::from_str(r#"{"zone":"made","kind":"town","cells":["....","....","....","...."],"heights":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],
+            "cameras":[{"box":[0,0,3,3],"eye":[0,7,7],"look":[1,0],"fov":35},{"box":[0,0,2,2],"eye":[0,3,4],"look":[1,0],"fov":35}]}"#).unwrap();
+        let map = zone.map(std::slice::from_ref(&zone)).unwrap();
+        let boom = |x, z| camera_in(&map.cameras, Cell(x, z)).map(|c| c.view().boom.round());
+        assert_eq!(boom(2, 2), Some(10.), "in the outer box");
+        assert_eq!(boom(1, 1), Some(5.), "the smaller box where the two overlap");
+        assert_eq!((boom(3, 0), boom(0, 3)), (None, None), "outside, the place's own view");
     }
 }
