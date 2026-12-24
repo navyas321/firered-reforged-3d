@@ -1516,6 +1516,16 @@ def test_a_floor_hole_is_a_soft_dark_opening_with_no_frame():
     assert ring == sorted(ring) and 30 <= ring[-1] <= 90, ring      # the dark goes over into the floor in steps, no bright rim
 
 
+def test_a_floor_hole_is_one_flat_face_with_no_edge_to_show_a_square():
+    """A block's four sides wore the whole picture squeezed into a centimetre: a thin dark line round each hole, a square."""
+    import made_gates
+    model = made_gates.own('floor_hole', 1)[0]
+    (mesh,) = model['meshes']
+    (poly,) = mesh['polys']
+    heights = {struct.unpack_from('<3f', mesh['data'], 32 * i)[1] for i in poly['faces']}
+    assert len(poly['faces']) == 6 and len(heights) == 1
+
+
 def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_path, monkeypatch):
     """A layer's `blocked` rows were read by nobody: a shut cell with nothing on it, an unseen wall (49 of them on the laid places)."""
     edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
@@ -3627,6 +3637,7 @@ def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, m
     monkeypatch.setattr(make_zone, 'edge_source', lambda romfs, world, work, asked: (model, {}, None, None) if asked.get('material') else None)
     monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
     monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('rock', 7, 0.5))
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: [])
     monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
     monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: (0, 'its rows') if wanted(model['materials'][0]) else None)
     monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
@@ -3635,6 +3646,26 @@ def test_a_cave_s_made_ground_wears_the_course_s_own_top_and_its_pit(tmp_path, m
     monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
     worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', dict(rock=dict(material='cliff001_01'), **{'from': 'a', 'floor': 'f'}), {}) for role, w in wear.items()}
     assert worn['lid'] == (7, 'its rows', 0.5) and worn['wall'] == (7, None, 0.5) and worn['pit'] == (7, None, 0.5)
+
+
+def test_a_cave_s_lid_wears_the_course_s_upper_ground_not_its_foot_s(tmp_path, monkeypatch):
+    """Let's Go's flat tops and lips wear `..._grd004`, the foot `..._grd002`: the foot's picture, the more used one, made the lid dark
+    beside a pale lip."""
+    model = dict(materials=[dict(name='cliff001_01_grd002'), dict(name='cliff001_01_grd004'), dict(name='greenblend01')])
+    wall = [(0, 0, 0), (1, 0, 0), (1, 1, 0)]
+    flat = lambda y: [(0, y, 0), (1, y, 1), (1, y, 0)]
+    monkeypatch.setattr(make_zone, 'triangles', lambda model, origin: [(0, wall, None)] * 3 + [(1, flat(1), None), (2, flat(0), None)] * 1)
+    monkeypatch.setattr(make_zone, 'edge_source', lambda romfs, world, work, asked: (model, {}, None, None) if asked.get('material') else None)
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: next((None, m['name']) for m in model['materials'] if wanted(m)))
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone.made_ice, 'step_edge', lambda: (None, {}, None))
+    monkeypatch.setattr(make_zone.made_ice, 'falls', lambda: (None, {}, None))
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: ('rock', found, 0.5))
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda triangles, material: 0.25)
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, folder: None)
+    worn = {role: w for donor, wear in make_zone.ground_wear('r', str(tmp_path), 'w', dict(rock=dict(material='cliff001_01'), **{'from': 'a', 'floor': 'f'}), {}) for role, w in wear.items()}
+    assert worn['lid'] == (1, 'cliff001_01_grd004', 0.25) and worn['wall'][0] == worn['pit'][0] == worn['shore'][0] == 0
 
 
 def test_a_room_with_no_cut_named_still_has_full_walls_and_a_black_lid(tmp_path):
