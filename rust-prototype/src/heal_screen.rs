@@ -125,8 +125,7 @@ struct Show {
     /// The way she faces while the machine works.
     face: Cell,
     machine: Machine,
-    /// The machine is drawn as a thing (a room built from Let's Go's): only then the close view. In a Center of plain blocks the
-    /// machine is a picture on its block and the camera would end inside the next one; the counter's view stays.
+    /// The close view: only at a machine whose place says no spots of its own for the balls (the plan's machine).
     close: bool,
     top: f32,
     spots: Vec<[f32; 2]>,
@@ -297,7 +296,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, close: false, top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, cards, close: said.is_none(), top, spots, balls, pad, pad_material, light });
             }
         }
     }
