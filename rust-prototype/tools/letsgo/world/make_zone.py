@@ -629,7 +629,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['caster'] = 1
         if 'Shadow_Color' in s['colors']:      # the file's own shade tint, not the colour lg_extras fills in
             lg['tint'] = 1
-        if shader in OBJECT_SHADERS:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named
+        # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp; neither need be named. The emission
+        # shader is an object too where nothing of it glows (the Center's counter); a glowing one keeps the lighting that draws its glow.
+        glows = shader == 'FieldObjectShader_Emission' and any((s['colors'].get('EmissionColor') or [0, 0, 0])[:3])
+        if shader in OBJECT_SHADERS or (shader == 'FieldObjectShader_Emission' and 'ShadowToonTable' in ramps and not glows):
             for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
                 if slot in ramps:
                     lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
@@ -1413,6 +1416,10 @@ def screen_tracks(romfs):
     with open(path, 'rb') as f:
         read = material_anim.decode(f.read())
     kept = {m: {t: v for t, v in tracks.items() if re.fullmatch(r'Tex01_Translate_U', t)} for m, tracks in read['materials'].items()}
+    # A still material's move is taken from the coordinate (its made offset is minus the file's value): the clip is handed over the same way.
+    for tracks in kept.values():
+        for track in tracks.values():
+            track['keys'] = [[k[0], -k[1], *k[2:]] for k in track['keys']]
     return dict(frames=read['frames'], fps=read['fps'], materials={m: t for m, t in kept.items() if t})
 
 
