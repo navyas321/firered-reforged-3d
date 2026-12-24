@@ -290,7 +290,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
                                    ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
-                 land, acts.currents(place, data[zone_id]["cells"], part),
+                 land, acts.boxed(data[zone_id], part) or acts.currents(place, data[zone_id]["cells"], part),
                  acts.currents_stopped(place, data[zone_id]["cells"], part),
                  off=anchors.keepers_off(place, made.cells, made.spot_of, data[zone_id]["spots"]))
 

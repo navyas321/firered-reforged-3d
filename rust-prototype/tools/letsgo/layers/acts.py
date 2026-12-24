@@ -121,6 +121,36 @@ def currents(place, rows, part=None):
     return out
 
 
+# Let's Go's own ways of a current's box (the arrow floors' numbers); 4 is where it stops
+BOX_WAYS = ("north", "south", "west", "east")
+
+
+def boxed(zone, part=None):
+    """Let's Go's current boxes on the zone's water (D-1727): a water cell takes the way of the box that covers most of it (equal: the
+    later row), and a current goes on over open water to the next box, door or shore. -> [[x, z, way]]."""
+    rows = zone["cells"]
+    x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
+    water = {(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"}
+    covered = {}
+    for s in zone.get("spots", ()):
+        if s["kind"] != "mover" or s.get("type") != 1 or "half" not in s:
+            continue
+        (x, _, z), (hx, hz) = s["at"], s["half"]
+        for c in water:
+            share = max(0.0, min(x + hx, c[0] + 1) - max(x - hx, c[0])) * max(0.0, min(z + hz, c[1] + 1) - max(z - hz, c[1]))
+            if share > 1e-6 and share >= covered.get(c, (0.0,))[0]:
+                covered[c] = (share, s["way"])
+    doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
+    ways = {c: BOX_WAYS[w] for c, (_, w) in covered.items() if w < len(BOX_WAYS)}
+    for c, way in list(ways.items()):
+        dx, dz = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}[way]
+        n = (c[0] + dx, c[1] + dz)
+        while n in water and n not in covered and n not in doors and n not in ways:
+            ways[n] = way
+            n = (n[0] + dx, n[1] + dz)
+    return [[x, z, way] for (x, z), way in sorted(ways.items())]
+
+
 def currents_stopped(place, rows, part=None):
     """The same of FireRed's `current_stopped` layout (Seafoam's B3F and B4F once the boulders are down), which keeps some."""
     for other in place.get("alt_layouts") or ():
