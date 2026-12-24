@@ -19,6 +19,8 @@ pub(super) struct InCell;
 /// One model of the scene and the clip it is playing.
 #[derive(Component)]
 pub(super) struct CellModel {
+    /// The motion's name: one track carries several people's.
+    name: String,
     track: u32,
     began: u32,
     node: Option<(Entity, AnimationNodeIndex)>,
@@ -45,6 +47,11 @@ fn model_of(clip: &str) -> String {
     format!("letsgo_effects/cell/models/{}.glb", clip.trim_end_matches(".gfbanmcfg"))
 }
 
+/// Whether this motion's model is drawn: of the two players' only the chosen one's.
+fn drawn(clip: &str, girl: bool) -> bool {
+    !clip.starts_with(if girl { "ev0330_tr0001" } else { "ev0330_tr0002" })
+}
+
 /// The scene's file and its particle files, as a made move for the drawer.
 fn read(assets: &std::path::Path) -> Option<(Scene, Made)> {
     let scene = Scene::parse(&std::fs::read_to_string(assets.join("letsgo_effects/cell/cell.json")).ok()?).ok()?;
@@ -58,6 +65,7 @@ pub(super) fn update(
     mut play: ResMut<CellPlay>,
     field: Res<Field>,
     s: Res<Simulation>,
+    session: Option<Res<super::persistence::Session>>,
     time: Res<Time>,
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
@@ -104,14 +112,15 @@ pub(super) fn update(
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: shot.near, far: shot.far, ..default() });
 
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
-    let wanted: Vec<&Clip> = scene.clips_at(frame);
+    let girl = session.is_some_and(|x| x.state.girl);
+    let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl)).collect();
     for (e, model) in &models {
-        if !wanted.iter().any(|w| w.track == model.track && w.start == model.began) {
+        if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
         }
     }
     for clip in &wanted {
-        if models.iter().any(|(_, m)| m.track == clip.track && m.began == clip.start) {
+        if models.iter().any(|(_, m)| m.name == clip.name && m.began == clip.start) {
             continue;
         }
         let file = model_of(&clip.name);
@@ -121,7 +130,7 @@ pub(super) fn update(
         let motion = server.load(GltfAssetLabel::Animation(0).from_asset(file.clone()));
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
         let stand = Transform::from_translation(Vec3::from(firered_native_prototype::world_zone::placed([0.; 3])));
-        c.spawn((CellModel { track: clip.track, began: clip.start, node: None, clip: motion }, SceneRoot(body), stand, InCell));
+        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clip: motion }, SceneRoot(body), stand, InCell));
     }
     for (e, mut model) in &mut models {
         if model.node.is_none() {
@@ -159,6 +168,13 @@ mod tests {
             (COTTAGE, true, false, true, false), (COTTAGE, true, true, false, false), (COTTAGE, true, true, true, true)] {
             assert!(!starts(map, made, working, there, played), "{map} {made} {working} {there} {played}");
         }
+    }
+
+    #[test]
+    fn of_the_two_players_the_chosen_one_is_drawn() {
+        assert!(drawn("ev0330_tr0001.gfbanmcfg", false) && !drawn("ev0330_tr0002.gfbanmcfg", false));
+        assert!(drawn("ev0330_tr0002.gfbanmcfg", true) && !drawn("ev0330_tr0001.gfbanmcfg", true));
+        assert!(drawn("ev0330_tr0006.gfbanmcfg", true) && drawn("ev0330_BG01.gfbanmcfg", false));
     }
 
     #[test]

@@ -118,11 +118,11 @@ impl Cell {
         self.effects.iter().filter(move |e| e.start <= frame && frame < e.end).map(|e| (e, crate::world_zone::placed(e.at)))
     }
 
-    /// The motion each track was last asked for at `frame`.
+    /// The motions each track was last asked for at `frame` (the ones asked for together all play: one track carries four).
     pub fn clips_at(&self, frame: u32) -> Vec<&Clip> {
         let mut out: Vec<&Clip> = Vec::new();
         for clip in self.clips.iter().filter(|c| c.start <= frame) {
-            out.retain(|c| c.track != clip.track);
+            out.retain(|c| c.track != clip.track || c.start == clip.start);
             out.push(clip);
         }
         out
@@ -162,6 +162,14 @@ mod tests {
         assert_eq!(c.effects_at(134).map(|(e, _)| e.name.as_str()).collect::<Vec<_>>(), ["ev0330_PClight.ptcl"]);
         assert_eq!(c.effects_at(135).count(), 0);
         assert_eq!(c.effects_at(0).next().map(|(_, at)| at), Some(crate::world_zone::placed([2.95, 1.065, 5.3])));
+    }
+
+    #[test]
+    fn motions_asked_for_together_on_one_track_all_play() {
+        let mut c = cell();
+        let start = c.clips[0].start;
+        c.clips.insert(1, Clip { name: "with_a.gfbanmcfg".into(), start, track: c.clips[0].track });
+        assert_eq!(c.clips_at(start).iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["a.gfbanmcfg", "with_a.gfbanmcfg"]);
     }
 
     #[test]

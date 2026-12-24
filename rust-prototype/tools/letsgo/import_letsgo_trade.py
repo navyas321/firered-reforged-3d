@@ -150,9 +150,9 @@ def expand(track, frames):
     return out
 
 
-def convert(model_dir, name, out_path, folder=None):
+def convert(model_dir, name, out_path, folder=None, motion=None):
     """One effect model with its animation to .glb (the effects importer's way, from a folder of the demo's own layout;
-    `folder`: its directory where that is not named as the model is)."""
+    `folder`: its directory where that is not named as the model is; `motion`: its motion's file where that is not anm/<name>)."""
     import bntx
     import gfbanm
     import gfbmdl
@@ -165,7 +165,7 @@ def convert(model_dir, name, out_path, folder=None):
         if f.endswith('.bntx'):
             parts.append((f, open(os.path.join(folder, f), 'rb').read()))
     clips = {}
-    anim = os.path.join(model_dir, home, 'anm', name + '.gfbanm')
+    anim = motion or os.path.join(model_dir, home, 'anm', name + '.gfbanm')
     if os.path.exists(anim):
         clips['Play'] = gfbanm.load(open(anim, 'rb').read())
     original = gfpak.read
@@ -209,11 +209,27 @@ def with_pictures(emitters, slots):
     return emitters
 
 
-def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=slots_of, convert_model=None):
+# Who the sequence's motions move, and the pack the game keeps each in (bin/archive/). The partner's two (bd0001, bd0002) have no
+# entry: FireRed's player has no partner beside him here.
+ACTORS = {'tr0001': 'chara/data/tr/tr0001_00_hero', 'tr0002': 'chara/data/tr/tr0002_00_heroine',
+          'tr0006': 'chara/data/tr/tr0006_00_masaki', 'pm0033': 'pokemon/pm0033_00'}
+
+
+def actor(pack, motion, out_path):
+    """One of the scene's people or Pokemon: the game's own pack (model and pictures) with the scene's motion for it, to .glb."""
+    import char2glb
+    import gfbanm
+    with open(motion, 'rb') as f:
+        clips = {'Play': gfbanm.load(f.read())}
+    return char2glb.convert(pack, out_path, clips=clips)
+
+
+def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slots=slots_of, convert_model=None, convert_actor=None):
     """assets/letsgo_effects/cell/: BILL's cell separator (`cell_scene`), from the player's own file: cell.json with the particle
-    files' emitters, their pictures, and the effect models the sequence names (models/<name>.glb). The people's and the Pokemon's
-    motions are named by the sequence and no model of theirs is: they are not made here."""
+    files' emitters, their pictures, the effect models the sequence names, and its people and Pokemon each with the sequence's own
+    motion (models/<motion's name>.glb)."""
     convert_model = convert_model or convert
+    convert_actor = convert_actor or actor
     if read_particles is None:
         from moves import lg_particles
         read_particles = lg_particles.read
@@ -234,8 +250,19 @@ def build_cell(romfs, out_dir, read_camera=camera, read_particles=None, read_slo
             clip = next((os.path.basename(q)[:-len('.gfbanmcfg')] for q in paths if q.startswith('%s/%s/' % (root, home)) and q.endswith('.gfbanmcfg')), name)
             if clip not in manifest['models']:
                 os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
-                convert_model(os.path.join(demo, 'res', root), name, os.path.join(out_dir, 'models', clip + '.glb'), home)
+                convert_model(os.path.join(demo, 'res', root), name, os.path.join(out_dir, 'models', clip + '.glb'), home,
+                              os.path.join(demo, 'res', root, home, 'anime', clip + '.gfbanm'))
                 manifest['models'].append(clip)
+    for p in paths:
+        moved = re.fullmatch(r'(.+)/([^/]+)/anime/([^/]+)\.gfbanmcfg', p)
+        if moved and moved.group(2) in ACTORS:
+            root, who, clip = moved.groups()
+            anime = os.path.join(demo, 'res', root, who, 'anime')
+            # the two players have one motion for each partner; Pikachu's (_p) is taken, as its camera is
+            motion = os.path.join(anime, clip + ('_motion01_p.gfbanm' if who in ('tr0001', 'tr0002') else '_motion01.gfbanm'))
+            os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
+            convert_actor(os.path.join(romfs, 'bin', 'archive', *ACTORS[who].split('/')) + '.gfpak', motion, os.path.join(out_dir, 'models', clip + '.glb'))
+            manifest['models'].append(clip)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'cell.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, separators=(',', ':'))

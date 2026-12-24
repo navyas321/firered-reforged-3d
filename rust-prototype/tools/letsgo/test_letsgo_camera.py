@@ -68,6 +68,7 @@ def test_the_maker_writes_the_cell_separators_file_from_a_made_up_sequence(tmp_p
                            lambda data, out: [{'name': 'x', 'slots': [{'file': 'glow', 'across': 4}]}], lambda *a: seen.append(a))
     assert got['files'] == {'light.ptcl': [{'name': 'x', 'picture': {'file': 'pictures/glow.png', 'across': 4, 'down': 1, 'frames': 1}}]}
     assert got['effects'][0]['name'] == 'light.ptcl' and got['models'] == ['bg01'] and [(a[1], a[3]) for a in seen] == [('bg', 'room')]
+    assert seen[0][4] == str(demo / 'res' / 'ev' / 'room' / 'anime' / 'bg01.gfbanm')     # the room moves by its own motion
     assert json.loads((tmp_path / 'out' / 'cell.json').read_text()) == json.loads(json.dumps(got))
 
 
@@ -79,3 +80,29 @@ def test_the_cell_separator_is_made_beside_the_trade_where_the_game_has_it(tmp_p
     (tmp_path / 'bin' / 'demo' / 'sequence' / 'ev0330_masaki.bseq').write_bytes(b'')
     assert trade.build_if_present(str(tmp_path), str(tmp_path / 'fx' / 'trade')) is None
     assert made == [str(tmp_path / 'fx' / 'cell')]
+
+
+def test_the_scenes_people_and_pokemon_are_made_from_their_own_packs_and_the_scenes_motions(tmp_path):
+    def head(start, end, track, op):
+        return struct.pack('<4I', start, end, track, op << 16)
+
+    def text(value):
+        return value.encode() + b'\0' * (4 - len(value) % 4)
+
+    seq = (struct.pack('<4I', 0, 0, 0, 1353)
+           + head(0, 0, 0, 0x35) + text('data:/bin/demo/res/ev/camera/cam_p.gfbcama')
+           + b''.join(head(0, 0, 23, 7) + text('data:/bin/demo/res/ev/%s/anime/ev0330_%s.gfbanmcfg' % (a, a)) for a in ('tr0001', 'bd0001'))
+           + head(834, 1353, 5, 7) + text('data:/bin/demo/res/ev/pm0033/anime/ev0330_pm0033.gfbanmcfg'))
+    demo = tmp_path / 'romfs' / 'bin' / 'demo'
+    (demo / 'sequence').mkdir(parents=True)
+    (demo / 'sequence' / 'ev0330_masaki.bseq').write_bytes(seq)
+    lens = dict(position=[[1, 2, 3]], rotation=[[0, 0, 0, 1]], fov=0.5, near=0.1, far=100.0)
+    seen = []
+    got = trade.build_cell(str(tmp_path / 'romfs'), str(tmp_path / 'out'), lambda folder, stem: lens, convert_actor=lambda *a: seen.append(a))
+    archive = tmp_path / 'romfs' / 'bin' / 'archive'
+    assert got['models'] == ['ev0330_tr0001', 'ev0330_pm0033']     # the partner is left out: FireRed's player has none
+    assert [(a[0], a[1], a[2]) for a in seen] == [
+        (str(archive / 'chara' / 'data' / 'tr' / 'tr0001_00_hero.gfpak'), str(demo / 'res' / 'ev' / 'tr0001' / 'anime' / 'ev0330_tr0001_motion01_p.gfbanm'),
+         str(tmp_path / 'out' / 'models' / 'ev0330_tr0001.glb')),
+        (str(archive / 'pokemon' / 'pm0033_00.gfpak'), str(demo / 'res' / 'ev' / 'pm0033' / 'anime' / 'ev0330_pm0033_motion01.gfbanm'),
+         str(tmp_path / 'out' / 'models' / 'ev0330_pm0033.glb'))]
