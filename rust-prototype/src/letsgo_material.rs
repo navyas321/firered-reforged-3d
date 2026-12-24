@@ -4627,8 +4627,8 @@ mod picture_turn_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let block = shader.split("var edge = rim;").nth(1).expect("the rim block").split("out.color = vec4<f32>((lit + edge)").next().unwrap();
         assert!(block.contains("if (lg.kind == 0u && lg.rim.w > 1.5 && !plant) {") && block.contains("edge = rim * object_lit(char_light(pbr_input));"), "the rim times the lit share: {block}");
-        // (the shade colour is the one taken to linear light since the wall shade rule)
-        assert!(shader.contains("let base = col * mix(shade, vec3<f32>(1.0), object_lit(l));"), "the same share the surface is shaded by");
+        // (the surface's line as it reads since the shadow colour is used once, with no name of its own)
+        assert!(shader.contains("let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), object_lit(l));"), "the same share the surface is shaded by");
     }
 
     #[test]
