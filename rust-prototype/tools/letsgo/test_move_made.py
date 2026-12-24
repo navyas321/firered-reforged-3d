@@ -719,8 +719,9 @@ def test_setup_makes_the_stood_in_moves_without_their_unread_parts(tmp_path, mon
 
 
 def test_a_stood_in_move_drops_only_what_is_named_for_it():
-    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125, 152)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
-                                                                        125: ('glint',), 152: ('glint',)}
+    assert {n: made.STAND_INS[n] for n in (6, 56, 63, 87, 125)} == {6: ('glint',), 56: ('0x8c',), 63: ('0x8c', 'open'), 87: ('open',),
+                                                                   125: ('glint',)}
+    assert 152 not in made.STAND_INS    # CRABHAMMER's water names no picture we read: drawn, it is a flat blue slab over the screen
 
 
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():

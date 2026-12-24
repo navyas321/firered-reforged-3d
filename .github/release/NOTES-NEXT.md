@@ -39,7 +39,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 - CRUNCH and other moves that burst into a ring throw the whole ring, not one piece of it.
 - A target kicked by JUMP KICK slides back and returns, as in the real games.
 - A person who walks off in a scene goes round you, not through you.
-- HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY, BONE CLUB and CRABHAMMER play as in Let's Go.
+- HYDRO PUMP, HYPER BEAM, THUNDER, PAY DAY and BONE CLUB play as in Let's Go.
 - FLAME WHEEL's flames keep their colour instead of turning brown.
 - SHARPEN shows Let's Go's cube and its glints.
 

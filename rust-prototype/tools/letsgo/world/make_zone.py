@@ -1646,16 +1646,11 @@ def one_thing(model):
 # thing when it has one (THINGS: the model, and which of its parts), stood on the middle of the cell's floor, its own size unless that is wider
 # than the cell, then shrunk evenly to fit; when it has none (the stand), built by rule in the material of what stands beside it (stand.py).
 THINGS = {'door': ('town008_door03.gfbmdl', None)}                       # a door one cell wide (`doors_made`), its back to the wall north
-# FireRed's computer (`pc`, and every one a room's furniture lacks) is a house's of Let's Go, whole and at its own size: its desk, the monitor on it
-# and the screen's picture, three parts of one room. Let's Go's own Centers hold none. Never shrunk to the cell (owner 12-24: the Center's healing
-# machine, shrunk to a quarter, was a thin frame at the floor with no screen).
-COMPUTER_ROOM = 't011r0102'
-COMPUTER = 'bm_desk01|bm_pc01|pclight2'
-
-
-# the narrow cabinet the monitor stands on where the desk has no room, its top, and the height the monitor's foot has on the desk
-PC_STAND, PC_STAND_TOP, PC_MONITOR_FOOT = ('t001r0201', 'shelf05_1'), 0.77, 0.65
-PC_MONITOR = 'bm_pc01|pclight2'
+# FireRed's computer (`pc`, and every one a room's furniture lacks) is the PC Let's Go's Centers wore before, whole and at its own size: its
+# monitor on its low desk, two parts of one room (owner 12-24: "Why wasn't the previous pc in pkmn centers used?"; D-1288). Never shrunk to the
+# cell (the Center's healing machine, shrunk to a quarter, was a thin frame at the floor with no screen).
+COMPUTER_ROOM = 'r025r0101'
+COMPUTER = 'pc01_1|bm_desk02_1'
 
 
 def beside_free(model, zone, x, z, floor):
@@ -1678,25 +1673,14 @@ def beside_free(model, zone, x, z, floor):
 
 def computer(pieces, x, z, floor, turn=0, beside=None):
     """(the pieces of a computer on the cell's floor, their files), or None where Let's Go's room is not at hand. `beside`: beside_free()'s;
-    a desk that would stand in something is moved off it by no more than it overhangs its cell, and else the monitor stands on a cabinet."""
+    a desk that would stand in something is moved off it by as much as it takes (it is wider than one cell); with no room for it, off the left."""
     stood = pieces.part(COMPUTER_ROOM, COMPUTER)
     if not stood:
         return None
-    cx, y = x + 0.5, round(floor, 4)
-    put = lambda got, at, up=0: dict(model=got[0], at=[round(at, 4), round(y + up, 4), z + 0.5], turn=turn, scale=[1, 1, 1])
-    files = lambda *got: {f for g in got for f in [g[0], *g[1]]}
     left, right = beside if beside and turn % 180 == 0 else (x - 2, x + 3)
     half = stood[2] / 2
-    over = half - 0.5
-    off_left, off_right = max(0, left - (cx - half)), max(0, cx + half - right)
-    shifted = cx + off_left - off_right
-    if max(off_left, off_right) <= over + 1e-6 and shifted - half >= left - 1e-6 and shifted + half <= right + 1e-6:
-        return [put(stood, shifted)], files(stood)
-    stand, monitor = pieces.part(*PC_STAND), pieces.part(COMPUTER_ROOM, PC_MONITOR)
-    if not stand or not monitor:
-        return [put(stood, cx)], files(stood)
-    within = lambda wide: min(max(cx, left + wide / 2), right - wide / 2) if right - left >= wide else cx
-    return [put(stand, within(stand[2])), put(monitor, within(monitor[2]), PC_STAND_TOP - PC_MONITOR_FOOT)], files(stand, monitor)
+    at = max(left + half, min(x + 0.5, right - half))
+    return [dict(model=stood[0], at=[round(at, 2), round(floor, 4), z + 0.5], turn=turn, scale=[1, 1, 1])], {stood[0], *stood[1]}
 
 
 def asked_of(world, zone):
@@ -3435,13 +3419,19 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     out, files = [], set()
     hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
+    answers = {(tuple(a['cell']), a['behavior']) for what, a in asked if what == 'act'}
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+        span = 1
+        while behavior in made_furniture.OWN_SIZE and ((x + span, z), behavior) in answers:
+            span += 1
         if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
             continue
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
             source = made_furniture.source(behavior, (x, z), zone, furnished)
+            if span == 1:
+                source = made_furniture.NARROW.get(behavior, source)
             if source is None and behavior == made_furniture.acts.COMPUTER:
                 continue
             if source == 'pc':
@@ -3460,7 +3450,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         uri, used, wide, hung = made
         (dx, dz), turn, row = ((0, 0), 0, z) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.face(behavior, (x, z), zone)
         edge = 0.5 if hung and behavior not in made_furniture.acts.SMALL else 0.0      # what hangs stands at its wall's face, not inside the wall
-        scale = min(1, round(1 / wide, 4)) if wide else 1
+        scale = min(1, round(1 / wide, 4)) if wide and behavior not in made_furniture.OWN_SIZE else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
@@ -3468,7 +3458,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at)
             hung_at.add(x)
             floor = round(floor + raised - foot, 4)
-        out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        out.append(dict(model=uri, at=[x + span / 2 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'] + [dict(cell=r['cell'], what='fence') for r in made_ledges], zone, pieces, log,
