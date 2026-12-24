@@ -5,6 +5,8 @@ import math
 import struct
 
 UNITS = 100      # as gfbmdl gives positions
+TALL = 3.0      # D-1665: how high a made wall stands where its donor's cuts say none
+UNDER = -0.3      # how far under the floor the black lies south of a room
 SIDES = ((0, 1), (1, 0), (-1, 0), (0, -1))      # from a wall cell to its floor: the floor south, east, west, north of it
 
 
@@ -36,6 +38,23 @@ def walls(cells, height, pitch, repeat=1.0):
             if south:      # its top, seen from above
                 top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
                 out.append(((x, z), 'sill', [((px, high, pz), (px * repeat, pz * repeat)) for px, pz in top], (0, 1, 0)))
+    return out
+
+
+def lid(cells, height, reach, south):
+    """walls()'s rows of the black that closes a room (D-1665): flat at the walls' `height` over its wall cells and `reach` cells past the grid
+    north, west and east, and at UNDER `south` cells past it to the south, and over a south wall, under the floor's level."""
+    rows, wide = len(cells), max((len(row) for row in cells), default=0)
+    floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
+    out = []
+    for z in range(-reach, rows + south):
+        for x in range(-reach, wide + reach):
+            if (x, z) in floor:
+                continue
+            below = z >= rows or (any((x, n) in floor for n in range(z)) and not any((x, n) in floor for n in range(z + 1, rows)))
+            y = UNDER if below else height
+            top = [(x, z + 1), (x + 1, z + 1), (x + 1, z), (x, z)]
+            out.append(((x, z), 'lid', [((px, y, pz), (px, pz)) for px, pz in top], (0, 1, 0)))
     return out
 
 
