@@ -213,7 +213,15 @@ To check in the game's code (seat of the game): that a zone with no `models/<zon
 
 **A course cut of a town or a route** is a box, and every face in it looks out (`made_edges.box_cut`): its foot is a half-cell level of Let's Go's own, its faces tilt 15 degrees or more from flat (a wall in water 60), it is cut on all six sides to its length, its course and its depth, and it has a foot and a top in every half cell or it is no cut. A corner is its two arms cut the same way, covering its one cell, stood by its two crest lines (`course_corner`).
 
-**A made cave's walls** are built as Let's Go builds them: the kind by FireRed's tileset (`cave_sets`), the wall piece its low course (`cliff001_01`). A shut cell stands one course at 1 or 2 steps from a walked cell, two at 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). Its side is a slope from its foot to a back line half a cell in (upright at a door), the cut course standing by its top line on that back line. A flight of steps is a slope of the floor.
+**Falls, tall sides, inside corners, sand** (towns and routes):
+- A fall is no shore: each pool takes its level from its land, and the fall is one slope of water from the upper pool to the lower (`added_cells.table`, `made_ground.surface`).
+- No half cell of rock stands more than one course over its lowest neighbour: a tall drop steps down through the rock behind its line (`made_ground.stepped`).
+- Where the rock is too shallow for that, a side's courses share its lean, each as deep as one share with its foot on the crest below; none is drawn under half its depth, and there the made slope shows.
+- At an inside corner the two courses are cut a lean longer and mitred on the diagonal (`made_edges.box_cut`, `on_sides`).
+- Over water the ground and its shore face reach the upright wall, 0.2 cells out from the cell's line.
+- A step with sand on top wears the bare rock's courses and the sand's wall: Let's Go has no sand cliff.
+
+**A made cave's walls** are built as Let's Go builds them: the kind by FireRed's tileset (`cave_sets`), the wall piece its low course (`cliff001_01`). A shut cell stands one course at 1 or 2 steps from a walked cell, two at 3, three from 4 on (`COURSES`), and the top goes on past the grid (`skirt.BORDER_REACH`). Its side is a slope from its foot to a back line half a cell in (upright at a door), the cut course standing by its top line on that back line; at an inside corner the two courses are cut a lean longer and mitred on the diagonal. A flight of steps is a slope of the floor.
 
 ## Recipe rows (installer/recipes/letsgo_world): what a player's next Setup makes again
 
