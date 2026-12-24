@@ -2862,11 +2862,20 @@ mod tests {
         assert_eq!([r, g, b, a], teal);
     }
 
+    /// BUG-da3d236c (was the_band_slides_by_its_two_speeds): the V of a translate pair is where the layer lies on the strip, not a speed.
+    /// Read as a speed it carried the white of the picture across the strip and up onto a sea rock, a tan band for part of the time.
     #[test]
-    fn the_band_slides_by_its_two_speeds() {
-        let (along, across) = super::band_uv([0.1, 0.5], [0.25, 0., 0., -0.1], 4.);
-        assert!((along[0] - 1.1).abs() < 1e-5 && (along[1] - 0.5).abs() < 1e-5 && (across[0] - 0.1).abs() < 1e-5 && (across[1] - 0.1).abs() < 1e-5,
-                "{along:?} {across:?}");
+    fn the_band_slides_along_its_strip_and_never_across_it() {
+        let road020 = [3.883, -0.04, 3.633, -0.041];
+        for t in [0., 4., 25.] {
+            let (one, two) = super::band_uv([0.1, 0.85], road020, t);
+            assert!((one[1] - 0.81).abs() < 1e-5 && (two[1] - 0.809).abs() < 1e-5, "{t}: {one:?} {two:?}");
+            assert!((one[0] - (0.1 + 3.883 * t)).abs() < 1e-4 && (two[0] - (0.1 + 3.633 * t)).abs() < 1e-4, "{t}: {one:?} {two:?}");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        for read in ["in.uv + vec2<f32>(lg.scroll_b.x * t, lg.scroll_b.y)", "in.uv + vec2<f32>(lg.scroll_b.z * t, lg.scroll_b.w)"] {
+            assert!(shader.contains(read), "the foam reads {read}");
+        }
     }
 
     #[test]
