@@ -626,7 +626,8 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
             assert e.returncode == 2
         else:
             raise AssertionError('a failed stage must stop the run')
-        assert ('begin', 'import_letsgo_trainers.py') not in log and ('begin', 'import_letsgo_pokemon.py') not in log
+        # the Pokemon are made beside the people since they no longer wait for them: they have begun, and the failure ends them like any running stage
+        assert ('begin', 'import_letsgo_trainers.py') not in log
 
 
 # ---- FireRed's battle pictures ----
