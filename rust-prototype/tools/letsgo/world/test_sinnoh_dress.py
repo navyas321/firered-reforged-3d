@@ -266,3 +266,20 @@ def test_a_wall_picture_that_is_an_atlas_gives_only_its_straight_courses(tmp_pat
             assert made.size == (64, height) and made.getpixel((2, 2)) == colour, name
         data = model['meshes'][0]['data']
         assert struct.unpack_from('<8f', data, 64)[7] == (1.0 if name == 'atlas' else 0.5), name      # as large on the wall as before
+
+
+def test_icefall_s_floor_is_snow_and_its_thin_ice_a_bluer_sheet(tmp_path):
+    """FireRed draws Icefall's plain floor icy, though only its thin cells behave as ice: the set's dark floor left the cave with no ice at all."""
+    import made_ice
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='icefall_cave_1f', kind='cave', width=3, height=1, origin=[0, 0], cells=['...'], floor_kinds={'c': 'cave', 'n': 'thin_ice'}, floor=['ccn'])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)
+    names = [m[0]['name'] for m in drawn]
+    assert 'ice_snow' in names and 'm_P_D_004_Floor_01_1F_02' not in names and 'ice_made' in names
+    sinnoh_dress.as_model(drawn, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)), str(tmp_path))
+    mean = lambda name: Image.open(tmp_path / name).convert('RGB').resize((1, 1)).getpixel((0, 0))
+    snow, sheet = mean('ice_snow.png'), mean('ice_made.png')
+    assert min(snow) > 200 and snow[2] >= snow[0]      # pale, never yellow
+    assert snow[0] - sheet[0] >= 30, 'the thin sheet is seen on the snow'

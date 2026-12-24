@@ -29,7 +29,7 @@ def _streaks():
     draw = ImageDraw.Draw(light)
     for _ in range(14):
         x, y, long = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(40, 110)
-        _around(draw, [(x, y), (x + long, y - long // 2)], rng.randrange(150, 256), rng.randrange(2, 9))
+        _around(draw, [(x, y), (x + long, y - long // 2)], rng.randrange(90, 200), rng.randrange(1, 5))
     draw = ImageDraw.Draw(veins)
     for _ in range(6):
         points = [(rng.randrange(SIZE), rng.randrange(SIZE))]
@@ -50,6 +50,21 @@ def glow_picture():
     """What the ice gives of itself, so it stays pale in a dim cave: a third of the sheet, its streaks in full."""
     sheet = sheet_picture().convert('RGB')
     return Image.composite(sheet, sheet.point(lambda v: v // 3), _streaks()[0]).convert('RGBA')
+
+
+def snow_picture():
+    """The floor of an ice cave that is no ice to walk on: white with pale blue drifts, no streak, so the bluer sheet is seen on it."""
+    rng = random.Random(13)
+    drifts, grain = Image.new('L', (SIZE, SIZE), 0), Image.new('L', (SIZE, SIZE), 0)
+    draw = ImageDraw.Draw(drifts)
+    for _ in range(26):
+        x, y, wide = rng.randrange(SIZE), rng.randrange(SIZE), rng.randrange(14, 44)
+        _around(draw, [(x, y), (x + wide, y + rng.randrange(-8, 9))], rng.randrange(60, 150), rng.randrange(6, 16))
+    draw = ImageDraw.Draw(grain)
+    for _ in range(700):
+        draw.point((rng.randrange(SIZE), rng.randrange(SIZE)), fill=rng.randrange(120, 256))
+    out = Image.composite(Image.new('RGB', drifts.size, (196, 216, 236)), Image.new('RGB', drifts.size, (232, 240, 248)), drifts)
+    return Image.composite(Image.new('RGB', out.size, (255, 255, 255)), out, grain).convert('RGBA')
 
 
 def frost_picture():
@@ -115,11 +130,16 @@ def _model(entries):
     return dict(textures=names, materials=materials), settings
 
 
-def material():
+def material(snow=False):
     """(model of the materials `ice_made` and `ice_frost`, their settings, {name: picture})."""
-    model, settings = _model([_entry('ice_made', [('Texture01', 'ice_made'), ('EmissionMap', 'ice_glow')], glow=True),
-                              _entry('ice_frost', [('Texture01', 'ice_frost')], cut=True)])
-    return model, settings, dict(ice_made=sheet_picture(), ice_glow=glow_picture(), ice_frost=frost_picture())
+    entries = [_entry('ice_made', [('Texture01', 'ice_made'), ('EmissionMap', 'ice_glow')], glow=True),
+               _entry('ice_frost', [('Texture01', 'ice_frost')], cut=True)]
+    pictures = dict(ice_made=sheet_picture(), ice_glow=glow_picture(), ice_frost=frost_picture())
+    if snow:
+        entries.append(_entry('ice_snow', [('Texture01', 'ice_snow')]))
+        pictures['ice_snow'] = snow_picture()
+    model, settings = _model(entries)
+    return model, settings, pictures
 
 
 def saved(pictures, folder=None):
