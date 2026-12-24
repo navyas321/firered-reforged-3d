@@ -1012,7 +1012,7 @@ impl Actors {
             a.walk = Default::default();
             removed(&a.object, state);
         }
-        // A tree the layer stood beside another shares its hide flag (world_layer.rs `more_trees`): CUT on one takes them all.
+        // A tree the layer stood beside another shares its hide flag (world_layer.rs `more_of`): CUT on one takes them all.
         let Some(flag) = self.actors.iter().find(|a| a.object.local_id == id && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE").map(|a| a.object.flag).filter(|f| *f != 0) else { return };
         for a in self.actors.iter_mut().filter(|a| a.object.flag == flag && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
             (a.present, a.task, a.walk) = (false, None, Default::default());

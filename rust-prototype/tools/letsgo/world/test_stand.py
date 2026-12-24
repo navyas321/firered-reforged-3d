@@ -66,7 +66,7 @@ def thing(width, bones):
 
 
 def test_a_pc_is_lets_go_s_own_on_the_cell_s_floor_shrunk_to_it_and_a_tree_row_stands_nothing(tmp_path, monkeypatch):
-    # `trees` are cut tree OBJECTS the game stands itself (world_layer.rs more_trees): a piece of the maker's would stay after CUT
+    # `trees` are cut tree OBJECTS the game stands itself (world_layer.rs more_of): a piece of the maker's would stay after CUT
     models = {'iaigiri_tree01.gfbmdl': thing(1, ['tree']), 'pc_machine.gfbmdl': thing(4, ['com_pc_display_01', 'ball_01', 'box'])}
     tex = folder(tmp_path / 'tex', wood=(120, 80, 40, 255))
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (models.get, tex))
