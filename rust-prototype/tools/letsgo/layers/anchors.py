@@ -599,7 +599,9 @@ def _held(things, cells, holders, faults):
             row.append(things[(x, y)])
             x += 1
         row = sorted((i for i in row if i in cells), key=lambda i: cells[i])
-        on = [(sum(list(cells[i]) in [list(c) for c in f["cells"]] for i in row), f) for f in holders]
+        near = lambda i, p: max(abs(cells[i][0] + 0.5 - p[0]), abs(cells[i][1] + 0.5 - p[2])) <= 1.5      # a point this far is never given
+        on = [(sum(list(cells[i]) in [list(c) for c in f["cells"]] for i in row), f) for f in holders
+              if any(near(i, p) for i in row for p in f["points"])]      # a piece with no point near the row holds none of it
         most, piece = max(on, key=lambda one: (one[0], -len(one[1]["cells"])), default=(0, None))  # of two that hold the row, the smaller piece
         if not most:
             continue

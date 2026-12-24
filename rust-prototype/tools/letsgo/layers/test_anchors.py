@@ -593,3 +593,13 @@ def test_nobody_is_laid_behind_a_made_tree():
     walked = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
     moved = anchors.off_lines(place, cells, walked, grid, [], (1, 2), trees=[(2, 2), (3, 2)])
     assert moved == ["npc:1"] and cells["npc:1"] == (1, 1) and cells["npc:2"] == (3, 1)
+
+
+def test_a_piece_whose_points_all_lie_far_off_holds_nothing_and_is_no_fault():
+    """The Power Plant's wall has stand points for its shelves and its cells reach over a ball on the floor: the log named it each run."""
+    ball = "OBJ_EVENT_GFX_ITEM_BALL"
+    fr = place(npcs=[npc(1, (40, 22), graphics=ball)])
+    wall = {"name": "base/base_wall", "cells": [[40, 22], [41, 22]], "at": [20.0, 0.5, 20.0], "points": [[5.86, 1.16, 4.36], [30.3, 0.4, 10.55]]}
+    faults = []
+    assert anchors.on_points(fr, {"npc:1": (40, 22)}, [wall], faults) == {} and faults == []
+
