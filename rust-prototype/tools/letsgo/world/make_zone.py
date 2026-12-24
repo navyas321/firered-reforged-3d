@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 55
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 15      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 16      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -2097,11 +2097,15 @@ def rock_on_sides(zone, dress, edge, letter, letters, under):
     into = {0: (0, -1), 90: (-1, 0), 180: (0, 1), 270: (1, 0)}
     # PROUD in front of it: on the back line itself the cut's face lay in the made slope and only its bulges showed
     back = lambda s: s['lean'] and s['lean'] - PROUD
-    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
+    sides = [dict(s, line=round(s['line'] + sum(into[s['turn']]) * back(s), 4), edge=s['line'], lean=back(s)) for s in made_ground.sides(laid, made_ground.tops_of(dress)) if ours(s)]
     lengths = lambda foot, high, wet: [n for n, cuts in every.items() if fits(cuts, foot, high, wet)]
     out = []
-    for (x, z), turn, scale, which, foot, high, wet, _ in made_edges.on_sides(sides, lengths, bool(edge.get('corner'))):
+    inside = edge.get('inside') or {}
+    for (x, z), turn, scale, which, foot, high, wet, ends in made_edges.on_sides(sides, lengths, bool(edge.get('corner')), bool(inside)):
         cuts = fits([edge['corner']] if which == 'corner' else every[which], foot, high, wet)
+        west, east = ends if turn in (0, 270) else ends[::-1]      # the piece's own ends (courses_on)
+        if (west or east) and which == 1:
+            cuts = fits(inside.get('both' if west and east else 'west' if west else 'east') or [], foot, high, wet) or cuts
         if not cuts:
             continue
         uri, lift = cuts[(int(x * 2) * 7 + int(z * 2) * 3 + turn // 90) % len(cuts)]
@@ -3100,6 +3104,19 @@ def edge_shapes(romfs, world, work, asked):
                     other, more, its_lift = edge_model(world, source, (up, found[1]))
                     longer[uri], heights[other], files = (other, its_lift), TALL, files | more
             files |= theirs
+    inside = {}      # end -> [(path, lift)] of a cell's length mitred there for an inside corner (a cliff with corners alone)
+    for end, ends in (('west', (True, False)), ('east', (False, True)), ('both', (True, True))) if sided and lengths and asked.get('corner') else ():
+        material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
+        for found in made_edges.straights(source[0], source[3], material, 1, asked.get('variants', 1), asked.get('tall', 1.2), ends=ends):
+            uri, theirs, lift = edge_model(world, source, found)
+            inside.setdefault(end, []).append((uri, lift))
+            files |= theirs
+            if found[0].get('height'):
+                heights[uri] = round(found[0]['height'], 4)
+                up = made_edges.raised(found[0], source[3], found[1][1], found[0]['height'], TALL, found[1][2])
+                if up:
+                    other, more, its_lift = edge_model(world, source, (up, found[1]))
+                    longer[uri], heights[other], files = (other, its_lift), TALL, files | more
     if not lengths:
         let_go(source)
         return None, set()
@@ -3112,7 +3129,7 @@ def edge_shapes(romfs, world, work, asked):
         files |= theirs
     let_go(source)
     model, lift = lengths[max(lengths)][0]      # what a wall the layers shut wears (made_blocked)
-    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
+    return dict(model=model, lift=lift, length=max(lengths), lengths=lengths, corner=corner, **({'inside': inside} if inside else {}), **({'heights': heights} if heights else {}), **({'raised': longer} if longer else {}), **({'tall': tall} if tall else {})), files
 
 
 def footprint(model):
