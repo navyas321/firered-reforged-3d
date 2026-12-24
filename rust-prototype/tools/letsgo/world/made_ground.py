@@ -750,15 +750,34 @@ def faces(zone, tops, row=None):
     return out
 
 
+def cut_wall(profile, high):
+    """A wall's profile cut to `high` cells from its top down, at its own measure: the top row keeps its values, the foot's are the donor's at
+    `high` under its top (straight between its rows), and what would lie under that is cut off. Pressed to the height instead, a sand
+    wall's fade into rock lay over the little that showed."""
+    low = 1 - high / profile['high']      # the share of the donor's height where the cut foot lies
+    rows = profile['rows']
+    for a, b in zip(rows, rows[1:]):
+        if a['up'] - EDGE <= low <= b['up'] + EDGE:
+            t = (low - a['up']) / (b['up'] - a['up'])
+            mix = lambda m, n: m + (n - m) * t
+            foot = dict(a, up=0.0, back=mix(a['back'], b['back']), up_value=mix(a['up_value'], b['up_value']),
+                        fringe=a['fringe'] and b['fringe'] and (a['fringe'][0], mix(a['fringe'][1], b['fringe'][1])),
+                        colour=tuple(int(round(mix(m, n))) for m, n in zip(a['colour'], b['colour'])))
+            break
+    above = [dict(r, up=round((r['up'] - low) / (1 - low), 6)) for r in rows if r['up'] > low + EDGE]
+    return dict(profile, high=high, rows=[foot] + above)
+
+
 def course_mesh(courses, wear):
     """The mesh of the banded sides {role: [(left line, right line)]}: the donor course's own sets by row. The first set is the ground's by
     place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
     rock), and each corner its row's colour. Normals are smooth over a role's sides."""
     data, polys, count = bytearray(), {}, 0
     def stacked(role, left, right):
-        if role.startswith('bank'):
-            return [courses_wear[role]['wall']]
         high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
+        if role.startswith('bank'):
+            wall = courses_wear[role]['wall']
+            return [cut_wall(wall, round(high, 4)) if EDGE < high < wall['high'] - EDGE else wall]
         return stack(high, courses_wear[role].get('whole'), courses_wear[role].get('half'))
     courses_wear = {role: wear[role][1] for role in courses}
     heights_of = {}      # an upright line -> the row heights of each side that stands on it

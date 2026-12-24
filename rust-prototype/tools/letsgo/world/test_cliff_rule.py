@@ -243,3 +243,15 @@ def test_a_rock_wall_one_cell_thick_keeps_a_top():
     zone = dict(ground(['...', '.#.', '...'], [[0] * 3] * 3), tops=['   ', ' T ', '   '])
     top = [p for q in made_ground.faces(zone, TOPS)['rock'] for p in q]
     assert max(p[2] for p in top) - min(p[2] for p in top) == 0.5, top
+
+
+def test_a_low_wall_in_water_is_worn_from_its_top_down_at_the_donors_measure():
+    """Cape Brink's pool: 1.85 cells of sand picture pressed into 0.71 showed rock through a tan veil beside the water."""
+    row = lambda up, value: dict(up=up, back=0.0, up_value=value, fringe=False, colour=(255, 255, 255, 255))
+    wall = dict(high=2.0, material=0, rate=1.0, rows=[row(0.0, 0.9), row(0.15, 1.0), row(1.0, 0.0)])
+    cut = made_ground.cut_wall(wall, 0.71)
+    assert cut['high'] == 0.71 and [r['up'] for r in cut['rows']] == [0.0, 1.0]
+    assert [round(r['up_value'], 3) for r in cut['rows']] == [0.418, 0.0]
+    mesh = made_ground.course_mesh({'bank_sand': [(((0, 0, 0), (0, 0.71, 0)), ((1, 0, 0), (1, 0.71, 0)))]}, {'bank_sand': (None, {'wall': wall})})
+    values = {round(struct.unpack_from('<12f4B', mesh['data'], n)[9], 3) for n in range(0, len(mesh['data']), struct.calcsize('<12f4B'))}
+    assert values == {0.418, 0.0}, values
