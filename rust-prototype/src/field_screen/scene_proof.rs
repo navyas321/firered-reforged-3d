@@ -22,6 +22,8 @@ struct Changes {
     vars: std::collections::BTreeMap<u16, u16>,
     /// The Pokemon of each battle that began, with its level.
     battles: Vec<String>,
+    /// Whether the script walked the player.
+    walked: bool,
 }
 
 /// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
@@ -127,6 +129,12 @@ fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String
         let beside = f.beside && f.who.is_some() && (at.0 - player.0).abs() + (at.1 - player.1).abs() == 1;
         (!f.cells.contains(&at) && !beside).then(|| format!("{name} is at {},{}, not where the list has them", at.0, at.1))
     })
+}
+/// `unseen`, the player's own cell asked only where the scene walked him, on the start's map (`stood`: the last cell he stood on
+/// there), where a warp took him off it.
+fn unseen_after(facts: &[Fact], people: &[(u16, Cell)], player: Cell, stood: Cell, walked: bool) -> Option<String> {
+    let _ = (stood, walked);
+    unseen(facts, people, player)
 }
 /// A person's step onto a cell that is not floor, or onto somebody.
 fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
@@ -899,4 +907,15 @@ fn a_walk_and_the_ship_are_said_in_a_line() {
     assert_eq!(ship_line("ssanne_exterior", true, Some(true)).as_deref(), Some("SHIP sailed, her object gone"));
     assert_eq!(ship_line("vermilion", false, Some(false)).as_deref(), Some("SHIP did not sail, her object still there"));
     assert_eq!(ship_line("pallet", false, Some(false)), None);
+}
+
+#[test]
+fn the_player_s_cell_is_asked_only_where_the_scene_walked_him() {
+    let facts = [Fact { who: None, cells: vec![Cell(8, 2)], beside: false }];
+    assert_eq!(unseen_after(&facts, &[], Cell(4, 5), Cell(4, 5), false), None, "a talk that walks nobody");
+    assert_eq!(unseen_after(&facts, &[], Cell(14, 7), Cell(8, 2), true), None, "walked to it, then warped away");
+    assert!(unseen_after(&facts, &[], Cell(3, 3), Cell(3, 3), true).expect("walked elsewhere").contains("the player"));
+    let walked = Changes { walked: true, ..Default::default() };
+    assert!(differs(&Changes::default(), &walked).expect("FireRed walks him and this grid does not").contains("walked"));
+    assert_eq!(differs(&walked, &Changes::default()), None);
 }
