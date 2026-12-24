@@ -1457,7 +1457,7 @@ fn main() {
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
         .insert_resource(film)
-        .add_systems(Update, intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw))
+        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive)))
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(

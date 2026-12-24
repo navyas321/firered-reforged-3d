@@ -1,7 +1,7 @@
 //! FireRed's intro film as it plays (D-1662; its numbers: intro_film.rs): once ahead of the launcher on an install's first start, and again
 //! when the launcher is left alone; any key or button skips it. Its clock is real time, never the game speed's.
 
-use super::launcher::Launcher;
+use super::{launcher::Launcher, ui_tokens as t};
 use bevy::prelude::*;
 use firered_native_prototype::intro_film as numbers;
 
@@ -61,5 +61,117 @@ pub(super) fn drive(
     film.idle += time.delta_secs_f64();
     if numbers::replay_due((film.idle * 60.) as u32) {
         film.start(&mut launcher);
+    }
+}
+
+/// The README's notice: card 1, where FireRed has its copyright screen.
+const NOTICE: &str = "This is an unofficial fan project and is not for sale. Pokémon is © Nintendo / Creatures Inc. / Game Freak / The Pokémon Company. This project is not affiliated with or endorsed by them. No copyrighted game files are included.";
+/// Small lights drawn at once, at the most.
+const LIGHTS: usize = 24;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    Root,
+    Ground,
+    Notice,
+    NameBox,
+    Name,
+    Flame,
+    Sub,
+    Star,
+    Light(usize),
+    Bar(bool),
+}
+
+/// The flat cards of shots 1 to 5, over the hidden launcher and under the loading screen; the bars stay to the end.
+pub(super) fn cards(
+    mut c: Commands,
+    film: Res<Film>,
+    fonts: Option<Res<t::Fonts>>,
+    mut images: ResMut<Assets<Image>>,
+    mut parts: Query<(Entity, &Part, &mut Node, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut ImageNode>)>,
+) {
+    let Some(frame) = film.frame() else {
+        for (e, part, ..) in &parts {
+            if *part == Part::Root {
+                c.entity(e).despawn();
+            }
+        }
+        return;
+    };
+    if parts.is_empty() {
+        let Some(fonts) = fonts else { return };
+        let glow = images.add(super::evolution_screen::glow_image(64, 1.6));
+        let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
+        let centre = Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: px(14.), ..full.clone() };
+        let at = Node { position_type: PositionType::Absolute, ..default() };
+        c.spawn((Part::Root, full.clone(), GlobalZIndex(t::MENU_Z + 200))).with_children(|p| {
+            p.spawn((Part::Ground, full.clone(), BackgroundColor(Color::BLACK)));
+            p.spawn((Part::Light(usize::MAX), Node { display: Display::None, ..at.clone() }, ImageNode::new(glow.clone())));
+            for i in 0..LIGHTS {
+                p.spawn((Part::Light(i), Node { display: Display::None, ..at.clone() }, ImageNode::new(glow.clone())));
+            }
+            p.spawn((Part::Star, Node { display: Display::None, ..at.clone() }, ImageNode::new(glow.clone())));
+            p.spawn((Part::NameBox, centre.clone())).with_children(|p| {
+                p.spawn((Part::Name, Node::default(), Text::new("FIRERED"), fonts.font(t::CLOSING_NAME), TextColor(t::FLAME_2)));
+                p.spawn((Part::Flame, Node { width: px(t::CLOSING_LINE_W), height: px(t::CLOSING_LINE_H), ..default() }, BackgroundColor(t::FLAME)));
+                p.spawn((Part::Sub, Node::default(), Text::new("R E F O R G E D   3 D"), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
+            });
+            p.spawn(centre).with_children(|p| {
+                p.spawn((Part::Notice, Node { max_width: percent(60.), ..default() }, Text::new(NOTICE), TextLayout::new_with_justify(Justify::Center), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
+            });
+            for top in [true, false] {
+                let mut bar = Node { position_type: PositionType::Absolute, width: percent(100.), ..default() };
+                if top {
+                    bar.top = px(0.);
+                } else {
+                    bar.bottom = px(0.);
+                }
+                p.spawn((Part::Bar(top), bar, BackgroundColor(Color::BLACK)));
+            }
+        });
+        return;
+    }
+    let (name, lights) = (numbers::name_alpha(frame), numbers::sparkles(frame));
+    let star = (frame >= numbers::start_of(3)).then(|| numbers::star(frame - numbers::start_of(3))).flatten();
+    // A light's middle at FireRed's (x, y), `size` of its 240 across.
+    let place = |node: &mut Node, spot: Option<(f32, f32)>, size: f32| match spot {
+        Some((x, y)) => {
+            node.display = Display::Flex;
+            (node.width, node.height) = (percent(size / 2.4), percent(size / 1.6));
+            (node.left, node.top) = (percent((x - size / 2.) / 2.4), percent((y - size / 2.) / 1.6));
+        }
+        None => node.display = Display::None,
+    };
+    let faded = |colour: Color, a: f32| colour.with_alpha(a);
+    for (_, part, mut node, ground, text, image) in &mut parts {
+        match *part {
+            Part::Ground => node.display = if frame < numbers::start_of(6) { Display::Flex } else { Display::None },
+            Part::Notice => {
+                if let Some(mut colour) = text {
+                    colour.0 = faded(t::PAPER, numbers::notice_alpha(frame));
+                }
+            }
+            Part::Name | Part::Sub => {
+                if let Some(mut colour) = text {
+                    colour.0 = faded(if *part == Part::Name { t::FLAME_2 } else { t::PAPER }, name);
+                }
+            }
+            Part::Flame => {
+                if let Some(mut colour) = ground {
+                    colour.0 = faded(t::FLAME, name);
+                }
+            }
+            Part::Star => place(&mut node, star, 16.),
+            Part::Light(i) => {
+                let light = lights.get(i);
+                place(&mut node, light.map(|l| (l.0, l.1)), 6.);
+                if let (Some(mut image), Some(l)) = (image, light) {
+                    image.color = Color::WHITE.with_alpha(l.2);
+                }
+            }
+            Part::Bar(_) => node.height = percent(numbers::bar(frame) * 100.),
+            Part::Root | Part::NameBox => {}
+        }
     }
 }

@@ -44,7 +44,7 @@ pub const LENGTH: u32 = {
 };
 
 /// The first frame of shot `n` (1 to 14).
-fn start_of(n: usize) -> u32 {
+pub fn start_of(n: usize) -> u32 {
     SHOTS[..n - 1].iter().map(|s| s.frames).sum()
 }
 
@@ -141,24 +141,50 @@ pub fn star(frame: u32) -> Option<(f32, f32)> {
 }
 
 /// The notice of shot 1: how much of it shows (in over 9 frames, held to the 140th, out by the shot's end).
-pub fn notice_alpha(_frame: u32) -> f32 {
-    0.
+pub fn notice_alpha(frame: u32) -> f32 {
+    let end = SHOTS[0].frames;
+    if frame >= end {
+        0.
+    } else {
+        (frame as f32 / 9.).min(1.).min((end - frame) as f32 / (end - 140) as f32)
+    }
 }
 
 /// The share of the screen's height each black bar covers: the whole of it between them in shot 1, a band opening in shot 2, 32 of
 /// FireRed's 160 lines from then on (intro.c 1139).
-pub fn bar(_frame: u32) -> f32 {
-    0.
+pub fn bar(frame: u32) -> f32 {
+    const BAR: f32 = 32. / 160.;
+    let open = frame.saturating_sub(start_of(2)) as f32 / SHOTS[1].frames as f32;
+    if frame < start_of(2) { 0.5 } else { 0.5 - (0.5 - BAR) * open.min(1.) }
 }
 
 /// The name, in FireRed's maker's name's place: 96 frames in from the 40th of shot 4, held, out over 40 in shot 5 (intro.c 1195, 1232).
-pub fn name_alpha(_frame: u32) -> f32 {
-    0.
+pub fn name_alpha(frame: u32) -> f32 {
+    let (in_from, out_from) = (start_of(4) + 40, start_of(6) - 61);
+    if frame >= out_from {
+        1. - ((frame - out_from) as f32 / 40.).min(1.)
+    } else {
+        (frame.saturating_sub(in_from) as f32 / 96.).min(1.)
+    }
 }
 
 /// The small lights: behind the star as it flies, and from the 30th frame of its shot where the name will be. -> (x, y, how bright), FireRed px.
-pub fn sparkles(_frame: u32) -> Vec<(f32, f32, f32)> {
-    Vec::new()
+pub fn sparkles(frame: u32) -> Vec<(f32, f32, f32)> {
+    let mut out = Vec::new();
+    let Some(at) = frame.checked_sub(start_of(3)).filter(|_| frame < start_of(6)) else { return out };
+    // One every 4 frames of the star's flight, falling half a pixel a frame, gone in 24.
+    for born in (0..43).step_by(4) {
+        if let (Some(age @ 0..24), Some((x, y))) = (at.checked_sub(born), star(born)) {
+            out.push((x, y + age as f32 * 0.5, 1. - age as f32 / 24.));
+        }
+    }
+    // One every 5 frames along the name's place, until the name is whole.
+    for k in 0..40 {
+        if let Some(age @ 0..30) = at.checked_sub(30 + k * 5) {
+            out.push((60. + (k * 37 % 120) as f32, 76. + (k * 7 % 13) as f32, 1. - age as f32 / 30.));
+        }
+    }
+    out
 }
 
 pub fn replay_due(idle_frames: u32) -> bool {
