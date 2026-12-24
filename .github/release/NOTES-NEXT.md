@@ -28,13 +28,14 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: Viridian Forest's light beams fade into the ground
+### What's new in <version>: An update now brings every map fix to your install, and Viridian Forest's light beams fade into the ground
 
-This release goes on with the look of places and moves. The list below is everything that changed since 2.0.3.
+Until now an update rebuilt only a few places, so most map fixes of 2.0.2 and 2.0.3 never reached an install that was updated. This release rebuilds every place once and brings them all. It also goes on with the look of places and moves. The list below is everything that changed since 2.0.3.
 
 **Game**
 
 - Updating to this version rebuilds every place once, so the map fixes of 2.0.2 and 2.0.3 reach an install that was updated. That one update takes longer.
+- TAKE DOWN is drawn as in Let's Go, with its user running into the blow.
 
 **Maps and story**
 
@@ -42,7 +43,6 @@ This release goes on with the look of places and moves. The list below is everyt
 - The Game Freak room in Celadon has its extra desk again, with what stands on it.
 - The Pokémon Center on One Island and the lobby of the Trainer Tower have their healing machine.
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
-- On the Sevii Islands, rock stands as banded cliffs with flat ground on top, not as smooth brown slopes.
 - The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
