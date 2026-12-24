@@ -1962,6 +1962,30 @@ mod tests {
         assert!(actors.actors.iter().any(|a| a.object.local_id == id && a.present && a.at == home), "the boulder is back on its own cell");
     }
 
+    /// A story game's people are rebuilt from the actors: the box's tag for Viridian's old man (his picture is a variable) is the
+    /// name the talk hands the script, and it must be none.
+    #[test]
+    fn a_talk_with_a_person_drawn_by_a_variable_names_no_speaker() {
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut actors = Actors::default();
+        actors.load(&data, "viridian", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let talk = |world: &World, id: u16| {
+            let man = world.map("viridian").npcs.iter().find(|n| n.local_id == id).expect("on the map").clone();
+            let mut game = crate::Game::new(world, "viridian");
+            game.field_scripts = true;
+            game.position = crate::Cell(man.at.0, man.at.1 + 1);
+            game.facing = crate::Cell(0, -1);
+            game.elevation = man.elevation;
+            game.tick(world, crate::Input { direction: None, run: false, interact: true });
+            game.pending_script
+        };
+        assert_eq!(talk(&world, 4), Some(("ViridianCity_EventScript_TutorialOldMan".to_owned(), String::new())), "no tag at all");
+        assert_eq!(talk(&world, 5).map(|(_, speaker)| speaker), Some("WOMAN 3".to_owned()), "a person with a picture of their own keeps the name");
+    }
+
     /// 0.21.0 (Victory Road, HandleBoulderActivateVictoryRoadSwitch): a boulder at rest on a floor switch runs the coord event of its cell, once
     /// until it has left and come back; one still walking, or anywhere else, runs nothing; and nothing is pressed while a script holds the field.
     #[test]
