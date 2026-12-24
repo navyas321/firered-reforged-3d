@@ -653,6 +653,20 @@ def test_a_black_part_with_no_picture_holds_its_move():
     assert made.lacks(move, {}, {}) == []
 
 
+def test_a_move_with_stand_ins_is_drawn_without_its_unread_parts():
+    # D-1683, the owner's "Draw": SHARPEN's cube and glints come from the game's file. Its black highlight part (no picture, no edge
+    # light) is left out, its steps with it, and its cube is drawn without the highlight table no reader reads.
+    move = {'unread': [], 'steps': [{'do': 'model', 'at': 0, 'handle': 1, 'file': 'a.gfbmdl'}, {'do': 'model', 'at': 0, 'handle': 2, 'file': 'glint.gfbmdl'},
+                                    {'do': 'model_scale', 'at': 1, 'handle': 2}, {'do': 'model_scale', 'at': 1, 'handle': 1},
+                                    {'do': 'particle', 'at': 0, 'handle': 2, 'file': 'p.ptcl'}]}
+    models = {'a.gfbmdl': 'models/a.glb', 'glint.gfbmdl': 'models/glint.glb'}
+    made.leave_out(move, models, ['glint.gfbmdl'])
+    assert models == {'a.gfbmdl': 'models/a.glb'}
+    assert [(s['do'], s['handle']) for s in move['steps']] == [('model', 1), ('model_scale', 1), ('particle', 2)]
+    assert made.STAND_INS[159] == ('black', 'glint')
+    assert made.lacks(move, {'p.ptcl': []}, models) == []
+
+
 def test_a_lit_part_whose_shade_table_is_not_read_holds_its_move():
     # Celebrate (606): its box is a plain white picture shaded by the material's shade table; drawn without it the box's sides are
     # lost in the white light behind it. A plain effect model (a light table only) is not held.

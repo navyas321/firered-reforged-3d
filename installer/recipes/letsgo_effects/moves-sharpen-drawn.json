@@ -1,0 +1,7 @@
+{
+  "id": "moves-sharpen-drawn",
+  "areas": "all",
+  "changes": "SHARPEN is drawn from Let's Go's own cube and glints; its highlight shading is left out",
+  "gains": "SHARPEN as Let's Go draws it",
+  "at": "2.0.3"
+}
