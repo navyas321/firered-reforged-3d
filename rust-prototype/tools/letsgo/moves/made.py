@@ -611,6 +611,24 @@ def leave_out(move, models, names):
     move['steps'] = [s for s in move['steps'] if not (s['do'].startswith('model') and s.get('handle') in handles)]
 
 
+def bare_models(models, out_dir, held, materials):
+    """The names of `models` whose material names a picture while the made .glb holds none: drawn like that the piece is a flat
+    sheet of one colour, so it is left undrawn until its pictures are read. A lookup table of its shading is no picture."""
+    import struct
+    bare = []
+    for name, file in models.items():
+        if not os.path.isfile(os.path.join(out_dir, file)):
+            continue
+        with open(os.path.join(out_dir, file), 'rb') as f:
+            size = struct.unpack_from('<I', f.read(20), 12)[0]
+            if json.loads(f.read(size)).get('images'):
+                continue
+        source = held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']
+        if any('Table' not in slot for m in materials(source) for slot, *_ in m.get('maps', ())):
+            bare.append(name)
+    return bare
+
+
 def lacks(move, files, models, states=None, black=False, unshaded=False, glinting=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
@@ -946,6 +964,15 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
                            unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
                            'glint' not in stood and glint_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
+        # The rest of the move plays without them.
+        bare = bare_models(made['models'], out_dir, manifest.get('models', {}), lambda source: materials_of(waza, source))
+        if bare:
+            print('  models left undrawn (no pictures):', number, ', '.join(bare))
+            files = [made['models'][n] for n in bare]
+            leave_out(made['move'], made['models'], bare)
+            made['animated'] = [f for f in made['animated'] if f not in files]
+            made['looks'] = {f: look for f, look in made['looks'].items() if f not in files}
+            made['states'] = {n: s for n, s in made['states'].items() if n not in bare}
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(made, f, separators=(',', ':'))
