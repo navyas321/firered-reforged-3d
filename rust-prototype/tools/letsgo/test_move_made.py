@@ -80,6 +80,14 @@ def test_a_lets_go_emitter_with_two_colours_says_mix_and_its_picture_stored_as_i
     assert b.get('combine') == 'mix' and b['picture'] == of('coin')      # sRGB: no copy, no mark
     assert 'combine' not in c and c['picture'] == of('bolt2') and 'combine' not in d and d['picture'] == of('coin')
     assert e['combine'] == 'add'
+    # A move mixed already (EMBER's, FLAMETHROWER's and WATER GUN's kind: a two-channel picture) gets the word and nothing else: the
+    # same copy under made/pictures with the same mark as without a second colour.
+    Image.new('RGBA', (2, 1), (200, 90, 0, 255)).save(tmp_path / 'pictures' / 'two-mm.png')
+    old = {'g.ptcl': [{'name': 'a', 'colour': white, 'picture': of('two-mm')}]}
+    new = {'g.ptcl': [{'name': 'a', 'colour': white, 'colour_2': yellow, 'picture': of('two-mm')}]}
+    for made_of in (old, new):
+        made.lay(made_of, {'g.ptcl': {'two': {'map': (2, 2, 2, 3), 'fmt': 0x1e01}}}, str(tmp_path))
+    assert new['g.ptcl'][0]['picture'] == old['g.ptcl'][0]['picture'] and new['g.ptcl'][0]['combine'] == 'mix'
 
 
 def test_a_brilliant_diamond_moves_effect_models_are_written_beside_it_and_one_that_draws_nothing_is_not(tmp_path):

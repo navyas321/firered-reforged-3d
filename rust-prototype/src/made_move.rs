@@ -123,7 +123,7 @@ pub struct Picture {
     pub across: u32,
     pub down: u32,
     pub frames: u32,
-    /// Its values are not sRGB ones (a mask, which is its own alpha).
+    /// Its values are not sRGB ones.
     #[serde(default)]
     pub linear: bool,
     /// Brilliant Diamond: the picture's across runs along the quad's length (a stretched particle; a reading).
@@ -262,7 +262,7 @@ pub struct Emitter {
     #[serde(rename = "loop")]
     pub again: bool,
     pub colour: Vec<[f32; 4]>,
-    /// The other end a mask picture mixes towards where it is dark (guessed from the games' two-channel masks).
+    /// The other end the picture mixes towards where it is dark (Let's Go: mixed by the picture, a reading).
     pub colour_2: Vec<[f32; 4]>,
     /// Brilliant Diamond: its shader mixes the two colours by the picture, whatever the picture is.
     pub mix: bool,
@@ -1505,7 +1505,9 @@ impl Made {
                 "add" => (Combine::Add, true),
                 "mix" => (Combine::Mix, true),
                 "colour" | "picture" => (Combine::Product, false),
-                _ => (Combine::Mix, e.mix || e.picture.as_ref().is_some_and(|p| p.linear)),
+                // No word: a Let's Go file made earlier. Its second colour is used whatever its picture is stored as (`linear` says
+                // how the picture's numbers are stored, nothing else). Brilliant Diamond's files say their word.
+                _ => (Combine::Mix, e.mix || !self.screen || e.picture.as_ref().is_some_and(|p| p.linear)),
             };
             let second = (used && !e.colour_2.is_empty())
                 .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i] * over[i]))
@@ -2964,6 +2966,15 @@ mod tests {
         assert_eq!(two("", second), Some([1., 0., 0.]));
         assert_eq!(two(r#""game":"bdsp","#, second), None);      // Brilliant Diamond says its word: without one nothing is assumed
         assert_eq!(two("", ""), None);
+        // A move mixed already (EMBER's, FLAMETHROWER's and WATER GUN's kind: two colours, a picture whose values are not sRGB ones) is
+        // drawn the same with the word as without it.
+        let drawn = |word: &str| {
+            let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":30,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+                {"count":1,"life":20,WORD"colour":[[0,1,1,0]],"colour_2":[[0,1,0,0]],"picture":{"file":"p","across":1,"down":1,"frames":1,"linear":true}}]}}"#;
+            let born = Made::parse(&text.replace("WORD", word)).expect("the made-up move reads").sprites(0., anchor);
+            (born[0].rgba, born[0].second, born[0].combine)
+        };
+        assert_eq!(drawn(""), drawn(r#""combine":"mix","#));
     }
 
     #[test]
