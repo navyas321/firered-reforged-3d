@@ -603,7 +603,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, music_gate, read_song, script_song_file, song_file, theme, title_theme, without_file};
+    use super::{with_film, CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, music_gate, read_song, script_song_file, song_file, theme, title_theme, without_file};
 
     /// Audio census rule 1: a script's or the save's song is found by its number among every rendered file, not only the maps' songs: the Champion's room's victory
     /// song (312) and the bikers' (285) are in none of the map lists.
