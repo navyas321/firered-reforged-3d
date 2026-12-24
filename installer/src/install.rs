@@ -19,6 +19,9 @@ pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py"
 /// What Let's Go's import makes, on the drive at once: the scenery and rooms (3,247 MiB) and the models (1,478 MiB) of a 1.3.3 install. An update
 /// holds the same in the work folder, as a copy of what the game has. The 180: the arenas made since (about 5 MiB each).
 const LETSGO_MADE: u64 = (3_247 + 1_478 + 180) << 20;
+/// The moves made as their games made them (stage "move effects and sounds"): the files the made moves' own lists name of Let's Go's,
+/// sounds, pictures and parts. Brilliant Diamond's (about 60 MiB) are inside the room its own sentence rounds up to.
+const LETSGO_MOVES: u64 = 100 << 20;
 /// Over the parts: what is made grows a little with a version, and Windows keeps writing beside Setup.
 const LETSGO_SPARE: u64 = 1 << 30;
 
@@ -1058,7 +1061,8 @@ pub(crate) fn letsgo_program(lg: &LetsGo) -> u64 {
 /// What the models take, the made world among them where its stage is one of Setup's (2.01 GB; an update makes it again over the work copy of the
 /// game's own, which is that one folder).
 fn letsgo_made(scripts: &[&str]) -> u64 {
-    LETSGO_MADE + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
+    let moves = if scripts.contains(&"import_letsgo_effects.py") { LETSGO_MOVES } else { 0 };
+    LETSGO_MADE + moves + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
 }
 
 /// What the world stage asks of the PC before each step and each place (import_letsgo_world.py NEEDS): under it the stage stops.
@@ -3179,10 +3183,11 @@ mod tests {
         let program = 4_294u64 << 20;
         // Nothing kept: the unpacked game and what is made are more than the two copies at the unpack.
         // (2.0.0: the made world is one of the parts Setup makes, so a whole import counts it beside the rest: 10 and 6 GB before.)
+        // (The made moves are counted too: with these program files the worst moment passes 12 GB.)
         let made = letsgo_made(&LETSGO_SCRIPTS);
         assert!(made > LETSGO_MADE);
         assert_eq!(letsgo_peak(program, false), program + made + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 12);
+        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 13);
         // The unpacked game is kept: only what is made.
         assert_eq!(letsgo_peak(program, true), made + LETSGO_SPARE);
         assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 8);
@@ -3196,8 +3201,9 @@ mod tests {
     fn what_setup_says_of_lets_gos_disk_counts_the_made_world() {
         let program = 4_294u64 << 20;
         let note = letsgo_note(program);
-        assert!(note.contains("needs about 12 GB of free space while it unpacks and is made"), "{note}");
-        assert!(note.contains("Afterwards it uses about 11 GB"), "{note}");
+        // (13 and 12 since the made moves are counted: 12 and 11 without them.)
+        assert!(note.contains("needs about 13 GB of free space while it unpacks and is made"), "{note}");
+        assert!(note.contains("Afterwards it uses about 12 GB"), "{note}");
         let fresh = letsgo_space_message(false, 12 << 30);
         assert!(fresh.contains("needs about 12 GB while it unpacks and is made"), "{fresh}");
     }
@@ -4900,6 +4906,14 @@ mod tests {
     fn every_arena_counts_on_the_drive() {
         // 35 arenas more than the four the 3,247 + 1,478 MB were measured with, about 5 MB each (measured on those four)
         assert_eq!(LETSGO_MADE, (3_247 + 1_478 + 180) << 20);
+    }
+
+    /// The moves made as their games made them are files too (their sounds, pictures and parts: about 100 MiB of Let's Go's).
+    #[test]
+    fn the_made_moves_count_on_the_drive() {
+        let without = ["import_letsgo_field.py"];
+        let with = ["import_letsgo_field.py", "import_letsgo_effects.py"];
+        assert_eq!(super::letsgo_made(&with), super::letsgo_made(&without) + (100 << 20));
     }
 
     #[test]
