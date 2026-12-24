@@ -56,6 +56,10 @@ pub struct Cell {
     /// Each cue's waves as Setup made them from Let's Go's banks, paths under the scene's folder.
     #[serde(default)]
     pub waves: std::collections::HashMap<String, Vec<String>>,
+    /// A motion whose model is walked about by a path read from Let's Go's (FireRed's CLEFAIRY where NIDORINO is moved): a
+    /// place in the room, the way faced and whether it goes along, one a frame from the motion's start.
+    #[serde(default)]
+    pub paths: std::collections::HashMap<String, Vec<[f32; 5]>>,
     /// Each effect's particle file as the moves' maker reads one: its emitters.
     #[serde(default)]
     pub files: serde_json::Map<String, serde_json::Value>,
@@ -131,6 +135,13 @@ impl Cell {
         out
     }
 
+    /// Where the path of the motion `clip` has its model `frame` frames after its start: the place in the game, the way faced
+    /// (radians about the upright) and whether it walks. None past the path's end, or for a motion with no path.
+    pub fn stands(&self, clip: &str, frame: u32) -> Option<([f32; 3], f32, bool)> {
+        let [x, y, z, yaw, walking] = *self.paths.get(clip)?.get(frame as usize)?;
+        Some((crate::world_zone::placed([x, y, z]), yaw, walking > 0.5))
+    }
+
     /// The waves of the cues passed going from frame `from` (None: the scene's start, frame 0's cues with it) to frame `to`.
     pub fn waves_in(&self, from: Option<u32>, to: u32) -> impl Iterator<Item = &str> {
         self.cues.iter().filter(move |(at, _)| from.is_none_or(|f| *at > f) && *at <= to)
@@ -189,6 +200,16 @@ mod tests {
         assert_eq!(c.waves_in(None, 0).collect::<Vec<_>>(), ["made/sounds/lg-7.wav"]);
         assert_eq!(c.waves_in(Some(0), 84).count(), 0);
         assert_eq!(c.waves_in(Some(84), 85).count(), 1);
+    }
+
+    #[test]
+    fn a_path_places_its_model_from_its_start_until_it_ends() {
+        let mut c = cell();
+        c.paths.insert("b.gfbanmcfg".into(), vec![[8.0, 0.36, 4.3, -0.3, 0.0], [8.0, 0.0, 4.9, -0.3, 1.0]]);
+        assert_eq!(c.stands("b.gfbanmcfg", 0), Some((crate::world_zone::placed([8.0, 0.36, 4.3]), -0.3, false)));
+        assert_eq!(c.stands("b.gfbanmcfg", 1).map(|s| s.2), Some(true));
+        assert_eq!(c.stands("b.gfbanmcfg", 2), None);
+        assert_eq!(c.stands("a.gfbanmcfg", 0), None);
     }
 
     #[test]

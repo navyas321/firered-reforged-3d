@@ -23,8 +23,9 @@ pub(super) struct CellModel {
     name: String,
     track: u32,
     began: u32,
-    node: Option<(Entity, AnimationNodeIndex)>,
-    clip: Handle<AnimationClip>,
+    node: Option<(Entity, Vec<AnimationNodeIndex>)>,
+    /// The scene's one motion; a model walked by a path: its standing and its walking motions.
+    clips: Vec<Handle<AnimationClip>>,
 }
 
 #[derive(Resource, Default)]
@@ -55,7 +56,9 @@ fn cover<F: bevy::ecs::query::QueryFilter>(on: bool, covered: &mut Vec<Entity>, 
         for (e, mut seen) in them.iter_mut() {
             if *seen != Visibility::Hidden {
                 *seen = Visibility::Hidden;
-                covered.push(e);
+                if !covered.contains(&e) {
+                    covered.push(e);
+                }
             }
         }
     } else {
@@ -94,8 +97,9 @@ pub(super) fn update(
     (mut twos, mut bends, mut graphs): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>, ResMut<Assets<AnimationGraph>>),
     (mut made, scene_depth): (Local<made_play::Made>, Option<Res<super::scene_depth::SceneDepth>>),
     (mut people, mut covered): (Query<(Entity, &mut Visibility), (With<super::models::Character>, Without<InCell>)>, Local<Vec<Entity>>),
+    motions: Res<Assets<AnimationClip>>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<InWorld>, Without<CellModel>, Without<InCell>)>,
-    (mut models, children, mut players): (Query<(Entity, &mut CellModel)>, Query<&Children>, Query<&mut AnimationPlayer>),
+    (mut models, children, mut players): (Query<(Entity, &mut CellModel, &mut Transform, &mut Visibility), (With<InCell>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>, Query<&Children>, Query<&mut AnimationPlayer>),
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InCell>)>,
     mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InCell>)>,
     mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InCell>)>,
@@ -121,6 +125,9 @@ pub(super) fn update(
     if over {
         play.at = None;
     }
+    // Let's Go's cues are heard, and FireRed's script sounds of the same span are not; where Setup made none, FireRed's are.
+    let ours = play.scene.as_ref().is_some_and(|(scene, _)| !scene.waves.is_empty());
+    sound.sounds.hush_effects(play.at.is_some() && ours);
     // The script holds its exit door for what is left of the scene, and the field's own people are out of it meanwhile.
     field.teleporter.replica_left = play.scene.as_ref().zip(play.at).map_or(0, |((scene, _), at)| (scene.frames as f32 - at).ceil() as u32);
     cover(play.at.is_some(), &mut covered, &mut people);
@@ -143,39 +150,55 @@ pub(super) fn update(
     // One model a track, the one its latest motion moves; its motion held at the scene's frame.
     let girl = session.is_some_and(|x| x.state.girl);
     let wanted: Vec<&Clip> = scene.clips_at(frame).into_iter().filter(|w| drawn(&w.name, girl)).collect();
-    for (e, model) in &models {
+    for (e, model, ..) in &models {
         if !wanted.iter().any(|w| w.name == model.name && w.start == model.began) {
             c.entity(e).despawn();
         }
     }
     for clip in &wanted {
-        if models.iter().any(|(_, m)| m.name == clip.name && m.began == clip.start) {
+        if models.iter().any(|(_, m, ..)| m.name == clip.name && m.began == clip.start) {
             continue;
         }
         let file = model_of(&clip.name);
         if !super::models::asset_root().join(&file).exists() {
             continue;
         }
-        let motion = server.load(GltfAssetLabel::Animation(0).from_asset(file.clone()));
+        let many = if scene.paths.contains_key(&clip.name) { 2 } else { 1 };
+        let clips = (0..many).map(|n| server.load(GltfAssetLabel::Animation(n).from_asset(file.clone()))).collect();
         let body: Handle<bevy::scene::Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file));
         let stand = Transform::from_translation(Vec3::from(firered_native_prototype::world_zone::placed([0.; 3])));
-        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clip: motion }, SceneRoot(body), stand, InCell));
+        c.spawn((CellModel { name: clip.name.clone(), track: clip.track, began: clip.start, node: None, clips }, SceneRoot(body), stand, InCell));
     }
-    for (e, mut model) in &mut models {
+    for (e, mut model, mut place, mut seen) in &mut models {
         if model.node.is_none() {
             if let Some(player) = children.iter_descendants(e).find(|d| players.get(*d).is_ok()) {
-                let (graph, node) = AnimationGraph::from_clip(model.clip.clone());
+                let (graph, nodes) = AnimationGraph::from_clips(model.clips.clone());
                 c.entity(player).try_insert(AnimationGraphHandle(graphs.add(graph)));
-                if let Ok(mut p) = players.get_mut(player) {
-                    p.play(node).pause();
-                }
-                model.node = Some((player, node));
+                model.node = Some((player, nodes));
             }
         }
-        if let Some((player, node)) = model.node {
-            if let Ok(mut p) = players.get_mut(player) {
+        // A model on a path is put there each frame, walking or standing; past the path's end it is gone.
+        let frames_in = at - model.began as f32;
+        let mut walking = 0;
+        if scene.paths.contains_key(&model.name) {
+            let Some((pos, yaw, goes)) = scene.stands(&model.name, frames_in as u32) else {
+                *seen = Visibility::Hidden;
+                continue;
+            };
+            (*place, walking) = (Transform { translation: Vec3::from(pos), rotation: Quat::from_rotation_y(yaw), scale: Vec3::ONE }, usize::from(goes));
+        }
+        if let Some((player, nodes)) = &model.node {
+            if let Ok(mut p) = players.get_mut(*player) {
+                let node = nodes[walking.min(nodes.len() - 1)];
+                if !p.is_playing_animation(node) {
+                    p.stop_all();
+                    p.play(node).pause();
+                }
+                // its own motions go round; the scene's one motion is as long as its part
+                let long = motions.get(&model.clips[walking.min(model.clips.len() - 1)]).map_or(f32::MAX, AnimationClip::duration);
+                let seconds = frames_in / 60.;
                 if let Some(a) = p.animation_mut(node) {
-                    a.seek_to((at - model.began as f32) / 60.);
+                    a.seek_to(if model.clips.len() > 1 { seconds % long.max(0.001) } else { seconds });
                 }
             }
         }
@@ -216,13 +239,14 @@ mod tests {
     fn the_fields_people_are_out_of_the_scene_and_back_after_it() {
         let mut app = App::new();
         app.insert_resource(Playing(true)).add_systems(Update, |on: Res<Playing>, mut covered: Local<Vec<Entity>>, mut them: Query<(Entity, &mut Visibility), With<Person>>| cover(on.0, &mut covered, &mut them));
-        let shown = app.world_mut().spawn((Person, Visibility::Inherited)).id();
+        let shown = app.world_mut().spawn((Person, Visibility::Inherited, Transform::from_xyz(3., 0., 4.))).id();
         let gone = app.world_mut().spawn((Person, Visibility::Hidden)).id();
         app.update();
         assert_eq!(app.world().get::<Visibility>(shown), Some(&Visibility::Hidden));
         app.world_mut().resource_mut::<Playing>().0 = false;
         app.update();
         assert_eq!(app.world().get::<Visibility>(shown), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Transform>(shown), Some(&Transform::from_xyz(3., 0., 4.)), "where the script left him");
         assert_eq!(app.world().get::<Visibility>(gone), Some(&Visibility::Hidden), "one the field had hidden stays so");
     }
 
