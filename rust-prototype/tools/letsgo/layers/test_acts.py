@@ -326,3 +326,21 @@ def test_a_group_that_turns_moves_as_one_by_the_pair_nearest_any_of_its_cells():
     place = dict(tiles=["." * width] * 4, behaviors=[turned.get((i % width, i // width), 0) for i in range(width * 4)])
     currents, stopped = acts.currents_laid(place, zone, [((0, 3), (1, 3)), ((5, 0), (5, 0))])  # the first is 1 from the group's foot
     assert currents == [[1, 1, "north"], [1, 2, "north"], [2, 1, "east"], [3, 1, "east"]] and stopped == []
+
+
+def test_the_gate_holds_the_island_is_come_to_only_with_the_current_stopped():
+    zone = stream([".~~~~.", "#~####", "#~####"])
+    running = [[1, 0, "south"], [1, 1, "south"]]
+    assert not acts.comes_to(zone, running, (0, 0), (5, 0))
+    assert acts.comes_to(zone, [], (0, 0), (5, 0))
+
+
+def test_the_falls_and_the_hole_doors_of_the_floor_above_are_paired_and_counted():
+    above = dict(tiles=["...."], behaviors=[0x66, 0x66, 0, 0], source="above", warps=[dict(at=[0, 0], map="here", to=[5, 6]), dict(at=[1, 0], map="here", to=[6, 6])])
+    door = lambda x: dict(cells=[[x, 0]], to="zh", arrive=[1, 0])
+    data = {"zh": stream(["~~~~"]), "za": dict(doors=[door(2), door(3)])}
+    zones_of = {"above": ["za"], "here": ["zh"]}
+    holes, rides, faults = acts.water_places("here", {}, "zh", data, zones_of, {"above": above}, None)
+    assert holes == [((5, 6), (1, 0)), ((6, 6), (1, 0))] and rides == [] and faults == []
+    data["za"]["doors"].pop()
+    assert acts.water_places("here", {}, "zh", data, zones_of, {"above": above}, None)[2] == ["2 falls onto water and 1 hole doors"]

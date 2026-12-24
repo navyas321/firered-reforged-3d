@@ -5,6 +5,7 @@ thing nearest it. What finds no cell is named, never dropped."""
 import re
 
 import anchors
+import walks
 
 # the behaviours FireRed's table answers (metatile_scripts.rs ROWS)
 ACTS = frozenset(range(0x81, 0x84)) | frozenset(range(0x85, 0xA4)) - {0x9C, 0x9D}
@@ -272,6 +273,48 @@ def ride_end(zone, ways, start):
         if cell not in at and cell not in doors and 0 <= cell[1] < len(zone["cells"]) and 0 <= cell[0] < len(zone["cells"][cell[1]]) and zone["cells"][cell[1]][cell[0]] == "~":
             end = cell
     return end
+
+
+def comes_to(zone, ways, start, goal):
+    """Whether a player afoot or surfing comes from `start` to `goal`: on a current cell the only step is its way."""
+    rows = zone["cells"]
+    at = {(x, z): way for x, z, way in ways}
+    seen, todo = {tuple(start)}, [tuple(start)]
+    while todo:
+        x, z = todo.pop()
+        for dx, dz in ([WAY_STEP[at[(x, z)]]] if (x, z) in at else BESIDE):
+            n = (x + dx, z + dz)
+            if n not in seen and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]) and rows[n[1]][n[0]] in ".~":
+                seen.add(n)
+                todo.append(n)
+    return tuple(goal) in seen
+
+
+def water_places(name, place, zone_id, data, zones_of, firered, field):
+    """Rule 3's holes and rides for the place `name` on `zone_id`, from the other floors: a hole of theirs that drops here and the door of
+    their zones that arrives on water; a ride's script warp and the wide door the stream leaves by. -> (holes, rides, fault lines)."""
+    rows = data[zone_id]["cells"]
+    wet = lambda c: 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and rows[c[1]][c[0]] == "~"
+    falls, arrivals, rides = [], [], []
+    for other, theirs in sorted(firered.items()):
+        if not theirs.get("tiles") or "behaviors" not in theirs:
+            continue
+        width = len(theirs["tiles"][0])
+        down = [w for w in theirs.get("warps", ()) if w.get("map") == name and theirs["behaviors"][w["at"][1] * width + w["at"][0]] == FALL]
+        if not down:
+            continue
+        doors = [d for z in zones_of.get(other, ()) if z in data for d in data[z].get("doors", ()) if d.get("to") == zone_id and d.get("arrive") and wet(d["arrive"])]
+        falls += [tuple(w["to"]) for w in down]
+        arrivals += [tuple(d["arrive"]) for d in doors if len(d["cells"]) == 1]
+        label = "%s_OnFrame" % theirs.get("source")
+        if field and label in field["labels"]:
+            names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
+            warps = [(arg(3), arg(5)) for command, arg in walks._block(bytes(field["bytes"]), names, field["labels"][label]) if command == "warp"]
+            rides += [(cell, tuple(d["arrive"])) for cell in warps for d in doors if len(d["cells"]) > 1]
+    falls, arrivals = sorted(set(falls)), sorted(arrivals)
+    if len(falls) == len(arrivals):
+        return list(zip(falls, arrivals)), rides, []
+    return [], rides, ["%d falls onto water and %d hole doors" % (len(falls), len(arrivals))] if arrivals else []
 
 
 def currents_stopped(place, rows, part=None):
