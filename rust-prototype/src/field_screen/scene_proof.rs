@@ -68,7 +68,7 @@ fn verdict(made: &End, firered: Option<&End>) -> Verdict {
         (End::Failed(why), _) if why.starts_with(TAGGED) => Verdict::GameFault,
         (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Failed(_), Some(_)) => Verdict::Both,
-        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Both,
+        (End::Unlisted { who, did, .. }, Some(End::Ran(f))) if differs(did, f).is_none() && who.iter().all(|n| did.moved.get(n).is_some_and(|by| f.moved.get(n) == Some(by))) => Verdict::Played,
         (End::Unlisted { .. }, Some(End::Ran(_)) | None) => Verdict::GameFault,
         (End::Unlisted { .. }, Some(_)) => Verdict::Both,
     }
@@ -188,6 +188,8 @@ fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> 
 #[derive(Debug, PartialEq)]
 enum Line {
     Walk(Cell, u32),
+    /// A walk the recipe means to end against something (`bump up 8`: up to eight steps, as far as the way goes).
+    Bump(Cell, u32),
     Face(Cell),
     A,
     Talk,
@@ -301,6 +303,11 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         Err(end) => return end,
     };
     let talk = about.contains(" (press A)");
+    // A scene that pushes a boulder starts with STRENGTH already used (the recipe's badges and moves let the player; the question
+    // at the boulder is not this scene).
+    if about.contains("push the boulder") {
+        app.world_mut().resource_mut::<Session>().state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+    }
     let line = !talk && (state_maker::walks_into_line(spec) || about.contains("push the boulder"));
     let (mut facing, at) = {
         let game = &app.world().resource::<Simulation>().game;
@@ -443,6 +450,15 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
                 println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
             }
         }
+        // (a box the game itself put up, with no script behind it, is closed by the player's A, as in play: not by the field's)
+        if n % 4 == 2 && asked.is_none() && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_some() {
+            tick(&mut app, Input { direction: None, run: false, interact: true });
+        }
+        // (a script's chooser is the team screen's, which the rig has not: it is left with B, a player who picks nobody, on both grids)
+        if n % 4 == 2 && app.world().resource::<super::super::team_screen::Team>().open {
+            app.world_mut().resource_mut::<super::super::team_screen::Team>().open = false;
+            super::super::team_screen::answer_choice(&mut app.world_mut().resource_mut::<Session>().state, &super::super::team_screen::Effect::Cancelled);
+        }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
             tick(&mut app, Input { direction: None, run: false, interact: false });
@@ -515,7 +531,10 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
     let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
-    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next());
+    // (a person with no floor beside them stands behind a counter: two cells off, the counter between)
+    let across = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - 2 * d.0, there.1 - 2 * d.1), d))
+        .filter(|(c, d)| free(*c) && !map.terrain_walkable(Cell(there.0 - d.0, there.1 - d.1)));
+    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next()).or_else(|| across().next());
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -611,7 +630,7 @@ fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String
             line += &format!(" | {d}");
         }
     }
-    if verdict == Verdict::Both && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
+    if verdict == Verdict::Played && matches!(made, End::Unlisted { .. }) && matches!(firered, Some(End::Ran(_))) {
         line += " | the list's cell is old: FireRed's run moves them the same way";
     }
     line
@@ -745,10 +764,12 @@ fn a_scene_s_verdict_is_told_from_both_grids() {
     assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&failed, None), Verdict::GameFault);
     assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
-    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old.
+    // The list's cells are the made world's: where FireRed's own run moves the same ones the same way, the cell is what is old:
+    // the scene does what FireRed's does, so it is played, and its line still says the list wants a new cell.
     let moved = |who: u16, by: (i32, i32)| Changes { moved: [(who, by)].into(), ..Default::default() };
     let unlisted = End::Unlisted { why: "x".into(), who: vec![5], did: moved(5, (0, 0)) };
-    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Both);
+    assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (0, 0))))), Verdict::Played);
+    assert!(line("s", Verdict::Played, &unlisted, Some(&End::Ran(moved(5, (0, 0))))).ends_with("moves them the same way"));
     assert_eq!(verdict(&unlisted, Some(&End::Ran(moved(5, (2, 0))))), Verdict::GameFault);
     assert_eq!(verdict(&unlisted, Some(&ran)), Verdict::GameFault);
     assert_eq!(verdict(&unlisted, None), Verdict::GameFault);
@@ -871,6 +892,9 @@ fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
     assert!(matches!(talked, End::Ran(_)), "{talked:?}");
     // The man stands in the way: a walk into him is told.
     let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
+    // Meant as far as the way goes, the same walk ends there and the script goes on.
+    let bumped = walk(&spec, &bot_lines(&format!("bump {toward} 2\nwait 1\n")).unwrap(), &on);
+    assert!(matches!(bumped, End::Ran(_)), "{bumped:?}");
     std::fs::remove_file(&list).unwrap();
     assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
 }
@@ -892,6 +916,7 @@ fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
             None | Some("capture" | "log" | "camera") => continue,
             Some("end") => break,
             Some("walk") => Line::Walk(way(words.get(1))?, count(words.get(2))?),
+            Some("bump") => Line::Bump(way(words.get(1))?, count(words.get(2))?),
             Some("face") => Line::Face(way(words.get(1))?),
             Some("a") => Line::A,
             Some("talk") => Line::Talk,
@@ -1001,7 +1026,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     settled(&mut app);
     for (number, line) in lines.iter().enumerate() {
         match *line {
-            Line::Walk(way, steps) => {
+            Line::Walk(way, steps) | Line::Bump(way, steps) => {
                 for _ in 0..steps {
                     let from = place(&app);
                     // (the QA bot's own patience, story_bot.rs: a boulder pushed stands him still while it rolls)
@@ -1018,6 +1043,9 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
                         break;
                     }
                     if !moved {
+                        if matches!(line, Line::Bump(..)) {
+                            break;
+                        }
                         let at = place(&app);
                         return End::Failed(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
                     }

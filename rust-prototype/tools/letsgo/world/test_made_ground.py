@@ -515,3 +515,40 @@ def test_past_an_edge_the_top_goes_on_at_its_height():
     assert seen[0]['heights'][make_zone.skirt.BORDER_REACH][make_zone.skirt.BORDER_REACH + 3] == 31
 
 
+
+
+def test_two_side_pieces_that_share_an_edge_have_no_gap_between_them():
+    """Cape Brink's fall: a half course and a whole course bent one shared line each its own way and the sky showed between them."""
+    shared = [(0.5, 0.0, 0.0), (0.5, 0.81, -0.4)]
+    low = [(0.0, 0.2, 0.0), (0.0, 0.81, -0.3)]
+    high = [(1.0, -0.25, 0.0), (1.0, 0.81, -0.5)]
+    donor = dict(textures=[], materials=[dict(name='cliff01'), dict(name='cliff03')])
+    profiles = dict(whole=dict(a_profile(), material=1), half=dict(a_profile(*HALF_ROWS), material=0))
+    mesh = made_ground.model_of({'course_grass': [(low, shared), (shared, high)]}, {'course_grass': (None, profiles, 1.0)}, donor)['meshes'][0]
+    points = list(struct.iter_unpack('<12f4B', mesh['data']))
+    edge = {poly['material']: {(round(points[i][1], 1), round(points[i][2], 1)) for i in poly['faces'] if abs(points[i][0] - 50) < 1e-3} for poly in mesh['polys']}
+    assert len(edge) == 2 and edge[0] == edge[1], edge
+
+
+def course_lines(faces):
+    return [line for role, sides in faces.items() if role.startswith('course_') for side in sides for line in side]
+
+
+def test_a_corner_edge_leans_one_way_through_its_whole_height():
+    """Cape Brink: the lawn's corner drew back one way and the top's the other, and the face ended in a long slant over the lawn."""
+    zone = rock_zone(['.###', '~~~~'], [[181] * 4, [0] * 4], ['   T', '    '])      # a lawn face at 1.81 beside one at the top's 2.81
+    bent = []
+    for line in course_lines(made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare')):
+        a, b = line[0], line[-1]
+        for p in line[1:-1]:
+            t = (p[1] - a[1]) / (b[1] - a[1])
+            if abs(p[0] - a[0] - (b[0] - a[0]) * t) > 1e-3 or abs(p[2] - a[2] - (b[2] - a[2]) * t) > 1e-3:
+                bent.append(line)
+    assert not bent, bent
+
+
+def test_the_feet_of_two_sides_that_meet_at_a_corner_stand_on_one_line():
+    """Cape Brink: the face over water started on its ledge and the face on sand was pushed out to the water's wall: a step in the courses."""
+    zone = rock_zone(['##', '~.'], [[31, 31], [0, 31]], ['TT', '  '])
+    feet = {(p[0], p[2]) for p in (line[0] for line in course_lines(made_ground.faces(zone, {'r': 1.0}, lambda role: 'bare'))) if 0.5 < p[0] < 1.5 and 0.5 < p[2] < 1.5 and p[1] == 0.31}
+    assert len(feet) == 1, feet

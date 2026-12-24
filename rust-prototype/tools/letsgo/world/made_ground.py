@@ -461,8 +461,26 @@ def faces(zone, tops, row=None):
         return bed, land, round(min(half[q][0] for q in bed) + BED + added_cells.BANK / UNITS, 4)
 
     def place(vi, vj, h):
-        """Where the corner at height `h` over the lattice point (vi, vj) stands: at an open-air rock side it is drawn back into the high
-        ground by the side's lean, so that the face under it slopes."""
+        """Where the corner at height `h` over the lattice point (vi, vj) stands (leant()). Where the heights over one point draw back against
+        each other (a lawn one way, the top over it the other) the edge leans one way, straight from its foot to its top: it ran a whole cell
+        sideways for a cell of rise."""
+        round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
+        bed, _, foot = shore(vi, vj)
+        ys = sorted({heights[q][ring(*q).index((vi, vj))] for q in round_ if not bed or heights[q][ring(*q).index((vi, vj))] > foot + EDGE})
+        if not (rock and ys):
+            return leant(vi, vj, h)
+        low = (vi / 2, foot, vj / 2) if bed else leant(vi, vj, ys[0])
+        high = leant(vi, vj, ys[-1])
+        if not low[1] + EDGE < h < high[1] - EDGE:
+            return leant(vi, vj, h)
+        off = [(p[0] - vi / 2, p[2] - vj / 2) for p in (leant(vi, vj, y) for y in ys)]
+        if not any(a[n] * b[n] < -EDGE for a in off for b in off for n in (0, 1)):
+            return leant(vi, vj, h)
+        t = (h - low[1]) / (high[1] - low[1])
+        return round(low[0] + (high[0] - low[0]) * t, 4), h, round(low[2] + (high[2] - low[2]) * t, 4)
+
+    def leant(vi, vj, h):
+        """At an open-air rock side the corner is drawn back into the high ground by the side's lean, so that the face under it slopes."""
         x, z = vi / 2, vj / 2
         sign = lambda n: (n > 0) - (n < 0)
         round_ = [(a, b) for a in (vi - 1, vi) for b in (vj - 1, vj) if (a, b) in half]
@@ -542,7 +560,9 @@ def faces(zone, tops, row=None):
             over = beds and min(ys) < foot - EDGE and max(ys) > foot + EDGE
             line, ledge = [], None
             for y in sorted(ys | ({foot} if over else set())):
-                line.append(place(*v, y))
+                # on the land's own level beside water a face that goes on up starts on the line, as the one over the water does on its ledge
+                on_line = beds and abs(y - foot) < EDGE and min(ys) > foot - EDGE and max(ys) > foot + EDGE
+                line.append((v[0] / 2, foot, v[1] / 2) if on_line else place(*v, y))
                 if over and abs(y - foot) < EDGE:      # the ledge on the wall's top, back to the line the rock stands on
                     ledge = len(line)
                     line.append((v[0] / 2, foot, v[1] / 2))
@@ -592,19 +612,46 @@ def course_mesh(courses, wear):
     place (a third of a cell), the second the rock's (along the side, the row's height), the third the fringe's (nothing on the bare
     rock), and each corner its row's colour. Normals are smooth over a role's sides."""
     data, polys, count = bytearray(), {}, 0
-    whole = shared_whole([side for sides_ in courses.values() for side in sides_])
+    def stacked(role, left, right):
+        if role.startswith('bank'):
+            return [courses_wear[role]['wall']]
+        high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
+        return stack(high, courses_wear[role].get('whole'), courses_wear[role].get('half'))
+    courses_wear = {role: wear[role][1] for role in courses}
+    heights_of = {}      # an upright line -> the row heights of each side that stands on it
+    for role, sides_ in courses.items():
+        for left, right in sides_:
+            made = stacked(role, left, right)
+            total = sum(c['high'] for c in made)
+            for line in (tuple(left), tuple(right)):
+                foot, top, done, ys = line[0][1], line[-1][1], 0.0, set()
+                for c in made:
+                    ys |= {round(foot + (top - foot) * (done + r['up'] * c['high']) / total, 4) for r in c['rows']}
+                    done += c['high']
+                heights_of.setdefault(line, []).append(ys)
+    # two sides of different courses on one line bent it each its own way and the sky showed between them: such a line stays straight, and
+    # both take every row point of either on it
+    uneven = {line: set().union(*all_) for line, all_ in heights_of.items() if any(ys != all_[0] for ys in all_)}
+
+    def with_rows(line):
+        out = [line[0]]
+        for a, b in zip(line, line[1:]):
+            for y in sorted(y for y in uneven.get(tuple(line), ()) if a[1] + 1e-3 < y < b[1] - 1e-3):
+                t = (y - a[1]) / (b[1] - a[1])
+                out.append((a[0] + (b[0] - a[0]) * t, y, a[2] + (b[2] - a[2]) * t))
+            out.append(b)
+        return out
+    whole = shared_whole([side for sides_ in courses.values() for side in sides_]) - set(uneven)
     for role, sides_ in sorted(courses.items()):
         profiles = wear[role][1]
         faces_, normals = [], {}
         for side in sides_:
             left, right = side
-            if role.startswith('bank'):
-                made = [profiles['wall']]
-            else:
-                high = max(left[-1][1] - left[0][1], right[-1][1] - right[0][1])
-                made = stack(high, profiles.get('whole'), profiles.get('half'))
+            made = stacked(role, left, right)
+            held = tuple(left) not in whole, tuple(right) not in whole
+            left, right = with_rows(left), with_rows(right)
             along = 0 if abs(right[0][0] - left[0][0]) >= abs(right[0][2] - left[0][2]) else 2
-            for band in banded(left, right, made, (tuple(left) not in whole, tuple(right) not in whole)):
+            for band in banded(left, right, made, held):
                 q = band['points']
                 u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
                 n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]

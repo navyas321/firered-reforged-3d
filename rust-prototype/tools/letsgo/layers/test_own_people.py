@@ -66,6 +66,17 @@ def test_our_own_desk_is_a_desk_of_the_zone_with_the_one_who_sits_at_it_beside_i
     assert [layer["cells"]["npc:%d" % i] for i in (742, 743, 744)] == [[3, 3], [3, 2], [4, 2]]
 
 
+def test_our_desk_runs_back_from_the_sitter_where_no_two_cells_lie_free_side_by_side():
+    """Celadon's Game Freak room: the made desks carry FireRed's computers, so no pair of their cells is free side by side."""
+    room = zone(["########", "#......#", "#.##...#", "#.##...#", "#......#", "########"])
+    room["furniture"] = [{"name": "z_obj/bm_desk02", "cells": [[2, 2], [3, 2], [2, 3], [3, 3]]}]
+    group = [person("GF_REMAKER", 742, (6, 14)), person("GF_REMAKER_DESK", 743, (6, 13)), person("GF_REMAKER_DESK_2", 744, (7, 13))]
+    group[1]["kind"] = group[2]["kind"] = own_people.DESK
+    layer = {"zone": "z", "cells": {"sign:4,9": [3, 3]}, "named": [[0, 0, 1, 1]]}
+    assert own_people.lay_place(group, {"npcs": []}, layer, room, {}) == {}
+    assert [layer["cells"]["npc:%d" % i] for i in (742, 743, 744)] == [[2, 4], [2, 3], [2, 2]]
+
+
 def test_the_pushed_truck_has_floor_behind_it_for_red():
     room = zone(["########", "#......#", "#......#", "########"])
     truck = [person("MEW_TRUCK", 761, (55, 3)), person("MEW_TRUCK_MOVED", 762, (56, 3))]

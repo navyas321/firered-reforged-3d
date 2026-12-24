@@ -22,13 +22,15 @@ pub(super) struct Song {
     pub repeat: Range<usize>,
 }
 
-/// Reads a .wav file's bytes and the mark Setup wrote beside it (`repeat_start`, `repeat_end` in frames). A song
+/// Reads a .wav file's bytes and the mark Setup wrote beside it (`repeat_start`, `repeat_end` in frames, or `once`). A song
 /// without a mark, or whose mark does not fit the file, is played over from its start. None for anything that is
 /// not plain 16-bit PCM.
 pub(super) fn read_song(bytes: &[u8], mark: Option<&str>) -> Option<Song> {
     let clip = Clip::from_wav(bytes)?;
     let frames = clip.frames();
-    let repeat = mark.and_then(|m| marked_repeat(&clip, m)).unwrap_or(0..frames);
+    let once = mark.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()).is_some_and(|m| m["once"] == true);
+    // (an empty stretch is the mixer's "plays once")
+    let repeat = if once { 0..0 } else { mark.and_then(|m| marked_repeat(&clip, m)).unwrap_or(0..frames) };
     Some(Song { clip: Arc::new(clip), repeat })
 }
 
@@ -244,6 +246,14 @@ pub(super) fn title_theme(title: bool, exists: &dyn Fn(&str) -> bool) -> Option<
     (title && exists(file)).then_some(file)
 }
 
+/// The theme with the intro film's say: `film` is None while no film plays, else the song the film has asked for (`intro_film::song_at`).
+pub(super) fn with_film(theme: &'static str, film: Option<Option<u16>>, exists: &dyn Fn(&str) -> bool) -> &'static str {
+    match film {
+        None => theme,
+        Some(song) => song.and_then(|n| script_song_file(n, exists)).unwrap_or(NO_SONG),
+    }
+}
+
 /// A song a script or the save asked for: its rendered file by number, or None where no file is installed.
 pub(super) fn script_song_file(song: u16, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
     let file = song_file(song);
@@ -361,6 +371,7 @@ pub(super) fn update(
     mut script: ResMut<super::script_music::ScriptMusic>,
     gate: Option<Res<super::title_gate::TitleGate>>,
     capture: Option<Res<super::reel::SoundCapture>>,
+    film: Option<Res<super::intro_film_play::Film>>,
 ) {
     // The song is read while the title's cover is up and played at the lift, not before (title_gate.rs, ST-4).
     let held = !super::title_gate::allows(gate.as_deref());
@@ -517,6 +528,9 @@ pub(super) fn update(
             theme = opening_theme(own.map(|o| o.0), music.tail.is_some(), theme, &exists);
         }
     }
+    // The intro film's own song, over whatever the launcher or a battle of its own asks for.
+    let film = film.and_then(|f| f.frame()).map(firered_native_prototype::intro_film::song_at);
+    theme = with_film(theme, film, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists());
     music.wanted = Some(theme);
     if music.logged != Some(theme) {
         eprintln!("[music] {:.2}s the field's music is {}", time.elapsed_secs_f64(), if theme.is_empty() { "silence" } else { theme });
@@ -589,7 +603,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, music_gate, read_song, script_song_file, song_file, theme, title_theme, without_file};
+    use super::{with_film, CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, music_gate, read_song, script_song_file, song_file, theme, title_theme, without_file};
 
     /// Audio census rule 1: a script's or the save's song is found by its number among every rendered file, not only the maps' songs: the Champion's room's victory
     /// song (312) and the bikers' (285) are in none of the map lists.
@@ -652,6 +666,17 @@ mod tests {
         assert_eq!(title_theme(true, &|_: &str| false), None, "not rendered: the title keeps what it had");
     }
 
+    /// The launcher is up while the intro film plays, and its fight is a battle: the film's own song plays over both.
+    #[test]
+    fn the_film_s_song_wins_over_the_title_s_and_over_a_battle_s() {
+        let all = |_: &str| true;
+        assert_eq!(with_film("song-278", Some(Some(321)), &all), "song-321");
+        assert_eq!(with_film("battle_trainer", Some(Some(277)), &all), "song-277");
+        assert_eq!(with_film("song-278", Some(None), &all), NO_SONG, "silent before the star");
+        assert_eq!(with_film("song-278", Some(Some(277)), &|_| false), NO_SONG, "a song Setup has not made is silence, not the title's");
+        assert_eq!(with_film("song-278", None, &all), "song-278", "no film");
+    }
+
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {
         let data = frames * 4;
@@ -693,6 +718,15 @@ mod tests {
         for key in ["'repeat_start'", "'repeat_end'", "'sample_rate'", ".loop.json"] {
             assert!(script.contains(key), "import_music.py does not write {key}");
         }
+    }
+
+    /// The intro film's two songs end on their own in FireRed (no repeat mark in their .mid files): Setup says so, and they are not begun again.
+    #[test]
+    fn a_song_setup_marks_once_plays_once_and_stops() {
+        let song = read_song(&wav(100_000), Some(r#"{"once": true}"#)).unwrap();
+        assert!(song.repeat.is_empty(), "{:?}", song.repeat);
+        let script = include_str!("../tools/import_music.py");
+        assert!(script.contains("'once'"), "import_music.py does not write the mark");
     }
 
     #[test]

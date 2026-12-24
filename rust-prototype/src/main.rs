@@ -93,6 +93,7 @@ mod door_panels;
 mod scene_anim;
 mod files;
 mod imports;
+mod intro_film_play;
 mod launcher;
 mod launcher_smoke;
 mod report_smoke;
@@ -929,6 +930,13 @@ fn main() {
             stand_behind_the_launcher(&mut persistence, &mut prefs);
         }
     }
+    // The intro film (intro_film_play.rs): a player's runs only, ahead of the launcher at every start.
+    let launcher_flag = args.iter().any(|a| a == "--launcher");
+    let film = intro_film_play::Film {
+        allowed: !qa && !launcher_flag,
+        pending: firered_native_prototype::intro_film::plays_at_start(qa, launcher_flag),
+        ..default()
+    };
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
     }
@@ -1445,6 +1453,8 @@ fn main() {
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
+        .insert_resource(film)
+        .add_systems(Update, (intro_film_play::drive.before(launcher::controls).before(launcher::mouse).before(launcher::draw), intro_film_play::cards.after(intro_film_play::drive), intro_film_play::fight.after(intro_film_play::drive).after(battle_director::run).before(battle_stage::update).before(models::update), intro_film_play::bits.after(intro_film_play::fight)))
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(
