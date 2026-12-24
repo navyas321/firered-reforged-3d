@@ -1325,7 +1325,7 @@ def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
         return j['materials'][0]['extras']['lg']
     assert said_of(['white'])['flat'] == 1
     assert 'flat' not in said_of(['grey']) and 'flat' not in said_of([])
-    if shader == 'FieldObjectShader_Emission':      # a lamp's globe: what glows keeps the lighting that draws its glow
+    if shader == 'FieldObjectShader_Emission':      # a lamp's globe or Victory Road's column: what glows keeps the lighting that draws its glow
         assert 'flat' not in said_of(['white'], colors={'EmissionColor': (0.2, 0.6, 1.0)}, lamp=['white'])
 
 
