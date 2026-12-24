@@ -102,7 +102,7 @@ def grain(made, e, slots, infos, out_dir):
             fade = Image.new('L', (1, cell[1]))
             fade.putdata([round(255 * min(1.0, max(0.0, (0.5 - (y + 0.5) / cell[1]) / 0.25))) for y in range(cell[1])])
             noise = ImageChops.multiply(noise, Image.merge('RGBA', [fade.resize(cell)] * 4))
-            for key in ('turn_random', 'spin', 'spin_random'):
+            for key in ('turn_random', 'spin', 'spin_random', 'fall'):      # (nor sinks: its clear half would go under)
                 e.pop(key, None)
         cover = Image.new('RGBA', shape.size)
         for x in range(across):
