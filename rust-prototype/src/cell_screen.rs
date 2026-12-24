@@ -110,7 +110,8 @@ pub(super) fn update(
         play.read = true;
         play.scene = read(&super::models::asset_root());
     }
-    let working = field.teleporter.running();
+    // The machines' own work, not a door: BILL's way in and his way out each open one.
+    let working = field.teleporter.separating();
     if !working {
         play.played &= play.at.is_some();
     }

@@ -1733,7 +1733,7 @@ fn main() {
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
         .add_systems(Update, zone_effects::draw.after(made_play::draw))
-        .add_systems(Update, cell_screen::update.after(presentation::animate).after(battle_stage::camera).after(zone_effects::draw))
+        .add_systems(Update, cell_screen::update.after(presentation::animate).after(battle_stage::camera).after(zone_effects::draw).after(models::update).after(models::ride_mount).after(models::follower_ball).before(teleporter_screen::update))
         .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()

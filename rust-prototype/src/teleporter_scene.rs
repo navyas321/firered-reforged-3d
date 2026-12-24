@@ -317,6 +317,10 @@ impl Scene {
     pub fn running(&self) -> bool {
         self.housing.iter().any(Option::is_some) || self.cable.is_some() || self.door_busy()
     }
+    /// A machine is at work (its housing's task): a door that opens for BILL is not yet the separation.
+    pub fn separating(&self) -> bool {
+        self.running()
+    }
     /// The machines the tasks found.
     pub fn machines(&self) -> Option<&Machines> {
         self.machines.as_ref()
@@ -766,6 +770,17 @@ mod tests {
         }
         assert!(cuts > 30, "{cuts} cuts");
         assert!(stranded_without_the_rule > 0, "the hazard is real: a cut without the rule strands the scene");
+    }
+
+    #[test]
+    fn a_door_that_opens_is_not_yet_the_separation() {
+        let world = world();
+        let map = world.map(MAP);
+        let mut scene = Scene::default();
+        assert!(scene.door(true, Cell(3, 3), map).is_some());
+        assert!(scene.running() && !scene.separating());
+        assert_eq!(scene.special("AnimateTeleporterHousing", map, &mut Actors::default(), Cell(5, 5), 0), Ok(true));
+        assert!(scene.separating());
     }
 
     #[test]

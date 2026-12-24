@@ -269,7 +269,8 @@ pub(super) fn update(
         if let Ok((mut t, mut v)) = placed.get_mut(e) {
             t.translation = at;
             t.scale = scale;
-            *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+            // Let's Go's scene has its own lights: these are out of it while it plays.
+            *v = if shown && scene.replica_left == 0 { Visibility::Inherited } else { Visibility::Hidden };
         }
     };
     for (i, machine) in [m.right, m.left].into_iter().enumerate() {
