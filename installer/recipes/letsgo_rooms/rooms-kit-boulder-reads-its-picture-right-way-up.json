@@ -1,9 +1,0 @@
-{
-  "id": "rooms-kit-boulder-reads-its-picture-right-way-up",
-  "areas": [
-    "PowerPlant"
-  ],
-  "changes": "A room's piece taken from Let's Go's kit pack (the Strength boulder the Power Plant's rocks are drawn with) reads its picture the right way up: that pack counts its picture coordinates from the bottom, and the rooms read them from the top, so the Power Plant's boulder showed the plain stone at the top of its picture",
-  "gains": "the Power Plant's boulder of carved stone instead of a plain grey block",
-  "at": "1.0.0"
-}

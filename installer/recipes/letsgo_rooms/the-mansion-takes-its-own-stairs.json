@@ -1,9 +1,0 @@
-{
-  "id": "the-mansion-takes-its-own-stairs",
-  "areas": [
-    "PokemonMansion_1F"
-  ],
-  "changes": "The stairs on the Pokemon Mansion's first floor are the Mansion's own, not another house's",
-  "gains": "stairs that belong to the room",
-  "at": "1.4.0"
-}
