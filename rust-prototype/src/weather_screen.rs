@@ -184,12 +184,20 @@ pub(super) fn step(
     left: LeftTheField,
     mut weather: ResMut<Weather>,
     mut line: ResMut<FadeLine>,
+    (zones, preferences, mut misted): (Option<Res<super::zone_scene::ZoneScenes>>, Res<super::Preferences>, Local<(String, bool)>),
 ) {
+    // A made zone with Let's Go's own mist (read once for each place) has no FireRed fog drawn over it.
+    if misted.0 != s.game.map {
+        let folder = zones.as_deref().filter(|_| preferences.letsgo_scenery).and_then(|z| z.0.as_ref()).map(|(folder, _)| folder);
+        let zone = super::zone_scene::shown(s.world.map(&s.game.map), s.world.laid.as_deref(), s.game.position).into_iter().next();
+        let own = folder.zip(zone).is_some_and(|(folder, (zone, _))| !firered_native_prototype::world_zone::firered_fog(folder, &zone, true));
+        *misted = (s.game.map.clone(), own);
+    }
     let battle = &left.battle;
     let away = left.now();
     let back = std::mem::replace(&mut weather.away, away) && !away;
     if back && weather.map == s.game.map {
-        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session) && !misted.1);
         let weather = &mut *weather;
         weather.frame = field.game_frames;
         weather.gamma = w::Gamma::entered(shaded);
@@ -200,7 +208,7 @@ pub(super) fn step(
         if state.weather_map != s.game.map {
             (state.weather, state.weather_next, state.weather_map) = (None, None, String::new());
         }
-        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session) && !misted.1);
         let weather = &mut *weather;
         weather.map = s.game.map.clone();
         weather.frame = field.game_frames;
@@ -209,7 +217,7 @@ pub(super) fn step(
     } else if state.weather.is_some() && state.weather_map.is_empty() {
         state.weather_map = s.game.map.clone();
     }
-    let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+    let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session) && !misted.1);
     while weather.frame < field.game_frames {
         weather.frame += 1;
         weather.gamma.frame(shaded);

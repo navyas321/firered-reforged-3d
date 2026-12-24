@@ -882,6 +882,11 @@ impl Fog {
     }
 }
 
+/// Whether FireRed's fog weather is drawn in a zone where its map's weather is fog: not where Let's Go's zone has a mist of its own.
+pub fn firered_fog(folder: &Path, zone: &str, foggy: bool) -> bool {
+    foggy && fog(folder, zone).is_none()
+}
+
 /// The zone's fog, None where it says none.
 pub fn fog(folder: &Path, zone: &str) -> Option<Fog> {
     let text = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))).ok()?;
