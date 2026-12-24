@@ -580,6 +580,10 @@ pub fn take_asked() -> Vec<&'static str> {
     ASKED.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
 
+/// How loud BILL's scene's waves are against a move's: its cues are mastered at full scale and up to two and a bit of them
+/// sound at once (their sum read from the files: 2.1).
+pub const SCENE_WAVE_LEVEL: f32 = 0.4;
+
 /// The volume rows of OPTION: 0 to 10.
 pub fn volume_gain(row: u8) -> f32 {
     f32::from(row.min(10)) / 10.0
@@ -607,6 +611,8 @@ pub struct Sounds {
     fanfare_left: u32,
     /// Sixtieths of a second a one-shot effect still has to sound (what `waitse` waits for: IsSEPlaying).
     effect_left: u32,
+    /// FireRed's effects are not heard while this is set (the replayed cell separator has Let's Go's own).
+    hushed: bool,
     fanfare_song: u16,
     fanfare_started: u64,
     /// Every fanfare wait that has ended, in order.
@@ -641,6 +647,7 @@ impl Sounds {
             frames60: 0,
             fanfare_left: 0,
             effect_left: 0,
+            hushed: false,
             fanfare_song: 0,
             fanfare_started: 0,
             waits: Vec::new(),
@@ -704,6 +711,9 @@ impl Sounds {
         if self.pans.len() < LOG_CAP {
             self.pans.push((number, pan));
         }
+        if self.hushed {
+            return;
+        }
         if let Some(clip) = self.bank.effect(number) {
             if clip.repeat.is_none() && clip.rate > 0 {
                 let frames = (clip.frames() as u64 * u64::from(FRAMES_PER_SECOND)).div_ceil(u64::from(clip.rate)) as u32;
@@ -718,6 +728,10 @@ impl Sounds {
     }
     /// A made move's own wave (made_move.rs), from its file, at the effects' volume. One that does not read is silence.
     pub fn wave(&mut self, path: &str) {
+        self.wave_at(path, 1.0);
+    }
+    /// The same at `level` of the effects' volume (a scene that lays several waves over one another).
+    pub fn wave_at(&mut self, path: &str, level: f32) {
         self.note(Request::Wave(path.to_string()));
         let Some(clip) = self.waves.entry(path.to_string()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone() else {
             return;
@@ -728,7 +742,7 @@ impl Sounds {
         }
         // Keys past FireRed's song numbers, one a file.
         let key = path.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) | 0x8000_0000;
-        let gain = volume_gain(self.sound_volume);
+        let gain = volume_gain(self.sound_volume) * level;
         self.mixer.play(Play { key, kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
     }
     /// The sounds of the place the player stands in, each by its wave's file and how loud it is there (`Mixer::set_ambient`), at the
@@ -765,6 +779,11 @@ impl Sounds {
             self.note(Request::Stop(n));
             self.mixer.stop_key(u32::from(n));
         }
+    }
+    /// Hushes FireRed's effects (music, fanfares and `wave`'s own files stay): one asked for meanwhile is noted and not played,
+    /// so a script's `waitse` goes straight on.
+    pub fn hush_effects(&mut self, on: bool) {
+        self.hushed = on;
     }
     /// An effect by FireRed's name (`SE_SELECT`); a name FireRed does not have is ignored (a test finds those).
     pub fn effect(&mut self, name: &str) {
@@ -1259,6 +1278,35 @@ mod tests {
         s.wave("nowhere.wav");
         assert_eq!(s.requests(), [Request::Wave(path), Request::Wave("nowhere.wav".into())]);
         assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// BILL's scene lays Let's Go's waves over one another, each mastered at full scale: at a move's level they were cut off.
+    #[test]
+    fn two_full_waves_of_the_cell_scene_laid_over_one_another_are_not_cut_off() {
+        let (mut s, dir) = sounds_with(&[("cry.wav", vec![32000; 48000], 48000), ("machine.wav", vec![32000; 48000], 48000)]);
+        for name in ["cry.wav", "machine.wav"] {
+            s.wave_at(&dir.join(name).to_string_lossy(), SCENE_WAVE_LEVEL);
+        }
+        let mut out = [0i16; 2048];
+        s.mixer().mix(&mut out);
+        let peak = out.iter().copied().max().unwrap();
+        assert!(peak > 12000 && peak < 30000, "{peak}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hushed_effect_is_noted_and_not_heard_while_a_wave_of_ones_own_is() {
+        let pin = song_number("SE_PIN").unwrap();
+        let (mut s, dir) = sounds_with(&[(&format!("se-{pin}.wav"), vec![1000; 800], 8000), ("own.wav", vec![1000; 800], 8000)]);
+        s.hush_effects(true);
+        s.effect("SE_PIN");
+        assert!(s.mixer().active_of(Kind::Effect) == 0 && !s.effect_waiting() && s.requests() == [Request::Effect(pin)]);
+        s.wave(&dir.join("own.wav").to_string_lossy());
+        assert_eq!(s.mixer().active_of(Kind::Effect), 1);
+        s.hush_effects(false);
+        s.effect("SE_PIN");
+        assert_eq!(s.mixer().active_of(Kind::Effect), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 

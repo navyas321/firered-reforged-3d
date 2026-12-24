@@ -27,6 +27,35 @@ def head(start, end, track, op):
     return struct.pack('<IIII', start, end, track, op << 16)
 
 
+class Actors(unittest.TestCase):
+    def test_a_motion_worn_by_a_taller_person_keeps_its_way_and_raises_the_waist(self):
+        motion = dict(frames=2, bones={'Origin': dict(trans=[(0, (723.0, 0.0, 784.0)), (1, (723.0, 0.0, 855.0))], rot=None),
+                                       'Waist': dict(trans=[(0, (1.0, 50.0, 2.0))], rot=[(0, (0, 0, 0, 1))]), 'LLip': dict(trans=[(0, (9.0, 9.0, 9.0))], rot=None)})
+        worn = T.worn_by(motion, 60.0, 50.0)['bones']
+        self.assertEqual(worn['Origin']['trans'][1], (1, (723.0, 0.0, 855.0)))
+        self.assertEqual(worn['Waist'], dict(trans=[(0, (1.0, 60.0, 2.0))], rot=[(0, (0, 0, 0, 1))]))
+        self.assertIsNone(worn['LLip']['trans'])
+
+    @unittest.skipUnless(HAVE_GAME, "no Let's Go here")
+    def test_bill_comes_forward_out_of_the_smoke(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, 'bill.glb')
+            res = os.path.join(ROMFS, 'bin', 'demo', 'res', 'ev0330_masaki', 'tr0006', 'anime', 'ev0330_tr0006_motion01.gfbanm')
+            T.actor(os.path.join(ROMFS, 'bin', 'archive', *T.ACTORS['tr0006'].split('/')) + '.gfpak', res, out)
+            data = open(out, 'rb').read()
+        size = struct.unpack_from('<I', data, 12)[0]
+        doc, body = json.loads(data[20:20 + size]), data[28 + size:]
+        origin = next(i for i, n in enumerate(doc['nodes']) if n.get('name') == 'Origin')
+        clip = doc['animations'][0]
+        way = next(c for c in clip['channels'] if c['target'] == dict(node=origin, path='translation'))
+        a = doc['accessors'][clip['samplers'][way['sampler']]['output']]
+        at = doc['bufferViews'][a['bufferView']].get('byteOffset', 0) + a.get('byteOffset', 0)
+        first, last = struct.unpack_from('<3f', body, at), struct.unpack_from('<3f', body, at + 12 * (a['count'] - 1))
+        self.assertAlmostEqual(first[0], 723.1, delta=0.2)
+        self.assertGreater(last[2] - first[2], 60)
+
+
 class Sequence(unittest.TestCase):
     def test_a_path_belongs_to_the_record_before_it(self):
         d = b'SESD' + struct.pack('<III', 3, 0, 1095)
