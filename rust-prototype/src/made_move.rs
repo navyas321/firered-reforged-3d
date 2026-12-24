@@ -2925,6 +2925,16 @@ mod tests {
         Made::parse(&text.replace("EMITTER", emitter)).expect("the made-up move reads")
     }
 
+    #[test]
+    fn a_coin_tumbles_about_x_and_y_as_it_flies() {
+        // PAY DAY's coin file spins it on all three axes; only z was played, so every coin lay flat.
+        let text = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":60,"size":[1,1,1],"draw":"own","spin_across":[[0.1,0],[0.05,0]]}]}}"#;
+        let made = Made::parse(text).expect("the made-up move reads");
+        let at = |frame| made.sprites(frame, anchor)[0].turn3.expect("a whole turn");
+        assert!((at(20.)[0] - 2.).abs() < 0.15 && (at(20.)[1] + 1.).abs() < 0.1, "{:?}", at(20.));
+    }
+
     /// The guard of D-1668's steps 1 to 3: a Let's Go file that says its words is played by them.
     #[test]
     fn a_lets_go_particle_takes_its_files_word() {
