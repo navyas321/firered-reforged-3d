@@ -3506,3 +3506,13 @@ def test_past_an_open_edge_stand_the_border_s_own_pieces_level():
     assert any(p['at'] == [-0.5, 1.0, 0.5] and p['model'] == 'pieces/floor.glb' for p in placed_)      # ground under the trees
     placed_, sea = make_zone.carried(dict(zone, border='~~~~'), set(), 'pieces/floor.glb', {}, dress)
     assert placed_ == [] and sea == ['north', 'south', 'west', 'east']
+
+
+def test_a_thing_hung_behind_a_counter_is_lifted_over_it_and_not_over_a_fridge():
+    """BUG-893e1a13: the town map stood in the cooker of Mr. Psychic's house."""
+    box = lambda top, x=3, z=2: [[(x, 0.0, z), (x + 1, top, z), (x + 1, top, z + 1)]]
+    assert make_zone.over_furniture(box(0.91), 3, 2, 0.43) == 0.91
+    assert make_zone.over_furniture(box(0.91, x=5), 3, 2, 0.43) == 0.43, "a counter beside it hides nothing"
+    assert make_zone.over_furniture(box(0.91, z=4), 3, 2, 0.43) == 0.43, "nor one out in the room"
+    assert make_zone.over_furniture(box(3.0), 3, 2, 0.43) == 0.43, "a shelf to the ceiling leaves no wall above"
+    assert make_zone.over_furniture([], 3, 2, 0.43) == 0.43

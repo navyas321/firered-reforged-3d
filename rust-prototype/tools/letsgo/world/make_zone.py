@@ -2988,6 +2988,29 @@ def plain_wall(faces, x, z, floor):
     return wall
 
 
+CLEAR_TOP = 1.7      # cells: the highest thing a hung one is lifted over; above that the wall behind a room's shelves and fridge ends
+
+
+def over_furniture(tris, x, row, foot):
+    """The foot (cells up) of a thing hung on the wall at the north edge of cell (x, row) with the room's own furniture standing before it:
+    lifted to the top of what is low enough to hang over, so it is on the wall above a counter and not in it (BUG-893e1a13). `tris`: the
+    furniture's (corners in the zone's cells)."""
+    top = foot
+    for corners in tris:
+        xs, ys, zs = ([c[k] for c in corners] for k in range(3))
+        if min(xs) < x + 0.8 and max(xs) > x + 0.2 and min(zs) < row + 1.2 and max(zs) > row - 0.1:
+            top = max(top, max(ys))
+    return round(top, 4) if top <= CLEAR_TOP else foot
+
+
+def furniture_faces(model, origin):
+    """The corners of the faces of a source model's placed things (its `_obj` parts, not the room's shell)."""
+    for group in model['groups']:
+        if '_obj' in made_furniture.furniture.name_of(model['bones'], group['bone']):
+            for _, corners, _ in triangles(dict(model, groups=[group]), origin):
+                yield corners
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
@@ -3015,6 +3038,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
+        if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
+            foot = floor + pieces.low.get(uri, 0) * scale
+            floor = round(floor + over_furniture(furniture_faces(model, zone['origin']), x, row, foot) - foot, 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears
