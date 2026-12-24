@@ -88,7 +88,7 @@
     "two_island_house",
     "water_path_house2"
   ],
-  "changes": "A town map or board hung behind a counter is hung above it",
+  "changes": "A town map or board behind a counter is hung above it, and behind a fridge or a full shelf on the free wall beside it",
   "gains": "No map stands in a cooker or a counter",
   "at": "2.0.2"
 }

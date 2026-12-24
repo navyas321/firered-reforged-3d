@@ -561,6 +561,38 @@ def tangents(positions, normals, uvs, corners, turned=False):
     return out
 
 
+LOOSE_ROCK = 3.0      # cells: a piece of rock smaller than this across, and standing up, is a loose rock
+LOOSE_RISE = 0.2      # of its width: flatter is a patch of ground
+
+
+def loose_rocks(model, mesh, area):
+    """The vertices of the mesh's loose rocks: the pieces of FieldRockShader's faces, joined where corners meet, small and standing up.
+    Let's Go's loose rocks are their own stone all over; the ground lies over the top of a broad rock floor or ledge only."""
+    faces = [p['faces'][t:t + 3] for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith('FieldRockShader')
+             for t in range(0, len(p['faces']) - 2, 3)]
+    joined = {}
+
+    def root(x):
+        while joined.setdefault(x, x) != x:
+            joined[x] = joined[joined[x]]
+            x = joined[x]
+        return x
+
+    spot = {v: tuple(round(c * 20 / UNITS) for c in area[v]) for f in faces for v in f}
+    for a, b, c in faces:
+        joined[root(spot[b])] = root(spot[a])
+        joined[root(spot[c])] = root(spot[a])
+    pieces = {}
+    for v, k in spot.items():
+        pieces.setdefault(root(k), []).append(v)
+    loose = set()
+    for vertices in pieces.values():
+        x, y, z = (max(area[v][c] for v in vertices) / UNITS - min(area[v][c] for v in vertices) / UNITS for c in range(3))
+        if max(x, z) < LOOSE_ROCK and y >= LOOSE_RISE * max(x, z):
+            loose.update(vertices)
+    return loose
+
+
 def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
@@ -807,6 +839,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp or (v in tree and c[3] < 0.02 and max(c[:3]) < 0.02) else c for v, c in enumerate(colours)]
         jointed = bool(motion) and 11 in cols
         stands = lambda joint: (lambda x, y, z: (x / UNITS - ox, y / UNITS, z / UNITS - oz))(*placed(bones, joint, (0, 0, 0)))
+        rocks = loose_rocks(model, mesh, area)
         # Let's Go lays a ground's grass over its soil by the alpha of BlendTex, read by the third coordinates (UV_tex02 = 2) counted from the
         # picture's bottom: its holes are the brown patches and the paths. The soil layer carries them (the game: letsgo_material::soil_mask).
         opened_by = lambda index: 5 in cols and any(m_[0] == 'BlendTex' for m_ in model['materials'][index]['maps']) and model['materials'][index]['values'].get('UV_tex02') == 2
@@ -840,7 +873,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                         continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
-                first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
+                loose = tri[0] in rocks and shader.startswith('FieldRockShader')
+                first = gf2glb.choose(shader, source, model, up, 0.0, rock_all=loose)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
                 if shape and not shape[1]:
                     first = shape[0]      # (a soft card is its own soil all over: its mask is its corners' alpha, below)
@@ -851,7 +885,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     first = 'Rock_tex'
                 whole_ = not paved and ground and whole(poly['material'])
                 prims.setdefault((poly['material'], first, 'paved' if paved else 'whole' if whole_ else False, joint), []).extend(tri)
-                if fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
+                if not loose and fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and not whole_ and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
                     prims.setdefault((poly['material'], gf2glb.choose(shader, source, model, up, 1.0)[0], True, joint), []).extend(tri)
@@ -1916,6 +1950,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     `busy`: cells where something stands or answers, which take no litter (`litter`). Without `ground` the place wears a made ground
     (made_ground.py): no floor piece and no lid; a path's cells that meet grass keep their edge tile, laid a hair over the made one."""
     cells, out = zone.get('cells', []), []
+    taken = set(taken) | made_ground.pier_heads(zone)
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
     wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -3153,16 +3188,33 @@ def plain_wall(faces, x, z, floor):
 CLEAR_TOP = 1.7      # cells: the highest thing a hung one is lifted over; above that the wall behind a room's shelves and fridge ends
 
 
-def over_furniture(tris, x, row, foot):
-    """The foot (cells up) of a thing hung on the wall at the north edge of cell (x, row) with the room's own furniture standing before it:
-    lifted to the top of what is low enough to hang over, so it is on the wall above a counter and not in it (BUG-893e1a13). `tris`: the
-    furniture's (corners in the zone's cells)."""
-    top = foot
+def stands_to(tris, x, row):
+    """How high the room's furniture reaches in front of the wall at the north edge of cell (x, row) (0: nothing stands there)."""
+    top = 0.0
     for corners in tris:
         xs, ys, zs = ([c[k] for c in corners] for k in range(3))
         if min(xs) < x + 0.8 and max(xs) > x + 0.2 and min(zs) < row + 1.2 and max(zs) > row - 0.1:
             top = max(top, max(ys))
+    return top
+
+
+def over_furniture(tris, x, row, foot):
+    """The foot (cells up) of a thing hung on the wall at the north edge of cell (x, row) with the room's own furniture standing before it:
+    lifted to the top of what is low enough to hang over, so it is on the wall above a counter and not in it (BUG-893e1a13). `tris`: the
+    furniture's (corners in the zone's cells)."""
+    top = max(foot, stands_to(tris, x, row))
     return round(top, 4) if top <= CLEAR_TOP else foot
+
+
+def hung_place(tris, cells, x, row, foot, taken=()):
+    """(column, foot) of a thing hung behind the furniture on the wall at the north edge of row `row`: where FireRed has it if the wall above
+    the furniture there is free, else the nearest column of the same wall where it is (nothing of the room's taller than a thing is lifted
+    over, and none of `taken`, columns other hung things have); where no column is free, FireRed's own."""
+    wall = [c for c in range(len(cells[row - 1]) if row else 0) if cells[row - 1][c] == '#']
+    for c in sorted({x, *wall}, key=lambda c: (abs(c - x), c)):
+        if c not in taken and stands_to(tris, c, row) <= CLEAR_TOP:
+            return c, over_furniture(tris, c, row, foot)
+    return x, foot
 
 
 def furniture_faces(model, origin):
@@ -3176,6 +3228,7 @@ def furniture_faces(model, origin):
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
+    hung_at = set()      # columns of the back wall that hung things have
     furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
         if behavior in THIN_ICE:      # an act of the floor: cell_things() lays the ice
@@ -3202,7 +3255,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         if dz < 0 and behavior in made_furniture.acts.HUNG and model:      # hung on the wall behind furniture: above it, not inside it
             foot = floor + pieces.low.get(uri, 0) * scale
-            floor = round(floor + over_furniture(furniture_faces(model, zone['origin']), x, row, foot) - foot, 4)
+            x, raised = hung_place(list(furniture_faces(model, zone['origin'])), zone['cells'], x, row, foot, hung_at)
+            hung_at.add(x)
+            floor = round(floor + raised - foot, 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, row + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     made_ledges = [row for what, row in asked if what == 'ledge']      # a made ledge wears the lip a hop wears

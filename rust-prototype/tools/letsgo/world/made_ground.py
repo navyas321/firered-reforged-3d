@@ -128,6 +128,16 @@ def doorways(zone):
     return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', [])}
 
 
+def pier_heads(zone):
+    """The cells of a building's front (`walls` 'h') that a walked pier runs into (One Island's harbour, below a south door): planks, no bush."""
+    cells, walls, floor, kinds = zone.get('cells', []), zone.get('walls'), zone.get('floor'), zone.get('floor_kinds', {})
+    if not (walls and floor):
+        return set()
+    pier = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.' and kinds.get(floor[z][x]) == 'plank'}
+    return {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
+            if c == '#' and walls[z][x] == 'h' and any(n in pier for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))}
+
+
 def tops_of(dress):
     """{letter: cells its mass rises} of a dress."""
     return {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
@@ -147,6 +157,7 @@ def surface(zone, tops):
     far = steps(zone, past) if cave else {}
     course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
     wells = {tuple(c) for c in zone.get('wells', ())}
+    heads = pier_heads(zone)
     out = {}
     for (x, z), (cx, cz) in past.items():
         here = round(heights[cz][cx] / 100 + tops.get('r', 0) * course((x, z)), 4), 'lid'
@@ -167,7 +178,7 @@ def surface(zone, tops):
                 if any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
                        for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it
-                here = [(h + top, 'lid') if top else (h, plain)] * 2
+                here = [(h + top, 'lid') if top else (h, 'plank' if (x, z) in heads else plain)] * 2
             elif (x, z) in stairs:      # two treads, the north one higher; the cell's middle height between them
                 quarter = stairs[x, z][1] / 4
                 role = plain if cave else 'stairs'      # a cave's flight is a slope of its floor, a town's two treads
