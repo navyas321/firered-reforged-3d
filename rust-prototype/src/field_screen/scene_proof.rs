@@ -453,6 +453,9 @@ fn go_to_the_person(app: &mut App, about: &str) {
     let Some(name) = about.split_once(" (press A)").and_then(|(head, _)| head.split_once(": ")).map(|(_, name)| name) else { return };
     let people: Vec<(String, Cell)> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.script.clone(), a.at)).collect();
     let Some(there) = people.iter().find(|p| p.0.ends_with(name)).map(|p| p.1) else { return go_to_the_sign(app, name) };
+    // (not where a trainer looks on: his battle would come before the talk)
+    let watched: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && a.visible && a.object.trainer_type != 0 && a.at != there)
+        .flat_map(|a| (1..=i32::from(a.object.trainer_sight)).map(|k| Cell(a.at.0 + a.facing.0 * k, a.at.1 + a.facing.1 * k))).collect();
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let (from, facing) = (sim.game.position, sim.game.facing);
     // (in front of him, or across a counter)
@@ -461,7 +464,8 @@ fn go_to_the_person(app: &mut App, about: &str) {
     }
     let map = sim.world.map(&sim.game.map);
     let free = |c: Cell| map.terrain_walkable(c) && !people.iter().any(|p| p.1 == c);
-    let found = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).find(|(c, _)| free(*c));
+    let beside = || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (Cell(there.0 - d.0, there.1 - d.1), d)).filter(|(c, _)| free(*c));
+    let found = beside().find(|(c, _)| !watched.contains(c)).or_else(|| beside().next());
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -639,6 +643,31 @@ fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
     assert_eq!(of("wall").0, Verdict::NotJudged, "{}", of("wall").1);
 }
 
+/// Stood on Misty's south side the player is in the eye of the gym's swimmer across the floor, who battles him first: her badge and
+/// TM were then never given, and the made world's run was counted a fault of the game for giving them.
+#[test]
+fn a_talk_is_started_where_no_trainer_looks_on() {
+    let on = ground(None);
+    let list = std::env::temp_dir().join(format!("fr3d-proof-sight-{}.json", std::process::id()));
+    std::fs::write(&list, r#"{"scenes": {"misty": {"about": "cerulean_gym: Misty (press A), a test", "starter": "CHARMANDER", "money": 50000,
+"party": [{"species": "SPECIES_CHARIZARD", "level": 70}, {"species": "SPECIES_LAPRAS", "level": 60}], "place": {"map": "cerulean_gym", "cell": [14, 6], "facing": [0, -1]},
+"steps": [{"beat": "missing", "flags": [["FLAG_SYS_POKEMON_GET", "0x828"], ["FLAG_SYS_POKEDEX_GET", "0x829"]]}]}}}"#).unwrap();
+    let end = play(&format!("{}#misty", list.display()), "cerulean_gym: Misty (press A), a test", &[], &on);
+    std::fs::remove_file(&list).unwrap();
+    let End::Ran(changed) = end else { panic!("the talk did not run") };
+    assert_eq!(changed.flags.get(&0x297), Some(&true), "FLAG_GOT_TM03_FROM_MISTY; battles {:?}", changed.battles);
+}
+
+#[test]
+fn a_walk_that_does_not_end_says_what_holds_it() {
+    let on = ground(None);
+    let (app, _dir) = stand(r#"nothing#here"#, &on).map_or_else(|_| rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]), |stood| stood);
+    let said = holds(&app);
+    for part in ["script", "line", "lock", "walking", "waiting on"] {
+        assert!(said.contains(part), "{said:?} does not say {part}");
+    }
+}
+
 #[test]
 fn what_a_scene_changed_is_compared_between_the_grids() {
     let (flags, vars) = ([0u8; 16], [0u16; 0x60]);
@@ -753,6 +782,13 @@ fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
     run_frame(app, press);
 }
 
+/// What holds a scene that does not end, so that the next step is read and not guessed.
+fn holds(app: &App) -> String {
+    let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+    format!("waiting on {} (script {}, entry {}, line {}, lock {}, walking {}, sighting {}) at {} {},{}", field.waiting_on(), field.active(), field.entering(),
+        sim.game.dialogue.is_some(), sim.game.script_locked, sim.game.motion.is_some(), field.sighting(), sim.game.map, sim.game.position.0, sim.game.position.1)
+}
+
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
 fn settled(app: &mut App) -> bool {
     for n in 0..CAP {
@@ -831,7 +867,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Line::A => key(&mut app, None, true, false),
             Line::Talk => {
                 if !settled(&mut app) {
-                    return End::Failed(format!("line {}: the talk did not end", number + 1));
+                    return End::Failed(format!("line {}: the talk did not end: {}", number + 1, holds(&app)));
                 }
             }
             Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
@@ -851,7 +887,7 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
         }
     }
     if !settled(&mut app) {
-        return End::Failed("did not end".into());
+        return End::Failed(format!("did not end: {}", holds(&app)));
     }
     let at = place(&app);
     println!("PROOF WALK {spec}: ended at {} {},{}", at.0, at.1 .0, at.1 .1);
