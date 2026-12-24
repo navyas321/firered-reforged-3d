@@ -246,3 +246,13 @@ def test_a_row_s_boulder_stays_where_the_row_puts_it():
     plan = anchors.Anchored({"npc:1": (1, 0), "npc:2": (7, 0)}, {}, [])
     lines.lay(fr, z, plan, {(x, 0) for x in range(7)}, (0, 0), (0, 0), rows=[{"event": "npc:2", "cell": [7, 0]}])
     assert plan.cells["npc:2"] == (7, 0)
+
+
+def test_a_line_as_wide_as_its_way_spans_the_zone_s_way_though_another_leads_round():
+    """Nugget Bridge: a path beside it leaves nothing apart, so the line lay where anchored, two of the bridge's four cells, and one walked past."""
+    fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3)])
+    fr_walked = {(x, y) for x, y in room() if y < 4 or x in (2, 3, 6) or y == 7 and 3 < x < 6}
+    z = zone([], walked={(x, y) for x, y in room() if y < 4 or x in (2, 3, 4, 5, 7) or y == 7 and x == 6}, width=8, height=8)
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (4, 3), "trigger:3,3": (5, 3)}, {}, [])
+    got = lines.lay(fr, z, plan, fr_walked, (3, 7), (3, 7))[0]["cells"]
+    assert got == [(2, 3), (3, 3), (4, 3), (5, 3)], got

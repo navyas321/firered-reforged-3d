@@ -125,6 +125,34 @@ def _before_the_door(line, parted, others, plan, walked):
     return sorted({(x + dx, y + dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))} & walked, key=lambda c: (c[1], c[0])) or None
 
 
+def _mouth(walked, shut, ground, mine):
+    """A line as wide as the way it stands at (Nugget Bridge, with who stands on it): the zone's line is as wide as the zone's way
+    there. `walked`, `shut`: FireRed's; `ground`, `mine`: the zone's walked land and the line's anchored cells. -> cells, or None."""
+    def run(cells, at, along):
+        out = set()
+        for way in (1, -1):
+            c = at
+            while c in cells:
+                out.add(c)
+                c = (c[0] + way * along[0], c[1] + way * along[1])
+        return out
+
+    for axis, along in ((1, (1, 0)), (0, (0, 1))):
+        if len({c[axis] for c in shut}) != 1 or len({c[axis] for c in mine}) != 1:
+            continue
+        for step in (1, -1):
+            off = (step * along[1], step * along[0])
+            beside = {(x + off[0], y + off[1]) for x, y in shut}
+            if run(walked, min(beside), along) != beside:
+                continue
+            x, y = min(mine)
+            way = run(ground, (x + off[0], y + off[1]), along)
+            cells = {(a - off[0], b - off[1]) for a, b in way}
+            if set(mine) < cells <= ground:
+                return sorted(cells, key=lambda c: (c[1], c[0]))
+    return None
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, rows=()):
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]. A row {"line": [events],
     "cells"} of the zone's rows file names the run itself."""
@@ -212,9 +240,11 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
                 cells = sorted(got, key=lambda c: (c[1], c[0]))
                 for i, e in enumerate(line):
                     plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+        if cells is None and not parted:
+            _together(place, zone, plan, line)
+            if len(fr_shut) > 1:  # a way round leaves nothing apart: the line still spans the way it stands at
+                cells = _mouth(stand, fr_shut, zone["walked"] - zone.get("water", set()), [plan.cells[e["id"]] for e in line])
         if cells is None:
-            if not parted:
-                _together(place, zone, plan, line)
             cells = sorted({plan.cells[e["id"]] for e in line}, key=lambda c: (c[1], c[0]))
         else:
             for i, e in enumerate(line):
