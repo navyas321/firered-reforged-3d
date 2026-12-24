@@ -1226,7 +1226,16 @@ impl Map {
     /// behaviour, terrain and encounter type become the new metatile's own (BUG-4ad0d9d7: the Rocket Warehouse's door, 0x2AF, is a door,
     /// MB_WARP_DOOR, once the password opens it). An import without the tables keeps the old ones. The letter follows tools/import_world.py's
     /// rule. A cell outside the map is left as it is.
-    pub fn open_held(&mut self, _events: &crate::core::Events) {}
+    /// Shuts or opens each held gate's cell by the save: open where any of its conditions is true.
+    pub fn open_held(&mut self, events: &crate::core::Events) {
+        for (i, opens) in &self.held {
+            let shut = if opens.iter().any(|o| o.holds(events)) { 0 } else { BLOCKED };
+            self.cells[*i] = (self.cells[*i] & !BLOCKED) | shut;
+            for alt in &mut self.alt_layouts {
+                alt.cells[*i] = (alt.cells[*i] & !BLOCKED) | shut;
+            }
+        }
+    }
 
     pub fn set_metatile(&mut self, p: Cell, metatile: u16, impassable: bool) {
         if !self.in_bounds(p) {

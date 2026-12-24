@@ -99,6 +99,25 @@ pub enum Opens {
     Trainers { trainers: Vec<u16> },
 }
 
+impl Opens {
+    pub(crate) fn holds(&self, events: &crate::core::Events) -> bool {
+        match self {
+            Opens::Flag { flag, set } => events.flag_get(*flag) == *set,
+            Opens::Var { var, op, value } => events.var_get(*var).is_ok_and(|v| match op.as_str() {
+                "==" => v == *value,
+                "!=" => v != *value,
+                "<" => v < *value,
+                "<=" => v <= *value,
+                ">" => v > *value,
+                ">=" => v >= *value,
+                _ => false,
+            }),
+            // (a trainer's flag: TRAINER_FLAGS_START + its number)
+            Opens::Trainers { trainers } => trainers.iter().all(|t| events.flag_get(0x500 + t)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Current {
@@ -746,6 +765,21 @@ fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
     let named = |c: Cell| layer.named.iter().find(|n| (n[2], n[3]) == (c.0, c.1)).map(|n| Cell(n[0], n[1]));
     let first = |g: &Gate| g.cells.iter().copied().find(|&c| named(c).is_some());
     for gate in &layer.gates {
+        // A gate none of whose cells a script sets (a holder's own) is the save's to open: `Map::open_held`.
+        if !gate.opens.is_empty() && first(gate).is_none() {
+            for &cell in &gate.cells {
+                if !map.in_bounds(cell) {
+                    continue;
+                }
+                let i = cell.1 as usize * width + cell.0 as usize;
+                map.held.push((i, gate.opens.clone()));
+                map.cells[i] |= BLOCKED;
+                for alt in &mut map.alt_layouts {
+                    alt.cells[i] |= BLOCKED;
+                }
+            }
+            continue;
+        }
         let lead = first(gate).or_else(|| layer.gates.iter().find_map(first));
         for &cell in &gate.cells {
             if !map.in_bounds(cell) {
