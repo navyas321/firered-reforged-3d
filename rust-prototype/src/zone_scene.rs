@@ -502,8 +502,7 @@ pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototy
         .filter(|c| map.terrain_walkable(*c))
         .map(|c| (c, map.heights[c.1 as usize * map.width() + c.0 as usize]))
         .collect();
-    let (west, east) = cells.iter().fold((i32::MAX, i32::MIN), |(w, e), (c, _)| (w.min(c.0), e.max(c.0)));
-    let (pitch, hidden) = super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, west, east, firered_native_prototype::riding::view_of(&map.id, Some(true)).expect("a room has a view"));
+    let (pitch, hidden) = super::presentation::room_pitch(&firered_native_prototype::world_zone::solid_triangles(folder, &drawn), &cells, firered_native_prototype::riding::view_of(&map.id, Some(true)).expect("a room has a view"));
     (pitch, hidden, cells.len())
 }
 
