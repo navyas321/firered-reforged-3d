@@ -163,3 +163,13 @@ def test_a_flight_wears_let_s_go_s_stair_a_cell():
     assert sorted((r['model'], r['at'], r['scale']) for r in got) == [
         ('left', [0.4, 0.32, 2.5], [1, 1, 1]), ('left', [0.4, 0.82, 1.5], [1, 1, 1]),
         ('right', [1.6, 0.32, 2.5], [1, 1, 1]), ('right', [1.6, 0.82, 1.5], [1, 1, 1])]
+
+
+def test_a_rock_border_goes_on_rising_past_the_edge(monkeypatch):
+    zone = dict(ground(['.....', '#####', '#####'], [[31] * 5] * 3), zone='z', border=['r'] * 4)
+    seen = []
+    monkeypatch.setattr(make_zone, 'dressed', lambda ring, dress: seen.append(ring) or [])
+    make_zone.bordered(zone, 'tile', None, dict(floor={}, wall='wall'))
+    reach = make_zone.skirt.BORDER_REACH
+    column = [seen[0]['heights'][reach + z][reach + 2] for z in range(3, 9)]      # south of the middle column, outwards
+    assert column == [31 + 100, 31 + 150, 31 + 200, 31 + 200, 31 + 200, 31 + 200], column      # steps 3, 4, 5 and on
