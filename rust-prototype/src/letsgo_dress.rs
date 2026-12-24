@@ -358,7 +358,7 @@ fn files_of<'a>(rows: impl Iterator<Item = &'a Row>) -> (BTreeSet<String>, BTree
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::move_looks::looks;
+    use crate::move_looks::{looks, Shape};
 
     /// A made-up manifest for move number `num` with a timeline of two particle files before the hit, one after, a model and a camera.
     fn manifest(num: u32, with_model: bool) -> Effects {
@@ -422,6 +422,18 @@ mod tests {
         if pics.len() > 1 {
             assert_eq!(pics[1], "lg:p_spark");
         }
+    }
+
+    /// The library's solid pieces have no picture of Let's Go's: beside Let's Go's own they stand as flat solid columns and balls.
+    #[test]
+    fn a_move_with_let_s_go_s_own_pictures_has_none_of_the_library_s_solid_pieces() {
+        let mut r = looks().row("MOVE_THUNDER_WAVE").unwrap().clone();
+        r.num = 52;
+        let solid = |r: &Row| r.parts.iter().filter(|p| matches!(p, Piece::Mesh(m) if matches!(m.shape, Shape::Streak | Shape::Cylinder | Shape::Sphere | Shape::Cone))).count();
+        assert!(solid(&r) > 0, "the library's look has some");
+        let d = dress(&r, &manifest(52, false)).unwrap();
+        assert_eq!(solid(&d), 0);
+        assert_eq!(d.parts.len(), r.parts.len() - solid(&r), "everything else stays");
     }
 
     #[test]
