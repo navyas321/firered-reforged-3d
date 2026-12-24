@@ -1,0 +1,7 @@
+{
+  "id": "moves-open-cells",
+  "areas": "all",
+  "changes": "A puff of smoke on a card is drawn whole, not cut at its edges",
+  "gains": "five more moves as Let's Go draws them",
+  "at": "2.1.1"
+}
