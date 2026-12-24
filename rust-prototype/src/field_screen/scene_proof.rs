@@ -68,9 +68,6 @@ fn said(app: &App) -> Option<&str> {
 
 /// The start of `spec` played to its end on `on`. `about` is the recipe's own line.
 fn play(spec: &str, about: &str, on: &Ground) -> End {
-    return End::Failed("not written".into());
-    #[allow(unreachable_code)]
-    {}
     let mut game = Game::new_game(&on.world, &on.intro);
     let session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
         Ok(session) => session,
