@@ -210,7 +210,7 @@ const THE_MANSION: View = View { pitch: 50. * std::f32::consts::PI / 180., boom:
 const IN_A_CAVE: View = View { pitch: 46. * std::f32::consts::PI / 180., boom: 11., fov: CAMERA_FOV_MADE, measured: true };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (the forest
 /// measures as out of doors).
-const PLACES: &[(&str, View)] = &[("pokemon_mansion_", THE_MANSION), ("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("cerulean_gym", View { pitch: 34.5 * std::f32::consts::PI / 180., boom: 11.4, fov: CAMERA_FOV_MADE, measured: true }), ("vermilion_gym", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
+const PLACES: &[(&str, View)] = &[("pokemon_mansion_", THE_MANSION), ("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("cerulean_gym", View { pitch: 34.5 * std::f32::consts::PI / 180., boom: 11.4, fov: CAMERA_FOV_MADE, measured: true }), ("vermilion_gym", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true }), ("ssanne_1f_corridor", View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
     let room = made?;
