@@ -2183,6 +2183,25 @@ mod tests {
         assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
     }
 
+    /// A walk a script gives goes round the player: FireRed's lists never cross him, and on the made world he may stand on the shortest way.
+    #[test]
+    fn a_scripted_walk_does_not_cross_the_player() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 60, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let from = Cell(0, 1);
+        let straight = laid.walk(&world, "town", 1, 60, from, 3).unwrap();
+        let him = from.offset(straight[0]);
+        let way = laid.walk_to(&world, "town", 1, 60, from, 3, him).unwrap();
+        let crossed: Vec<Cell> = way.iter().scan(from, |at, d| { *at = at.offset(*d); Some(*at) }).collect();
+        assert!(!crossed.contains(&him), "{him:?} in {crossed:?}");
+        assert_eq!(crossed.last(), Some(&Cell(2, 3)), "it still ends where it was written to");
+    }
+
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
     /// Route 1's north end.
     #[test]
