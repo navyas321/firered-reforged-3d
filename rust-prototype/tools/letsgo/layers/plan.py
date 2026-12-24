@@ -435,7 +435,10 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             key = name if len(zone_ids) == 1 else name + "@" + zone_id
             got = opened_where_needed(key, cut[zone_id], table, zone_id, data, firered, field)
             if isinstance(got, Place):
-                places[key] = got._replace(ledges=asked[zone_id])
+                # a way round that no event of FireRed's names: a barrier a row stands in it until FireRed's flag
+                barriers = [{"cells": r["gate"], "model": None, "make": "barrier", "opens": r["opens"], "shut": True}
+                            for r in table.files[zone_id]["rows"] if "gate" in r]
+                places[key] = got._replace(ledges=asked[zone_id], gates=list(got.gates) + barriers)
             else:
                 (not_made if got[0] == "not made" else no_way).append(got[1])
     for _, one, two, cells in doors.agree([(key.split("@")[0], p.anchored.cells, p.doors_made) for key, p in places.items()], firered):

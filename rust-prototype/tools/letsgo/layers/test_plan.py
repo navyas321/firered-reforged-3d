@@ -421,3 +421,11 @@ def test_whoever_stands_on_water_in_firered_stands_on_a_made_water_cell(tmp_path
     monkeypatch.setitem(here, "firered", lambda name, *a: dict(fr(name, *a), terrains=wet) if name == "made_house" else fr(name, *a))
     got = world(tmp_path, house={"local_id": 1, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_SWIMMER_M_WATER"})
     assert got.places["made_house"].anchored.cells["npc:1"] == (1, 1)
+
+
+def test_a_gate_row_stands_a_barrier_until_its_flag(tmp_path):
+    """Let's Go has a way round what FireRed shuts that no event names (its own gate house): a row stands a barrier in it until FireRed's flag."""
+    got = world(tmp_path, rows=[{"gate": [[1, 1]], "opens": [{"flag": 128, "set": True}], "why": "made"}])
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert out["gates"] == [{"cells": [[1, 1]], "model": None, "make": "barrier", "opens": [{"flag": 128, "set": True}], "shut": True}]

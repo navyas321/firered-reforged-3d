@@ -200,7 +200,7 @@ def _flow(ledges, layers, climbs):
     return out
 
 
-FLAG_NEEDS = {0x234: "ticket"}  # a gate row that opens on this flag stands until the beat is held (FLAG_GOT_SS_TICKET)
+FLAG_NEEDS = {0x234: "ticket", 0x80: "flute"}  # a gate row on this flag stands until the beat is held (FLAG_GOT_SS_TICKET, FLAG_HIDE_ROUTE_16_SNORLAX)
 
 
 def flag_shut(gates, held):
