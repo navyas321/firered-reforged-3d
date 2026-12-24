@@ -159,10 +159,10 @@ fn unheld(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Vec<(u16, Str
 }
 /// `unseen` for a scene as it was played: `trail` is every cell each person stood on, `start` the player's cell when the scene began.
 fn not_seen(facts: &[Fact], people: &[(u16, Cell)], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Option<String> {
-    unseen(&asked(facts, player, trail, start), people, player)
+    unseen(&left_to_ask(facts, player, trail, start), people, player)
 }
 /// The facts still to ask after the walk: not one a person has already stood on, nor the player's beside where the scene began.
-fn asked(facts: &[Fact], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Vec<Fact> {
+fn left_to_ask(facts: &[Fact], player: Cell, trail: &[(u16, Cell)], start: Cell) -> Vec<Fact> {
     let next_to = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1;
     facts.iter().filter(|f| match f.who {
         Some(n) => !trail.iter().any(|t| t.0 == n && f.cells.contains(&t.1)),
@@ -379,11 +379,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             battles.push(format!("{} {}", foe.species, foe.level));
             end_battle(&mut app, 0);
         }
-        let field = app.world().resource::<Field>();
-        let asked = match &field.waiting {
-            Some(Host::Choice(request)) if field.choice.as_ref().is_some_and(ChoiceList::is_open) => Some(request.clone()),
-            _ => None,
-        };
+        let asked = asked(&app);
         if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
             // A nickname is not given (NO); every other box is answered.
             let value = if said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")) {
@@ -431,7 +427,7 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
             if let Some(why) = tagged.or_else(|| stepped.take()) {
                 return End::Failed(why);
             }
-            let left = asked(facts, sim.game.position, &trail, stood_at.1);
+            let left = left_to_ask(facts, sim.game.position, &trail, stood_at.1);
             let off = unheld(&after(left.iter(), stood_last.unwrap_or(sim.game.position), walked), &people, sim.game.position);
             return match off.first() {
                 Some((_, why)) => End::Unlisted { why: format!("{why} (the walk began at {},{})", stood_at.1 .0, stood_at.1 .1), who: off.iter().map(|o| o.0).collect(), did },
@@ -791,11 +787,20 @@ fn holds(app: &App) -> String {
 
 /// Until the player stands and the field is quiet, A on what is said. False at the cap.
 fn settled(app: &mut App) -> bool {
+    let mut boxes = 0;
     for n in 0..CAP {
         if n > 1 && quiet(app) && !battle_on(app) && app.world().resource::<Simulation>().game.motion.is_none() {
             return true;
         }
-        let press = n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
+        // (a box that asks and a screen a script waits on, a field move's show: answered as a scene's are)
+        let asked = asked(app);
+        if let Some(request) = asked.as_ref().filter(|_| n % 4 == 0) {
+            boxes += 1;
+            let value = answered(request, boxes - 1);
+            app.world_mut().resource_mut::<Field>().answer_choice(value, true);
+        }
+        let screen = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitState));
+        let press = asked.is_none() && n % 4 == 0 && (screen || app.world().resource::<Simulation>().game.dialogue.is_some());
         key(app, None, false, press);
     }
     false
@@ -828,6 +833,15 @@ fn used(app: &mut App, item: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The box that is open and asks, if one is.
+fn asked(app: &App) -> Option<Request> {
+    let field = app.world().resource::<Field>();
+    match &field.waiting {
+        Some(Host::Choice(request)) if field.choice.as_ref().is_some_and(ChoiceList::is_open) => Some(request.clone()),
+        _ => None,
+    }
+}
+
 /// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
 fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
     let (mut app, _dir) = match stand(spec, on) {
@@ -845,7 +859,8 @@ fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
             Line::Walk(way, steps) => {
                 for _ in 0..steps {
                     let from = place(&app);
-                    for _ in 0..40 {
+                    // (the QA bot's own patience, story_bot.rs: a boulder pushed stands him still while it rolls)
+                    for _ in 0..150 {
                         key(&mut app, Some(way), false, false);
                         if place(&app) != from || !idle(&app) {
                             break;
@@ -972,6 +987,30 @@ fn first_minute(on: &Ground) -> End {
 fn a_new_game_walks_from_the_bedroom_out_of_the_door() {
     let done = first_minute(&ground(None));
     assert!(matches!(done, End::Ran(_)), "{done:?}");
+}
+
+/// A boulder pushed stands the player still for as long as it rolls; the walk's one step is the cell he takes after it.
+#[test]
+fn a_walk_into_a_boulder_pushes_it_and_goes_on() {
+    let on = ground(None);
+    let data = firered_native_prototype::actors::Data::source();
+    let map = on.world.map("victory_road_1f");
+    let (boulder, way) = data.maps["victory_road_1f"].objects.iter().filter(|o| o.script == "EventScript_StrengthBoulder").find_map(|o| {
+        [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter()
+            .find(|d| map.terrain_walkable(o.at.offset(Cell(-d.0, -d.1))) && map.terrain_walkable(o.at.offset(*d))).map(|d| (o.at, d))
+    }).expect("a boulder with floor on both sides");
+    let from = boulder.offset(Cell(-way.0, -way.1));
+    let list = std::env::temp_dir().join(format!("fr3d-proof-push-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"push": {{"about": "a test", "party": [{{"species": "SPECIES_BLASTOISE", "level": 70, "moves": ["MOVE_STRENGTH"]}}],
+"steps": [{{"beat": "every badge", "flags": [["FLAG_BADGE01_GET", "0x820"], ["FLAG_BADGE02_GET", "0x821"], ["FLAG_BADGE03_GET", "0x822"], ["FLAG_BADGE04_GET", "0x823"]]}}],
+"place": {{"map": "victory_road_1f", "cell": [{}, {}], "facing": [{}, {}]}}}}}}}}"#, from.0, from.1, way.0, way.1)).unwrap();
+    let end = walk(&format!("{}#push", list.display()), &[Line::A, Line::Talk, Line::Walk(way, 1)], &on);
+    std::fs::remove_file(&list).unwrap();
+    match end {
+        End::Ran(_) => {}
+        End::Failed(why) | End::NotJudged(why) => panic!("{why}"),
+    }
 }
 
 /// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
