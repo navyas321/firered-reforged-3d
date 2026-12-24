@@ -2448,6 +2448,24 @@ mod tests {
         assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
     }
 
+    /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an
+    /// error every frame that held the player on arrival for good.
+    #[test]
+    fn a_place_of_our_own_has_no_entry_script_to_miss() {
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(serde_json::Value::Array(OWN_PLACES.iter().map(|p| json!({"zone": "mm", "firered": p.0})).collect())).unwrap();
+        let mut data = actors::Data::source();
+        laid.lay_actors(&mut data);
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let scripts = crate::field::Data::source();
+        for (own, _) in OWN_PLACES {
+            for tag in 1..=5 {
+                assert_eq!(data.table(&scripts, own, tag, &state), Ok(None), "{own}: table {tag}");
+            }
+            assert_eq!(data.frame_scenes(&scripts, own), Ok(Vec::new()), "{own}: its frame table");
+        }
+    }
+
     #[test]
     fn the_actor_data_moves_by_the_same_table() {
         let object = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 0, "graphics": "", "script": "", "trainer_type": 0, "trainer_sight": 0});
@@ -2538,6 +2556,20 @@ mod tests {
     /// The laid places, in order.
     fn laid_places(world: &World) -> std::collections::BTreeSet<&str> {
         world.laid.as_deref().map(|l| l.layers.iter().map(|l| l.firered.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// The arrival hold ends only when the entry asks answer (field_screen.rs): an error there held the player where he came in,
+    /// for good. So every place the world lays answers them, one that has no script of FireRed's with none.
+    #[test]
+    fn every_made_place_answers_its_entry_asks() {
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let mut data = actors::Data::source();
+        world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut data);
+        let (state, scripts) = (crate::core::State::new(&crate::core::Data::source(), 1, 2), crate::field::Data::source());
+        let held: Vec<String> = laid_places(&world).into_iter()
+            .flat_map(|place| (1..=5).filter_map(|tag| data.table(&scripts, place, tag, &state).err().map(|e| format!("{place}, table {tag}: {e}"))).collect::<Vec<_>>())
+            .collect();
+        assert!(held.is_empty(), "{}", held.join("\n"));
     }
 
     /// Every place loads: each zone alone, then each layer alone on the whole world (so one run names every place that fails, where the

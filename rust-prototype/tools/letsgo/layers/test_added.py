@@ -82,6 +82,17 @@ def test_writing_a_place_adds_it_to_the_index_once(tmp_path):
     assert json.loads((tmp_path / "layers" / "made_house.json").read_text())["firered"] == "made_house"
 
 
+def test_the_layer_an_earlier_build_left_for_an_added_place_goes(tmp_path):
+    """Route 16's gate house was laid on a Let's Go room until it was made of FireRed's cells: the old layer stayed in a world made
+    again, both claimed the place, and the old one's old man stood on the guard's line."""
+    (tmp_path / "index.json").write_text(json.dumps({"zones": [], "areas": {}}))
+    (tmp_path / "layers").mkdir()
+    for zone, fr in (("r016g0101", "made_house"), ("town001", "town")):
+        (tmp_path / "layers" / (zone + ".json")).write_text(json.dumps({"zone": zone, "firered": fr}))
+    make.write(str(tmp_path), [PLACE], {"floor": "f", "light": "l"}, FIELD_OF_NOTHING)
+    assert sorted(p.name for p in (tmp_path / "layers").iterdir()) == ["made_house.json", "town001.json"]
+
+
 FIELD_OF_NOTHING = {"bytes": [], "labels": {}, "handlers": []}
 
 

@@ -29,7 +29,7 @@
       {"id": "firered_music-13", "was": 13, "areas": "all", "changes": "The song of the fight with MEWTWO", "gains": "the music of the fight with MEWTWO"},
       {"id": "firered_music-14", "was": 14, "areas": "all", "changes": "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)", "gains": "sound effects that repeat (the low-HP beep)"}
     ]},
-    {"group": "letsgo_scenery", "folder": "assets/letsgo", "from": "Let's Go", "stages": ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"], "recipe": 46, "rows": [
+    {"group": "letsgo_scenery", "folder": "assets/letsgo", "from": "Let's Go", "stages": ["import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"], "recipe": 46, "rows": [
       {"id": "letsgo_scenery-1", "was": 1, "areas": "all"},
       {"id": "letsgo_scenery-2", "was": 2, "areas": "all", "changes": "Let's Go's signposts and fences on the routes, three kinds of Let's Go trees, and Route 1's ground following FireRed's ledges", "gains": "Let's Go's signposts, fences, trees and Route 1's new ground"},
       {"id": "letsgo_scenery-3", "was": 3, "areas": "all", "changes": "Pallet Town's houses and lab standing on their doors, Route 1 level with Pallet Town, no gap between them, and every blocked tile outdoors showing what blocks it", "gains": "doors where you walk in, and Pallet Town and Route 1 joined as one"},
