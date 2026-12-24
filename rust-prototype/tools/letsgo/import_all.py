@@ -110,9 +110,11 @@ STAGES = [
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),
     ('import_letsgo_items.py', 'assets'),             # D-592: Let's Go's own item icons (assets/letsgo_items); takes the assets folder
+    ('import_letsgo_world.py', True),                # 2.0.0: the world as Let's Go made it (assets/letsgo/world); FireRed's data must stand
 ]
 
 
+WORLD_STAGE = 'import_letsgo_world.py'
 # What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
 # scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
 # the kit's pieces, and the people and the Pokemon both read and write assets/models/slice-models.json (so one after the other, in
@@ -154,7 +156,11 @@ READS = {
     'import_letsgo_field.py': [('dir', 'bin/archive/field')],
     'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
-    'import_letsgo_battle.py': [('dir', 'bin/archive/background')],
+    'import_letsgo_battle.py': [('dir', 'bin/archive/background'), ('file', 'bin/battle/data_table/wait_camera.prmb'),
+                                ('dir', 'bin/battle/waza/camera/wait'),
+                                ('dir', 'bin/battle/waza/camera/ball'), ('dir', 'bin/battle/waza/camera/toujou'),
+                                ('file', 'bin/archive/capture/capture_game.gfpak')]
+                               + [('file', 'bin/battle/waza/sequence/ee%d.bseq' % n) for n in (330, 410, 420, 450, 460)],
     'import_letsgo_spawns.py': [('any', ('bin/field/param/encount/encount_data_p.bin', 'bin/field/param/encount/encount_data_e.bin')),
                                 ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
     'import_letsgo_trainers.py': [('dir', 'bin/archive/chara/data/tr'), ('dir', 'bin/archive/chara/data/ob')],
@@ -162,6 +168,7 @@ READS = {
     'import_letsgo_effects.py': [('dir', 'bin/battle/waza'), ('dir', 'bin/battle/waza/sequence')],
     'import_letsgo_items.py': [('file', 'bin/archive/capture/capture_game.gfpak'), ('file', 'bin/message/English/common/itemname.dat'),
                                ('file', 'bin/app/icon_item/itemdummy.arc')],
+    'import_letsgo_world.py': [('dir', 'bin/archive/field'), ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
 }
 ROOT_DIRS = ('field', 'pokemon', 'chara', 'background')   # bin/archive/<these>: what a Let's Go RomFS root has, whatever stage runs
 
@@ -267,7 +274,20 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         if failures:
             return
         try:
-            runner(script, *arguments[script], started=processes, env=env)
+            try:
+                runner(script, *arguments[script], started=processes, env=env)
+            except Exception:
+                if script != WORLD_STAGE or failures or len(scripts) == 1:
+                    raise
+                # The world stops itself when the PC can give too little, likeliest while the other stages hold its memory: it waits for
+                # them and goes on alone, from its records.
+                say('the world waits for the other steps and goes on after them')
+                for other in scripts:
+                    while other != script and not finished[other].is_set() and not failures:
+                        finished[other].wait(0.5)
+                if failures:
+                    return
+                runner(script, *arguments[script], started=processes, env=env)
         except BaseException as e:  # noqa: BLE001
             failures.append(e)
             for proc in list(processes):

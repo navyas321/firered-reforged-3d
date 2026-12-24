@@ -1,0 +1,76 @@
+"""Let's Go's placed effects: list 9 as a zone's `effects`, and their particle files read into world/effects.json."""
+import json
+import struct
+
+import import_letsgo_effects
+import lg_particle
+from moves import lg_particles
+from world import made_effects
+
+
+def row(x, y, z, path, mark=made_effects.NONE):
+    return {'at': (x, y, z), 'yaw': 0.0, 'scale': (0.8, 1.0, 0.8), 'strings': [path], 'mark': mark}
+
+
+JET = 'bin/field/effect/particle/ef_env_silph_fountain/ef_env_silph_fountain.ptcl'
+
+
+def test_a_placed_effect_is_written_in_the_zone_s_cells():
+    rows = [row(1050.0, 25.0, 650.0, JET), None, row(300.0, 0.0, 200.0, JET, mark=0xba58a12ca45ea290)]
+    assert made_effects.placed(rows, (2.0, 1.0)) == [
+        {'name': 'ef_env_silph_fountain', 'file': JET, 'at': [8.5, 0.25, 5.5], 'turn': 0.0, 'scale': [0.8, 1.0, 0.8]},
+        {'name': 'ef_env_silph_fountain', 'file': JET, 'at': [1.0, 0.0, 1.0], 'turn': 0.0, 'scale': [0.8, 1.0, 0.8], 'when': 'ba58a12ca45ea290'}]
+
+
+def one_emitter():
+    def section(tag, size, child=None, data=0x20):
+        none = 0xFFFFFFFF
+        return tag.encode() + struct.pack('<IIIIIIHH', size, none if child is None else child, none, none, data, 0, 0, 0)
+    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + lg_particles.BLOCK) + bytearray(lg_particles.BLOCK)
+    d[0:4] = b'VFXB'
+    d[0x40 + 0x100 + 0x10:0x40 + 0x100 + 0x14] = b'fire'
+    d[0x80 + 0x10:0x80 + 0x14] = b'ring'
+    return bytes(d)
+
+
+def test_every_effect_a_zone_places_is_read_once(tmp_path):
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    here = {'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}
+    gone = {'name': 'ef_b', 'file': 'bin/field/effect/particle/b/ef_b.ptcl'}
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [here, gone]}))
+    (world / 'zones' / 'two.json').write_text(json.dumps({'effects': [here]}))
+    (world / 'zones' / 'none.json').write_text('{}')
+    said = []
+    made_effects.make(str(romfs), str(world), log=said.append)
+    out = json.loads((world / 'effects.json').read_text())
+    assert list(out['effects']) == ['ef_a'] and [(e['set'], e['name']) for e in out['effects']['ef_a']['emitters']] == [('fire', 'ring')]
+    assert out['not_made'] == ['ef_b'] and len(said) == 1
+
+
+def test_each_emitter_holds_what_the_player_bears_particles_by_and_its_picture(tmp_path, monkeypatch):
+    """The game reads the made moves' form: without a life, a count and a size no particle of a placed effect is born; a world effect
+    goes on (`loop`)."""
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (world / 'zones').mkdir(parents=True)
+    (world / 'zones' / 'one.json').write_text(json.dumps({'effects': [{'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}]}))
+    reading = lg_particle.read(one_emitter())
+    reading['emitters'][0]['slots'] = [{'picture': 'glow', 'slot': 0}]
+    reading['bntx'] = (0, 0)
+    monkeypatch.setattr(lg_particle, 'read', lambda data, more=None: reading)
+
+    def export(m, r, wanted, out_dir, seen, saved):
+        from PIL import Image
+        Image.new('RGBA', (8, 8), (0, 0, 0, 0)).save(out_dir + '/glow.png')
+        return {(name, form): name for name, form in wanted}
+
+    monkeypatch.setattr(import_letsgo_effects, 'export_pictures', export)
+    made_effects.make(str(romfs), str(world), log=lambda line: None)
+    e, = json.loads((world / 'effects.json').read_text())['effects']['ef_a']['emitters']
+    assert {'delay', 'duration', 'count', 'every', 'life', 'size', 'colour', 'alpha', 'blend', 'loop'} <= set(e)
+    assert e['picture'] == {'file': 'pictures/glow.png', 'across': 1, 'down': 1, 'frames': 1}
+    assert (world / 'effects' / e['picture']['file']).is_file()      # where the game looks: under world/effects

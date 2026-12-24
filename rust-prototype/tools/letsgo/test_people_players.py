@@ -1,0 +1,27 @@
+"""2.0.0: the two players. The table names a second one, the girl (Let's Go's Green), and the people's step makes her model with the girl
+player's riding motions; the boy's row is as it was."""
+import json
+
+import import_letsgo_trainers as trainers
+
+
+def _table():
+    with open(trainers.TABLE, encoding="utf8") as f:
+        return json.load(f)
+
+
+def test_the_people_step_makes_both_players():
+    table = _table()
+    made = trainers.wanted(table)
+    assert made["red"]["pack"] == "tr0022_00_red"
+    assert made["green"]["pack"] == "tr0089_00_blue", "the girl player's model"
+
+
+def test_each_player_is_given_the_motions_of_its_own_riding_pack():
+    table = _table()
+    assert trainers.player_row(table, "red") == table["player"]
+    her = trainers.player_row(table, "green")
+    assert (her["key"], her["rider"]) == ("green", "tr0002_00_heroine")
+    assert her["optional"], "a fault in her riding motions never stops the whole people's step"
+    assert trainers.player_row(table, "tr0023_00_green") == table["player"], "the rival is no player"
+    assert trainers.player_row({"player": table["player"]}, "green") == table["player"], "a table with no girl"

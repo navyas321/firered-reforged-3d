@@ -1,0 +1,272 @@
+"""FireRed furniture that answers by its CELL'S BEHAVIOUR (a Mart's shelves, a bookshelf, a TV, a trash can): a made zone's cells carry no
+behaviour, so the layer names, for each such piece, the zone cell that takes it (D-1540). Let's Go's own answer spots first, the pieces and the
+spots both in the order met from the way in; what has none stands on the nearest shut cell to where it stood in FireRed, seen from the anchored
+thing nearest it. What finds no cell is named, never dropped."""
+import re
+
+import anchors
+
+# the behaviours FireRed's table answers (metatile_scripts.rs ROWS)
+ACTS = frozenset(range(0x81, 0x84)) | frozenset(range(0x85, 0xA4)) - {0x9C, 0x9D}
+FACING_NORTH = frozenset((0x86, 0x87, 0x88, 0x8D, 0x8E))  # answer only one who faces north
+PC, COMPUTER = 0x83, 0x97
+FALL, TALL_GRASS = 0x66, 0x02  # MB_FALL_WARP, MB_TALL_GRASS
+HUNG = frozenset((0x85, 0x8E, 0x93, 0x94, 0x96, 0x98))  # what FireRed hangs on a wall: the region map, boards, a picture, the telephone, a poster (BUG-893e1a13)
+ON_A_WALL = HUNG | frozenset((0x8D, 0x97, 0xA3))  # and the screens, made as a Let's Go wall screen
+SMALL = frozenset((0x8C, 0x90, 0x99, 0x9B))  # what lies on something: dishes, a cup, fruit, a kettle (BUG-1a24b07d)
+PLANTS = frozenset(("plant", "planter"))
+HOLDERS = frozenset(("table", "desk", "counter", "kitchen", "kitchenset"))  # words of a part that holds a small thing
+# FireRed's behaviour -> the words of Let's Go's part names that are that kind (a name's words: `bm_shelf05_1` holds bm and shelf)
+KINDS = {0x81: "bookshelf books shelf woodshelf", 0x82: "shelf showcase shelfglass", 0x83: "pc", 0x85: "map", 0x86: "tv", 0x89: "shelf woodshelf kitchenset",
+         0x8A: "kitchen kitchenset cookware microwave", 0x8B: "shelf woodshelf", 0x8C: "dish plate", 0x8D: "moniter tv", 0x8E: "board whiteboard",
+         0x8F: "stationery pamphlet", 0x90: "dish plate fruit cafejuice", 0x93: "paper board whiteboard", 0x94: "picture pic", 0x95: "machine",
+         0x97: "pc server moniter", 0x98: "poster flyer", 0x99: "dish plate cookware kettle", 0x9A: "dustbox", 0x9B: "cup teaset", 0x9E: "machine server",
+         0x9F: "tools shelf woodshelf showcase", 0xA0: "machine", 0xA1: "tv moniter", 0xA2: "shelf", 0xA3: "moniter tv"}
+KINDS = {behavior: frozenset(words.split()) for behavior, words in KINDS.items()}
+
+
+def of_kind(behavior, spots, furniture):
+    """The zone's cells a piece of this kind stands on: its room's named parts and its placed things."""
+    placed = [(f["name"], f["cells"]) for f in furniture] + [(s["model"], [s["cell"]]) for s in spots if s.get("kind") == "object" and s.get("model")]
+    words = KINDS.get(behavior, frozenset())
+    return {tuple(c) for name, cells in placed if words & set(re.findall("[a-z]+", name.lower().split(".")[0])) for c in cells}
+
+
+def holders(furniture):
+    """The cells under a part that holds a small thing."""
+    return {tuple(c) for f in furniture if HOLDERS & set(re.findall("[a-z]+", f["name"].lower().split("/")[-1])) for c in f["cells"]}
+
+
+def _own(place, cells):
+    """Of FireRed's cells, those of this half of a place Let's Go cuts in two (split.py `walked_part`): the other half's are the other zone's."""
+    x0, z0, x1, z1 = place.get("walked_part") or (0, 0, len(place["tiles"][0]), 1 << 30)
+    return [c for c in cells if x0 <= c[0] < x1 and z0 <= c[1] < z1]
+
+
+def _pieces(place):
+    """Touching cells of one behaviour are one piece."""
+    width = len(place["tiles"][0])
+    cells = {(i % width, i // width): b for i, b in enumerate(place["behaviors"]) if b in ACTS}
+    cells = {c: cells[c] for c in _own(place, cells)}
+    out = []
+    while cells:
+        first = min(cells)
+        behavior, piece = cells.pop(first), [first]
+        for x, y in piece:
+            for dx, dy in anchors.STEPS:
+                if cells.get((x + dx, y + dy)) == behavior:
+                    del cells[(x + dx, y + dy)]
+                    piece.append((x + dx, y + dy))
+        out.append((behavior, sorted(piece, key=lambda c: (c[1], c[0]))))
+    return out
+
+
+def falls(place, cells):
+    """The acts rows of FireRed's holes: a made cell has no behaviour, so each hole's warp, on the cell it is laid on, says it is one."""
+    width = len(place["tiles"][0])
+    out = []
+    for w in place.get("warps", []):
+        x, y = w["at"]
+        at = cells.get("warp:%d,%d" % (x, y))
+        if at and place["behaviors"][y * width + x] == FALL and {"cell": list(at), "behavior": FALL} not in out:
+            out.append({"cell": list(at), "behavior": FALL})
+    return out
+
+
+def grass(place, zone, walked, pairs, ways=()):
+    """FireRed's tall grass on a zone where Let's Go has none: each cell moved as its nearest anchored thing was (`pairs`: (FireRed's cell,
+    the plan's)), then the nearest walked cell no grass lies on yet, never a door's or one of `ways`' (warps, where one arrives). -> [[x, z]]."""
+    width = len(place["tiles"][0])
+    theirs = _own(place, [(i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == TALL_GRASS])
+    if zone.get("grass") or not pairs:
+        return []
+    free, out = set(walked) - set(ways) - {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}, []
+    for x, y in theirs:
+        fr, to = min(pairs, key=lambda p: (abs(p[0][0] - x) + abs(p[0][1] - y), p))
+        want = (to[0] + x - fr[0], to[1] + y - fr[1])
+        if not free:
+            break
+        cell = min(free, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]))
+        free.remove(cell)
+        out.append(list(cell))
+    return out
+
+
+# FireRed's forced water: MB_WATERFALL and the four currents (metatile_behaviors.h), by the way the game carries a surfer there
+CURRENTS = {0x13: "waterfall", 0x50: "east", 0x51: "west", 0x52: "north", 0x53: "south"}
+
+
+def currents(place, rows, part=None):
+    """A made cell has no behaviour: FireRed's water, stretched from end to end over the zone's (or its part's), says the way of each
+    water cell. -> [[x, z, way]]."""
+    width = len(place["tiles"][0])
+    ways = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
+    ways = {c: ways[c] for c in _own(place, ways)}
+    theirs = set(_own(place, [(i % width, i // width) for i, t in enumerate(place.get("terrains") or ()) if t == 2])) | set(ways)
+    x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
+    ours = [(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"]
+    if not ways or not ours:
+        return []
+    out = []
+    low = [min(c[k] for c in ours) for k in (0, 1)]
+    size = [max(c[k] for c in ours) - low[k] + 1 for k in (0, 1)]
+    start = [min(c[k] for c in theirs) for k in (0, 1)]
+    span = [max(c[k] for c in theirs) - start[k] + 1 for k in (0, 1)]
+    for cell in ours:
+        at = tuple(start[k] + int((cell[k] - low[k] + 0.5) * span[k] / size[k]) for k in (0, 1))
+        if at not in theirs:  # FireRed's ground there: the nearest of its water
+            at = min(theirs, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+        if at in ways:
+            out.append([cell[0], cell[1], ways[at]])
+    return out
+
+
+def currents_stopped(place, rows, part=None):
+    """The same of FireRed's `current_stopped` layout (Seafoam's B3F and B4F once the boulders are down), which keeps some."""
+    for other in place.get("alt_layouts") or ():
+        if other["name"] == "current_stopped":
+            return currents(dict(place, behaviors=other["behaviors"], terrains=other.get("terrains") or place.get("terrains")), rows, part)
+    return []
+
+def land(place, rows, cells, part=None):
+    """FireRed land with something on it where Let's Go has open sea (no FireRed thing is dropped, R15): each islet of FireRed's in its own
+    shape, round the plan cell of a thing on it, else as far between the zone's (or its part's) ends as it lies between FireRed's.
+    `rows`: the zone's cell rows; `cells`: event id -> plan cell. -> (land [[x, z]], the tall grass among them)."""
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    dry = set(_own(place, [(i % width, i // width) for i, c in enumerate(place["cells"]) if not (c >> 10) & 3 and (place.get("terrains") or [0] * len(place["cells"]))[i] != 2]))
+    things = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", [])}
+    things.update({tuple(s["at"]): "sign:%d,%d" % tuple(s["at"]) for s in place.get("signs", [])})
+    things.update({tuple(s["at"]): "hidden:%d,%d" % tuple(s["at"]) for s in place.get("hidden_items", [])})
+    x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
+    at = lambda x, z: rows[z][x] if 0 <= z < len(rows) and 0 <= x < len(rows[z]) else " "
+    out, grass = set(), set()
+    while dry:
+        first = min(dry)
+        dry.remove(first)
+        islet = [first]
+        for x, y in islet:
+            for dx, dy in anchors.STEPS:
+                if (x + dx, y + dy) in dry:
+                    dry.remove((x + dx, y + dy))
+                    islet.append((x + dx, y + dy))
+        tall = {c for c in islet if place["behaviors"][c[1] * width + c[0]] == TALL_GRASS}
+        held = sorted(c for c in islet if c in things)
+        if not tall and not held:
+            continue
+        placed = next(((c, cells[things[c]]) for c in held if things[c] in cells), None)
+        if placed:
+            move = (placed[1][0] - placed[0][0], placed[1][1] - placed[0][1])
+        else:
+            mx, my = sum(x for x, _ in islet) / len(islet), sum(y for _, y in islet) / len(islet)
+            move = (round(x0 + mx * (x1 - x0) / width - mx), round(z0 + my * (z1 - z0) / height - my))
+        # whole inside the zone (or its part) where it fits there: nothing of FireRed's falls off an edge
+        move = tuple(max(start - min(c[k] for c in islet), min(move[k], end - 1 - max(c[k] for c in islet))) for k, (start, end) in enumerate(((x0, x1), (z0, z1))))
+        there = {c: (c[0] + move[0], c[1] + move[1]) for c in islet}
+        if sum(at(*c) == "~" for c in there.values()) * 2 <= len(islet):  # it lies on Let's Go's own ground (or wall): not the sea's
+            continue
+        out |= {c for c in there.values() if at(*c) == "~"}
+        grass |= {there[c] for c in tall if at(*there[c]) == "~"}
+    return [list(c) for c in sorted(out)], [list(c) for c in sorted(grass)]
+
+
+def ashore(place, cells, rows, walked):
+    """A thing FireRed has on dry land never stands on water: it goes to the nearest walked cell nothing holds. Changes `cells`."""
+    width = len(place["tiles"][0])
+    terrains = place.get("terrains") or [0] * len(place["cells"])
+    ats = {"npc:%d" % n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    ats.update({"sign:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("signs", [])})
+    ats.update({"hidden:%d,%d" % tuple(s["at"]): tuple(s["at"]) for s in place.get("hidden_items", [])})
+    for ident, at in sorted(ats.items()):
+        to = cells.get(ident)
+        if not to or tuple(to) in walked or terrains[at[1] * width + at[0]] == 2:
+            continue
+        x, z = to
+        if not (0 <= z < len(rows) and 0 <= x < len(rows[z]) and rows[z][x] == "~"):
+            continue
+        free = walked - {tuple(c) for c in cells.values()}
+        if free:
+            cells[ident] = min(free, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c[1], c[0]))
+
+
+def _beside(cell, floor, sides):
+    return any((cell[0] + dx, cell[1] + dy) in floor for dx, dy in sides)
+
+
+def lay(place, grid, spots, spot_of, at, fr_walked, fr_entrance, zone_entrance, pc, furniture=()):
+    """`grid`: the zone's cell rows; `spots`: the zone's; `spot_of`, `at`: the anchored events' spots and cells; `furniture`: the zone's named
+    parts. Returns (acts [{"cell", "behavior"}], left [{"behavior", "from"}])."""
+    pieces = [p for p in _pieces(place) if not (p[0] == PC and pc)]
+    if not pieces:
+        return [], []
+    floor = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    shut = {(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "#"}
+    taken = {tuple(c) for c in at.values()}
+    fr_far, far = anchors.distances(fr_walked, fr_entrance), anchors.distances(floor, zone_entrance)
+    events = {e["id"]: e["at"] for e in anchors.events(place)}
+    marks = sorted((events[i], tuple(c)) for i, c in at.items() if i in events)
+    used = set(spot_of.values())
+    answers = {tuple(s["cell"]) for s in spots if s["kind"] == "a" and s["id"] not in used}
+    theirs = {behavior: of_kind(behavior, spots, furniture) for behavior in {b for b, _ in pieces}}
+    named = set().union(*(of_kind(behavior, spots, furniture) for behavior in KINDS))  # what some other answer would stand on
+    out, left = [], []
+
+    covered = {tuple(c) for f in furniture if "_obj/" in f["name"] for c in f["cells"]}  # a placed thing stands on it, not the room's shell
+    covered |= {tuple(s["cell"]) for s in spots if s.get("kind") == "object" and s.get("model")}
+
+    busy = {tuple(c) for f in furniture if re.search("window|picture|icebox|fridge", f["name"].lower().split("/")[-1]) for c in f["cells"]}
+
+    walls = {tuple(c) for f in furniture if "wall" in f["name"].lower().split("/")[-1] for c in f["cells"]}
+    doors = {tuple(c) for f in furniture if re.search("shutter|door", f["name"].lower().split("/")[-1]) for c in f["cells"]}
+
+    def unbacked(cell):
+        """No wall behind it: up its shut cells one comes to floor, not to the room's edge or a wall (a sofa, a cooker, a fountain)."""
+        x, z = cell
+        while z and grid[z - 1][x] == "#":
+            z -= 1
+        return bool(z) and grid[z - 1][x] != " " and (x, z) not in walls
+
+    def sides_of(behavior, piece, own):
+        if behavior in FACING_NORTH or (behavior in HUNG and not own):  # a wall's face looks south
+            return [(0, 1)]
+        if own:  # Let's Go's own piece is come to from where its room lets one
+            return list(anchors.STEPS)
+        return [s for s in anchors.STEPS if any((x + s[0], y + s[1]) in fr_walked for x, y in piece)] or list(anchors.STEPS)
+
+    def put(behavior, piece, cell, pool, sides):
+        first = len(out)
+        for n in range(len(piece)):
+            if n:  # a long piece answers along its length, as far as there are cells of it beside those taken
+                along = [c for c in pool - taken if _beside(c, floor, sides) and any(abs(c[0] - a["cell"][0]) + abs(c[1] - a["cell"][1]) == 1 for a in out[first:])]
+                if not along:
+                    return
+                cell = min(along, key=lambda c: (c[1], c[0]))
+            taken.add(cell)
+            out.append({"cell": list(cell), "behavior": behavior})
+
+    rest = []
+    for behavior, piece in sorted(pieces, key=lambda p: (anchors._met(fr_far, p[1][0]), p[1][0][1], p[1][0][0])):
+        sides = sides_of(behavior, piece, True)
+        here = [c for c in theirs[behavior] - taken if _beside(c, floor, sides)]
+        if here:  # a piece of its kind, the pieces in the order met from the way in
+            put(behavior, piece, min(here, key=lambda c: (c not in answers, anchors._met(far, c), c[1], c[0])), theirs[behavior], sides)
+        else:
+            rest.append((behavior, piece))
+    for behavior, piece in rest:  # no piece of its kind: the nearest shut cell to where it stood, off the furniture of another kind if it can be
+        sides = sides_of(behavior, piece, False)
+        anchor = min(marks, key=lambda m: (abs(m[0][0] - piece[0][0]) + abs(m[0][1] - piece[0][1]), m), default=(piece[0], piece[0]))
+        want = (anchor[1][0] + piece[0][0] - anchor[0][0], anchor[1][1] + piece[0][1] - anchor[0][1])
+        pool = shut - named
+        if theirs[behavior]:  # the room has its own behind its furniture: read from in front of it, FireRed's not laid again
+            want, sides, pool = min(theirs[behavior], key=lambda c: (c[1], c[0])), list(anchors.STEPS), shut
+        elif behavior in ON_A_WALL:  # onto a wall's face, never onto furniture
+            pool -= covered
+        elif behavior in SMALL:  # onto a table's top, where the room has one
+            planted = {tuple(c) for f in furniture if PLANTS & set(re.findall("[a-z]+", f["name"].lower().split("/")[-1])) for c in f["cells"]}
+            pool = holders(furniture) & shut or (pool - planted) or pool
+        cell = min((c for c in shut - taken if _beside(c, floor, sides)),
+                   key=lambda c: (behavior in ON_A_WALL and c in doors, behavior in ON_A_WALL and not theirs[behavior] and unbacked(c), c not in pool, behavior in HUNG and c in busy, abs(c[0] - want[0]) + abs(c[1] - want[1]), c[0] != want[0], c[1], c[0]), default=None)  # in its column: in front
+        if cell is None:
+            left.append({"behavior": behavior, "from": list(piece[0])})
+        else:
+            put(behavior, piece, cell, pool, sides)
+    return out, left

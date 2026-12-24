@@ -1,0 +1,3 @@
+{"zone": "road023", "firered": "route23", "cut": true, "rows": [
+  {"walk": "Route23_Movement_WalkDown", "actor": 255, "start": [12, 123], "why": "the script's trigger starts are many; the one the rule took lies on the part Let's Go cuts off"}
+]}

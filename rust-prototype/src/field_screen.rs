@@ -69,6 +69,16 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
+    /// The nurse's script waits on her machine (FLDEFF_POKECENTER_HEAL).
+    pub(super) fn healing(&self) -> bool {
+        matches!(self.waiting, Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_heal(&mut self, on: bool) {
+        self.waiting = on.then_some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
+    }
+
     /// A trade's chooser took the boxed Pokemon at (box, place).
     pub(super) fn set_trade_from(&mut self, b: usize, i: usize) {
         self.trade_from = Some((b, i));
@@ -100,6 +110,28 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
     (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
+/// The speaker a line names itself ("OAK: Be patient, BLUE."), which goes before D-569's "the last person the script moved or turned": one
+/// person, one name, so the box reads what the line says, on every map, and the other lines of his scene read the same (the map's PROF OAK
+/// is the line's OAK). A box with no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
+fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
+    let as_lines = |name: &str| if name.eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
+    let Some((said, _)) = page.split_once(": ") else { return as_lines(rule) };
+    let rival = said.eq_ignore_ascii_case(&names[1]);
+    let capitals = said.len() <= 16 && said.chars().any(char::is_alphabetic) && said.chars().all(|c| c.is_uppercase() || " .'\u{2019}".contains(c));
+    if !rival && !capitals {
+        return as_lines(rule);
+    }
+    let words = |name: &str| name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    let line = words(said);
+    let there = || map.npcs.iter().filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics))
+        .any(|n| { let person = words(&n.name); !line.is_empty() && line.iter().all(|w| person.contains(w)) });
+    if rule.is_empty() && !there() {
+        return String::new();
+    }
+    // The rival's own name stays as the player wrote it.
+    if rival { names[1].clone() } else { said.to_string() }
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
@@ -108,6 +140,8 @@ pub(super) struct Field {
     name: String,
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
     name_auto: bool,
+    /// The places already named in the log for a script's cell their layer does not name.
+    unnamed: std::collections::HashSet<String>,
     pub(super) waiting: Option<Host>,
     /// D-570(2): the closing card (closing_card.rs) is shown after the credits' last page when armed; `card` is the seconds it has been on screen.
     card_armed: bool,
@@ -162,6 +196,8 @@ pub(super) struct Field {
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
+    /// The title is over the game (`Preferences::title`): the game behind it is nobody's, and no trainer sees it.
+    title_up: bool,
     selected: u16,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
@@ -467,6 +503,16 @@ impl Field {
             })
             .collect()
     }
+    /// The field of a world with FireRed's layer on the made zones: the actor data's own cells are moved with it (world_layer.rs).
+    pub fn on(mut self, world: &firered_native_prototype::World) -> Self {
+        if let Some(laid) = &world.laid {
+            laid.lay_actors(&mut self.actor_data);
+            if laid.holds("safari_meadow") {
+                self.encounter_data.add_safari_meadow();
+            }
+        }
+        self
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -474,6 +520,7 @@ impl Field {
             before: None,
             name: String::new(),
             name_auto: false,
+            unnamed: Default::default(),
             waiting: None,
             card_armed: false,
             card: None,
@@ -503,6 +550,7 @@ impl Field {
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
+            title_up: false,
             selected: 0,
             hold: Default::default(),
             before_game: None,
@@ -679,6 +727,14 @@ impl Field {
     /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
     pub fn entering(&self) -> bool {
         self.entering
+    }
+    /// The label the running script's next command lies after, for a log; empty with no script.
+    pub(super) fn standing_at(&self) -> String {
+        let Some(pc) = self.vm.as_ref().and_then(|v| v.pc) else { return String::new() };
+        match self.data.labels.iter().filter(|(_, at)| **at <= pc).max_by_key(|(label, at)| (**at, (*label).clone())) {
+            Some((label, at)) => format!("{label}+{:#x}", pc - at),
+            None => format!("{pc:#x}"),
+        }
     }
     /// The number of the trainer a person's script battles (None where it battles nobody): what a high flyer's landing question reads
     /// to know who has not yet been fought and watches the way (flight_field.rs, FL-10).
@@ -996,11 +1052,23 @@ impl Field {
                 break;
             }
         }
+        // A loaded save's people, once the map's own entry has made them (FireRed's continue restores its object events whole and runs
+        // no OnTransition after them), and before anyone looks for the player.
+        if address.is_none() {
+            if let Some((of, people)) = session.loaded_standing.take() {
+                if of == self.actors.map {
+                    let here = simulation.world.map(&of);
+                    self.actors.stand(&people, |c| here.terrain_walkable(c) || firered_native_prototype::surfable_behavior(here.behavior(c)));
+                    self.actors.sync(&mut simulation.world, &session.state);
+                    simulation.dirty = true;
+                }
+            }
+        }
         let cell = (map.clone(), simulation.game.position);
         // FireRed's order (field_control_avatar.c ProcessPlayerFieldInput 209-227): CheckForTrainersWantingBattle first, then the OnFrame
         // table (TryRunOnFrameMapScript), then the step's coord events (TryStartStepBasedScript): a trainer who sees the player on a
         // trigger's cell has him before the trigger's scene does (FL-11: nothing on the ground happens to a high flyer).
-        let fresh = address.is_none() && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
+        let fresh = address.is_none() && !self.title_up && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
         if fresh {
             if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
                 let trainer = &self.actors.actors[i];
@@ -1025,7 +1093,9 @@ impl Field {
         }
         if fresh && address.is_none() {
             self.coord_cell = Some(cell);
-            if let Some(coord) = self.actor_data.maps[&map].coord_at(simulation.game.position, simulation.game.elevation, &session.state)? {
+            // A made zone has no FireRed people or triggers of its own.
+            let here = self.actor_data.maps.get(&map).map(|m| m.coord_at(simulation.game.position, simulation.game.elevation, &session.state)).transpose()?.flatten();
+            if let Some(coord) = here {
                 address = Some(self.data.label(&coord.script)?);
             }
         }
@@ -1053,6 +1123,10 @@ impl Field {
             }
         }
         Ok(())
+    }
+    /// The map's people and triggers, for `--scene`'s first step.
+    pub(super) fn line_map(&self, map: &str) -> Option<&firered_native_prototype::actors::Map> {
+        self.actor_data.maps.get(map)
     }
     /// Whether a coordinate trigger or a trainer's sight waits on the cell he stands on.
     fn waits_here(&self, simulation: &Simulation, session: &Session) -> bool {
@@ -2347,11 +2421,19 @@ fn day_care_hand_over(
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
 /// A script's warp (`warp`, and the warp `setwarp` set up once its script is over: FireRed's WarpIntoMap): the map by FireRed's group and number, the
 /// tile, and the map's entry scripts that follow as with any warp.
+/// The cell a script names as `x`, `y` on `map`: FireRed's, so on a laid zone the zone's (world_layer.rs "FireRed cell to plan cell").
+fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -> firered_native_prototype::Cell {
+    let at = firered_native_prototype::Cell(i32::from(x), i32::from(y));
+    world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
+}
+
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
+    let at = firered_native_prototype::Cell(x as i32, y as i32);
+    let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.cell(simulation.world.map(&target_map), at));
     // The one move function (BL-2935): tile, facing, height and free movement together.
-    simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    simulation.place(&target_map, at, Some(firered_native_prototype::Cell(0, -1)));
     // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
     field.warps_seen = simulation.game.warps;
     simulation.went_through = true;
@@ -4123,8 +4205,7 @@ pub(super) fn step_events(
             // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
             {
                 let here = simulation.game.map.clone();
-                let source = simulation.world.map(&here).source.clone();
-                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                match firered_native_prototype::specials_rest::ice_step_in(&simulation.world, &here, simulation.game.position, &mut session.state) {
                     Ok(step) => {
                         use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
                         if let Some(hook) = ice_hook(step) {
@@ -4252,7 +4333,8 @@ pub(super) fn step_events(
             }
             // SafariZoneTakeStep (safari_zone.c 42-53; field_control_avatar.c 676, after the poison and the egg): in the Safari Zone
             // game each step counts down, and at 0 SafariZone_EventScript_TimesUp runs (the PA, then the way back to the gate).
-            if session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
+            let counted = simulation.world.laid.as_ref().is_none_or(|laid| laid.counts_steps(&simulation.game.map));
+            if counted && session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
                 let (left, up) = firered_native_prototype::safari::take_step(session.state.safari_steps);
                 session.state.safari_steps = left;
                 if up {
@@ -4443,6 +4525,7 @@ pub(super) fn update(
         field.encounters.reset_modifiers();
         return;
     }
+    field.title_up = prefs.title;
     if let Err(e) = field.scene(
         &mut simulation,
         &mut session,
@@ -4450,6 +4533,9 @@ pub(super) fn update(
     ) {
         session.error = format!("Original map scene unavailable: {e}");
         return;
+    }
+    if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
+        session.standing = (field.actors.map.clone(), field.actors.where_they_stand());
     }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
@@ -5375,7 +5461,14 @@ pub(super) fn update(
                                 return Err("Turn on MAP SCENES in OPTION (ADVANCED)".into());
                             }
                         } else {
-                            field.actors.apply(id, address, &simulation.game);
+                            // On a laid zone a walk that leaves FireRed's cells goes to its end on the zone instead (world_layer.rs).
+                            let way = simulation.world.laid.as_ref().zip(field.actors.stands(id, &simulation.game)).and_then(|(laid, from)| {
+                                laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, simulation.game.position)
+                            });
+                            match way {
+                                Some(way) => field.actors.apply_way(id, way, &simulation.game),
+                                None => field.actors.apply(id, address, &simulation.game),
+                            }
                         }
                     }
                     Host::WaitMovement { id, map } => {
@@ -5386,8 +5479,9 @@ pub(super) fn update(
                         }
                     }
                     Host::PlayerGender => {
-                        session.state.events.var_set(0x800d, 0)?;
-                    } // Existing RED fixture.
+                        let answer = session.state.gender_answer();
+                        session.state.events.var_set(0x800d, answer)?;
+                    }
                     Host::Object {
                         command,
                         id,
@@ -5409,6 +5503,12 @@ pub(super) fn update(
                         } else {
                             // The object commands, each as FireRed does it (Actors::command): a person's template
                             // and its place on screen are two things.
+                            // A cell a script names is FireRed's: on a laid zone it is the zone's (world_layer.rs).
+                            let mut values = values;
+                            if let (true, Some(laid)) = (command.starts_with("setobjectxy"), &simulation.world.laid) {
+                                let to = laid.cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32));
+                                (values[0], values[1]) = (to.0 as u16, to.1 as u16);
+                            }
                             if !field.actors.command(&mut session.state, &command, id, &values)? {
                                 return Err("Unsupported actor operation".into());
                             }
@@ -5537,7 +5637,7 @@ pub(super) fn update(
                         let pages = field.text(address)?;
                         field.text_song = field.song_of_text(address);
                         // A system text ("It was placed in BOX ...") is the game's, not the person's whose script shows it: no name tag.
-                        field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
+                        field.speaker = if field.data.is_system_text(address) { String::new() } else { line_speaker(pages.first().map_or("", String::as_str), simulation.world.map(&simulation.game.map), &field.names, &field.name) };
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                         field.messages += 1;
@@ -5617,8 +5717,8 @@ pub(super) fn update(
                     // The Sea Cottage's teleporter doors slide (field_door.c: SE_SLIDING_DOOR as it opens, 20 frames): the script's
                     // waitdooranim follows at once, so the wait is made here. Every other door is the field's own, as before.
                     Host::Door { open, x, y } => {
+                        let cell = on_zone(&simulation.world, &simulation.game.map, x, y);
                         let here = simulation.world.map(&simulation.game.map);
-                        let cell = firered_native_prototype::Cell(i32::from(x), i32::from(y));
                         if let Some(frames) = field.teleporter.door(open, cell, here) {
                             if open {
                                 sound.sounds.effect("SE_SLIDING_DOOR");
@@ -5644,8 +5744,13 @@ pub(super) fn update(
                     }
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
-                        if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                            m.set_metatile(firered_native_prototype::Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                        // On a laid zone the cell is the zone's; only whether it blocks tells there (it has no metatiles).
+                        let cell = simulation.world.script_cell(&here, firered_native_prototype::Cell(i32::from(x), i32::from(y)));
+                        if cell.is_none() && field.unnamed.insert(here.clone()) {
+                            warn!("{here}: a script sets the cell ({x}, {y}), which its layer does not name: not set");
+                        }
+                        if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == here)) {
+                            m.set_metatile(cell, metatile, impassable);
                             simulation.dirty = true;
                         }
                     }
@@ -5689,7 +5794,9 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::PlayerXy { x, y } => {
+                        // The script compares with FireRed's cells.
                         let at = simulation.game.position;
+                        let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.firered_cell(&simulation.game.map, at));
                         session.state.events.var_set(x, at.0 as u16)?;
                         session.state.events.var_set(y, at.1 as u16)?;
                     }
@@ -5781,12 +5888,14 @@ pub(super) fn update(
                     // setdynamicwarp: where the lift's doors lead now (the map by FireRed's group and number, as `warp` has it).
                     Host::DynamicWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                        let cell = on_zone(&simulation.world, &target_map, x, y);
+                        simulation.game.dynamic_warp = Some((target_map, cell));
                     }
                     // setescapewarp: where the ESCAPE ROPE and DIG lead from here on (the map by FireRed's group and number, as `warp` has it).
                     Host::EscapeWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                        let cell = on_zone(&simulation.world, &target_map, x, y);
+                        simulation.game.escape_warp = Some((target_map, cell));
                     }
                     Host::FixedWarp { hole, map } => {
                         if hole {
@@ -5798,7 +5907,7 @@ pub(super) fn update(
                     // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
                     Host::HoleWarp { map } => {
                         let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
-                        let at = simulation.game.position;
+                        let at = simulation.world.falls_from(&simulation.game.map, simulation.game.position);
                         let facing = simulation.game.facing;
                         warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
                         // FieldCB_FallWarpExit: he falls out of the ceiling into the map below.
@@ -6884,8 +6993,9 @@ pub(super) fn update(
                         // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
                         "SetIcefallCaveCrackedIceMetatiles" => {
                             let here = simulation.game.map.clone();
+                            let cells = firered_native_prototype::specials_rest::cracked_ice_in(&simulation.world, &here, &session.state);
                             if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                for cell in cells {
                                     m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
                                 }
                                 simulation.dirty = true;
@@ -8734,12 +8844,187 @@ pub(crate) mod trainer_battle_tests {
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
     /// player, facing it, and only then its own script starts. A player out of its line, or past its sight, is not seen.
+    /// A trainer's line is cut at the first shut cell, on a made zone's cells as on FireRed's: seen before it, not on it or past it.
     #[test]
-    fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    fn a_shut_cell_cuts_a_trainers_line() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (i, sight) = field.actors.actors.iter().enumerate()
+            .filter(|(_, a)| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 3)
+            .map(|(i, a)| (i, a.object.trainer_sight as i32))
+            .next()
+            .expect("a trainer with sight 3 or more in the forest");
+        let (at, facing) = (field.actors.actors[i].at, field.actors.actors[i].facing);
+        let ahead = |d: i32| firered_native_prototype::Cell(at.0 + facing.0 * d, at.1 + facing.1 * d);
+        let shut = ahead(2);
+        let map = world.maps.iter_mut().find(|m| m.id == "viridian_forest").unwrap();
+        let k = shut.1 as usize * map.width() + shut.0 as usize;
+        map.cells[k] |= 0x0400; // the grid's blocked bits
+        let seen = |d: i32| first_seeing(&field.actors, &field.data, &world, "viridian_forest", ahead(d), &session.state).map(|x| x.0) == Some(i);
+        assert_eq!((seen(1), seen(3), seen(sight)), (true, false, false));
+    }
+
+    #[test]
+    fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
+        sees_and_walks_up(firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap());
+    }
+
+    #[test]
+    fn a_trainer_of_a_made_zone_sees_the_player_and_walks_up() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        sees_and_walks_up(firered_native_prototype::made_grids::laid(&world, &["viridian_forest"], firered_native_prototype::Cell(1, 1)));
+    }
+
+    /// A game that starts with the player already in a trainer's sight has a sighting under way before the camera has
+    /// drawn a frame: the camera's system itself, run from its first frame, then frames on until it shows the trainer.
+    #[test]
+    fn a_game_that_starts_in_a_trainer_s_sight_draws_its_first_frames() {
+        use super::super::{exhibit, models, presentation, world_shots};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0).on(&world);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, id, script) = field.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32, a.object.local_id, a.object.script.clone()))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        field.sighting = Some(Sighting::new(id, (sight - 1) as u8, script));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        let server = app.world().resource::<AssetServer>().clone();
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            displayed: Vec3::new(game.position.0 as f32, 0., game.position.1 as f32),
+            game,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(field)
+        .insert_resource(models::Catalog::empty(server))
+        .init_resource::<models::Scenery>()
+        .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
+        .init_resource::<world_shots::ViewOverride>()
+        .init_resource::<exhibit::View>()
+        .add_systems(Update, presentation::animate);
+        let camera = app.world_mut().spawn((Transform::default(), Projection::default(), super::super::SceneCamera)).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let view = *app.world().get::<Transform>(camera).unwrap();
+        assert!(view.translation.is_finite() && view.translation != Vec3::ZERO, "the camera was never placed: {view:?}");
+    }
+
+    /// The launcher's title stands over the newest save's game: a trainer there does not start on him behind it (his walk, his
+    /// words and his battle would run under the menu). Once the title is gone, the same field sees him.
+    #[test]
+    fn no_trainer_sees_the_game_behind_the_title() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut actors = Field::new(0).on(&world);
+        actors.actors.load(&actors.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight) = actors.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0).on(&world);
+        let mut frames = |field: &mut Field| {
+            for _ in 0..10 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting() {
+                    break;
+                }
+            }
+            field.sighting()
+        };
+        field.title_up = true;
+        assert!(!frames(&mut field), "a trainer saw him behind the title");
+        field.title_up = false;
+        assert!(frames(&mut field), "he is never seen at all: the check above says nothing");
+    }
+
+    /// FireRed saves each person's facing: a trainer who had looked away at the save still looks away on load, and does not see him.
+    #[test]
+    fn a_trainer_who_looked_away_at_the_save_does_not_see_him_on_load() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut probe = Field::new(0).on(&world);
+        probe.actors.load(&probe.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, id) = probe.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32, a.object.local_id))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        let mut seen = |looked_away: bool| {
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game: game.clone(),
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let away = firered_native_prototype::Cell(-facing.0, -facing.1);
+            session.loaded_standing = looked_away.then(|| ("viridian_forest".into(), vec![firered_native_prototype::actors::Standing { local_id: id, at, facing: away, home: at }]));
+            let mut field = Field::new(0).on(&world);
+            for _ in 0..10 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting() {
+                    break;
+                }
+            }
+            field.sighting()
+        };
+        assert!(seen(false), "he faces the cell as the map makes him: without this the check below says nothing");
+        assert!(!seen(true), "he had looked away when the game was saved");
+    }
+
+    fn sees_and_walks_up(world: firered_native_prototype::World) {
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0).on(&world);
         field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
         let (i, sight) = field
             .actors
@@ -12405,6 +12690,51 @@ mod script_music_tests {
         app.update();
     }
 
+    /// BUG-cfdbb8ca: in the lab's starter scene the box stood under BLUE's name while Oak said "OAK: Be patient, BLUE.": he was only the
+    /// last one the script moved. A line that names its speaker is that one's; the scene's other lines keep D-569's rule.
+    #[test]
+    fn a_line_that_names_its_speaker_stands_under_that_name() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut app = script_app(&world, "lab");
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some(("PalletTown_ProfessorOaksLab_ChooseStarterScene".into(), firered_native_prototype::SPEAKER_FROM_SCRIPT.into()));
+        let mut said: Vec<(String, String)> = Vec::new();
+        for n in 0..6000 {
+            let line = app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(who, pages, _)| Some((who.clone(), pages.first()?.clone())));
+            let waiting = line.is_some();
+            if let Some(line) = line.filter(|l| !said.contains(l)) {
+                said.push(line);
+            }
+            frame(&mut app, waiting && n % 4 == 0);
+            if n > 10 && !app.world().resource::<Field>().active() {
+                break;
+            }
+        }
+        let patient = said.iter().find(|(_, page)| page.contains("Be patient")).unwrap_or_else(|| panic!("Oak's answer was not said: {said:?} {}", app.world().resource::<Session>().error));
+        // one person, one name (the checker: the box read OAK outside and PROF OAK in the lab): the line's own
+        assert_eq!(patient.0, "OAK", "{said:?}");
+        for (who, page) in &said {
+            if page.starts_with("OAK: ") {
+                assert_eq!(who, "OAK", "{page}");
+            }
+        }
+    }
+
+    /// The rule by itself, on the lab's people: a name in capitals, the rival's own name, a sign's heading, no name.
+    #[test]
+    fn the_lines_own_speaker_goes_before_the_scripts() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let lab = world.map("lab");
+        let names = ["Red".to_string(), "Gary".to_string()];
+        for map in [lab, world.map("pallet")] {
+            assert_eq!(line_speaker("OAK: Be patient, Gary.", map, &names, "Blue"), "OAK", "outside and in the lab");
+            assert_eq!(line_speaker("Well, well.", map, &names, "PROF OAK"), "OAK", "his other lines the same");
+        }
+        assert_eq!(line_speaker("Gary: Gramps!\nI'm fed up.", lab, &names, "Prof Oak"), "Gary");
+        assert_eq!(line_speaker("BILL: Hi!", lab, &names, "Blue"), "BILL", "a name nobody there has, in another's place");
+        assert_eq!(line_speaker("TRAINER TIPS: Press START.", lab, &names, ""), "", "a sign has no speaker");
+        assert_eq!(line_speaker("Choose one.", lab, &names, "Blue"), "Blue", "a line naming nobody keeps the script's");
+    }
+
     /// The scripts' music and fades through the real update (BL-3335 STUBS "the scripts' music and fades"): Pewter's singing
     /// JIGGLYPUFF (`fadeoutbgm 0`, `playbgm MUS_JIGGLYPUFF`, `delay 455`, `playbgm MUS_POKE_CENTER, 1`) asks its songs at its
     /// commands, waits the 64 frames of the pause fade, and leaves the Center's song saved; Cerulean's Rocket grunt fades the
@@ -12473,6 +12803,39 @@ mod songs_reach_the_music_tests {
     use super::*;
     use crate::music::{Music, MAP_SONGS};
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// D-1507: no step of the Safari game is counted where the layer says `steps: false` (the meadow); every other map counts down from 600.
+    #[test]
+    fn no_safari_step_is_counted_where_the_layer_says_so() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("safari-steps", &[]);
+        let layer = serde_json::from_str(r#"{"zone": "mm", "firered": "safari_zone_center", "steps": false}"#).unwrap();
+        let mut laid = world.clone();
+        laid.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
+        let left_after_a_step = |world: &firered_native_prototype::World, place: &str| {
+            let map = world.map(place);
+            let at = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)))
+                .find(|c| map.terrain_walkable(*c) && map.terrain_walkable(Cell(c.0 + 1, c.1)) && map.encounter_type(*c) == 0 && map.encounter_type(Cell(c.0 + 1, c.1)) == 0)
+                .expect("two plain cells side by side");
+            let mut app = app(world, place, at, firered_native_prototype::EAST, &dir, &[], false);
+            app.world_mut().resource_mut::<Preferences>().wild_encounters = false;
+            app.update();
+            {
+                let mut session = app.world_mut().resource_mut::<Session>();
+                session.state.events.flag_set(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+                session.state.safari_steps = firered_native_prototype::safari::START_STEPS;
+            }
+            app.world_mut().resource_mut::<Simulation>().game.position = Cell(at.0 + 1, at.1);
+            app.update();
+            app.world().resource::<Session>().state.safari_steps
+        };
+        let start = firered_native_prototype::safari::START_STEPS;
+        assert_eq!(left_after_a_step(&laid, "safari_zone_center"), start, "the layer says no step here");
+        assert_eq!(left_after_a_step(&laid, "safari_zone_east"), start - 1, "counted on a map the layer says nothing of");
+        assert_eq!(left_after_a_step(&world, "safari_zone_center"), start - 1, "and counted with no layer");
+        let made = firered_native_prototype::made_grids::laid(&world, &["safari_zone_center"], Cell(0, 0));
+        assert_eq!(left_after_a_step(&made, "safari_zone_center"), start - 1, "and counted on a made zone");
+    }
 
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
     fn songs(tag: &str, skip: &[&str]) -> firered_native_prototype::TestPath {
@@ -13368,6 +13731,8 @@ mod gym_leader_text_tests {
 
 #[cfg(test)]
 mod tower_tests;
+#[cfg(test)]
+mod scene_proof;
 
 #[cfg(test)]
 mod flute_tests;

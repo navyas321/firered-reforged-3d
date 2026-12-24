@@ -10,7 +10,7 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the whole story plays on past it, through the League, the Sevii Islands, MEWTWO and the second League run; you will still meet faults. Scenery and rooms are fitted area by area: see [how far you can go today](#how-far-you-can-go-today).
 
-<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Route 1 by day: RED and his Pikachu in the meadow, wild Pokémon flying over the tall grass around them, Viridian City behind">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
 
 <sub>Cerulean City, your Pokémon beside you</sub>
 
@@ -200,7 +200,7 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 **What doesn't work yet?**
 
 
-The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+Seen something wrong? [Report it](SUPPORT.md): press F8 in the game.
 
 ## Credits and legal
 
@@ -209,7 +209,7 @@ FireRed Reforged 3D builds on:
 - [pret/pokefirered](https://github.com/pret/pokefirered): the FireRed decompilation the game data is generated from
 - [mstan/gbarecomp](https://github.com/mstan/gbarecomp), [FireRedLeafGreenRecomp](https://github.com/mstan/FireRedLeafGreenRecomp) and [mstan/recomp-ui](https://github.com/mstan/recomp-ui)
 - [Bevy](https://bevyengine.org/), the game engine, and [egui](https://github.com/emilk/egui), used for the setup window
-- [gba-audio-tools](https://github.com/mudassarzahid/gba-audio-tools) for the music and [hactool](https://github.com/SciresM/hactool) for opening the Let's Go files you choose
+- [gba-audio-tools](https://github.com/mudassarzahid/gba-audio-tools) for the music and [hactool](https://github.com/SciresM/hactool) for opening the Let's Go files you choose; [vgmstream](https://github.com/vgmstream/vgmstream) (with FFmpeg and mpg123) for reading the moves' sounds, licences in the same folder
 - [Pokémon Showdown](https://github.com/smogon/pokemon-showdown)'s data (MIT), read to make the Modern rules' tables; its licence is in the game's licences folder
 
 This is an unofficial fan project and is not for sale. Pokémon is © Nintendo / Creatures Inc. / Game Freak / The Pokémon Company. This project is not affiliated with or endorsed by them. No copyrighted game files are included; screenshots are shown for documentation only.

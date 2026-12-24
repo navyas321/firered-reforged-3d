@@ -144,6 +144,11 @@ impl Kind {
     }
 }
 
+/// Whether a picture run writes the move's words into the box for a look played this way (the box else keeps the real turn's).
+fn says_words(kind: Kind) -> bool {
+    !matches!(kind, Kind::Cut)
+}
+
 #[derive(Resource, Default)]
 pub(super) struct LooksSmoke {
     result: Option<PathBuf>,
@@ -434,6 +439,22 @@ fn still_due(since: f32, times: &[f32], done: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A still holds the script and the frame after it has no time of its own (`drive` drops the one before it): a look that is
+    /// still playing then goes on, and that frame is not timed.
+    #[test]
+    fn the_frame_after_a_held_still_is_not_timed_and_its_look_goes_on() {
+        assert_eq!(super::look_frame_ms(true, None), None);
+        assert_eq!((super::look_frame_ms(true, Some(16.)), super::look_frame_ms(false, Some(16.))), (Some(16.), None));
+    }
+
+    /// Seen: TRIPLE KICK played while the box still said TACKLE, the real turn's move.
+    #[test]
+    fn a_picture_runs_box_says_the_move_it_shows_however_it_is_played() {
+        use super::Kind;
+        let said = [Kind::Plain, Kind::NoEffect, Kind::Multi, Kind::TwoTurn, Kind::Cut].map(super::says_words);
+        assert_eq!(said, [true, true, true, true, false]);
+    }
+
     /// The commit figure is this process's own: it is read, and memory the process takes shows in it.
     #[cfg(windows)]
     #[test]
@@ -610,6 +631,11 @@ fn cost_stats(frames: &[(f32, f32, Option<f32>)]) -> serde_json::Value {
     })
 }
 
+/// The time of the frame just ended, when it is a frame of a look with one: the frame after a still's hold has none.
+fn look_frame_ms(look: bool, frame_ms: Option<f32>) -> Option<f32> {
+    frame_ms.filter(|_| look)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
     mut c: Commands,
@@ -622,7 +648,7 @@ pub(super) fn drive(
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
     sound: Res<super::sound_device::SoundPlayer>,
-    parts: Query<(), With<move_look::LookPart>>,
+    parts: Query<(), (Or<(With<move_look::LookPart>, With<super::made_play::MadeSprite>)>, Without<super::made_play::InWorld>)>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
     (mats, draw, stars, view, catalog, boards, uploads, mips, asked): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>, Query<&super::battle_stage::BattleBoard>, Res<super::gpu_uploads::GpuUploads>, Option<Res<super::letsgo_material::MipWork>>, Query<(), With<crate::flat_check::PendingShot>>),
@@ -1232,7 +1258,7 @@ pub(super) fn drive(
                 };
                 // A picture run shows the move's own words in the box (FireRed's "<name> used <MOVE>!"), not the real turn's last line.
                 let mut events = events;
-                if sm.pictures && matches!(kind, Kind::Plain) && !move_looks::is_stat_look(&id) && scene.is_none() {
+                if sm.pictures && says_words(kind) && !move_looks::is_stat_look(&id) && scene.is_none() {
                     let user = battle.battle.mons.get(side).map_or_else(String::new, |m| if side == 1 { format!("Wild {}", m.name) } else { m.name.clone() });
                     let words = id.trim_start_matches("MOVE_").replace('_', " ");
                     events.insert(0, ShowEvent::Line { text: format!("{user} used {words}!"), id: None });
@@ -1260,9 +1286,7 @@ pub(super) fn drive(
             sm.move_frames += 1;
             sm.since += time.delta_secs();
             let mut force_main = false;
-            if director.player.look.is_some() {
-                // The game's first frame never has a look: the run starts with the battle.
-                let ms = frame_ms.expect("a frame before the look's");
+            if let Some(ms) = look_frame_ms(director.player.look.is_some(), frame_ms) {
                 sm.frame_ms.push(ms);
                 sm.move_worst = sm.move_worst.max(ms);
                 sm.look_frame += 1;
@@ -1333,6 +1357,8 @@ pub(super) fn drive(
                     if still_due(sm.since, &sm.times, sm.times_done) {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
                         crate::flat_check::shoot(&mut c, path.with_file_name(&name));
+                        // The move's own clock beside the still's time: a still that shows the move late says which of the two it is.
+                        println!("[looks] {name}: {:.3} s since the first look began, the look's own clock {:.3} s", sm.since, l.t);
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }

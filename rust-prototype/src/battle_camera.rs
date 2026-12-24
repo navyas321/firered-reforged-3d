@@ -288,3 +288,161 @@ mod tests {
         assert!(weight(Class::Target, 0.5, 1., 3.).unwrap() > 0.4, "the lean is done by a third of the look");
     }
 }
+
+// Design 2.0.0 section 11, B: between moves and while the game waits the wide view answers the battle. It leans toward the one who acts
+// and back, and comes closer for a faint or a catch, inside the arc that was tested (nothing new can be covered) and no faster than the arc
+// itself goes. A move's own camera is another matter (the move's file says it): no cue is given while one plays.
+
+/// What the battle does that the wide view answers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cue {
+    Acts { foe: bool },
+    Falls,
+    Caught,
+    /// A move's hit lands: `foe` is the one hit.
+    Hit { foe: bool },
+    /// A Pokemon goes back into its ball or comes out of one.
+    Switch { foe: bool },
+    /// The command menu opens: the view is the arc's own again.
+    Menu,
+}
+/// Degrees of lean: further along the arc (more side-on) for the foe, back toward home for the player's side.
+pub const LEAN: f32 = 4.;
+/// The share of the distance taken off for a faint or a catch.
+pub const CLOSER: f32 = 0.06;
+/// A cue is held this long before the view eases back.
+pub const CUE_SECS: f32 = 1.5;
+
+#[derive(Default)]
+pub struct Answer {
+    lean: f32,
+    near: f32,
+    held: f32,
+    closer: f32,
+    shown: Option<f32>,
+}
+
+/// The fastest the arc of this length turns (the middle of its swing), degrees a second.
+pub fn peak_rate(far: f32) -> f32 {
+    PI * far / (2. * half_secs(far))
+}
+
+impl Answer {
+    /// Whether a faint or a catch holds the view closer, or is still easing back from it: Let's Go's waiting clip yields to that.
+    pub fn closer_on(&self) -> bool {
+        self.near > 0. || self.closer > 0.
+    }
+
+    pub fn cue(&mut self, cue: Cue) {
+        (self.lean, self.near) = match cue {
+            Cue::Acts { foe } | Cue::Hit { foe } | Cue::Switch { foe } => (if foe { LEAN } else { -LEAN }, 0.),
+            Cue::Falls | Cue::Caught => (self.lean, CLOSER),
+            Cue::Menu => (0., 0.),
+        };
+        self.held = CUE_SECS;
+    }
+
+    /// One frame: the arc's own angle and far end in; the angle shown and the share of the table's distance out. `fits`: whether the view
+    /// still holds every battler at that share.
+    pub fn frame(&mut self, dt: f32, arc: f32, far: f32, fits: impl Fn(f32) -> bool) -> (f32, f32) {
+        self.held = (self.held - dt).max(0.);
+        if self.held == 0. {
+            (self.lean, self.near) = (0., 0.);
+        }
+        let goal = (arc + self.lean).clamp(0., far);
+        let was = self.shown.unwrap_or(arc).min(far);
+        let step = peak_rate(far) * dt;
+        let shown = was + (goal - was).clamp(-step, step);
+        self.shown = Some(shown);
+        // (six per cent of a few metres in a second: under the eye's own limit)
+        let next = self.closer + (self.near - self.closer).clamp(-CLOSER * dt, CLOSER * dt);
+        if next <= self.closer || fits(1. - next) {
+            self.closer = next;
+        }
+        (shown, 1. - self.closer)
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    const DT: f32 = 0.05;
+    /// `secs` of frames with the arc standing at `arc` of `far`; the last frame's answer, and every step no faster than the arc's own.
+    fn run(a: &mut Answer, secs: f32, arc: f32, far: f32) -> (f32, f32) {
+        let mut last = a.frame(0., arc, far, |_| true);
+        for _ in 0..(secs / DT) as usize {
+            let now = a.frame(DT, arc, far, |_| true);
+            assert!((now.0 - last.0).abs() <= peak_rate(far) * DT + 1e-4, "{} then {}", last.0, now.0);
+            assert!(now.0 >= 0. && now.0 <= far, "{} outside the tested arc", now.0);
+            last = now;
+        }
+        last
+    }
+
+    #[test]
+    fn with_no_cue_the_view_is_the_arc_s_own() {
+        let mut a = Answer::default();
+        assert_eq!(run(&mut a, 1., 7., 14.), (7., 1.));
+    }
+
+    #[test]
+    fn a_move_leans_toward_the_one_who_acts_and_back() {
+        for (foe, want) in [(true, 11.), (false, 3.)] {
+            let mut a = Answer::default();
+            run(&mut a, 0.2, 7., 14.);
+            a.cue(Cue::Acts { foe });
+            let led = run(&mut a, CUE_SECS - 0.1, 7., 14.).0;
+            assert!((led - 7.) * (want - 7.) > 0., "toward {want}: {led}");
+            assert!((run(&mut a, 6., 7., 14.).0 - 7.).abs() < 1e-3, "and back");
+        }
+    }
+
+    #[test]
+    fn a_hit_leans_toward_the_one_hit_and_the_menu_lets_go() {
+        for (foe, want) in [(true, 11.), (false, 3.)] {
+            let mut a = Answer::default();
+            run(&mut a, 0.2, 7., 14.);
+            a.cue(Cue::Hit { foe });
+            let led = run(&mut a, CUE_SECS - 0.5, 7., 14.).0;
+            assert!((led - 7.) * (want - 7.) > 0., "toward {want}: {led}");
+            a.cue(Cue::Menu);
+            assert!((run(&mut a, 3., 7., 14.).0 - 7.).abs() < 1e-3, "and the menu lets go");
+        }
+    }
+
+    #[test]
+    fn the_lean_never_leaves_the_tested_arc() {
+        let mut a = Answer::default();
+        a.cue(Cue::Acts { foe: true });
+        run(&mut a, 1., 13., 14.);
+        a.cue(Cue::Acts { foe: false });
+        run(&mut a, 1., 1., 14.);
+        let mut none = Answer::default();
+        none.cue(Cue::Acts { foe: true });
+        assert_eq!(run(&mut none, 1., 0., 0.).0, 0., "no arc, no turn");
+    }
+
+    #[test]
+    fn a_faint_or_a_catch_comes_closer_and_back() {
+        for cue in [Cue::Falls, Cue::Caught] {
+            let mut a = Answer::default();
+            a.cue(cue);
+            let near = run(&mut a, 1.2, 0., 0.).1;
+            assert!(near < 0.95 && near >= 1. - CLOSER - 1e-4, "{near}");
+            assert!((run(&mut a, 3., 0., 0.).1 - 1.).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn it_comes_only_as_close_as_every_battler_still_fits() {
+        let mut a = Answer::default();
+        a.cue(Cue::Falls);
+        let mut share = 1.;
+        // (within the cue's hold, CUE_SECS: after it the view eases back out)
+        for _ in 0..25 {
+            share = a.frame(DT, 0., 0., |k| k >= 0.98).1;
+        }
+        assert!(share >= 0.98 && share < 0.985, "{share}");
+    }
+}

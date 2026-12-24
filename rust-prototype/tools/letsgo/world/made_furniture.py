@@ -1,0 +1,102 @@
+"""R15: FireRed's furniture that answers, where the zone's model names no piece of its kind (the layers' `acts`): the named part of a Let's Go room
+that is one (fixer3-runs' acts_kinds named them from the files) stands on the cell. A sign is Pallet's signboard; a telephone,
+which no part is named, is made by rule."""
+import os
+import sys
+
+from . import furniture
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'layers'))
+import acts  # noqa: E402  (the layers' own rule of which piece is of a kind)
+
+# FireRed's behaviour -> (the Let's Go zone, a word of its part's name)
+FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 0x83: 'pc',       # the computer the layers' `pc` stands, by make_zone's THINGS: no word of a room's parts names it alone
+        0x85: ('r003pc01', 'com_pc_map_01'),
+        0x93: ('t001r0301', 'whiteboard'), 0x94: ('t001r0201', 'bm_picture01'), 0x95: ('r005r0101', 'machine05_01'), 0x97: ('s001r0101', 'wall_moniter4'),
+        0x98: ('t001r0301', 'poster'), 0x99: ('r012r0101', 'teaset01_01'), 0x9A: ('r002g0101', 'dustbox01'), 0x9B: ('r002r0101', 'cup01_01'),
+        0x9E: ('r005r0101', 'machine05_01'), 0x9F: ('r025r0101', 'toolbox_bottom'), 0x90: ('r012r0101', 'cutting_board'),
+        # the kinds FireRed only reads out, where the place's own model has none: its set, shelf, screen, board or machine
+        0x86: ('r002r0101', 'bm_tv01'), 0xA1: ('r002r0101', 'bm_tv01'), 0x89: ('t001r0301', 'woodshelf'), 0x8B: ('t001r0301', 'woodshelf'),
+        0xA2: ('t001r0301', 'woodshelf'), 0x8A: ('r012r0101', 'kitchenset'), 0x8C: ('r012r0101', 'teaset01_01'), 0x8D: ('s001r0101', 'wall_moniter4'),
+        0xA3: ('s001r0101', 'wall_moniter4'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t001r0301', 'poster'), 0xA0: ('r005r0101', 'machine05_01'),
+        # signs (Center, Mart, Indigo Plateau's two): Pallet's signboard
+        **{behavior: ('town001', 'signboard') for behavior in (0x87, 0x88, 0x91, 0x92)}}
+MADE_BY_RULE = {0x96: 'wall_phone',      # no Let's Go part is named a telephone
+                0x20: 'floor_switch', 0x66: 'floor_hole'}      # Victory Road's switches and a boulder's holes: walked floor, no furniture
+IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way
+SIDES = (((0, 1), 0), ((1, 0), 90), ((-1, 0), 270), ((0, -1), 180))      # the open side looked for, and the turn that faces it
+
+
+def lacking(asked, zone):
+    """Of the layers' answers `asked` (dict(cell, behavior)), those with no piece of their kind in the zone on their cell, one a cell."""
+    out = {}
+    for a in asked:
+        cell = tuple(a['cell'])
+        if a['behavior'] == 0x80:      # a counter the layers say: Let's Go's own, nothing to make
+            continue
+        theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
+        if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
+            out.setdefault(cell, a['behavior'])
+    # FireRed's hung thing two cells wide is one thing
+    return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
+
+
+def source(behavior, cell, zone, furnished):
+    """FROM's word for what stands on `cell`. FireRed's computer is a screen on a wall only where the cell is one: with floor behind its shut
+    cells it stands on a desk in the room, so it is the computer and its desk, or nothing more where the room's own furniture (`furnished`,
+    its cells) stands there."""
+    if behavior != acts.COMPUTER:
+        return FROM.get(behavior)
+    (x, z), rows = cell, zone.get('cells', [])
+    while z and rows[z - 1][x] == '#':
+        z -= 1
+    if z and rows[z - 1][x] == '.':
+        return None if tuple(cell) in furnished else FROM[0x83]
+    return FROM[behavior]
+
+
+def lift(behavior, cell, zone, low):
+    """How far a made piece is moved from the height it has in its own room (its foot `low` above that floor): a small thing with nothing
+    that holds it under its cell stands on the floor."""
+    return -low if behavior in acts.SMALL and tuple(cell) not in acts.holders(zone.get('furniture', ())) else 0
+
+
+def open_side(cells, x, z):
+    """((dx, dz), turn) of the first open cell beside (x, z); to the south where none is."""
+    for (dx, dz), turn in SIDES:
+        if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] == '.':
+            return (dx, dz), turn
+    return SIDES[0]
+
+
+def face(behavior, cell, zone):
+    """((dx, dz), turn) of a made piece: what hangs over furniture that stands against the wall hangs on the wall behind it, facing south; anything else
+    faces its open side."""
+    x, z = cell
+    rows = zone.get('cells', [])
+    under = any([x, z] in f['cells'] for f in zone.get('furniture', ()))
+    if behavior in acts.HUNG and under and (z == 0 or rows[z - 1][x] != '.'):
+        return (0, -1), 0
+    return open_side(rows, x, z)
+
+
+def face(behavior, cell, zone):
+    """((dx, dz), turn, z) of a made piece on `cell`: what would hang over furniture hangs on the wall behind it instead, facing south (below the wall's
+    own row); anything else stands on its cell, facing its open side."""
+    x, z = cell
+    rows = zone.get('cells', [])
+    if behavior in acts.HUNG and any([x, z] in f['cells'] for f in zone.get('furniture', ())):
+        top = z
+        while top and rows[top - 1][x] == '#':
+            top -= 1
+        if top < z and (not top or rows[top - 1][x] != '.'):      # a block with floor behind it is no wall to move back to
+            return (0, -1), 0, top + 1
+    return (*open_side(rows, x, z), z)
+
+
+def part_of(model, word):
+    """The model's groups whose part is named so (the hashes left out); `word` a list: those whose own bone's name begins with one of it (a part
+    Let's Go gives no name but a hash)."""
+    if isinstance(word, str):
+        return dict(model, groups=[g for g in model['groups'] if word in furniture.name_of(model['bones'], g['bone'])])
+    return dict(model, groups=[g for g in model['groups'] if model['bones'][g['bone']]['name'].startswith(tuple(word))])

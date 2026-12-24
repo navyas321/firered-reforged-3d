@@ -1,0 +1,70 @@
+//! Draws the made world's environment effects (`world_effects`): those of the zones that are drawn and near the player, with the
+//! moves' particle drawing, on entities of their own.
+
+use super::made_material::{Bend, TwoColour};
+use super::made_play::{self, InWorld, MadeBend, MadeSprite, MadeTwo};
+use super::zone_scene::ZoneScenes;
+use super::{SceneCamera, Simulation};
+use bevy::prelude::*;
+use firered_native_prototype::{made_move, world_effects, Cell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// Cells from the player within which an effect is played: what the field's camera sees and a margin (a reading).
+const REACH: f32 = 24.;
+
+#[derive(Default)]
+pub(super) struct State {
+    folder: Option<PathBuf>,
+    effects: HashMap<String, made_move::Made>,
+    place: String,
+    placed: Vec<world_effects::Placed>,
+    secs: f32,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn draw(
+    mut c: Commands,
+    s: Res<Simulation>,
+    zones: Option<Res<ZoneScenes>>,
+    screen: Res<super::battle_screen::Screen>,
+    time: Res<Time>,
+    mut kit: ResMut<super::move_kit::Kit>,
+    server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
+    mut made: Local<made_play::Made>,
+    mut state: Local<State>,
+    camera: Single<&Transform, (With<SceneCamera>, Without<InWorld>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, With<InWorld>)>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, With<InWorld>)>,
+    mut live_bend: Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, With<InWorld>)>,
+) {
+    let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
+    if state.folder.as_ref() != Some(folder) {
+        *state = State { folder: Some(folder.clone()), effects: std::fs::read_to_string(folder.join("effects.json")).map(|t| world_effects::parse(&t)).unwrap_or_default(), ..default() };
+    }
+    if state.effects.is_empty() {
+        return;
+    }
+    let map = s.world.map(&s.game.map);
+    // (a place whose two grids stand apart draws the one stood on: its own key)
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map_or_else(String::new, |(zone, _)| zone);
+    let place = format!("{} {part}", map.id);
+    if state.place != place {
+        state.place = place;
+        state.placed = if map.heights.is_empty() {
+            Vec::new()
+        } else {
+            super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).into_iter().flat_map(|(zone, offset): (String, Cell)| world_effects::placed(folder, &zone, offset)).collect()
+        };
+    }
+    state.secs += time.delta_secs();
+    let state = &*state;
+    let near = |p: &&world_effects::Placed| !screen.active && (p.at[0] - s.displayed.x).hypot(p.at[2] - s.displayed.z) <= REACH;
+    let sprites = state.placed.iter().filter(near).filter_map(|p| Some((p, state.effects.get(&p.name)?))).flat_map(|(p, effect)| {
+        world_effects::sprites(effect, state.secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
+    });
+    made_play::lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, &format!("{name}/effects"), sprites, camera.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), InWorld);
+}

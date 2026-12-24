@@ -92,10 +92,16 @@ struct Save {
     actors: std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     #[serde(default)]
     actor_initialized: bool,
+    /// The people of the map saved in, where they stood and faced. Empty in older saves and then not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    standing: Vec<firered_native_prototype::actors::Standing>,
     /// The manual save the game was last saved to (1 to 3), so a game loaded from the AUTOSAVE saves back to
     /// its own (the launcher design, H-9). Missing in saves made before 0.7.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     manual: Option<u8>,
+    /// This load moved the player to where he last healed (`rehome`); never in the file.
+    #[serde(skip)]
+    rehomed: bool,
 }
 
 #[derive(Resource)]
@@ -105,10 +111,20 @@ pub(super) struct Session {
     pub(super) actors:
         std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     pub(super) actor_initialized: bool,
+    /// The people of the map as they stand (the map's id, them): what a save writes.
+    pub(super) standing: (String, Vec<firered_native_prototype::actors::Standing>),
+    /// A loaded save's people, until the field has made that map's and laid them over.
+    pub(super) loaded_standing: Option<(String, Vec<firered_native_prototype::actors::Standing>)>,
     path: PathBuf,
     pub(super) active: bool,
     /// The game was an old save turned into a story save at load (`to_story`): the card is up once, in the field.
     pub(super) converted: bool,
+    /// The loaded save came from before the made world: one line says where the player is and why (`rehome`).
+    rehomed: bool,
+    /// The game plays the made world with FireRed's layer: its saves are of `NEW_WORLD_FORMAT`.
+    new_world: bool,
+    /// The autosave beside the save is of the new world and this game is on the old maps: nothing is autosaved over it.
+    autosave_kept: bool,
     /// The save file could not be read at start: its previous file is not replaced by it at the next save.
     unreadable: bool,
     /// Which file the unreadable one is (SAVE's menu moves between saves, V3-7).
@@ -397,11 +413,61 @@ fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String
     Ok(true)
 }
 
+/// The format a game on the made world with FireRed's layer writes; a game on world.json goes on writing `SAVE_FORMAT`.
+pub(super) const NEW_WORLD_FORMAT: u32 = 4;
+pub(super) const REHOMED_LINE: &str = "The world is new. You are at the place where you last healed.";
+
+/// What a game on the old maps says of a save of the new world (the made world is gone or switched off).
+pub(super) const NEEDS_NEW_MAPS: &str = "This save needs the new maps. Run Setup again. The save is not changed.";
+
+const AUTOSAVE_KEPT: &str = "The AUTOSAVE needs the new maps: it is kept, and nothing is autosaved.";
+
+/// The save in `bytes` is of the new world and `world` is the old maps: it is never loaded there, nor written over by itself.
+pub(super) fn needs_new_maps(bytes: &[u8], world: &World) -> bool {
+    let format = serde_json::from_slice::<serde_json::Value>(bytes).ok().and_then(|v| v.get("save_format")?.as_u64());
+    world.laid.is_none() && format == Some(u64::from(NEW_WORLD_FORMAT))
+}
+
+/// The format a game played on `world` writes and reads up to.
+fn format_of(new_world: bool) -> u32 {
+    if new_world { NEW_WORLD_FORMAT } else { SAVE_FORMAT }
+}
+
+/// 2.0.0 (the owner: "for any save pre 2.0.0 when loading 2.0.0 just teleport them to last heal (new location)"). Runs once, on a save of
+/// an older format loaded on the made world, before the saved people and the saved place are checked. `actor_initialized` is not touched:
+/// false would run FireRed's reset of every map's flags again.
+fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
+    // A save that never healed, or names a place past the list, wakes at home.
+    let n = match saved.state.respawn {
+        n if n >= 1 && usize::from(n) <= world.respawns.len() => n,
+        _ => 1,
+    };
+    let (map, cell) = world.respawn(n)?;
+    // The way one stands at a nurse's counter, and at home.
+    let facing = firered_native_prototype::NORTH;
+    saved.state.respawn = n;
+    saved.state.map = map.clone();
+    saved.state.position = [cell.0, cell.1];
+    saved.state.escape_warp = None;
+    saved.state.dynamic_warp = None;
+    saved.state.events.flag_clear(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+    (saved.state.safari_balls, saved.state.safari_steps) = (0, 0);
+    saved.actors.clear();
+    saved.standing.clear();
+    saved.exploration_fixture = Position { map, cell, facing, running_shoes: saved.exploration_fixture.running_shoes, mount: None };
+    saved.rehomed = true;
+    Ok(())
+}
+
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     finish_writing(path)?;
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if needs_new_maps(&bytes, world) {
+        return Err(NEEDS_NEW_MAPS.into());
+    }
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if saved.save_format > SAVE_FORMAT {
+    let new_world = world.laid.is_some();
+    if saved.save_format > format_of(new_world) {
         return Err(format!("it was made by a newer version (format {})", saved.save_format));
     }
     // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
@@ -409,7 +475,8 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     if saved.save_format < 3 {
         saved.state.day_time = firered_native_prototype::daynight::NEW_GAME_AT;
     }
-    saved.save_format = SAVE_FORMAT;
+    let from_the_old_world = new_world && saved.save_format < NEW_WORLD_FORMAT;
+    saved.save_format = format_of(new_world);
     saved.state.restore_duel_team();
     saved.state.validate(data)?;
     // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
@@ -418,7 +485,16 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     // A save from before the FAME CHECKER: what its story flags say it holds (fame_checker.rs, once).
     firered_native_prototype::fame_checker::catch_up_save(data, &mut saved.state);
-    let actor_data = firered_native_prototype::actors::Data::source();
+    // An update makes the made world again: a place it no longer has, or no longer lets one stand on, is left the same way.
+    let lost = new_world && !world.maps.iter().any(|m| m.id == saved.exploration_fixture.map && m.terrain_walkable(saved.exploration_fixture.cell));
+    if from_the_old_world || lost {
+        rehome(&mut saved, world)?;
+    }
+    let mut actor_data = firered_native_prototype::actors::Data::source();
+    // A place of the game's own has an actor map only on the laid world.
+    if let Some(laid) = &world.laid {
+        laid.lay_actors(&mut actor_data);
+    }
     // A save from before 0.7.4: the starter choice it never recorded is worked out, and its lab put right (BL-3113).
     // It can never refuse the save: on any failure the save loads as it was read, with one line in the log.
     if let Some(line) = settle_starter(data, &actor_data, &mut saved.state) {
@@ -598,7 +674,14 @@ impl Session {
             recap: Default::default(),
             box_naming: None,
             converted: false,
+            rehomed: false,
+            standing: Default::default(),
+            loaded_standing: None,
+            new_world: world.laid.is_some(),
+            autosave_kept: false,
         };
+        // An autosave of the new world is left as it is by a game on the old maps.
+        session.autosave_kept = std::fs::read(session.recovery_path()).is_ok_and(|bytes| needs_new_maps(&bytes, world));
         // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
         session.autosave = session.state.rules().autosave();
         if !enabled {
@@ -607,6 +690,11 @@ impl Session {
         let save = if session.path.exists() {
             match read_save(&session.path, &session.data, world) {
                 Ok(saved) => Some(saved),
+                // Not a damaged save: the one previous file is older and is not loaded in its place, and a SAVE over it keeps it as that file.
+                Err(e) if e == NEEDS_NEW_MAPS => {
+                    session.error = e;
+                    None
+                }
                 Err(e) => {
                     session.unreadable = true;
                     session.unreadable_at = Some(session.path.clone());
@@ -628,7 +716,12 @@ impl Session {
         };
         if let Some(saved) = save {
             match session.apply(saved, game, world) {
-                Ok(()) => session.loaded_from = Some(session.path.clone()),
+                Ok(()) => {
+                    session.loaded_from = Some(session.path.clone());
+                    if session.autosave_kept && session.autosave && session.notice.is_none() {
+                        session.notice = Some((AUTOSAVE_KEPT.into(), 480.));
+                    }
+                }
                 Err(e) => session.error = format!("Your save could not be turned into a story game ({e}). It was not changed."),
             }
         }
@@ -709,6 +802,7 @@ impl Session {
     /// save (`to_story`); where that fails nothing is loaded and the save file is untouched.
     fn apply(&mut self, mut saved: Save, game: &mut Game, world: &World) -> Result<(), String> {
         self.converted = to_story(&mut saved, &self.data, world)?;
+        self.rehomed = saved.rehomed;
         // The avatar's state is in the save (0.13.0): he is on the Pokemon he rode while it is still in its slot and has not fainted\n        // (RD-8) and the map allows riding; else on foot. Whatever the running game was riding goes.\n        game.mount = None;
         // A running sky is over: a load puts him on the ground where the save was made (flight.rs FL-13).
         game.sky = None;
@@ -751,6 +845,8 @@ impl Session {
             }
         }
         self.autosave = self.state.rules().autosave();
+        self.standing = Default::default();
+        self.loaded_standing = (!saved.standing.is_empty()).then(|| (game.map.clone(), saved.standing));
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
         Ok(())
@@ -759,7 +855,7 @@ impl Session {
     /// each time an old file is loaded; once the game has been saved the file is an ordinary story save.
     pub(super) fn converted_card(&self) -> Option<Vec<String>> {
         if !self.converted {
-            return None;
+            return self.rehomed.then(|| vec![REHOMED_LINE.into()]);
         }
         let last = if self.state.party.is_empty() { CONVERTED_START } else { CONVERTED_GO_ON };
         Some(vec![CONVERTED_LINE.into(), last.into()])
@@ -782,6 +878,11 @@ impl Session {
     fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
         encode(&self.save_record(game)?)
     }
+    /// The people a save made in `map` keeps: the loaded save's while the field has not made them yet, else as they stand.
+    fn standing_in(&self, map: &str) -> Vec<firered_native_prototype::actors::Standing> {
+        let (of, people) = self.loaded_standing.as_ref().unwrap_or(&self.standing);
+        if of == map { people.clone() } else { Vec::new() }
+    }
     /// What `save_bytes` writes down, not yet written down.
     fn save_record(&mut self, game: &Game) -> Result<Save, String> {
         // QuestLog_CutRecording: the scene under way is kept as it stands, with the save (quest_log.c SaveQuestLogData).
@@ -795,13 +896,15 @@ impl Session {
         self.state.dynamic_warp = game.dynamic_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
         self.state.validate(&self.data)?;
         let saved = Save {
-            save_format: SAVE_FORMAT,
+            save_format: format_of(self.new_world),
             saved_at: now_secs(),
             state: self.state.clone(),
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
+            standing: self.standing_in(&game.map),
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
+            rehomed: false,
         };
         Ok(saved)
     }
@@ -896,13 +999,15 @@ impl Session {
         state.escape_warp = game.escape_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
         state.dynamic_warp = game.dynamic_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
         Save {
-            save_format: SAVE_FORMAT,
+            save_format: format_of(self.new_world),
             saved_at,
             state,
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
+            standing: self.standing_in(&game.map),
             manual: None,
+            rehomed: false,
         }
     }
     /// A mark of everything a save holds, but the time it was written and the play time counting up: two marks are equal
@@ -911,6 +1016,8 @@ impl Session {
     fn content_mark(&self, game: &Game) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let mut save = self.save_of(game, 0);
+        // People walk and turn by themselves: that is no change the player made.
+        save.standing.clear();
         save.state.play_seconds = 0;
         // The game's clock counts up like the play time: it is not a change the player made.
         save.state.day_time = 0;
@@ -977,7 +1084,7 @@ impl Session {
     /// The same, its file work on a thread of its own (BUG-24511ded: a map change makes one due, and the write held that frame). The record is taken here, from the
     /// game as it is now; it is turned into bytes and written on that thread.
     pub fn save_recovery_behind(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || !self.autosave {
+        if !self.active || !self.autosave || self.autosave_kept {
             return Ok(());
         }
         let (path, record) = (self.recovery_path(), self.save_record(game)?);
@@ -995,7 +1102,7 @@ impl Session {
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || !self.autosave {
+        if !self.active || !self.autosave || self.autosave_kept {
             return Ok(());
         }
         self.store(&self.recovery_path(), game)
@@ -1615,6 +1722,66 @@ pub(crate) mod tests {
 
     // ---- FREE PLAY removal, step 4: the conversion (D-1178, D-1183) ----
 
+    fn standing_person() -> firered_native_prototype::actors::Standing {
+        firered_native_prototype::actors::Standing { local_id: 1, at: Cell(7, 15), facing: Cell(1, 0), home: Cell(6, 15) }
+    }
+
+    /// A game of pallet saved with one person standing out of his place: the file's text and the folder.
+    fn saved_with_a_person(people: Vec<firered_native_prototype::actors::Standing>) -> (serde_json::Value, std::path::PathBuf, firered_native_prototype::TestPath) {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-standing-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        session.standing = ("pallet".into(), people);
+        session.save_now(&game).unwrap();
+        (serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap(), save, dir)
+    }
+
+    fn loaded(save: std::path::PathBuf) -> Session {
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(save, true, &mut game, &world);
+        assert_eq!(session.error, "");
+        session
+    }
+
+    #[test]
+    fn a_save_keeps_where_each_person_stands_and_faces() {
+        let (_, save, _dir) = saved_with_a_person(vec![standing_person()]);
+        assert_eq!(loaded(save).loaded_standing, Some(("pallet".into(), vec![standing_person()])));
+    }
+
+    /// A save of 1.4.1 has no such field: nobody is laid anywhere, and a save with nobody to keep writes no field.
+    #[test]
+    fn a_save_with_no_standing_loads_as_before() {
+        let (written, save, _dir) = saved_with_a_person(Vec::new());
+        assert!(written.get("standing").is_none(), "nothing kept is not written");
+        assert_eq!(loaded(save).loaded_standing, None);
+    }
+
+    /// A build without the field reads a save that has it: it ignores a field it does not know (the save's format number is the same),
+    /// and the save with the field stripped is the older one.
+    #[test]
+    fn an_older_build_reads_a_save_with_standing() {
+        let (mut written, _, _dir) = saved_with_a_person(vec![standing_person()]);
+        assert_eq!(written["save_format"], SAVE_FORMAT, "not raised: an older build refuses a newer format");
+        written["a_field_of_a_later_build"] = written["standing"].clone();
+        serde_json::from_value::<Save>(written.clone()).expect("an unknown field is ignored");
+        written.as_object_mut().unwrap().remove("standing");
+        assert!(serde_json::from_value::<Save>(written).unwrap().standing.is_empty());
+    }
+
+    #[test]
+    fn a_re_homed_save_keeps_no_one_s_old_place() {
+        let (mut written, _, _dir) = saved_with_a_person(Vec::new());
+        written["standing"] = serde_json::to_value(vec![standing_person()]).unwrap();
+        let mut saved: Save = serde_json::from_value(written).unwrap();
+        rehome(&mut saved, &world()).unwrap();
+        assert!(saved.standing.is_empty());
+    }
+
     fn fixture(name: &str) -> Save {
         read_save(&std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name), &Data::source(), &world()).unwrap()
     }
@@ -2026,6 +2193,173 @@ pub(crate) mod tests {
         let loaded = Session::open(save, true, &mut again, &world);
         assert_eq!(loaded.state.quest_log.count(), 1);
         assert_eq!(loaded.state.quest_log.maps(), ["pallet".to_string()]);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The game's world as one with FireRed's layer on made zones: its places and heal places are those of world.json.
+    fn new_world() -> World {
+        let mut world = world();
+        world.laid = Some(Default::default());
+        world
+    }
+
+    /// A save made in a place of the game's own (the Safari's meadow) loads there, with the people's list it may hold of that place.
+    #[test]
+    fn a_save_made_in_the_meadow_loads_there() {
+        let mut world = new_world();
+        let mut meadow = world.map("pallet").clone();
+        meadow.id = "safari_meadow".into();
+        world.maps.push(meadow);
+        let layer = serde_json::from_str(r#"{"zone": "mm", "firered": "safari_meadow"}"#).unwrap();
+        world.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-meadow-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = Game::new(&world, "safari_meadow");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        session.actor_initialized = true;
+        session.actors.insert("safari_meadow".into(), Vec::new());
+        game.position = Cell(10, 12);
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut again, &world);
+        assert_eq!(loaded.error, "");
+        assert_eq!((again.map.as_str(), again.position), ("safari_meadow", Cell(10, 12)));
+    }
+
+    #[test]
+    fn a_save_from_before_the_new_world_wakes_at_the_last_heal() {
+        let (old, new) = (world(), new_world());
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-rehome-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = Game::new(&old, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &old);
+        session.state.respawn = 2;
+        // A played save has had its first field frame, which is what sets this; a session just made has not.
+        session.actor_initialized = true;
+        session.state.events.flag_set(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+        (session.state.safari_balls, session.state.safari_steps) = (12, 34);
+        session.actors.insert("pallet".into(), vec![firered_native_prototype::actors::Template { local_id: 1, at: Cell(6, 15), movement: 7 }]);
+        game.position = Cell(10, 12);
+        game.escape_warp = Some(("pallet".into(), Cell(1, 1)));
+        game.dynamic_warp = Some(("pallet".into(), Cell(1, 1)));
+        session.save_now(&game).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+        assert_eq!(written["save_format"], SAVE_FORMAT, "a game on world.json writes what it wrote before");
+        let money = session.state.money;
+
+        let (map, cell) = new.respawn(2).unwrap();
+        let mut again = Game::new(&new, "pallet");
+        let mut loaded = Session::open(save.clone(), true, &mut again, &new);
+        assert_eq!(loaded.error, "");
+        assert_eq!((again.map.clone(), again.position, again.facing), (map.clone(), cell, firered_native_prototype::NORTH));
+        assert_eq!((again.escape_warp.clone(), again.dynamic_warp.clone()), (None, None));
+        assert!(loaded.actors.is_empty(), "every place's moved people are cleared");
+        assert!(!loaded.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG));
+        assert_eq!((loaded.state.safari_balls, loaded.state.safari_steps, loaded.state.money), (0, 0, money));
+        assert!(loaded.actor_initialized);
+        assert_eq!(loaded.converted_card(), Some(vec![REHOMED_LINE.to_string()]));
+
+        // Saved once, it is a save of the new world: it stands where it is, and world.json's game refuses it.
+        again.position = cell.offset(firered_native_prototype::SOUTH);
+        loaded.save_now(&again).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+        assert_eq!(written["save_format"], NEW_WORLD_FORMAT);
+        let mut third = Game::new(&new, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut third, &new);
+        assert_eq!((third.map.clone(), third.position, loaded.converted_card()), (map, again.position, None));
+        // A game on the old maps says what the save needs, not that a newer version made it (it did not).
+        assert_eq!(read_save(&save, &Data::source(), &old).err().unwrap(), NEEDS_NEW_MAPS);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// A save of the new world met by a game on the old maps (the made world is gone or switched off): the save says what it needs, is
+    /// never loaded, nothing older is loaded in its place, and no autosave is written over it. A game on the new world loads it.
+    #[test]
+    fn a_new_world_save_on_the_old_maps_says_it_needs_the_new_maps_and_is_kept() {
+        use super::super::files::{Card, Slot, card};
+        const NEEDS: &str = "This save needs the new maps. Run Setup again. The save is not changed.";
+        let (old, new) = (world(), new_world());
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-needs-maps-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (base, save) = (dir.to_path_buf(), dir.join("native-state.json"));
+        // From before the new world, then played on it: the file kept beside it is the older one.
+        let mut game = Game::new(&old, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &old);
+        session.actor_initialized = true;
+        session.save_now(&game).unwrap();
+        let mut game = Game::new(&new, "pallet");
+        let mut session = Session::open(save.clone(), true, &mut game, &new);
+        session.save_now(&game).unwrap();
+        session.active = true;
+        session.autosave = true;
+        session.save_recovery(&game).unwrap();
+        assert!(matches!(card(&base, Slot::Manual(1), &new), Card::Game(_)), "{:?}", card(&base, Slot::Manual(1), &new));
+        assert!(matches!(card(&base, Slot::Autosave, &new), Card::Game(_)));
+        let auto = recovery_path(&save);
+        let kept = (std::fs::read(&save).unwrap(), std::fs::read(&auto).unwrap());
+        let line = super::super::launcher::card_line(&card(&base, Slot::Manual(1), &old)).unwrap_or_default();
+        assert!(line.contains("new maps"), "{line}");
+        let mut back = Game::new(&old, "pallet");
+        let mut opened = Session::open(save.clone(), true, &mut back, &old);
+        assert_eq!(opened.error, NEEDS);
+        assert!(opened.loaded_from.is_none() && opened.notice.is_none());
+        opened.active = true;
+        opened.autosave = true;
+        opened.save_recovery(&back).unwrap();
+        opened.save_recovery_behind(&back).unwrap();
+        finish_writing(&auto).unwrap();
+        assert!((std::fs::read(&save).unwrap(), std::fs::read(&auto).unwrap()) == kept, "both saves as they were");
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    #[test]
+    fn with_no_heal_place_a_save_from_before_the_new_world_wakes_at_home() {
+        let new = new_world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-rehome-home-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (map, cell) = new.respawn(1).unwrap();
+        for respawn in [0, 99] {
+            let old = world();
+            let save = dir.join(format!("native-state-{respawn}.json"));
+            let mut game = Game::new(&old, "pallet");
+            let mut session = Session::new_game(save.clone(), &mut game, &old);
+            game.position = Cell(10, 12);
+            session.save_now(&game).unwrap();
+            let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+            written["state"]["respawn"] = respawn.into();
+            std::fs::write(&save, serde_json::to_vec(&written).unwrap()).unwrap();
+            let read = read_save(&save, &Data::source(), &new).unwrap();
+            let at = &read.exploration_fixture;
+            assert_eq!((at.map.clone(), at.cell, at.facing), (map.clone(), cell, firered_native_prototype::NORTH), "respawn {respawn}");
+        }
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The made world is made again by an update: a save of it whose place is no longer walked (or no longer there) is not refused,
+    /// its player wakes where he last healed.
+    #[test]
+    fn a_save_whose_place_the_new_world_no_longer_has_wakes_at_the_last_heal() {
+        let new = new_world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-lost-place-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (map, cell) = new.respawn(1).unwrap();
+        for (name, at) in [("gone", ("no_such_place", [3, 3])), ("shut", ("pallet", [0, 0]))] {
+            let save = dir.join(format!("native-state-{name}.json"));
+            let mut game = Game::new(&new, "pallet");
+            let mut session = Session::new_game(save.clone(), &mut game, &new);
+            game.position = Cell(10, 12);
+            session.save_now(&game).unwrap();
+            let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+            written["exploration_fixture"]["map"] = at.0.into();
+            written["exploration_fixture"]["cell"] = serde_json::json!(at.1);
+            std::fs::write(&save, serde_json::to_vec(&written).unwrap()).unwrap();
+            let read = read_save(&save, &Data::source(), &new).unwrap();
+            let got = &read.exploration_fixture;
+            assert_eq!((got.map.clone(), got.cell), (map.clone(), cell), "{name}");
+            assert_eq!(read.state.map, map, "{name}");
+        }
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 

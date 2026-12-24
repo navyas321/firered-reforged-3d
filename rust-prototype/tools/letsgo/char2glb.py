@@ -82,6 +82,8 @@ def write_flame_mask(g, mat, m, texdir, ex, poly, pos, nrm, uv, joints, weights,
     spos, suv, sfaces = flame_shell(m, core, flip_v)
     wraps = core.get('wraps', {}).get('Blend0Tex') or (0, 0)
     uv1 = flame_mask.carry_core_uv(pos, poly['faces'], spos, suv, sfaces, wraps[0] == 0, wraps[1] == 0)
+    # No index list on purpose, not a fault: the core's UV is carried per CORNER (whole numbers are added per triangle at its seam, so a shared vertex would need two values), so each corner is
+    # written as its own vertex, a plain triangle list. The source mesh has its index list; every reader of a made model must take both forms.
     idx = list(poly['faces'])
     attrs = dict(POSITION=g.acc([pos[i] for i in idx], 'VEC3', minmax=True), NORMAL=g.acc([nrm[i] for i in idx], 'VEC3'),
                  TEXCOORD_0=g.acc([uv[i] for i in idx], 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'))
@@ -99,6 +101,43 @@ def is_floor_pool(mat):
     """Mega Gengar's pack holds a ground shadow pool beside its body: a material named Yuka (floor) on the default shader,
     in no other of the 209 Pokemon packs. It is a part of the stage, never drawn with the Pokemon or measured with it."""
     return (mat.get('name') or '') == 'Yuka' and (mat.get('shader') or '').startswith('PokeDefault')
+
+
+def srgb_byte(v):
+    """A linear share (0..1) as an sRGB picture stores it."""
+    v = min(max(v, 0.0), 1.0)
+    return round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+
+
+def shade_table(g, m, mat, texdir):
+    """(shaded side's picture, band picture) of an effect model's part shaded by a table of its own (`ShadowToonTable`), or None.
+    The table is a ramp by how squarely a face meets the light (white: lit, black: shade, where `Shadow_Color` multiplies the part's
+    colour: the reading already used for tree crowns). The player's character shading reads bands the other way round (red lit,
+    green shade, at how far the face is turned from the light), and takes the shaded colour from a picture."""
+    from PIL import Image
+    name = tex_name(m, mat, 'ShadowToonTable')
+    path = name and os.path.join(texdir, name + '.png')
+    if not (mat['shader'] or '').startswith('Fx') or not path or not os.path.exists(path):
+        return None
+    with Image.open(path) as img:
+        ramp = img.convert('L').transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    bands = Image.merge('RGB', [ramp, ramp.point(lambda v: 255 - v), Image.new('L', ramp.size, 0)])
+    colours = mat['colors']
+    shaded = tuple(srgb_byte(a * b) for a, b in zip(colours.get('ConstantColor01', (1, 1, 1)), colours.get('Shadow_Color', (1, 1, 1))))
+    out = []
+    for stem, picture in (('%s-bands' % name, bands), ('shaded-%02x%02x%02x' % shaded, Image.new('RGB', (4, 4), shaded))):
+        made = os.path.join(texdir, stem + '.png')
+        picture.save(made)
+        out.append(g.image(made))
+    return out[1], out[0]
+
+
+def fx_alpha(mat):
+    """The alpha an effect model's material is blended at, where its file says BlendMode 5 (alpha blending, as the world's maker
+    reads it): its `Tex01_Alpha` where it gives one, over the picture's own alpha; None for every other material (drawn as before)."""
+    if not (mat['shader'] or '').startswith('Fx') or mat['values'].get('BlendMode', 0) != 5:
+        return None
+    return mat['values'].get('Tex01_Alpha', 1.0)
 
 
 def char_extras(g, m, mat, texdir, base_tex):
@@ -134,8 +173,14 @@ def char_extras(g, m, mat, texdir, base_tex):
         # The layer baked into the colour picture is baked into its shadow picture too (eye_shade_layered): the shaded side shows the eye whole.
         path = os.path.join(texdir, SHADE_OF[base_tex] + '.png')
         shade = g.wrapped(g.image(path), mat.get('wraps', {}).get('ColSdw0Tex'))
-    return dict(kind=KIND_CHAR, shader=shader, tex=[base, shade, tex('AmbientTex'), tex('LightTblTex'), -1, -1], cloud=-1,
-                discard=0.0, blend5=False, side_uv=0, rim=[0.55, 1.0, 0.35], shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
+    light, rim = tex('LightTblTex'), [0.55, 1.0, 0.35]
+    table = shade_table(g, m, mat, texdir) if base < 0 else None
+    if table:
+        shade, light = table
+        if not mat['switches'].get('FresnelEnable'):
+            rim = [0.0, 0.0, 0.0]        # the Pokemon's edge light is not this part's: it switches none on
+    return dict(kind=KIND_CHAR, shader=shader, tex=[base, shade, tex('AmbientTex'), light, -1, -1], cloud=-1,
+                discard=0.0, blend5=False, side_uv=0, rim=rim, shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
 
@@ -396,6 +441,7 @@ def _wrap(c, mode):
 CURRENT_PACK = None
 # The pack's closed-eye steps by eye material name (eye_steps.py): written into each eye material's extras for the sleeping look.
 CURRENT_EYE_STEPS = {}
+CURRENT_EYE_CLOSED = {}      # the clip's own closed translate by eye material name (Pokemon; eye_steps.shut_step)
 # The pack's masked flames' slide by mask material name (flame_mask.slide_rates), and whether the pictures' V is flipped (the translate's sign follows).
 CURRENT_SLIDE = {}
 CURRENT_FLIP_V = True
@@ -1093,13 +1139,14 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     shiny_out: also write the shiny model there, from this one call (the pack read, its pictures unpacked and the model measured once);
     a failure in it is returned as `shiny_error`, the plain model standing. measured: what the plain model's measuring gave ({shape, scale,
     lift}), for the call that writes the shiny one: taken when the shiny model is of the same shape, else it is measured itself."""
-    global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_SLIDE, CURRENT_FLIP_V
+    global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_EYE_CLOSED, CURRENT_SLIDE, CURRENT_FLIP_V
     given = dict(scale=scale, texdir=texdir, clips=clips, target_height=target_height, flip_v=flip_v, size_rule=size_rule,
                  walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m)
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
-    CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
+    CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack), people=os.path.basename(pack).startswith('tr')) if os.path.basename(pack).startswith(('pm', 'tr')) else {}
+    CURRENT_EYE_CLOSED = eye_steps.closed_steps(files, gfpak.name_hashes(pack), absolute=True) if os.path.basename(pack).startswith('pm') else {}
     CURRENT_SLIDE = flame_mask.slide_rates(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
     CURRENT_FLIP_V = flip_v
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
@@ -1208,8 +1255,12 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
-            step = CURRENT_EYE_STEPS.get(mat['name']) if is_pokemon_model(m) else None
+            step = CURRENT_EYE_STEPS.get(mat['name'])      # a Pokemon's and a person's: the game blinks both
             if step and ex['kind'] == KIND_CHAR:
+                closed = CURRENT_EYE_CLOSED.get(mat['name'])
+                if closed:
+                    laid = (mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0))
+                    step = eye_steps.shut_step(step, closed, laid, (tu, tv))
                 # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
                 # Go's translate runs the other way (the UVs below are written 1 - v when flipped).
                 ex['eye_closed'] = [step[0], -step[1] if flip_v else step[1]]
@@ -1242,6 +1293,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                                  [*fx_factor[:3], 1.0] if fx_factor else None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
+                alpha = fx_alpha(mat)
+                if alpha is not None:
+                    blended = g.j['materials'][mid]
+                    blended['alphaMode'] = 'BLEND'
+                    blended.pop('alphaCutoff', None)
+                    factor = blended['pbrMetallicRoughness'].get('baseColorFactor', [1.0, 1.0, 1.0, 1.0])
+                    blended['pbrMetallicRoughness']['baseColorFactor'] = factor[:3] + [round(float(alpha), 4)]
                 # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).
                 pbr = g.j['materials'][mid]['pbrMetallicRoughness']
                 if 'baseColorTexture' in pbr:

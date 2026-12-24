@@ -120,8 +120,15 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
         ("darkness", crate::darkness::WGSL, "darkness.wgsl", &none[..]),
         ("recap_gray", crate::recap::GRAY_WGSL, "recap_gray.wgsl", &none[..]),
         ("mosaic", crate::mosaic::WGSL, "mosaic.wgsl", &none[..]),
+        ("feedback", crate::feedback::WGSL, "feedback.wgsl", &none[..]),
         ("weather_screen", crate::weather_screen::WGSL, "weather.wgsl", &none[..]),
+        ("made_light", crate::made_light::WGSL, "made_light.wgsl", &forward[..]),
+        ("made_light no uv", crate::made_light::WGSL, "made_light.wgsl", &forward_no_uv[..]),
         ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),
+        ("made_two_colour", crate::made_material::WGSL, "made_two_colour.wgsl", &forward[..]),
+        ("made_glow", crate::made_material::GLOW_WGSL, "made_glow.wgsl", &forward[..]),
+        ("made_glow no uv", crate::made_material::GLOW_WGSL, "made_glow.wgsl", &forward_no_uv[..]),
+        ("made_bend", crate::made_material::BEND_WGSL, "made_bend.wgsl", &forward[..]),
     ] {
         cases.push((format!("{what}.wgsl"), src, path.to_string(), defs(d)));
     }

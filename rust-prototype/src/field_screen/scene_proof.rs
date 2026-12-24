@@ -1,0 +1,599 @@
+//! Every story scene played without the game window: the scene's own start (`--scene`), the field's own path, A on messages, YES to a
+//! question and NO to a nickname, until the field is quiet again or the frame cap. One verdict line a scene. By hand:
+//! A scene that ran is still a fault when a person stepped off the floor or onto somebody, when the people are not seen after it
+//! where the list has them (FR3D_PROOF_SEEN: the scene list's table), or when it changed other flags and story variables than on
+//! FireRed's own maps.
+//! FR3D_PROOF names the scene lists (`;` between them), FR3D_WORLD_ZONES the made world (FireRed's own maps are played beside it,
+//! so a scene that fails on both is told apart; FR3D_PROOF_BOTH=0 turns that off), FR3D_PROOF_ONLY names a file of scene ids.
+//! No way is searched: a scene starts on its cell.
+use super::*;
+use super::tower_tests::{battle_on, end_battle, frame, idle, quiet, rig_unentered};
+use crate::state_maker;
+use firered_native_prototype::{intro::Intro, world_zone, Cell, Game, Input, World};
+
+/// Frames a scene may take (the field's own frames, never seconds).
+const CAP: u32 = 30_000;
+
+/// What a scene's script left behind: FireRed's flags it changed, and its story variables (the ones from 0x4050 up: the ones below
+/// count steps and hold what a script passes to itself, and differ with the way walked).
+#[derive(Debug, PartialEq, Default, Clone)]
+struct Changes {
+    flags: std::collections::BTreeMap<u16, bool>,
+    vars: std::collections::BTreeMap<u16, u16>,
+    /// The Pokemon of each battle that began, with its level.
+    battles: Vec<String>,
+}
+
+/// Where the list says one of a scene's people (None is the player) is seen after it: any of the cells, or beside the player.
+#[derive(Debug, PartialEq)]
+struct Fact {
+    who: Option<u16>,
+    cells: Vec<Cell>,
+    beside: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum End {
+    /// The script started, ended, and the field is quiet; what it changed.
+    Ran(Changes),
+    /// A precondition failed before the first key.
+    NotJudged(String),
+    Failed(String),
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Verdict {
+    Played,
+    GameFault,
+    Both,
+    NotJudged,
+}
+
+/// `firered` is the same scene on FireRed's own maps, where it was played.
+fn verdict(made: &End, firered: Option<&End>) -> Verdict {
+    match (made, firered) {
+        (End::Ran(m), Some(End::Ran(f))) if differs(m, f).is_some() => Verdict::GameFault,
+        (End::Ran(_), _) => Verdict::Played,
+        (End::NotJudged(_), _) => Verdict::NotJudged,
+        (End::Failed(_), Some(End::Ran(_)) | None) => Verdict::GameFault,
+        (End::Failed(_), Some(_)) => Verdict::Both,
+    }
+}
+
+fn changes(before: (&[u8], &[u16]), after: (&[u8], &[u16])) -> Changes {
+    let bit = |f: &[u8], n: usize| f[n / 8] & (1 << (n % 8)) != 0;
+    // (the first 0x20 flags are a map's own and are cleared when it loads)
+    let flags = (0x20..before.0.len().min(after.0.len()) * 8).filter(|&n| bit(before.0, n) != bit(after.0, n)).map(|n| (n as u16, bit(after.0, n))).collect();
+    let vars = before.1.iter().zip(after.1).enumerate().filter(|(n, (a, b))| *n >= 0x50 && a != b).map(|(n, (_, b))| (0x4000 + n as u16, *b)).collect();
+    Changes { flags, vars, ..Default::default() }
+}
+fn differs(made: &Changes, firered: &Changes) -> Option<String> {
+    let flag = made.flags.keys().chain(firered.flags.keys()).find(|k| made.flags.get(k) != firered.flags.get(k));
+    if let Some(k) = flag {
+        return Some(format!("flag 0x{k:03x} made {:?} firered {:?}", made.flags.get(k), firered.flags.get(k)));
+    }
+    let var = made.vars.keys().chain(firered.vars.keys()).find(|k| made.vars.get(k) != firered.vars.get(k));
+    if let Some(k) = var {
+        return Some(format!("var 0x{k:04x} made {:?} firered {:?}", made.vars.get(k), firered.vars.get(k)));
+    }
+    (made.battles != firered.battles).then(|| format!("battles made {:?} firered {:?}", made.battles, firered.battles))
+}
+/// The `seen after` column of the scene list, by scene id.
+fn seen_after(table: &str) -> std::collections::HashMap<String, Vec<Fact>> {
+    let cells = |text: &str| -> Vec<Cell> {
+        text.split('[').skip(1).filter_map(|t| {
+            let (x, y) = t.split_once(']')?.0.split_once(',')?;
+            Some(Cell(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        }).collect()
+    };
+    let mut out = std::collections::HashMap::new();
+    for row in table.lines().filter(|l| l.starts_with('|')) {
+        let columns: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+        let [id, _, _, _, seen] = columns[..] else { continue };
+        let mut facts: Vec<Fact> = Vec::new();
+        for part in seen.split(';').map(str::trim) {
+            let Some((name, place)) = part.split_once(" to ") else { continue };
+            let who = match name.strip_prefix("person ") {
+                Some(n) => match n.parse() { Ok(n) => Some(n), Err(_) => continue },
+                None if name == "player" => None,
+                None => continue,
+            };
+            let (found, beside) = (cells(place), place.starts_with("beside the player"));
+            if found.is_empty() && !beside {
+                continue;
+            }
+            // Somebody moved more than once, or by one branch or another: any of those cells.
+            match facts.iter_mut().find(|f| f.who == who) {
+                Some(f) => {
+                    f.cells.extend(found);
+                    f.beside |= beside;
+                }
+                None => facts.push(Fact { who, cells: found, beside }),
+            }
+        }
+        if !facts.is_empty() {
+            out.insert(id.to_owned(), facts);
+        }
+    }
+    out
+}
+/// The first of `facts` that does not hold where the people and the player stand. A person who has left is not asked about.
+fn unseen(facts: &[Fact], people: &[(u16, Cell)], player: Cell) -> Option<String> {
+    facts.iter().find_map(|f| {
+        let (name, at) = match f.who {
+            Some(n) => (format!("person {n}"), people.iter().find(|p| p.0 == n)?.1),
+            None => ("the player".to_owned(), player),
+        };
+        let beside = f.beside && f.who.is_some() && (at.0 - player.0).abs() + (at.1 - player.1).abs() == 1;
+        (!f.cells.contains(&at) && !beside).then(|| format!("{name} is at {},{}, not where the list has them", at.0, at.1))
+    })
+}
+/// A person's step onto a cell that is not floor, or onto somebody.
+fn bad_step(who: u16, to: Cell, floor: bool, others: &[Cell]) -> Option<String> {
+    let why = if !floor { "not floor" } else if others.contains(&to) { "somebody" } else { return None };
+    Some(format!("person {who} stepped onto {why} at {},{}", to.0, to.1))
+}
+
+/// A line of the QA bot's script (story_bot.rs) that the rig feeds as keys.
+#[derive(Debug, PartialEq)]
+enum Line {
+    Walk(Cell, u32),
+    Face(Cell),
+    A,
+    Talk,
+    Wait(u32),
+}
+
+
+struct Ground {
+    world: World,
+    intro: Intro,
+}
+
+fn ground(zones: Option<std::path::PathBuf>) -> Ground {
+    let data = firered_native_prototype::game_data("world.json");
+    let world = match zones {
+        Some(folder) => world_zone::places(Some(&folder), &data, &|_, n| n.always_there()).unwrap(),
+        None => World::load(&data).unwrap(),
+    };
+    Ground { world, intro: Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap() }
+}
+
+fn run_frame(app: &mut App, press: bool) {
+    frame(app, press);
+    // (there is no sound device here: the sound player's clock is advanced by hand)
+    app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
+}
+
+fn waits_for_a_message(app: &App) -> bool {
+    matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton))
+}
+
+fn said(app: &App) -> Option<&str> {
+    app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at)).map(String::as_str)
+}
+
+/// The rig's own app with the start `spec`'s world, game and state in it, or why the scene is not judged.
+fn stand(spec: &str, on: &Ground) -> Result<(App, firered_native_prototype::TestPath), End> {
+    let mut game = Game::new_game(&on.world, &on.intro);
+    let session = match state_maker::scene(spec, &mut game, &on.world, &on.intro) {
+        Ok(session) => session,
+        Err(e) => return Err(End::NotJudged(format!("the state does not load: {e}"))),
+    };
+    let Some(map) = on.world.maps.iter().find(|m| m.id == game.map) else { return Err(End::NotJudged(format!("no map {}", game.map))) };
+    if game.surf.is_none() && !map.terrain_walkable(game.position) {
+        return Err(End::NotJudged(format!("start cell not walked: {} {},{}", game.map, game.position.0, game.position.1)));
+    }
+    // The rig's own app with the scene's world, game and state in it.
+    let (mut app, dir) = rig_unentered("pallet", on.world.map("pallet").spawn, false, &[]);
+    app.insert_resource(session);
+    app.insert_resource(Field::new(0).on(&on.world));
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.free = firered_native_prototype::free::Controller::new(&game);
+        sim.world = on.world.clone();
+        sim.game = game;
+    }
+    Ok((app, dir))
+}
+
+fn events(app: &App) -> (Vec<u8>, Vec<u16>) {
+    let e = &app.world().resource::<Session>().state.events;
+    (e.flags.clone(), e.vars.clone())
+}
+
+/// The start of `spec` played to its end on `on`. `about` is the recipe's own line.
+fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
+    let (mut app, _dir) = match stand(spec, on) {
+        Ok(stood) => stood,
+        Err(end) => return end,
+    };
+    let talk = about.contains(" (press A)");
+    let line = !talk && state_maker::walks_into_line(spec);
+    let (facing, at) = {
+        let game = &app.world().resource::<Simulation>().game;
+        (game.facing, game.map.clone())
+    };
+    let before = events(&app);
+    let mut stood: std::collections::HashMap<u16, Cell> = Default::default();
+    let mut on_map = String::new();
+    let mut stepped = None;
+    let mut battles = Vec::new();
+    let mut started = false;
+    // The map's entry: it may start the scene itself, and a scene that stops at a message goes on at A, as in play.
+    for n in 0..6000u32 {
+        let press = waits_for_a_message(&app) && n % 4 == 0;
+        run_frame(&mut app, press);
+        started |= said(&app).is_some();
+        if n > 4 && quiet(&app) {
+            break;
+        }
+    }
+    if quiet(&app) && (talk || line) {
+        let world = app.world().resource::<Simulation>().world.clone();
+        for _ in 0..64 {
+            let input = if talk { Input { direction: None, run: false, interact: true } } else { Input { direction: Some(facing), run: false, interact: false } };
+            app.world_mut().resource_mut::<Simulation>().game.tick(&world, input);
+            run_frame(&mut app, false);
+            if !idle(&app) || app.world().resource::<Simulation>().game.map != at {
+                break;
+            }
+        }
+    }
+    for n in 0..CAP {
+        started |= !idle(&app) || battle_on(&app);
+        {
+            let (field, sim) = (app.world().resource::<Field>(), app.world().resource::<Simulation>());
+            if on_map != sim.game.map {
+                stood.clear();
+                on_map = sim.game.map.clone();
+            }
+            let here: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            for &(id, at) in &here {
+                if stood.insert(id, at).is_some_and(|was| was != at) && stepped.is_none() {
+                    let floor = sim.world.maps.iter().find(|m| m.id == sim.game.map).is_none_or(|m| m.terrain_walkable(at));
+                    let others: Vec<Cell> = here.iter().filter(|p| p.0 != id).map(|p| p.1).chain([sim.game.position]).collect();
+                    stepped = bad_step(id, at, floor, &others);
+                }
+            }
+        }
+        if battle_on(&app) {
+            // The battle is not what is proven here (only which Pokemon it is against): the player wins it.
+            let foe = &app.world().resource::<super::super::battle_screen::Screen>().battle.mons[1];
+            battles.push(format!("{} {}", foe.species, foe.level));
+            end_battle(&mut app, 0);
+        }
+        let field = app.world().resource::<Field>();
+        let asked = matches!(field.waiting, Some(Host::Choice(_))) && field.choice.as_ref().is_some_and(ChoiceList::is_open);
+        if asked && n % 4 == 0 && said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")) {
+            app.world_mut().resource_mut::<Field>().answer_choice(0, true);
+        }
+        let press = !asked && n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some()
+            || (asked && n % 4 == 0 && !said(&app).is_some_and(|l| l.to_lowercase().contains("nickname")));
+        run_frame(&mut app, press);
+        // (a walk the script gave the player is moved by the game's own ticks)
+        if app.world().resource::<Simulation>().game.motion.is_some() {
+            let world = app.world().resource::<Simulation>().world.clone();
+            app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction: None, run: false, interact: false });
+        }
+        if n > 8 && quiet(&app) && !battle_on(&app) {
+            println!("FRAMES {n} {spec}"); // (the frame cap is set from the longest of these)
+            if !started {
+                return End::Failed("nothing started".into());
+            }
+            let (field, sim, after) = (app.world().resource::<Field>(), app.world().resource::<Simulation>(), events(&app));
+            let people: Vec<(u16, Cell)> = field.actors.actors.iter().filter(|a| a.present && a.visible).map(|a| (a.object.local_id, a.at)).collect();
+            return match stepped.take().or_else(|| unseen(facts, &people, sim.game.position)) {
+                Some(why) => End::Failed(why),
+                None => End::Ran(Changes { battles: std::mem::take(&mut battles), ..changes((&before.0, &before.1), (&after.0, &after.1)) }),
+            };
+        }
+    }
+    let field = app.world().resource::<Field>();
+    let sim = app.world().resource::<Simulation>();
+    End::Failed(format!("did not end: {} at {} {},{} waiting on {}", if started { "started" } else { "not started" }, sim.game.map,
+        sim.game.position.0, sim.game.position.1, field.waiting_on()))
+}
+
+/// `play`, a panic of the game being that scene's failure and not the run's end.
+fn tried(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(spec, about, facts, on))).unwrap_or_else(|p| {
+        let what = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+        End::Failed(format!("the game panicked: {}", what.lines().next().unwrap_or("")))
+    })
+}
+
+fn line(id: &str, verdict: Verdict, made: &End, firered: Option<&End>) -> String {
+    let name = match verdict {
+        Verdict::Played => "PLAYED",
+        Verdict::GameFault => "GAME FAULT",
+        Verdict::Both => "BOTH",
+        Verdict::NotJudged => "NOT JUDGED",
+    };
+    let why = |end: &End| match end {
+        End::Ran(_) => "ran".to_owned(),
+        End::NotJudged(w) | End::Failed(w) => w.clone(),
+    };
+    let mut line = format!("PROOF {name} {id}");
+    if !matches!(made, End::Ran(_)) {
+        line += &format!(" | made: {}", why(made));
+    }
+    if let Some(f) = firered.filter(|f| !matches!(f, End::Ran(_))) {
+        line += &format!(" | firered: {}", why(f));
+    }
+    if let (End::Ran(m), Some(End::Ran(f))) = (made, firered) {
+        if let Some(d) = differs(m, f) {
+            line += &format!(" | {d}");
+        }
+    }
+    line
+}
+
+/// Every scene of `list` on the two grids: its id and verdict line.
+fn prove(list: &str, only: Option<&std::collections::HashSet<String>>, seen: &std::collections::HashMap<String, Vec<Fact>>, made: &Ground, firered: Option<&Ground>) -> Vec<(Verdict, String)> {
+    let text = std::fs::read_to_string(list).unwrap_or_else(|e| panic!("{list}: {e}"));
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{list}: {e}"));
+    let scenes = value["scenes"].as_object().unwrap_or_else(|| panic!("{list}: no scenes"));
+    scenes.iter().filter(|(id, _)| only.is_none_or(|o| o.contains(*id))).map(|(id, recipe)| {
+        let (spec, about) = (format!("{list}#{id}"), recipe["about"].as_str().unwrap_or(""));
+        // (the list's cells are the made world's own; FireRed's grid is asked only what the script changed)
+        let on_made = tried(&spec, about, seen.get(id).map_or(&[], Vec::as_slice), made);
+        let beside = firered.filter(|_| !matches!(on_made, End::NotJudged(_))).map(|g| tried(&spec, about, &[], g));
+        let v = verdict(&on_made, beside.as_ref());
+        let said = line(id, v, &on_made, beside.as_ref());
+        println!("{said}");
+        (v, said)
+    }).collect()
+}
+
+#[test]
+fn the_story_is_played_scene_by_scene() {
+    let Ok(lists) = std::env::var("FR3D_PROOF") else { return };
+    let zones = world_zone::setting(std::env::var_os(world_zone::SETTING));
+    let both = zones.is_some() && std::env::var("FR3D_PROOF_BOTH").map_or(true, |v| v != "0");
+    let made = ground(zones);
+    let firered = both.then(|| ground(None));
+    let only = std::env::var("FR3D_PROOF_ONLY").ok().map(|f| std::fs::read_to_string(f).unwrap().split_whitespace().map(str::to_owned).collect());
+    let seen = std::env::var("FR3D_PROOF_SEEN").ok().map(|f| seen_after(&std::fs::read_to_string(f).unwrap())).unwrap_or_default();
+    let mut counts = [0usize; 4];
+    for list in lists.split(';').filter(|l| !l.is_empty()) {
+        for (v, _) in prove(list, only.as_ref(), &seen, &made, firered.as_ref()) {
+            counts[v as usize] += 1;
+        }
+    }
+    println!("PROOF TOTAL played {} game-fault {} both {} not-judged {}", counts[0], counts[1], counts[2], counts[3]);
+}
+
+#[test]
+fn a_scene_s_verdict_is_told_from_both_grids() {
+    let (ran, failed, out) = (End::Ran(Changes::default()), End::Failed("x".into()), End::NotJudged("y".into()));
+    assert_eq!(verdict(&ran, None), Verdict::Played);
+    assert_eq!(verdict(&out, Some(&ran)), Verdict::NotJudged);
+    assert_eq!(verdict(&failed, Some(&ran)), Verdict::GameFault);
+    assert_eq!(verdict(&failed, None), Verdict::GameFault);
+    assert_eq!(verdict(&failed, Some(&failed)), Verdict::Both);
+}
+
+/// On a made-up list over FireRed's own maps: a person talked to plays to the end, and a start whose cell is not walked is not judged.
+#[test]
+fn a_made_up_scene_is_played_to_its_end_and_a_bad_start_is_not_judged() {
+    let on = ground(None);
+    let data = firered_native_prototype::actors::Data::source();
+    let fat = data.maps["pallet"].objects.iter().find(|o| o.script.ends_with("FatMan")).expect("Pallet's fat man").clone();
+    let pallet = on.world.map("pallet");
+    let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| fat.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).unwrap();
+    let list = std::env::temp_dir().join(format!("fr3d-proof-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"talk": {{"about": "pallet: FatMan (press A), a test", "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}}},
+"wall": {{"about": "a test", "place": {{"map": "pallet", "cell": [0, 0], "facing": [0, -1]}}}}}}}}"#, beside.0, beside.1)).unwrap();
+    let lines = prove(&list.display().to_string(), None, &Default::default(), &on, None);
+    std::fs::remove_file(&list).unwrap();
+    let of = |id: &str| lines.iter().find(|(_, l)| l.split(' ').any(|w| w == id)).map(|(v, l)| (*v, l.clone())).unwrap();
+    assert_eq!(of("talk").0, Verdict::Played, "{}", of("talk").1);
+    assert_eq!(of("wall").0, Verdict::NotJudged, "{}", of("wall").1);
+}
+
+#[test]
+fn what_a_scene_changed_is_compared_between_the_grids() {
+    let (flags, vars) = ([0u8; 16], [0u16; 0x60]);
+    let (mut f, mut v) = (flags, vars);
+    f[0] = 1; // a map's own flag
+    f[5] = 0b10;
+    v[0x10] = 9; // passed by a script to itself
+    v[0x55] = 2;
+    let made = changes((&flags, &vars), (&f, &v));
+    assert_eq!(made.flags.into_iter().collect::<Vec<_>>(), [(41, true)]);
+    assert_eq!(made.vars.clone().into_iter().collect::<Vec<_>>(), [(0x4055, 2)]);
+    let same = changes((&flags, &vars), (&f, &v));
+    assert_eq!(differs(&same, &same), None);
+    let none = Changes::default();
+    assert!(differs(&same, &none).expect("a flag is missing").contains("flag 0x029"));
+    let met = |of: &str| Changes { battles: vec![of.to_owned()], ..Default::default() };
+    assert_eq!(differs(&met("SNORLAX 30"), &met("SNORLAX 30")), None);
+    assert!(differs(&met("SNORLAX 30"), &none).expect("no battle on the other grid").contains("SNORLAX 30"));
+}
+
+#[test]
+fn where_people_are_seen_after_a_scene_is_read_from_the_list() {
+    let table = "| id | scene | start | needs | seen after |\n|---|---|---|---|---|\n\
+| a-1 | T | s | n | person 3 to [16,13] facing north; person 3 to beside the player facing north; player to [16,13] or [17,12] facing north |\n\
+| a-2 | U | s | n | nobody moves: the script's text |\n";
+    let seen = seen_after(table);
+    assert!(!seen.contains_key("a-2"));
+    let facts = &seen["a-1"];
+    assert_eq!(unseen(facts, &[(3, Cell(16, 13))], Cell(17, 12)), None);
+    assert_eq!(unseen(facts, &[(3, Cell(17, 11))], Cell(17, 12)), None, "beside the player");
+    assert_eq!(unseen(facts, &[], Cell(17, 12)), None, "who left is not asked about");
+    assert!(unseen(facts, &[(3, Cell(2, 2))], Cell(17, 12)).expect("far off").contains("person 3"));
+    assert!(unseen(facts, &[(3, Cell(16, 13))], Cell(1, 1)).expect("player off").contains("the player"));
+}
+
+#[test]
+fn a_person_s_step_off_the_floor_or_onto_another_is_told() {
+    assert_eq!(bad_step(1, Cell(1, 1), true, &[Cell(2, 2)]), None);
+    assert!(bad_step(1, Cell(1, 1), false, &[]).expect("off the floor").contains("not floor"));
+    assert!(bad_step(1, Cell(2, 2), true, &[Cell(2, 2)]).expect("onto somebody").contains("somebody"));
+}
+
+#[test]
+fn the_bot_s_lines_are_read_as_keys() {
+    let lines = bot_lines("wait 4\ncapture a\nlog\nwalk up 3  # north\nface left\na\ntalk 10\nend\nwalk down 1\n").unwrap();
+    assert_eq!(lines, [Line::Wait(4), Line::Walk(Cell(0, -1), 3), Line::Face(Cell(-1, 0)), Line::A, Line::Talk]);
+    assert!(bot_lines("walk north 1").is_err());
+    assert!(bot_lines("teleport").is_err());
+}
+
+#[test]
+fn a_made_up_walk_is_fed_to_the_rig_and_a_blocked_way_is_told() {
+    let on = ground(None);
+    let data = firered_native_prototype::actors::Data::source();
+    let fat = data.maps["pallet"].objects.iter().find(|o| o.script.ends_with("FatMan")).expect("Pallet's fat man").clone();
+    let pallet = on.world.map("pallet");
+    let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(|d| fat.at.offset(d)).find(|c| pallet.terrain_walkable(*c)).unwrap();
+    let list = std::env::temp_dir().join(format!("fr3d-proof-walk-{}.json", std::process::id()));
+    std::fs::write(&list, format!(
+        r#"{{"scenes": {{"walk": {{"about": "a test", "place": {{"map": "pallet", "cell": [{}, {}], "facing": [0, -1]}}}}}}}}"#, beside.0, beside.1)).unwrap();
+    let spec = format!("{}#walk", list.display());
+    let toward = match (fat.at.0 - beside.0, fat.at.1 - beside.1) {
+        (0, -1) => "up",
+        (0, 1) => "down",
+        (-1, 0) => "left",
+        _ => "right",
+    };
+    let talked = walk(&spec, &bot_lines(&format!("wait 2\nface {toward}\na\ntalk 5\n")).unwrap(), &on);
+    assert!(matches!(talked, End::Ran(_)), "{talked:?}");
+    // The man stands in the way: a walk into him is told.
+    let blocked = walk(&spec, &bot_lines(&format!("walk {toward} 1\n")).unwrap(), &on);
+    std::fs::remove_file(&list).unwrap();
+    assert!(matches!(&blocked, End::Failed(why) if why.contains("blocked")), "{blocked:?}");
+}
+
+/// `capture`, `log` and `camera` show something and change nothing; `end` ends the script.
+fn bot_lines(text: &str) -> Result<Vec<Line>, String> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let words: Vec<&str> = raw.split('#').next().unwrap_or("").split_whitespace().collect();
+        let way = |w: Option<&&str>| match w.copied() {
+            Some("up") => Ok(Cell(0, -1)),
+            Some("down") => Ok(Cell(0, 1)),
+            Some("left") => Ok(Cell(-1, 0)),
+            Some("right") => Ok(Cell(1, 0)),
+            _ => Err(format!("no direction: {raw}")),
+        };
+        let count = |w: Option<&&str>| w.and_then(|n| n.parse().ok()).ok_or_else(|| format!("no number: {raw}"));
+        lines.push(match words.first().copied() {
+            None | Some("capture" | "log" | "camera") => continue,
+            Some("end") => break,
+            Some("walk") => Line::Walk(way(words.get(1))?, count(words.get(2))?),
+            Some("face") => Line::Face(way(words.get(1))?),
+            Some("a") => Line::A,
+            Some("talk") => Line::Talk,
+            Some("wait") => Line::Wait(count(words.get(1))?),
+            Some(_) => return Err(format!("the rig has no such line: {raw}")),
+        });
+    }
+    Ok(lines)
+}
+
+/// One tick of the player and one frame of the field; a battle that is open is won.
+fn key(app: &mut App, direction: Option<Cell>, interact: bool, press: bool) {
+    if battle_on(app) {
+        end_battle(app, 0);
+    }
+    let world = app.world().resource::<Simulation>().world.clone();
+    app.world_mut().resource_mut::<Simulation>().game.tick(&world, Input { direction, run: false, interact });
+    run_frame(app, press);
+}
+
+/// Until the player stands and the field is quiet, A on what is said. False at the cap.
+fn settled(app: &mut App) -> bool {
+    for n in 0..CAP {
+        if n > 1 && quiet(app) && !battle_on(app) && app.world().resource::<Simulation>().game.motion.is_none() {
+            return true;
+        }
+        let press = n % 4 == 0 && app.world().resource::<Simulation>().game.dialogue.is_some();
+        key(app, None, false, press);
+    }
+    false
+}
+
+/// The bot's script `lines` fed to the rig from the start `spec`. A walk ends early where a script takes over, as the bot's does.
+fn walk(spec: &str, lines: &[Line], on: &Ground) -> End {
+    let (mut app, _dir) = match stand(spec, on) {
+        Ok(stood) => stood,
+        Err(end) => return end,
+    };
+    let before = events(&app);
+    let place = |app: &App| {
+        let game = &app.world().resource::<Simulation>().game;
+        (game.map.clone(), game.position)
+    };
+    settled(&mut app);
+    for (number, line) in lines.iter().enumerate() {
+        match *line {
+            Line::Walk(way, steps) => {
+                for _ in 0..steps {
+                    let from = place(&app);
+                    for _ in 0..40 {
+                        key(&mut app, Some(way), false, false);
+                        if place(&app) != from || !idle(&app) {
+                            break;
+                        }
+                    }
+                    let moved = place(&app) != from;
+                    let taken = !idle(&app) || battle_on(&app);
+                    settled(&mut app);
+                    if taken {
+                        break;
+                    }
+                    if !moved {
+                        let at = place(&app);
+                        return End::Failed(format!("line {}: the way is blocked at {} {},{}", number + 1, at.0, at.1 .0, at.1 .1));
+                    }
+                }
+            }
+            Line::Face(way) => app.world_mut().resource_mut::<Simulation>().game.facing = way,
+            Line::A => key(&mut app, None, true, false),
+            Line::Talk => {
+                if !settled(&mut app) {
+                    return End::Failed(format!("line {}: the talk did not end", number + 1));
+                }
+            }
+            Line::Wait(frames) => (0..frames.min(CAP)).for_each(|_| key(&mut app, None, false, false)),
+        }
+    }
+    if !settled(&mut app) {
+        return End::Failed("did not end".into());
+    }
+    let at = place(&app);
+    println!("PROOF WALK {spec}: ended at {} {},{}", at.0, at.1 .0, at.1 .1);
+    let after = events(&app);
+    End::Ran(changes((&before.0, &before.1), (&after.0, &after.1)))
+}
+
+/// Every bot script of `folder` (FR3D_PROOF_WALKS) from its start in the folder's scenes.json, on both grids.
+#[test]
+fn the_puzzle_walks_are_fed_to_the_rig() {
+    let Ok(folder) = std::env::var("FR3D_PROOF_WALKS") else { return };
+    let zones = world_zone::setting(std::env::var_os(world_zone::SETTING));
+    let both = zones.is_some() && std::env::var("FR3D_PROOF_BOTH").map_or(true, |v| v != "0");
+    let made = ground(zones);
+    let firered = both.then(|| ground(None));
+    let mut files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+    files.sort();
+    for file in files {
+        let id = file.file_stem().unwrap().to_string_lossy().into_owned();
+        if id == "index" {
+            continue;
+        }
+        let spec = format!("{folder}/scenes.json#{id}");
+        let run = |on: &Ground| match bot_lines(&std::fs::read_to_string(&file).unwrap()) {
+            Ok(lines) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| walk(&spec, &lines, on)))
+                .unwrap_or_else(|_| End::Failed("the game panicked".into())),
+            Err(why) => End::NotJudged(why),
+        };
+        let on_made = run(&made);
+        let beside = firered.as_ref().filter(|_| !matches!(on_made, End::NotJudged(_))).map(run);
+        println!("{}", line(&id, verdict(&on_made, beside.as_ref()), &on_made, beside.as_ref()));
+    }
+}

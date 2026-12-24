@@ -1,0 +1,96 @@
+"""Brilliant Diamond's move sequence (Battle/btlv/waza/sequence/ew<number>) read into the move form (FORM.md). The pure half takes
+the commands; load() takes them from the game's file through bdsp_unity."""
+import os
+
+from . import form
+
+LEFT = ('DummyLabel',)                                  # marks of the game's own tool: nothing to play
+# commands of Brilliant Diamond's own whose names say which kind they are: (kind, what is added)
+ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOther': ('PokemonVisibleOther', {}),
+        'TrainerDisp': ('TrainerDispAll', {})}       # one trainer's place (`trg`), taken for them all: a reading
+VOICE = 'Sound3DPlayVoice'
+SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
+
+
+def _values(command):
+    return {v['Name']: v['Values'] for v in command['Macro']['Values']}
+
+
+def _number(sort, parts):
+    if sort == 'i':
+        return int(float(parts[0]))
+    if sort == 'f':
+        return round(float(parts[0]), 4)
+    if sort == 's':
+        return parts[0]
+    return [round(float(p), 4) for p in parts[:3]]
+
+
+def empty(commands):
+    """A sequence that holds no effect: labels alone. Brilliant Diamond has such files for moves it left out."""
+    return all(c['Macro']['Name'] in LEFT for c in commands if c['IsActive'])
+
+
+def convert(commands, number):
+    """The move of a sequence's commands, each as the file has it plus 'group' (its group's number: a particle's or model's handle)."""
+    steps, unread, end, hits = [], [], 0, []
+    for command in sorted((c for c in commands if c['IsActive']), key=lambda c: (c['StartFrame'], c['group'])):
+        name, at, to = command['Macro']['Name'], command['StartFrame'], command['EndFrame']
+        end = max(end, to)
+        base = {'at': at, 'to': to}
+        values = _values(command)
+        if name in SOUND:
+            cue = values.get('event', [''])[0]
+            # A species' own voice event stands beside the voice command at its frame: the same cry, played once. One that names
+            # no event plays nothing.
+            if cue and not cue.startswith('Play_PV_'):
+                steps.append(dict(base, do='sound', cue=cue))
+            continue
+        if name in LEFT or name.startswith('Sound') and name != VOICE:
+            continue
+        if name == 'SpecialChainAttakDefine':     # a chain attack's own frames of each hit; an end of 0 is no hit (a reading)
+            windows = [[_number('i', values[k % i]) if k % i in values else 0 for k in ('start%d', 'end%d')] for i in range(1, 7)]
+            hits = [w for w in windows if w[1] > 0]
+            continue
+        same, more = ALSO.get(name, (name, {}))
+        kind = form.BY_COMMAND.get(same)
+        if kind is None:
+            unread.append((name, at))
+            continue
+        base['do'] = kind.do
+        if form.handle_of(kind.do):
+            base['handle'] = command['group']
+        if kind.do in ('particle', 'model'):
+            base['file'] = values['file'][0].rsplit('/', 1)[-1]
+        for field, sort, _, value in kind.fields:
+            if value in values:
+                base[field] = _number(sort, values[value])
+        # Its point on the model, by a number that is not read; 0 is taken for the model's own place.
+        if kind.do == 'particle_follow_model' and values.get('nodeIndex', ['0'])[0] != '0' and base.get('model', -1) >= 0:
+            base['point_of'] = '#' + values['nodeIndex'][0]
+        if name in ALSO:
+            base.update(more)
+            if 'trg' in values:
+                base['who'] = _number('i', values['trg'])
+        steps.append(base)
+    move = form.move(number, 'bdsp', end, steps, unread)
+    if hits:
+        move['hits'] = hits
+    return move
+
+
+def load(romfs_file_bytes):
+    """The commands of a sequence file's bytes, each with its group's number."""
+    import bdsp_unity
+    UnityPy, _ = bdsp_unity._unitypy()
+    out = []
+    for o in UnityPy.load(romfs_file_bytes).objects:
+        if o.type.name != 'MonoBehaviour':
+            continue
+        for group in o.read_typetree().get('_groupData') or []:
+            out += [dict(c, group=group['GrpNo']) for c in group['Commands']]
+    return out
+
+
+def path(number):
+    return os.path.join('Data', 'StreamingAssets', 'AssetAssistant', 'Battle', 'btlv', 'waza', 'sequence', 'ew%03d' % number).replace(os.sep, '/')

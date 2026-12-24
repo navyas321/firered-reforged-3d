@@ -123,7 +123,8 @@ def bntx_entries(blob):
         mip0 = struct.unpack_from('<Q', blob, ptrs)[0]
         n = struct.unpack_from('<H', blob, name_off)[0]
         name = bytes(blob[name_off + 2:name_off + 2 + n]).decode('utf8', 'replace')
-        out[name] = dict(w=w, h=h, fmt=fmt, block_h=1 << (layout & 7), size=size, mip0=mip0)
+        # 'map': where the sampled red, green, blue and alpha come from (0 nothing, 1 full, 2 to 5 the stored channels)
+        out[name] = dict(w=w, h=h, fmt=fmt, block_h=1 << (layout & 7), size=size, mip0=mip0, map=tuple(blob[bi + 0x58:bi + 0x5c]))
     return out
 
 
@@ -169,6 +170,18 @@ def slot_of(block, k, names, infos):
                 wrap=wrap, repeat=repeat)
 
 
+def unnamed(block, names):
+    """[(slot, picture id)] of an emitter block's slots whose picture `names` (the file's own table) does not hold: the game
+    shares pictures between particle files, and the id is that of one in another file."""
+    out = []
+    for k in range(SLOTS):
+        at = SLOT_ID + SLOT_ID_STEP * k
+        pic = struct.unpack_from('<Q', block, at)[0] if len(block) >= at + 8 else 0
+        if pic not in (0, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF) and pic not in names:
+            out.append((k, pic))
+    return out
+
+
 def sheet_of(block, k, w, h):
     """(across, down): the cells slot k divides its picture into (the floats at SLOT_CELLS + SLOT_CELLS_STEP k), or None when they are not
     whole numbers of at least 1 that divide the picture's w x h."""
@@ -181,8 +194,10 @@ def sheet_of(block, k, w, h):
     return int(a), int(d)
 
 
-def read(d):
-    """{pictures: {name: bntx_entries row}, bntx: (offset, end) of the BNTX in d, emitters: [{set, name, slots: [...]}]}."""
+def read(d, more=None):
+    """{pictures: {name: bntx_entries row}, bntx: (offset, end) of the BNTX in d, emitters: [{set, name, slots: [...],
+    unnamed (where it has some)}]}. `more` {picture id: (name, row)} names pictures of other files (`unnamed`): their slots
+    are then told with the rest."""
     if d[:4] != b'VFXB':
         raise ParticleError('not VFXB')
     flat = flatten(walk(d, 0x40))
@@ -202,6 +217,11 @@ def read(d):
         for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
             cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
             block = d[e['data']:min(cuts + [e['at'] + e['size']])]
-            slots = [x for x in (slot_of(block, k, names, infos) for k in range(SLOTS)) if x]
+            lent = {i: name for i, (name, _info) in (more or {}).items() if i not in names}
+            sizes = dict({name: info for name, info in (more or {}).values()}, **infos)
+            slots = [x for x in (slot_of(block, k, lent | names, sizes) for k in range(SLOTS)) if x]
             emitters.append(dict(set=set_name, name=cstr(d, e['data'] + 0x10), slots=slots))
+            elsewhere = unnamed(block, names)
+            if elsewhere:
+                emitters[-1]['unnamed'] = elsewhere
     return dict(pictures=infos, bntx=span, emitters=emitters)

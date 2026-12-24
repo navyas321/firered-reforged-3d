@@ -1,0 +1,7 @@
+{
+  "id": "effects-models-two-byte-pictures",
+  "areas": "all",
+  "changes": "Effect models whose pictures are stored in two bytes a pixel are read whole",
+  "gains": "seventeen of the move effects' models can be drawn",
+  "at": "2.0.0"
+}

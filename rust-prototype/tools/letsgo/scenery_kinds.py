@@ -322,16 +322,19 @@ def older_import(letsgo_dir, rows=None):
             f"this tool reads): {again}")
 
 
-# Brilliant Diamond's rows name kinds (whole numbers) or one of two words, as installer/src/notes.rs reads them: "none" (the change touches nothing already
+# Brilliant Diamond's rows name kinds (whole numbers) or one of three words, as installer/src/notes.rs reads them: "moves" (only the moves played as that game
+# made them), "none" (the change touches nothing already
 # made) and "numbers" (written on the models already made, no game file opened). They are legal for that group only.
 BD_GROUP = 'bdsp_pokemon'
-BD_WORDS = ('none', 'numbers')
+BD_WORDS = ('none', 'numbers', 'moves')
+# The made world's rows name its places as Let's Go does (road001, town001, t001r0101), besides FireRed's map ids.
+WORLD_GROUP, ZONE_CODE = 'letsgo_world', re.compile(r'((town|road)\d{3}|[a-z]\d{3}[a-z]{1,5}\d{2,4})(_\d{1,2})?|(forest|gogo_park|gogo_play|safari|underground)\d{2,3}(_\d{2})?')
 
 
 def row_faults(table, maps):
     """What is wrong with the rows of a recipe table (the parsed installer/recipes.json), one plain line each; empty when it
     is sound. A row's id is in the whole table once (it is a board piece's id, so two branches cannot pick the same one), and
-    every `areas` entry is "all", "kit", "battle", "spawns" or a map in `maps` (the bdsp_pokemon group: also kinds, "none", "numbers")."""
+    every `areas` entry is "all", "kit", "battle", "spawns" or a map in `maps` (the bdsp_pokemon group: also kinds, "none", "numbers", "moves"; the letsgo_world group: also Let's Go's zone codes)."""
     faults, seen = [], set()
     for group in table['recipes']:
         for row in group.get('rows', []):
@@ -345,6 +348,8 @@ def row_faults(table, maps):
                 faults.append('%s: row %s names no areas' % (group['group'], rid))
             for a in areas or []:
                 if group['group'] == BD_GROUP and (a in BD_WORDS or a.isdigit()):
+                    continue
+                if group['group'] == WORLD_GROUP and ZONE_CODE.fullmatch(a):
                     continue
                 if a not in AREA_WORDS and a not in maps:
                     faults.append('%s: row %s names %r, which is no map and none of %s' % (group['group'], rid, a, ', '.join(AREA_WORDS)))

@@ -168,3 +168,35 @@ def test_a_material_the_file_leaves_open_raises_named():
         with pytest.raises(ey.UndecidedMode) as e:
             ey.material_alpha_mode('Body', shader, floats, 1.0)
         assert 'Body' in str(e.value)
+
+
+# ---- BD-26: the blink, from BD's own eye01 clip (design reports, 12-23) ----
+
+def test_the_shut_value_is_the_third_hold_of_the_eye_clip():
+    frames = [(x, 0.0, 0.0) for x in [0] * 10 + [-0.0025] * 10 + [-0.005] * 10 + [0] * 10]
+    assert ey.shut_hold(frames) == frames[20]
+    # BD's own clips put one in-between frame between two holds (read from kinds 152 to 175): it is no hold
+    steps = [(0.0, y, 0.0) for y in [0] * 10 + [0.00186] + [0.0025] * 9 + [0.00436] + [0.005] * 9]
+    assert ey.shut_hold(steps) == (0.0, 0.005, 0.0)
+    assert ey.shut_hold([(0.0, 0.0, 0.0)] * 40) is None
+    assert ey.shut_hold([(0.0, 0.0, 0.0)] * 20 + [(-0.005, 0.0, 0.0)] * 20) is None
+
+
+def test_a_sheet_eye_s_step_is_the_translate_s_difference_with_v_turned():
+    assert ey.closed_step(rest=(0.0, 0.0), shut=(0.5, 0.25)) == (0.5, -0.25)
+    assert ey.closed_step(rest=(0.5, 0.25), shut=(0.5, 0.25)) is None
+
+
+def test_a_baked_eye_holds_open_over_shut_with_a_gutter():
+    red, blue = (255, 0, 0, 255), (0, 0, 255, 255)
+    both, step = ey.stack_cells(ey.Pic('open', 2, 2, [red] * 4), ey.Pic('shut', 2, 2, [blue] * 4), gutter=2)
+    assert (both.W, both.H, both.wrap) == (2, 6, (1, 1))
+    assert [both.at(0, y) for y in range(6)] == [red] * 3 + [blue] * 3
+    assert step == (0.0, 4 / 6)
+    assert ey.stacked_uv((0.5, 1.0), 2, gutter=2) == (0.5, 2 / 6)
+
+
+def test_cells_of_different_sizes_are_not_stacked():
+    px = (0, 0, 0, 255)
+    with pytest.raises(ValueError, match='cells differ'):
+        ey.stack_cells(ey.Pic('open', 2, 2, [px] * 4), ey.Pic('shut', 2, 3, [px] * 6), gutter=2)

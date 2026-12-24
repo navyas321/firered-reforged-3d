@@ -1,0 +1,149 @@
+"""Which waves a move's sound events play, read from the game's own Wwise banks, and the waves made into WAV files by a decoder
+program the player's Setup brings. Read: an event, its actions, and a Sound object a play action names (every move event of both
+games is of that shape). An event that plays anything else (a container that chooses) is not read and its step stays without."""
+import os
+import struct
+import subprocess
+import tempfile
+
+EVENT, ACTION, SOUND = 4, 3, 2
+PLAY = 0x0403
+
+
+def short_id(name):
+    """Wwise's id of a name: 32-bit FNV-1 of it in lower case."""
+    h = 2166136261
+    for c in name.lower().encode():
+        h = ((h * 16777619) & 0xffffffff) ^ c
+    return h
+
+
+def chunks(data):
+    i = 0
+    while i + 8 <= len(data):
+        size = struct.unpack_from('<I', data, i + 4)[0]
+        yield data[i:i + 4], data[i + 8:i + 8 + size]
+        i += 8 + size
+
+
+class Banks:
+    """The objects and the built-in waves of some banks. `loose(wave id)` gives a wave's own file where the game has one, else
+    None; the file is whole where the bank holds only its start."""
+
+    def __init__(self, banks, loose=None):
+        self.objects, self.media, self.loose = {}, {}, loose or (lambda wid: None)
+        for data in banks:
+            found = dict(chunks(data))
+            listed = found.get(b'HIRC')
+            if listed:
+                i = 4
+                for _ in range(struct.unpack_from('<I', listed)[0]):
+                    kind, size, oid = struct.unpack_from('<BII', listed, i)
+                    self.objects[oid] = (kind, listed[i + 9:i + 5 + size])
+                    i += 5 + size
+            index = found.get(b'DIDX', b'')
+            for at in range(0, len(index), 12):
+                wid, off, size = struct.unpack_from('<III', index, at)
+                self.media[wid] = found[b'DATA'][off:off + size]
+
+    def _of(self, oid, kind):
+        found = self.objects.get(oid)
+        return found[1] if found and found[0] == kind else None
+
+    def waves(self, event):
+        """The waves the event plays at once, or None when it does not read."""
+        body = self._of(short_id(event), EVENT)
+        if not body:
+            return None
+        out = []
+        for k in range(body[0]):
+            action = self._of(struct.unpack_from('<I', body, 1 + 4 * k)[0], ACTION)
+            if action is None:
+                return None
+            kind, target = struct.unpack_from('<HI', action)
+            if kind != PLAY:
+                continue
+            sound = self._of(target, SOUND)
+            if sound is None:
+                return None
+            out.append(struct.unpack_from('<I', sound, 5)[0])
+        return out or None
+
+    def wave(self, wid):
+        return self.loose(wid) or self.media.get(wid)
+
+
+def decoder(command):
+    """The decoder program as `decode(wave bytes, path of the WAV to write)`, run as `<command> -o <wav> <wem>`; False when it
+    did not make the file."""
+    def decode(data, out):
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, 'wave.wem')
+            with open(source, 'wb') as f:
+                f.write(data)
+            done = subprocess.run(list(command) + ['-o', out, source], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if done.returncode == 0 and os.path.isfile(out):
+            return True
+        if os.path.exists(out):
+            os.remove(out)
+        return False
+    return decode
+
+
+def give_waves(move, banks, decode, out_dir, game):
+    """Gives each sound step of `move` the WAV files of its event ('waves', paths under `out_dir`), writing those not there yet
+    as made/sounds/<game>-<wave>.wav. A step whose event does not read, or a wave that does not decode, gets none."""
+    os.makedirs(os.path.join(out_dir, 'made', 'sounds'), exist_ok=True)
+    for step in move['steps']:
+        if step['do'] != 'sound':
+            continue
+        files = []
+        for wid in banks.waves(step['cue']) or ():
+            rel = 'made/sounds/%s-%d.wav' % (game, wid)
+            path = os.path.join(out_dir, rel)
+            data = None if os.path.isfile(path) else banks.wave(wid)
+            if not os.path.isfile(path) and (data is None or not decode(data, path)):
+                files = []
+                break
+            files.append(rel)
+        if files:
+            step['waves'] = files
+
+
+DECODER = 'FR3D_VGMSTREAM'      # Setup's environment names its decoder program here
+
+
+def program():
+    """The decoder program Setup brought, or None."""
+    exe = os.environ.get(DECODER)
+    return exe if exe and os.path.isfile(exe) else None
+
+
+def of_game(folder, whose=None):
+    """(Banks, decoder) of a game's sound folder (its banks and its loose <wave id>.wem files, at any depth), or None where Setup
+    brought no decoder or the folder holds no bank: the moves then keep our sounds, and with `whose` given that is said."""
+    exe = program()
+    if not exe:
+        if whose:
+            print("moves: no decoder for %s sounds: those moves play this game's sounds" % whose)
+        return None
+    banks, waves = [], {}
+    for where, _, names in os.walk(folder):
+        for name in sorted(names):
+            stem, kind = os.path.splitext(name)
+            path = os.path.join(where, name)
+            if kind == '.bnk':
+                with open(path, 'rb') as f:
+                    banks.append(f.read())
+            elif kind == '.wem' and stem.isdigit():
+                waves[int(stem)] = path
+
+    def loose(wid):
+        if wid not in waves:
+            return None
+        with open(waves[wid], 'rb') as f:
+            return f.read()
+    if not banks and whose:
+        print("moves: no sound bank of %s in these files: those moves play this game's sounds" % whose)
+    return (Banks(banks, loose), decoder([exe])) if banks else None

@@ -1,0 +1,523 @@
+"""The anchors on made-up places: a FireRed place in world.json's shape and a zone of spots. No game data."""
+import anchors
+
+
+def npc(local_id, at, trainer=False, graphics="OBJ_EVENT_GFX_BOY"):
+    return {"local_id": local_id, "at": list(at), "graphics": graphics, "trainer_type": "TRAINER_TYPE_NORMAL" if trainer else "TRAINER_TYPE_NONE", "script": "S%d" % local_id}
+
+
+def place(**more):
+    base = {"id": "made_route", "npcs": [], "signs": [], "hidden_items": [], "coords": [], "warps": []}
+    base.update(more)
+    return base
+
+
+def room(width=8, height=8):
+    return {(x, y) for x in range(width) for y in range(height)}
+
+
+def zone(spots, walked=None, **more):
+    base = {"id": "made001", "walked": walked if walked is not None else room(), "spots": spots}
+    base.update(more)
+    return base
+
+
+def spot(sid, kind, at, **more):
+    base = {"id": sid, "kind": kind, "cell": list(at)}
+    base.update(more)
+    return base
+
+
+def test_the_events_of_a_place_by_kind():
+    fr = place(
+        npcs=[npc(1, (1, 1)), npc(2, (2, 1), trainer=True), npc(3, (3, 1), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(4, (4, 1), graphics="OBJ_EVENT_GFX_CUT_TREE"),
+              npc(5, (5, 1), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")],
+        signs=[{"at": [1, 2]}], hidden_items=[{"at": [2, 2]}], coords=[{"at": [3, 2], "type": "trigger"}, {"at": [3, 2], "type": "trigger"}], warps=[{"at": [4, 2], "map": "made_house"}])
+    got = [(e["id"], e["kind"]) for e in anchors.events(fr)]
+    assert got == [("npc:1", "person"), ("npc:2", "trainer"), ("npc:3", "item"), ("npc:4", "cut_tree"), ("npc:5", "boulder"), ("sign:1,2", "sign"), ("hidden:2,2", "item"),
+                   ("trigger:3,2", "trigger"), ("warp:4,2", "warp")]
+
+
+def test_trainers_take_the_trainer_spots_in_the_order_met_walking_from_the_entrance():
+    # The entrance is at the south (the bottom row): the FireRed trainer met first is the southern one, whatever its number.
+    fr = place(npcs=[npc(1, (3, 1), trainer=True), npc(2, (3, 6), trainer=True)])
+    z = zone([spot("15:0", "trainer", (2, 0)), spot("15:1", "trainer", (2, 5))])
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(2, 7), fr_walked=room())
+    assert made.cells == {"npc:2": (2, 5), "npc:1": (2, 0)}
+    assert made.spot_of == {"npc:2": "15:1", "npc:1": "15:0"}
+    assert made.unplaced == []
+
+
+def test_a_door_takes_the_door_to_the_same_place_and_a_wide_mat_is_one_door():
+    fr = place(warps=[{"at": [3, 7], "map": "made_town"}, {"at": [4, 7], "map": "made_town"}, {"at": [6, 0], "map": "made_upstairs"}])
+    z = zone([spot("4:0", "warp", (1, 0), to="made002"), spot("4:1", "warp", (5, 7), to="made003")])
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(5, 7), fr_walked=room(), alias={"made_town": "made003", "made_upstairs": "made002"})
+    assert made.cells == {"warp:3,7": (5, 7), "warp:4,7": (5, 7), "warp:6,0": (1, 0)}
+
+
+def test_what_has_no_spot_of_its_kind_stands_by_the_same_landmark():
+    fr = place(npcs=[npc(1, (2, 2)), npc(2, (3, 2))])
+    z = zone([spot("1:0", "person", (5, 5))])
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room())
+    assert made.cells["npc:1"] == (5, 5)
+    assert made.cells["npc:2"] == (6, 5), "one east of the person it stood one east of"
+    assert "npc:2" not in made.spot_of and made.unplaced == []
+
+
+def test_a_hand_row_goes_before_the_rule_and_its_spot_is_taken():
+    fr = place(npcs=[npc(1, (2, 6)), npc(2, (2, 1))])
+    z = zone([spot("1:0", "person", (5, 6)), spot("1:1", "person", (5, 1))])
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room(), rows=[{"event": "npc:1", "spot": "1:1"}])
+    assert made.cells == {"npc:1": (5, 1), "npc:2": (5, 6)}
+    made = anchors.anchor(fr, z, fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room(), rows=[{"event": "npc:1", "cell": [0, 0]}])
+    assert made.cells == {"npc:1": (0, 0), "npc:2": (5, 6)}
+
+
+def test_with_no_landmark_an_event_is_left_for_a_hand_row():
+    fr = place(npcs=[npc(1, (2, 2))])
+    made = anchors.anchor(fr, zone([]), fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room())
+    assert made.cells == {} and made.unplaced == ["npc:1"]
+
+
+def test_a_ledge_is_walked_one_way():
+    walked = {(0, 0), (0, 2), (0, 3)}
+    ledges = {(0, 1): (0, 1)}
+    assert anchors.distances(walked, (0, 0), ledges)[(0, 3)] == 2
+    assert (0, 0) not in anchors.distances(walked, (0, 3), ledges)
+
+
+def test_a_row_may_lay_an_event_beside_another_wherever_that_one_stands():
+    """A thing on a table (the lab's three balls): no spot, not walked; a row says how it stands to the person beside it."""
+    fr = place(npcs=[npc(1, (3, 3)), npc(2, (5, 1), graphics="OBJ_EVENT_GFX_ITEM_BALL"), npc(3, (6, 1), graphics="OBJ_EVENT_GFX_ITEM_BALL")])
+    z = zone([spot("1:0", "person", (2, 5))])
+    rows = [{"event": "npc:2", "by": "npc:1", "offset": [2, -2]}, {"event": "npc:3", "by": "npc:1", "offset": [3, -2]}, {"walk": "Made_Movement", "actor": 1, "start": [1, 1]}]
+    made = anchors.anchor(fr, z, fr_entrance=(3, 7), zone_entrance=(2, 7), fr_walked=room(), rows=rows)
+    assert made.cells == {"npc:1": (2, 5), "npc:2": (4, 3), "npc:3": (5, 3)}
+
+
+def test_a_mat_cell_cornering_the_mat_is_of_the_same_door():
+    """Wave 0's real home: the mat's third cell touches it only at a corner, and was left with no cell."""
+    fr = place(warps=[{"at": [4, 6], "map": "made_town"}, {"at": [5, 6], "map": "made_town"}, {"at": [3, 7], "map": "made_town"}])
+    z = zone([spot("d", "warp", (2, 7), to="made002")])
+    made = anchors.anchor(fr, z, fr_entrance=(4, 6), zone_entrance=(2, 7), fr_walked=room(), alias={"made_town": "made002"})
+    assert made.cells == {"warp:4,6": (2, 7), "warp:5,6": (2, 7), "warp:3,7": (2, 7)} and made.unplaced == []
+
+
+def test_two_spots_on_one_cell_take_one_thing():
+    """Wave 2's real towns: two of Let's Go's people stand on one cell (two times of the game)."""
+    fr = place(npcs=[npc(1, (1, 1)), npc(2, (3, 3))])
+    z = zone([spot("a", "person", (2, 2)), spot("b", "person", (2, 2))])
+    got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
+    assert len({got.cells["npc:1"], got.cells["npc:2"]}) == 2
+
+
+def test_several_doors_to_one_neighbour_are_paired_by_where_they_stand():
+    """Wave 2's real Mt. Moon B2F: three ladders to the floor above; walking order swapped two of them."""
+    ups = [{"at": [2, 1], "map": "made_up"}, {"at": [9, 1], "map": "made_up"}, {"at": [5, 9], "map": "made_up"}]
+    fr = place(warps=ups)
+    spots = [spot(n, "warp", (u["at"][0] + 5, u["at"][1] + 8), to="up") for n, u in zip("abc", ups)]
+    walked = {(x + 5, y + 8) for x, y in room(12, 12)}
+    for order in (spots, spots[::-1]):
+        got = anchors.anchor(fr, zone(order, walked=walked), (11, 9), (13, 18), room(12, 12), alias={"made_up": "up"})
+        assert got.spot_of == {"warp:2,1": "a", "warp:9,1": "b", "warp:5,9": "c"}
+
+
+def test_a_way_firered_shuts_on_one_side_of_a_cell_is_not_walked_through():
+    """Behaviours 48-55: a one-way wall on a cell's edge (Mt. Moon B2F's floor is three pieces by them)."""
+    ledges = anchors.Ledges()
+    ledges.walls = {((x, 3), (0, -1)) for x in range(8)}
+    far = anchors.distances(room(), (2, 7), ledges)
+    assert (2, 3) in far and (2, 2) not in far, "north of row 3 is shut"
+    assert (7, 3) in anchors.distances(room(), (7, 7), ledges) and (7, 2) not in anchors.distances(room(), (7, 7), ledges)
+    assert (2, 3) not in anchors.distances(room(), (2, 0), ledges), "and shut from the other side"
+
+
+def test_one_comes_in_by_the_door_that_stands_where_firereds_did():
+    """Mt. Moon B2F again: the entrance was taken as the first door to the floor above, not the one come in by."""
+    ups = [{"at": [2, 1], "map": "made_up"}, {"at": [9, 1], "map": "made_up"}]
+    z = zone([spot("a", "warp", (14, 9), to="up"), spot("b", "warp", (7, 9), to="up")])
+    fr = place(warps=ups)
+    assert anchors.door_of(fr, z, (2, 1), "made_up", {"made_up": ["up"]}) == (7, 9)
+    assert anchors.door_of(fr, z, (9, 1), "made_up", {"made_up": ["up"]}) == (14, 9)
+    assert anchors.door_of(fr, z, (5, 5), "made_up", {"made_up": ["up"]}) is None
+
+
+def test_a_spot_nobody_can_stand_beside_is_never_taken():
+    """Wave 3's real Cerulean Cave: Let's Go keeps rows off the floor; FireRed's people were laid there and unreachable."""
+    fr = place(npcs=[npc(1, (1, 1))])
+    z = zone([spot("off", "person", (20, 20))])
+    got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
+    assert got.spot_of == {} and got.cells.get("npc:1") != (20, 20)
+
+
+def test_upstairs_of_a_center_is_no_way_and_a_warp_on_a_plain_tile_is_only_arrived_at():
+    """The owner left the 19 upper floors out; FireRed takes a player only from a warp tile (lib.rs warp_tile)."""
+    tiles, behaviors = ["a" * 8] * 8, [0] * 64
+    behaviors[8 * 1 + 1] = 0x62
+    fr = place(tiles=tiles, behaviors=behaviors, warps=[{"at": [1, 1], "map": "made_up"}, {"at": [1, 2], "map": "made_up"},
+                                                        {"at": [6, 6], "map": "made_up"}, {"at": [3, 3], "map": "made_center_2f"}])
+    got = {e["id"]: e.get("arrival", False) for e in anchors.events(fr)}
+    assert got == {"warp:1,1": False, "warp:1,2": False, "warp:6,6": True}, "the mat's second cell is the door's; the far plain one is arrived at"
+    laid = anchors.anchor(dict(fr, npcs=[npc(1, (5, 6))]), zone([spot("p", "person", (5, 6))]), (0, 7), (0, 7), room())
+    assert laid.cells["warp:6,6"] != laid.cells["npc:1"] and "warp:6,6" not in laid.unplaced
+
+
+def _moved(walked, movers):
+    ledges = anchors.Ledges()
+    ledges.movers = movers
+    return anchors.distances(walked, (0, 0), ledges)
+
+
+def test_an_arrow_tile_carries_one_to_the_stop_tile_over_plain_floor():
+    corridor = {(x, 0) for x in range(6)} | {(2, 1)}
+    movers = {(1, 0): ((1, 0), "arrow"), (3, 0): ((1, 0), "arrow"), (4, 0): (None, "arrow")}
+    far = _moved(corridor, movers)
+    assert far[(4, 0)] == 1 and (5, 0) in far, "one step on the arrow carries to the stop tile, and one walks on from it"
+    assert (2, 1) not in far, "a cell slid over is not stood on; from the far side the next arrow carries one back"
+    assert (2, 1) in _moved(corridor, {}), "with no arrow it is walked"
+
+
+def test_an_arrow_run_ends_at_a_wall_and_a_second_arrow_turns_it():
+    floor = {(x, y) for x in range(4) for y in range(4)}
+    movers = {(1, 0): ((1, 0), "arrow"), (3, 0): ((0, 1), "arrow")}
+    far = _moved(floor - {(0, 1), (0, 2), (0, 3)}, movers)
+    assert far[(3, 3)] == 1, "east to the second arrow, then south to the wall, in one step"
+
+
+def test_a_current_carries_along_its_own_cells_and_lets_go_after_them():
+    sea = {(x, 0) for x in range(6)} | {(4, 1)}
+    movers = {(x, 0): ((1, 0), "current") for x in (1, 2, 3)}
+    far = _moved(sea, movers)
+    assert (4, 0) in far and (4, 1) in far and (5, 0) in far, "let go on the first cell past the current"
+    assert (2, 0) not in far
+    back = anchors.distances(sea, (5, 0), _ledges(movers))
+    assert (0, 0) not in back, "one does not go back against a current"
+
+
+def _ledges(movers):
+    out = anchors.Ledges()
+    out.movers = movers
+    return out
+
+
+def test_a_thing_placed_by_its_offset_stays_on_the_side_firered_reaches_it_from():
+    """Rocket Hideout B1F: two parts of one floor, each with its own stairs; the elevator's side is not the other stairs' side."""
+    two = {c for c in room(10, 4) if c[0] != 5}
+    fr = place(npcs=[npc(1, (6, 1))], warps=[{"at": [9, 0], "map": "made_up"}, {"at": [0, 0], "map": "made_down"}])
+    z = zone([spot("d0", "warp", (6, 3), to="up"), spot("d1", "warp", (4, 3), to="down")], walked=two)
+    made = anchors.anchor(fr, z, (9, 0), (6, 3), {c for c in room(10, 4) if c[0] != 5}, alias={"made_up": "up", "made_down": "down"})
+    assert made.cells["npc:1"][0] > 5, made.cells
+
+
+def test_ice_carries_one_the_way_one_stepped_and_puts_one_down_past_it():
+    pond = {(x, y) for x in range(6) for y in range(2)}
+    movers = {(x, 0): (None, "ice") for x in (1, 2, 3)}
+    far = _moved(pond - {(x, 1) for x in (1, 2, 3, 5)} | {(2, 1)}, movers)
+    assert far[(4, 0)] == 1 and (2, 0) not in far, "one step on the ice slides to the floor past it, not stopping half way"
+    far = anchors.distances({(x, 0) for x in range(3)}, (0, 0), _ledges(movers))
+    assert (2, 0) in far and far[(2, 0)] == 1, "a wall ends the slide"
+
+
+def test_a_thing_firered_has_on_a_table_goes_on_the_rooms_table():
+    """The town map in the rival's home: FireRed has it on the table, Let's Go's spot for it is a floor cell beside one."""
+    cells = ["#########", "#.......#", "#.......#", "#...##..#", "#...##..#", "#.......#", "#########"]
+    here = place(npcs=[npc(1, (3, 3), graphics="OBJ_EVENT_GFX_TOWN_MAP"), npc(2, (2, 2)), npc(3, (5, 2), graphics="OBJ_EVENT_GFX_ITEM_BALL")])
+    at = {"npc:1": (2, 3), "npc:2": (6, 2), "npc:3": (6, 5)}
+    fr_walked = room(9, 7) - {(3, 3), (4, 3), (3, 4), (4, 4)}  # npc 1 on its table, the ball on the floor
+    assert anchors.on_furniture(here, at, fr_walked, cells, kept=()) == {"npc:1": (4, 3)}
+    assert anchors.on_furniture(here, at, fr_walked, cells, kept=("npc:1",)) == {}, "a row's cell stands"
+    walls_only = ["#########", "#.......#", "#.......#", "#.......#", "#.......#", "#.......#", "#########"]
+    assert anchors.on_furniture(here, at, fr_walked, walls_only, kept=()) == {}, "no table, no move: a wall is no table"
+
+
+def test_one_firered_puts_behind_a_counter_stands_behind_lets_gos_counter():
+    """Fifteen marts' clerks stood on the open floor in front of their own counters."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.#....#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "made/counter_set/counter_01", "cells": [[2, 3]]}]
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (1, 3)}], walked, grid, furniture) == {"npc:1": "east"}
+    assert cells["npc:1"] == (1, 3), "Let's Go's own person spot behind it, facing over it"
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, furniture) == {"npc:1": "east"} and cells["npc:1"] == (1, 3)
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, []) == {} and cells["npc:1"] == (6, 6), "no counter: left for the check to name"
+
+
+def test_lets_gos_person_spot_in_a_counter_two_deep_serves():
+    """Celadon's Department Store: the counter is a block and Let's Go's clerk stands inside it."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.##...#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    cells = {"npc:1": (6, 6)}
+    got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (3, 3)}], walked, grid,
+                                  [{"name": "made/r0504_counter", "cells": [[2, 3], [3, 3]]}])
+    assert got == {"npc:1": "west"} and cells["npc:1"] == (3, 3)
+
+
+def test_things_firered_sets_in_a_row_go_onto_one_piece_s_own_points():
+    """Oak's three balls: Let's Go's table has three pedestals side by side, two cells wide; the third ball hung beside it."""
+    ball = "OBJ_EVENT_GFX_ITEM_BALL"
+    fr = place(npcs=[npc(1, (3, 1), graphics=ball), npc(2, (4, 1), graphics=ball), npc(3, (5, 1), graphics=ball), npc(4, (8, 8), graphics=ball)])
+    cells = {"npc:1": (15, 11), "npc:2": (16, 11), "npc:3": (17, 11), "npc:4": (2, 2)}
+    part = lambda name, x, c: {"name": "made/" + name, "cells": c, "at": [x, 0.49, 11.5]}
+    furniture = [part("ball7_DUP1", 15.84, [[15, 11], [16, 11]]), part("ball7_DUP", 15.2, [[15, 11]]), part("ball7_DUP2", 16.52, [[16, 11]]),
+                 {"name": "made/table", "cells": [[14, 11], [15, 11], [16, 11], [17, 11]], "at": [15.8, 0.5, 11.5]}]
+    assert anchors.on_points(fr, cells, furniture) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5], "npc:3": [16.52, 0.49, 11.5]}
+    assert anchors.on_points(fr, cells, furniture[:2]) == {"npc:1": [15.2, 0.49, 11.5], "npc:2": [15.84, 0.49, 11.5]}, "as many as it has"
+    assert anchors.on_points(fr, cells, furniture[3:]) == {}
+
+
+def test_a_piece_s_points_are_apart_and_low_enough_to_lie_on():
+    """The lab's desk: two parts of one name stacked high on one spot took both POKeDEXes."""
+    fr = place(npcs=[npc(i, (i, 1), graphics="OBJ_EVENT_GFX_POKEDEX") for i in (1, 2)])
+    cells = {"npc:1": (1, 1), "npc:2": (2, 1)}
+    stacked = [{"name": "made/book_1", "cells": [[2, 1]], "at": [2.6, 0.5, 1.5]}, {"name": "made/book_2", "cells": [[2, 1]], "at": [2.6, 0.6, 1.5]}]
+    high = [{"name": "made/book_1", "cells": [[1, 1]], "at": [1.5, 1.46, 1.5]}, {"name": "made/book_2", "cells": [[2, 1]], "at": [2.5, 1.46, 1.5]}]
+    assert anchors.on_points(fr, cells, stacked) == {} and anchors.on_points(fr, cells, high) == {}
+
+
+def test_a_showcase_two_deep_with_no_spot_behind_it_takes_him_inside_it():
+    """Celadon's fifth floor: the case is two cells deep and Let's Go's clerk stands a cell too far to be reached."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.##...#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    cells = {"npc:1": (6, 6)}
+    got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (4, 3)}], walked, grid, [{"name": "made/acecase01_1", "cells": [[2, 3], [3, 3]]}])
+    dx, dy = anchors.SIDE_STEPS[got["npc:1"]]
+    x, y = cells["npc:1"]
+    assert (x + dx, y + dy) in {(2, 3), (3, 3)} and (x + 2 * dx, y + 2 * dy) in walked, "across the case, one cell"
+
+
+def lab(cells_of):
+    """Balls in a row on the lab's table, its three pedestals the holder's points."""
+    fr = place(npcs=[npc(i, c, graphics="OBJ_EVENT_GFX_ITEM_BALL") for i, c in enumerate(cells_of, 1)])
+    points = [[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]
+    table = {"name": "made/balltable7", "cells": [[14, 11], [15, 11], [16, 11], [17, 11]], "at": [15.86, 0.5, 11.53], "points": points}
+    return fr, {"npc:%d" % i: c for i, c in enumerate(cells_of, 1)}, [table], points
+
+
+def test_a_row_takes_its_holder_s_points_unchanged():
+    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
+    faults = []
+    assert anchors.on_points(fr, cells, furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
+
+
+def test_fewer_things_take_the_nearest_points_and_more_things_are_named():
+    fr, cells, furniture, points = lab([(15, 11), (16, 11)])
+    assert anchors.on_points(fr, cells, furniture, []) == {"npc:1": points[0], "npc:2": points[2]}
+    fr, cells, furniture, points = lab([(14, 11), (15, 11), (16, 11), (17, 11)])
+    faults = []
+    got = anchors.on_points(fr, cells, furniture, faults)
+    assert [got.get("npc:%d" % i) for i in (1, 2, 3, 4)].count(None) == 1 and sorted(got.values()) == points
+    assert len(faults) == 1 and "balltable7" in faults[0] and "4 things, 3 points" in faults[0]
+
+
+def test_a_floor_s_own_stands_are_not_where_things_lie():
+    """The lab: the room's floor has stands of its own all over and covers more of the row than the ball table."""
+    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
+    floor = {"name": "made/floor01", "cells": [[x, y] for x in range(10, 20) for y in range(9, 14)], "at": [15.0, 0.1, 11.0],
+             "points": [[15.5, 0.12, 11.5], [16.5, 0.12, 11.5], [17.5, 0.12, 11.5]]}
+    faults = []
+    assert anchors.on_points(fr, cells, [floor] + furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
+    assert anchors.on_points(fr, cells, [floor], faults) == {} and faults == []
+
+
+def test_a_person_never_stands_in_let_s_go_s_furniture():
+    """BUG-8b3af8da: an old man stood in a table and a girl in a bed. The nearest free walked cell, on the side FireRed has them."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "made_obj/bm_table01", "cells": [[3, 3], [4, 3]]}, {"name": "made_room/carpet01", "cells": [[2, 2], [5, 3]]}]
+    fr = place(npcs=[npc(1, (7, 3)), npc(2, (0, 0))], tiles=[[0] * 8] * 6)
+    cells = {"npc:1": (4, 3), "npc:2": (2, 2)}
+    moved = anchors.off_furniture(fr, cells, walked, grid, furniture, (2, 4))
+    assert moved == ["npc:1"] and cells == {"npc:1": (5, 3), "npc:2": (2, 2)}, "east of the table, as FireRed has him; a carpet is floor"
+    cells = {"npc:1": (3, 3), "npc:2": (2, 3)}
+    anchors.off_furniture(place(npcs=[npc(1, (0, 3))], tiles=[[0] * 8] * 6), cells, walked, grid, furniture, (2, 4))
+    assert cells["npc:1"] not in ((2, 3), (3, 3), (4, 3)), "a cell another holds is not taken"
+
+
+def test_a_guard_firered_puts_behind_a_counter_stands_behind_let_s_go_s():
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_POLICEMAN")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#......#", "#.#....#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "made/counter02", "cells": [[2, 3]]}]
+    reached = {(x, 3) for x in range(3, 8)}
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, furniture, reached) == {"npc:1": "east"} and cells["npc:1"] == (1, 3)
+    cells = {"npc:1": (6, 6)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, furniture, reached | {(2, 3)}) == {}, "one the player walks up to is no one behind it"
+
+
+def test_a_gym_leader_stands_on_let_s_go_s_leader_spot_and_no_one_stands_in_a_seat():
+    """Brock stood on a spectator's stool among shut cells. Let's Go's leader spot: a standing one that faces south, the northmost."""
+    spots = [{"id": "z:person:5", "kind": "person", "cell": [4, 1], "facing": "south"}, {"id": "z:person:6", "kind": "person", "cell": [2, 4], "facing": "south"},
+             {"id": "z:person:7", "kind": "person", "cell": [1, 3], "facing": "east", "pose": "chairwait01"}]
+    floor = {(x, y) for x in range(1, 7) for y in range(1, 5)}
+    fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_BROCK")], tiles=[[0] * 8] * 6)
+    cells = {"npc:1": (1, 3)}
+    assert anchors.leaders(fr, cells, spots, floor - {(4, 1)}) == {"npc:1": "z:person:5"} and cells["npc:1"] == (4, 1), "on his own shut cell, pressed from in front"
+    grid = ["########", "#......#", "#......#", "#......#", "#......#", "########"]
+    fr = place(npcs=[npc(2, (0, 3))], tiles=[[0] * 8] * 6)
+    cells = {"npc:2": (1, 3)}
+    assert anchors.off_furniture(fr, cells, floor, grid, [], (3, 4), spots=spots) == ["npc:2"] and cells["npc:2"] != (1, 3)
+
+
+def test_a_new_game_starts_beside_let_s_go_s_console_as_fire_red_s_starts_beside_its_own():
+    """BUG-1e540b76: the words speak of the console and the player stood by the desk. FireRed: one cell south of the console."""
+    furniture = [{"name": "made_obj/switch_mesh_01", "cells": [[5, 2], [5, 3]]}]
+    walked = {(x, y) for x in range(1, 8) for y in range(1, 6)} - {(5, 2), (5, 3)}
+    cells = {"sign:6,5": (3, 1), "sign:1,1": (5, 3)}
+    assert anchors.console(cells, furniture, walked, (6, 6), (6, 5)) == [6, 6, 5, 4]
+    assert cells == {"sign:6,5": (5, 3), "sign:1,1": (3, 1)}, "the console's sign on the console; who held it takes its old place"
+    assert anchors.console({"sign:6,5": (3, 1)}, [], walked, (6, 6), (6, 5)) is None
+
+
+def test_fire_red_s_fossils_go_onto_let_s_go_s_fossil_pieces_and_miguel_beside_them_as_fire_red_has_him():
+    """Mt. Moon: Miguel stood on the helix fossil piece and FireRed's two fossils lay across the cave."""
+    fr = place(npcs=[npc(1, (3, 1), graphics="OBJ_EVENT_GFX_FOSSIL"), npc(2, (4, 1), graphics="OBJ_EVENT_GFX_FOSSIL"), npc(3, (3, 5), graphics="OBJ_EVENT_GFX_SCIENTIST")])
+    spots = [{"kind": "object", "model": "obj_fossil02.gfbmdl", "cell": [7, 2]}, {"kind": "object", "model": "obj_fossil01.gfbmdl", "cell": [6, 2]}]
+    walked = {(x, y) for x in range(10) for y in range(10)}
+    cells = {"npc:1": (0, 8), "npc:2": (0, 7), "npc:3": (7, 2)}
+    assert anchors.fossils(fr, cells, spots, walked) == ["npc:1", "npc:2", "npc:3"]
+    assert cells == {"npc:1": (6, 2), "npc:2": (7, 2), "npc:3": (6, 6)}
+    assert anchors.fossils(fr, dict(cells), [], walked) == []
+
+
+def test_fire_red_s_old_amber_goes_onto_let_s_go_s_amber_piece():
+    """Pewter's museum: the thing to take lay across the room and Let's Go's amber stood in its case for good, as no FireRed object stood for it."""
+    fr = place(npcs=[npc(3, (3, 5), graphics="OBJ_EVENT_GFX_SCIENTIST"), npc(4, (4, 5), graphics="OBJ_EVENT_GFX_OLD_AMBER")])
+    spots = [{"kind": "object", "model": "obj_amber01.gfbmdl", "cell": [7, 2]}]
+    walked = {(x, y) for x in range(10) for y in range(10)}
+    cells = {"npc:3": (7, 3), "npc:4": (0, 7)}
+    assert anchors.fossils(fr, cells, spots, walked) == ["npc:4"]
+    assert cells == {"npc:3": (7, 3), "npc:4": (7, 2)}
+
+
+def test_one_firered_has_on_walked_ground_never_stands_on_a_shut_cell():
+    """Eight people stood in Let's Go's parts no word names (a calendar, a glass table, a row of glasses)."""
+    grid = ["########", "#......#", "#......#", "#..#...#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = dict(place(npcs=[npc(1, (7, 3)), npc(2, (1, 0))], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    fr["cells"][1] = 0x400  # FireRed has him on a shut cell too (a clerk in his counter): he stays
+    cells = {"npc:1": (3, 3), "npc:2": (0, 1)}
+    assert anchors.off_furniture(fr, cells, walked, grid, [], (2, 4)) == ["npc:1"]
+    assert cells["npc:1"] in walked and cells["npc:2"] == (0, 1)
+
+
+def test_a_boulder_stands_where_it_can_be_pushed_as_fire_red_s_can_and_a_tree_on_ground():
+    """D-1579: Victory Road's boulders stood on Let's Go's floor's edge (no push north or south); Celadon Gym's trees in its walls."""
+    grid = ["########", "#......#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    boulder = dict(npc(1, (3, 3)), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")
+    tree = dict(npc(2, (5, 3)), graphics="OBJ_EVENT_GFX_CUT_TREE")
+    fr = dict(place(npcs=[boulder, tree], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    cells = {"npc:1": (3, 4), "npc:2": (0, 0)}
+    anchors.workable(fr, cells, walked, (1, 4), (), ())
+    x, y = cells["npc:1"]
+    assert {(x, y), (x, y - 1), (x, y + 1), (x - 1, y), (x + 1, y)} <= walked, "every way FireRed's is pushed"
+    assert cells["npc:2"] in walked and cells["npc:2"] != cells["npc:1"]
+
+
+def test_a_boulder_that_parts_a_thing_off_goes_on_parting_it_where_it_can_be_pushed():
+    """The Safari Warden's boulder went where it could be pushed and the Rare Candy behind it was there for the taking."""
+    grid = ["#######", "##.####", "##.####", "#.....#", "#.....#", "#######"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    boulder = dict(npc(1, (3, 3)), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")  # FireRed's is pushed east and west: the passage's cells are not
+    item = dict(npc(2, (1, 1)), graphics="OBJ_EVENT_GFX_ITEM_BALL")
+    fr = dict(place(npcs=[boulder, item], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    cells = {"npc:1": (2, 2), "npc:2": (2, 1)}
+    anchors.workable(fr, cells, walked, (1, 4), (), ())
+    assert cells["npc:1"] == (2, 3), "pushed east and west at the passage's mouth, and the item still behind it"
+
+
+def test_one_whose_scene_a_step_box_starts_stands_by_that_box():
+    """Pewter's gym guide stood 50 cells from his step boxes on one of Let's Go's person spots: the voice spoke and nobody was there."""
+    grid = ["############"] + ["#..........#"] * 4 + ["############"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(5, (4, 2)), npc(6, (20, 2))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}, {"at": [4, 4]}]
+    cells = {"npc:5": (1, 1), "npc:6": (1, 2), "trigger:4,3": (9, 3), "trigger:4,4": (9, 4)}
+    moved = anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ())
+    assert moved == ["npc:5"] and cells["npc:5"] == (9, 2), "one cell north of the box, as FireRed has him"
+    assert cells["npc:6"] == (1, 2), "one with no box within four cells stays on Let's Go's spot"
+    cells["npc:5"] = (8, 2)
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ()) == [] and cells["npc:5"] == (8, 2), "one already near is left"
+
+
+def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
+    """Cerulean's rival: six cells from his boxes in FireRed, sixteen in the made world."""
+    grid = ["################"] + ["#..............#"] * 4 + ["################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (10, 3))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}]
+    cells = {"npc:8": (14, 4), "trigger:4,3": (2, 1)}
+    assert anchors.by_boxes(fr, dict(cells), walked, grid, [], (1, 4), ()) == []
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)
+
+
+def test_one_a_box_walks_never_stands_in_a_pocket_no_way_reaches():
+    """Cerulean's rival: the cell FireRed's offset wants lies in a shut yard; he never gets to the player from there."""
+    grid = ["################", "#..#...........#", "####.###########", "#..............#", "################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (1, 1))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [1, 3]}]
+    cells = {"npc:8": (14, 3), "trigger:1,3": (1, 3)}
+    anchors.by_boxes(fr, cells, walked, grid, [], (6, 3), (), scenes={(1, 3): {8}})
+    assert cells["npc:8"] not in {(1, 1), (2, 1)}, "the yard at the left of the top row has no way out"
+
+
+def test_a_keeper_behind_a_counter_stands_where_let_s_go_s_own_keeper_does():
+    """Pewter's Center: Let's Go's nurse stands on the line between two cells, under the emblem; her cell's middle is half a cell right of it."""
+    place = {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_NURSE"}, {"local_id": 2, "graphics": "OBJ_EVENT_GFX_CLERK"},
+                      {"local_id": 3, "graphics": "OBJ_EVENT_GFX_BOY"}, {"local_id": 4, "graphics": "OBJ_EVENT_GFX_CLERK"}]}
+    spots = [{"id": "n", "cell": [9, 5], "at": [9.0, 0.0, 5.5]}, {"id": "c", "cell": [3, 3], "at": [3.5, 0.0, 3.5]},
+             {"id": "b", "cell": [1, 1], "at": [1.0, 0.0, 1.5]}, {"id": "m", "cell": [6, 6], "at": [6.0, 0.0, 6.5]}]
+    cells = {"npc:1": (9, 5), "npc:2": (3, 3), "npc:3": (1, 1), "npc:4": (7, 6)}  # the last was moved off his spot
+    assert anchors.keepers_off(place, cells, {"npc:1": "n", "npc:2": "c", "npc:3": "b", "npc:4": "m"}, spots) == {"npc:1": [-0.5, 0.0]}
+
+
+def test_a_clerk_behind_a_counter_stands_on_no_shop_stand_where_a_free_cell_serves():
+    """Celadon's 5th floor: the cell the clerk was anchored on serves over the counter but a figure stands on it; the next one is free."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#.#....#", "#.#....#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "floor_1", "cells": [[x, y] for x in range(8) for y in range(8)]}, {"name": "made/counter02", "cells": [[2, 2], [2, 3]]},
+                 {"name": "bodySkin3", "cells": [[1, 3]]}]
+    cells = {"npc:1": (1, 3)}
+    assert anchors.across_counters(fr, cells, [], walked, grid, furniture) == {"npc:1": "east"} and cells["npc:1"] == (1, 2)
+
+
+def test_a_clerk_on_let_s_go_s_own_spot_stays_there_where_only_a_shop_stand_would_serve():
+    """Celadon's 5th floor: the display tables are too deep to sell across from a free cell; Let's Go's own seller beside them is walked up to."""
+    behaviors = [0] * 64
+    behaviors[3 * 8 + 3] = anchors.COUNTER
+    fr = place(npcs=[npc(1, (2, 3), graphics="OBJ_EVENT_GFX_CLERK")], tiles=[[0] * 8] * 8, behaviors=behaviors)
+    grid = ["########", "#......#", "#..#...#", "#.##...#", "#..#...#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "made/counter02", "cells": [[3, 3]]}, {"name": "bodySkin3", "cells": [[2, 3]]}]
+    cells = {"npc:1": (6, 6)}
+    got = anchors.across_counters(fr, cells, [{"id": "p", "kind": "person", "cell": (6, 6)}], walked, grid, furniture)
+    assert got == {} and cells["npc:1"] == (6, 6)
+
+
+def test_one_a_script_walks_stands_where_the_player_talking_to_him_is_seen_past_the_bookshelf():
+    """Oak's lab, the Pokedex scene: the player before him stood behind a bookshelf, only the cap seen; one place to the left is open."""
+    grid = [".....", ".....", ".....", "..###", "....."]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    furniture = [{"name": "floor_1", "cells": [[x, y] for x in range(5) for y in range(5)]}, {"name": "obj/woodshelf1", "cells": [[2, 3], [3, 3], [4, 3]]}]
+    fr = place(npcs=[npc(4, (2, 1)), npc(5, (0, 1))])
+    cells = {"npc:4": (2, 1), "npc:5": (4, 1)}
+    assert anchors.unhidden(fr, cells, walked, furniture, {4}) == ["npc:4"]
+    assert cells == {"npc:4": (1, 1), "npc:5": (4, 1)}, "the nearest place left of him; one no script walks stays"

@@ -1,0 +1,115 @@
+"""What a script opens or shuts (the game's `gates`): the FireRed cells its set-tile commands change the walking of, side by side as one
+gate on the zone's cells, with the zone's own piece that stands there; a gate with no piece says so (`model` None)."""
+
+PIECES = ("door", "wall", "curtain", "gimmick")  # the zone's object models that shut a way
+NEAR = 2
+REACH = 4  # cells round the matched ones a gate is set in
+# What FireRed shows where Let's Go has no piece, by the place's second tileset: seat 2 makes it (nothing shuts unseen, nothing dropped).
+MAKES = {"cave": "rock_barrier", "mart": "counter", "vermilion_gym": "electric_beam", "silph_co": "shutter",
+         "cinnabar_gym": "gym_barrier", "pokemon_mansion": "mansion_gate", "pokemon_league": "league_door",
+         "sevii_islands_123": "rock_barrier", "sevii_islands_67": "rock_barrier"}
+
+
+def made(tilesets):
+    return next((MAKES[t.split("/")[-1]] for t in tilesets or () if t.split("/")[-1] in MAKES), "barrier")
+
+
+def together(piece, to, ground, pieces, taken):
+    """A gate is one thing: FireRed's own shape, set where most of its cells lie on the zone's ground, by the zone's own piece if it has
+    one there, else nearest where its cells were matched one by one. -> {FireRed cell: zone cell}"""
+    off = [(to[c][0] - c[0], to[c][1] - c[1]) for c in piece]
+    mid = sorted(o[0] for o in off)[len(off) // 2], sorted(o[1] for o in off)[len(off) // 2]
+    tries = set(off) | {(mid[0] + dx, mid[1] + dz) for dx in range(-REACH, REACH + 1) for dz in range(-REACH, REACH + 1)}
+
+    wide, tall = len({x for x, _ in piece}), len({y for _, y in piece})
+    along = [(1, 0)] if wide > tall else [(0, 1)] if tall > wide else [(1, 0), (0, 1)]
+
+    def score(o):
+        cells = [(x + o[0], y + o[1]) for x, y in piece]
+        far = abs(o[0] - mid[0]) + abs(o[1] - mid[1])
+        by = min((abs(px - x) + abs(pz - z) for px, pz in pieces for x, z in cells), default=NEAR + 1)
+        had = set(cells)
+        walls = sum(n not in ground for a, b in along for x, y in cells for n in ((x + a, y + b), (x - a, y - b)) if n not in had)
+        return (sum(c in taken for c in cells), -sum(c in ground for c in cells), by > NEAR, -walls, far, o[1], o[0])  # it shuts a way: its ends on the way's walls
+
+    best = min(tries, key=score)
+    return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
+
+
+def across(cells, ground):
+    """A door's cells reach the walls of its passage: each row of it (the longer way) goes on over walked ground until it meets what is
+    not, at most REACH cells further; as they were where a row meets no wall so near (a door in an open room is as FireRed has it)."""
+    axis = 0 if len({x for x, _ in cells}) >= len({y for _, y in cells}) else 1
+    step = (1, 0) if axis == 0 else (0, 1)
+    out = set()
+    for line in {c[1 - axis] for c in cells}:
+        row = sorted((c for c in cells if c[1 - axis] == line), key=lambda c: c[axis])
+        grown = list(row)
+        for way, end in ((-1, row[0]), (1, row[-1])):
+            at = (end[0] + way * step[0], end[1] + way * step[1])
+            while at in ground and len(grown) <= len(row) + REACH:
+                grown.append(at)
+                at = (at[0] + way * step[0], at[1] + way * step[1])
+        if len(grown) > len(row) + REACH:
+            return cells
+        out.update(grown)
+    return sorted(out, key=lambda c: (c[1], c[0]))
+
+
+def starts_shut(opens, shut_cells):
+    """Whether a gate stands at a new game: no flag set, every variable 0, no trainer beaten. `opens`: what is true when it is open (each of
+    its cells' conditions); with none, `shut_cells`: whether FireRed's own layout shuts a cell of it."""
+    if not opens:
+        return shut_cells
+    ops = {"==": lambda v: 0 == v, "!=": lambda v: 0 != v, "<": lambda v: 0 < v, ">=": lambda v: 0 >= v, "<=": lambda v: 0 <= v, ">": lambda v: 0 > v}
+    now = lambda o: not o["set"] if "flag" in o else ops[o["op"]](o["value"]) if "var" in o else False
+    return not all(now(o) for o in opens)
+
+
+def started(laid, named, walked):
+    """The laid gates, each saying whether it stands at a new game (`shut`)."""
+    back = {(n[2], n[3]): (n[0], n[1]) for n in named}
+    return [dict(g, shut=starts_shut(g.get("opens"), any(back[tuple(c)] not in walked for c in g["cells"] if tuple(c) in back))) for g in laid]
+
+
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False):
+    """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
+    A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
+    to = {(n[0], n[1]): (n[2], n[3]) for n in named}
+    changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
+    ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
+    doors = [tuple(s["cell"]) for s in zone["spots"] if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
+    out = []
+    while changed:
+        piece = [min(changed)]
+        changed.discard(piece[0])
+        for x, y in piece:
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in changed:
+                    changed.discard(n)
+                    piece.append(n)
+        if len(piece) > 1 and not exact:
+            moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece})
+            for n in named:
+                if (n[0], n[1]) in moved:
+                    n[2], n[3] = moved[(n[0], n[1])]
+            to.update(moved)
+        cells = sorted({to[c] for c in piece}, key=lambda c: (c[1], c[0]))
+        near = [(min(abs(s["cell"][0] - x) + abs(s["cell"][1] - z) for x, z in cells), s["id"], s) for s in zone["spots"]
+                if s["kind"] == "object" and any(word in str(s.get("model")) for word in PIECES)]
+        gate = {"cells": [list(c) for c in cells], "model": None}
+        if near and min(near)[0] <= NEAR:
+            s = min(near)[2]
+            gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
+        else:
+            gate["make"] = made(tilesets)
+        if gate.get("make") == "shutter" or "door" in str(gate.get("model")):
+            gate["cells"] = [list(c) for c in across(cells, ground)]
+        opens = []
+        for c in sorted(piece):
+            if (when or {}).get(c) and when[c] not in opens:
+                opens.append(when[c])
+        if opens:
+            gate["opens"] = opens
+        out.append(gate)
+    return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0]))

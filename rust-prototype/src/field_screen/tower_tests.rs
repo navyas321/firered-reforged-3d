@@ -22,6 +22,8 @@ pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, fir
     for _ in 0..6000u32 {
         let on_message = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton));
         frame(&mut app, on_message);
+        // (there is no sound device here: the sound player's clock is advanced by hand, or an entry's fanfare is waited for for ever)
+        app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
         if quiet(&app) {
             return (app, dir);
         }

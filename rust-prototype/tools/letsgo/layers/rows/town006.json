@@ -1,0 +1,5 @@
+{"zone": "town006", "firered": "vermilion", "rows": [
+  {"event": "sign:10,24", "cell": [38, 28], "why": "the gym sign is read from both sides of the cut tree: in the yard's mouth, so CUT shuts the gym"},
+  {"line": ["trigger:22,32", "trigger:23,32"], "cells": [[43, 31], [44, 31], [45, 31], [46, 31], [47, 31], [48, 31], [49, 31], [50, 31], [51, 31], [52, 31], [53, 31], [54, 31], [55, 31], [56, 31], [57, 31]],
+   "why": "the step just inland of the ticket check, along the whole of its line: laid by nothing it fell streets away"}
+]}

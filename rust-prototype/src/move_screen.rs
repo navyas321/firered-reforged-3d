@@ -95,6 +95,26 @@ pub(super) struct Last {
     backdrop_key: Option<(move_tasks::Backdrop, Vec3, Quat)>,
     tint_key: Option<([f32; 4], Vec3, Quat, f32)>,
     ground_key: Option<[f32; 3]>,
+    /// The step of each Pokemon's clip the made move asked for last (the user's, the target's).
+    clips: [Option<usize>; 2],
+}
+
+/// Whose own hurt clip and blink stand down while a made move plays: its target's, where the move shows it hurt.
+fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
+    std::array::from_fn(|b| shows && b == target)
+}
+
+/// Hands each clip the made move asks for (`Made::clips`: the user's, the target's) to its battler once, as its step comes; a look on
+/// the user alone has one Pokemon.
+fn hand_clips(side: usize, target: usize, at_self: bool, asked: [Option<(usize, bool)>; 2], last: &mut [Option<usize>; 2], clip: &mut [(u32, bool); move_tasks::SIDES]) {
+    for (who, asked) in asked.into_iter().enumerate().take(if at_self { 1 } else { 2 }) {
+        let Some((step, hurt)) = asked else { continue };
+        if last[who] != Some(step) {
+            last[who] = Some(step);
+            let b = [side, target][who];
+            clip[b] = (clip[b].0.wrapping_add(1), hurt);
+        }
+    }
 }
 
 /// The metres one pixel of FireRed's screen is: on the stage's ground, and at the camera's distance.
@@ -117,6 +137,28 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
     move_tasks::Ctx { attacker: side, target, heights, toward: [toward(0), toward(1), toward(2), toward(3)], ground_px: m.ground_px, view_px: m.view_px }
 }
 
+/// A made move's stage (made_move.rs) as the screen's output; `sides` the user's and the target's battlers.
+fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides: [usize; 2], heights: [f32; move_tasks::SIDES], spots: &[Vec3; 4]) -> move_tasks::Out {
+    let stage = made.stage(frame, |who, node| {
+        let b = sides[who.min(1)];
+        super::made_play::anchor_at(spots[b], b, heights[b], node, None)
+    });
+    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, ..move_tasks::Out::REST };
+    if !stage.others {
+        out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
+    }
+    out.boxes_hidden = [!stage.other_boxes; move_tasks::SIDES];
+    // The user last: a look on itself is the user's.
+    for who in [1, 0] {
+        let visible = if stage.visible[who] { 1. } else { 0. };
+        let [_, yaw, roll] = stage.turn[who];
+        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
+        out.battler_tint[sides[who]] = stage.wash[who];
+        out.boxes_hidden[sides[who]] = !stage.boxes[who];
+    }
+    out
+}
+
 /// One frame of the screen tasks on the director's player: what the look shows now goes to the player's poses and screen fx (and the
 /// kinds it plays are counted when it begins); with no look everything is at rest again. A look that played to its end with its
 /// user hidden (a charge turn) holds the user gone until the engine says it is back. Returns what to put on the stage this frame.
@@ -127,6 +169,8 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         let held = player.held_gone;
         let rest = held.map(|h| if h { move_tasks::Pose::GONE } else { move_tasks::Pose::REST });
         player.mon_pose = rest;
+        player.boxes_hidden = [false; move_tasks::SIDES];
+        player.made_hurt = [false; move_tasks::SIDES];
         player.screen_fx = battle_director::ScreenFx::default();
         move_tasks::Out { pose: rest, ..move_tasks::Out::REST }
     };
@@ -141,6 +185,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         return rest_out(player);
     };
     let target_side = if look.at_self { look.side } else { look.target };
+    let m_spots = m.spots;
     let ctx = ctx_for(look.side, target_side, heights, m);
     let turn = move_tasks::turn_index(&look.move_id, look.turn);
     if last.serial != Some(look.serial) {
@@ -153,6 +198,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         last.side = look.side;
         last.charging = look.charging;
         last.ends_hidden = move_tasks::ends_hidden(&look.move_id, turn, &ctx);
+        last.clips = [None; 2];
     }
     // A charge turn begins with its user on the stage; every other look begins gone only for a user the engine says is away.
     let held = !look.charging && player.held_gone[look.side];
@@ -163,7 +209,15 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             out.pose[side] = move_tasks::Pose::GONE;
         }
     }
+    // A move played as its game made it does with the screen and the Pokemon what its own file says, none of FireRed's.
+    if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
+        let frame = m.frame(look.turn, look.t);
+        out = made_out(m, frame, [look.side, target_side], heights, &m_spots);
+        player.made_hurt = hurt_stood_down(target_side, m.hurts_target(look.turn));
+        hand_clips(look.side, target_side, look.at_self, m.clips(look.turn, frame), &mut last.clips, &mut player.made_clip);
+    }
     player.mon_pose = out.pose;
+    player.boxes_hidden = out.boxes_hidden;
     // A stat change's look is stripes over its Pokemon (FireRed's own: `move_looks::stat_stripe_of`), blended as FireRed blends them.
     let stripe = move_looks::stat_stripe_of(&look.move_id).map(|stripe| {
         let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);
@@ -483,6 +537,26 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_made_moves_clips_go_to_its_two_battlers_and_in_a_double_battle_the_others_are_left_alone() {
+        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        // Side 0's move at battler 3: the user waits (step 0), the target is hurt (step 1).
+        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
+        assert_eq!(clip, [(1, false), (0, false), (0, false), (1, true)]);
+        // The same step is handed on once; the next hurt again.
+        hand_clips(0, 3, false, [Some((0, false)), Some((1, true))], &mut last, &mut clip);
+        assert_eq!(clip[3], (1, true));
+        hand_clips(0, 3, false, [Some((0, false)), Some((4, true))], &mut last, &mut clip);
+        assert_eq!((clip[3], clip[1], clip[2]), ((2, true), (0, false), (0, false)));
+        // A look on the user alone has one Pokemon.
+        let (mut last, mut clip) = ([None; 2], [(0u32, false); 4]);
+        hand_clips(2, 2, true, [None, Some((3, true))], &mut last, &mut clip);
+        assert_eq!(clip, [(0, false); 4]);
+        // Only the target's battle hurt stands down: a second target of a spread move keeps the battle's own.
+        assert_eq!(hurt_stood_down(3, true), [false, false, false, true]);
+        assert_eq!(hurt_stood_down(3, false), [false; 4]);
+    }
     #[test]
     fn the_backdrops_veil_covers_the_ground_up_to_where_the_standing_one_meets_it() {
         let (pos, forward, at) = (Vec3::new(1., 4., 9.), Vec3::new(0., -0.28, -0.96).normalize(), 12.);
