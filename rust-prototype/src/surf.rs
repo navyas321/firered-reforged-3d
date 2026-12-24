@@ -21,7 +21,7 @@
 //! refuses, as FireRed's script does; no imported map has a current tile yet, so the test builds its own room.
 use crate::core::{Data, Pokemon, State};
 use crate::field_move::{self, Doer, LENT_SLOT, SURF};
-use crate::{collision, surfable_behavior, Cell, Collision, Game, Motion, World};
+use crate::{collision, surfable_behavior, Cell, Collision, Game, Map, Motion, World};
 
 /// FLAG_SYS_CRUISE_MODE (flags.h: SYS_FLAGS + 0x2): on the cruise a player who comes in is on foot (GetAdjustedInitialTransitionFlags).
 pub const FLAG_SYS_CRUISE_MODE: u16 = 0x802;
@@ -127,7 +127,16 @@ pub fn facing(world: &World, game: &Game) -> Option<Ask> {
         return Some(if game.surf.is_some() && game.facing == crate::NORTH { Ask::Waterfall } else { Ask::WallOfWater });
     }
     let on_land = game.surf.is_none() && game.elevation == LAND && collision(world, &game.map, game.position, game.collision_elevation(world), game.facing) == Collision::Elevation;
-    (on_land && m.water(ahead) && !m.npcs.iter().any(|n| n.claims(ahead))).then_some(Ask::Surf)
+    (on_land && low_bank((world.map(&game.map), game.position), (m, ahead)) && m.water(ahead) && !m.npcs.iter().any(|n| n.claims(ahead))).then_some(Ask::Surf)
+}
+
+/// The most a made zone's bank may stand over the water one surfs on from it, or lands from, in tiles (FireRed's cliffs are solid; the
+/// made ground keeps its height, and the Cycling Road's deck stands a little over a metre above its sea).
+const BANK_MOST: f32 = 1.0;
+/// `land` is a bank of `water`: every place of world.json's is (it has no heights).
+fn low_bank(land: (&Map, Cell), water: (&Map, Cell)) -> bool {
+    let height = |(m, c): (&Map, Cell)| m.heights.get(c.1 as usize * m.width() + c.0 as usize).copied();
+    height(land).zip(height(water)).is_none_or(|(land, water)| land - water <= BANK_MOST)
 }
 
 /// party_menu.c DisplayCantUseSurfMessage's lines.
@@ -174,7 +183,7 @@ impl Game {
         let Some((target_map, to)) = world.destination(&self.map, self.position.offset(d)) else { return false };
         let m = world.map(&target_map);
         // GetObjectEventIdByPosition(x, y, 3): an object of height 0 or 3 on it keeps him on the water.
-        if m.elevation(to) != LAND || m.npcs.iter().any(|n| n.claims(to) && (n.elevation == 0 || n.elevation == LAND)) {
+        if m.elevation(to) != LAND || !low_bank((m, to), (world.map(&self.map), self.position)) || m.npcs.iter().any(|n| n.claims(to) && (n.elevation == 0 || n.elevation == LAND)) {
             return false;
         }
         self.surf = None;
@@ -208,12 +217,14 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     if game.motion.is_some() {
         return;
     }
-    let wet = surfable_behavior(world.map(&game.map).behavior(game.position));
+    let here = world.map(&game.map);
+    let wet = surfable_behavior(here.behavior(game.position)) || here.water_door(game.position);
     // GetAdjustedInitialTransitionFlags' first cases: in cruise mode (FLAG_SYS_CRUISE_MODE, SYS_FLAGS + 0x2) on a map whose type is not MAP_TYPE_INDOOR (overworld.c 880: the map's type, not the drawn-indoor flag the scenery option flips) he is on foot;
     // on the Seafoam Islands' B3F and B4F surfable water (MetatileBehavior_IsSurfableInSeafoamIslands, overworld.c 898-908) he comes in on
     // foot, and only a fall onto it puts him on the water (FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): field_screen.rs).
     let on_foot_there = (state.events.flag_get(FLAG_SYS_CRUISE_MODE) && world.map(&game.map).map_type != "MAP_TYPE_INDOOR")
-        || matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f");
+        // A made floor (it has heights of its own) has Let's Go's ways in, which end on the water itself (D-1543).
+        || (here.heights.is_empty() && matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f"));
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
@@ -305,6 +316,23 @@ mod tests {
         g.position = Cell(8, 16);
         keep(&mut g, &w, &d, &state, &|_| true);
         assert_eq!(g.surf, None);
+    }
+
+    /// D-1543: Let's Go's doors on the Seafoam Islands' lowest floor arrive on water: one arrives surfing. FireRed's rule that he comes
+    /// in on foot there is for its own cells, where the way in ends on land.
+    #[test]
+    fn he_arrives_surfing_on_the_water_of_seafoams_lowest_made_floor() {
+        use crate::world_zone::{PlaceSource, Zone, ZonePlaces};
+        let floor = "seafoam_islands_b4f";
+        let zone = Zone { zone: floor.into(), kind: "cave".into(), cells: vec![".~".into()], heights: vec![vec![0, 0]], ..Default::default() };
+        let w = ZonePlaces(vec![zone]).world(&|_, _| true).unwrap();
+        let d = Data::source();
+        let state = holding(&d, Rules::modern());
+        let mut g = Game::new(&w, floor);
+        g.position = Cell(1, 0);
+        g.elevation = w.map(floor).elevation(Cell(1, 0));
+        keep(&mut g, &w, &d, &state, &|_| true);
+        assert!(g.surf.is_some(), "on the water he surfs");
     }
 
     /// FH-14: under FireRed original the techniques stay the HMs' (no STRENGTH, SURF not on); but FireRed's own arrival rule

@@ -1,0 +1,3 @@
+{"zone": "t011r0407", "firered": "silph_co_7f", "rows": [
+  {"walk": "SilphCo_7F_Movement_RivalExitBottom", "actor": 1, "start": [1, 7], "why": "the rival's start comes from another script's move, which the walk reader does not follow"}
+]}

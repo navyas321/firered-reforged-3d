@@ -1,0 +1,239 @@
+"""Step triggers (design 2.0.0, section 4, rule 3): a line of FireRed's trigger cells takes the zone's step boxes where those part the same two sides;
+else the shortest straight run of walked cells that parts them; a line that parts nothing stays on the cells it was anchored to."""
+import anchors
+import checks
+import cut
+
+NEAR = (2, 4, 8, 1000)  # a narrowest way is looked for this near FireRed's thing first
+
+
+def _narrowest(walked, parted, there, start, here, held, ledges):
+    """The fewest cells near `here` that part exactly what is in `parted` from the rest; None when there are none."""
+    def beside(cell):
+        return [c for c in [cell] + [(cell[0] + dx, cell[1] + dy) for dx, dy in anchors.STEPS] if c in walked][:1 if cell in walked else 4]
+
+    near = [start] + [c for name, at in there.items() if name not in parted for c in beside(at)]
+    far = [c for name in parted for one in (there[name] if isinstance(there[name], frozenset) else [there[name]]) for c in beside(one)]
+    for reach in NEAR:
+        out = {c for c in walked if abs(c[0] - here[0]) + abs(c[1] - here[1]) > reach}
+        cells = cut.narrowest(walked, near, far, set(held) | out)
+        if cells and _parted(walked, ledges, set(cells), start, there) == parted:
+            return cells
+    return None
+
+
+def _parted(walked, ledges, shut, start, cells):
+    """Which of `cells` (by name) `shut` cuts off from `start`."""
+    open_, closed = anchors.distances(walked, start, ledges), anchors.distances(walked - shut, start, ledges)
+
+    def met(far, c):  # a join is met by standing on one of its border cells, not beside it
+        return min(far.get(x, anchors.FAR) for x in c) if isinstance(c, frozenset) else anchors._met(far, c)
+
+    return {name for name, c in cells.items() if met(open_, c) < anchors.FAR and met(closed, c) >= anchors.FAR}
+
+
+def _meets(walked, ledges, start, cells):
+    """Whether any of `cells` (a name to a cell, or to a join's cells) is met from `start`."""
+    far = anchors.distances(walked, start, ledges)
+    return any(any(x in far for x in c) if isinstance(c, frozenset) else anchors._met(far, c) < anchors.FAR for c in cells.values())
+
+
+def _ways(spots):
+    """Step boxes side by side are the boxes of one way."""
+    ways = []
+    for s in spots:
+        box = set(s.get("cells") or [s["cell"]])
+        near = [w for w in ways if any(abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1 for a in w for b in box)]
+        ways = [w for w in ways if w not in near] + [box.union(*near)]
+    return ways
+
+
+def _runs(walked):
+    """Every straight run of walked cells from wall to wall, the shortest first."""
+    out = []
+    for dx, dz in ((1, 0), (0, 1)):
+        for x, z in walked:
+            if (x - dx, z - dz) not in walked:
+                run = set()
+                while (x, z) in walked:
+                    run.add((x, z))
+                    x, z = x + dx, z + dz
+                out.append(run)
+    return sorted(out, key=lambda r: (len(r), min(r)))
+
+
+def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges):
+    """A cut tree or a boulder shuts what it shut in FireRed: the same anchored things apart with it, joined without it. Where
+    Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so."""
+    for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells):
+        parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
+        there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
+        here = plan.cells[block["id"]]
+
+        def parts(cell):
+            return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) == parted
+
+        if parts(here):  # a blocker that shut nothing shuts nothing here either
+            continue
+        doors = [tuple(zone_entrance)] + [plan.cells[e["id"]] for e in found if e["kind"] == "warp" and e["id"] in plan.cells]
+        taken = set(plan.cells.values()) | set(doors) | {(x + dx, y + dy) for x, y in doors for dx, dy in anchors.STEPS}  # never on a doorstep
+        def narrow(c):  # the way's own narrow place first, then the nearest
+            open_sides = sum((c[0] + dx, c[1] + dy) in zone["walked"] for dx, dy in anchors.STEPS)
+            return (open_sides, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])
+
+        near = sorted(zone["walked"] - taken, key=narrow)
+        cells = [next((c for c in near if parts(c)), None)]
+        if parted and cells[0] is None and block["kind"] == "cut_tree":  # a way wider than one: more trees across it
+            cells = _narrowest(zone["walked"], parted, there, tuple(zone_entrance), here, set(doors), zone.get("ledges"))
+        def beyond(cell):  # what a blocker on `cell` shuts that FireRed's did not
+            return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) - parted
+
+        if not (cells and cells[0]) and beyond(here):  # no cell does what his did: then none may do more
+            cells = [max((c for c in near if not beyond(c)), default=None, key=lambda c: len(_parted(zone["walked"], zone.get("ledges"), {c}, tuple(zone_entrance), there)))]  # of those, the one that shuts most of his
+        balls = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("_ITEM_BALL")}
+        now = _parted(zone["walked"], zone.get("ledges"), {cells[0] if cells and cells[0] else here}, tuple(zone_entrance), there)
+        if parted and parted <= balls and not parted <= now:  # no cell shuts them where they lie: they go into a nook the blocker shuts
+            all_of = set(anchors.distances(zone["walked"], tuple(zone_entrance), zone.get("ledges")))
+            for c in near:
+                nook = all_of - set(anchors.distances(zone["walked"] - {c}, tuple(zone_entrance), zone.get("ledges"))) - {c}
+                if len(nook) >= len(parted) and not nook & (taken | {at for i, at in there.items() if i not in parted}):
+                    cells = [c]
+                    for ident, at in zip(sorted(parted), sorted(nook, key=lambda n: (abs(n[0] - there[sorted(parted)[0]][0]) + abs(n[1] - there[sorted(parted)[0]][1]), n))):
+                        plan.cells[ident] = at
+                        plan.spot_of.pop(ident, None)
+                    break
+        if cells and cells[0]:
+            first = min(cells, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+            plan.cells[block["id"]] = first
+            plan.spot_of.pop(block["id"], None)
+            plan.trees.extend(c for c in cells if c != first)
+
+
+def _before_the_door(line, parted, others, plan, walked):
+    """A line that is only the step before one door (Viridian's locked gym) is the steps before that door in the zone: a street that
+    parts the same is another place, with other doors on it. -> the cells, or None: the line is not such a one."""
+    doors = [e for e in others if e["kind"] == "warp" and all(abs(e["at"][0] - t["at"][0]) + abs(e["at"][1] - t["at"][1]) == 1 for t in line)]
+    on_it = {e["id"] for e in others if len(doors) == 1 and e["at"] == doors[0]["at"]}  # the gym's sign hangs on its door
+    if len(doors) != 1 or doors[0]["id"] not in parted or parted - on_it or doors[0]["id"] not in plan.cells:
+        return None
+    x, y = plan.cells[doors[0]["id"]]
+    for ident in on_it - {doors[0]["id"]}:  # what hangs on the door in FireRed hangs on it here
+        if ident in plan.cells:
+            plan.cells[ident] = (x, y)
+            plan.spot_of.pop(ident, None)
+    # a person standing on one of them does not leave it out: the line is there when he is gone
+    return sorted({(x + dx, y + dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))} & walked, key=lambda c: (c[1], c[0])) or None
+
+
+def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
+    """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]."""
+    zone = dict(zone, walked=zone["walked"] | zone.get("water", set()))  # a line shuts the water beside the way too
+    found = anchors.events(place)
+    silent = checks.mute(place)
+    others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS and e["id"] not in silent]
+    _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)
+    ways = _ways([s for s in zone["spots"] if s["kind"] == "trigger"])
+    out = []
+    walk = anchors.distances(fr_walked, tuple(fr_entrance), fr_ledges)
+    laid = []  # (FireRed's shut cells, the zone's) of each line laid: the nearer ones first
+    trigger_lines = [line for line in checks._lines(found) if line[0]["kind"] == "trigger"]
+    for line in sorted(trigger_lines, key=lambda l: min(anchors._met(walk, e["at"]) for e in l)):
+        line = sorted(line, key=lambda e: (e["at"][1], e["at"][0]))
+        if not all(e["id"] in plan.cells for e in line):
+            continue
+        ways_on = checks.joins(place, zone, fr_walked, zone["walked"], tuple(fr_entrance), fr_ledges)
+        fr_shut = checks.closers(place, line)
+        stand = fr_walked - checks.felled(place, line)
+        parted = _parted(stand, fr_ledges, fr_shut, tuple(fr_entrance),
+                         {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut}, **{n: fr for n, (fr, _) in ways_on.items()}})
+        cells = None
+        before = _before_the_door(line, parted, others, plan, zone["walked"])
+        if before:
+            cells = before
+            for i, e in enumerate(line):
+                plan.cells[e["id"]] = cells[i % len(cells)]
+        elif parted:
+            there = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name in parted}
+            starts = checks.near(place, plan, ways_on, fr_walked, fr_shut, tuple(fr_entrance), tuple(zone_entrance), fr_ledges)
+            # a line FireRed has beyond another is laid beyond it: nowhere one still walks to with the nearer one shut
+            short = set()
+            for theirs, ours in laid:
+                past = anchors.distances(fr_walked - theirs, tuple(fr_entrance), fr_ledges)
+                if all(anchors._met(walk, e["at"]) < anchors.FAR and anchors._met(past, e["at"]) >= anchors.FAR for e in line):
+                    for start in (s for s in starts if s not in ours):
+                        short |= set(anchors.distances(zone["walked"] - ours, start, zone.get("ledges")))
+                    short |= ours
+            # what FireRed still walks to with the line shut stays walked to here; only where no run of cells does that is it let go
+            kept = {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut and e["id"] not in parted},
+                    **{n: fr for n, (fr, _) in ways_on.items() if n not in parted}}
+            keep = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name, at in kept.items()
+                    if _meets(stand - fr_shut, fr_ledges, tuple(fr_entrance), {name: at})}
+            # who was set on the near side does not drag the line across the way in: then the ways beyond it alone are parted
+            ways_beyond = {n: c for n, c in there.items() if n in ways_on or n.startswith("warp:")}
+            asked = [(there, keep)] + ([(ways_beyond, keep)] if ways_beyond else []) + [(there, {})]
+            road = {n: c for n, c in there.items() if n in ways_on}
+            if checks.felled(place, line) and road:  # a road block where Let's Go cannot part FireRed's side: the road out, at least
+                asked.append((road, keep))
+            if zone.get("water"):  # on foot first: what only SURF would pass is shut by water cells after the line
+                land = zone["walked"] - zone["water"]
+                doors = {plan.cells[e["id"]] for e in others if e["kind"] == "warp" and e["id"] in plan.cells}
+                mine = [plan.cells[e["id"]] for e in line]
+                by_it = sorted(_runs(land), key=lambda r: min(abs(a - x) + abs(b - y) for a, b in r for x, y in mine))  # by where Let's Go's own step stands
+                for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + by_it if not s & short]:
+                    dry = [s for s in starts if s in land and s not in shut]
+                    if any(_parted(land, zone.get("ledges"), shut, s, {**keeps, **shuts}) == set(shuts) for s in dry) and not any(_meets(land - shut, zone.get("ledges"), s, shuts) for s in dry):
+                        far = [x for x in zone["walked"] - shut for c in there.values() for a, b in (c if isinstance(c, frozenset) else [c]) if abs(x[0] - a) + abs(x[1] - b) <= 1]
+                        wet = cut.narrowest(zone["walked"] - shut, [s for s in starts if s not in shut], far, doors | land)
+                        if wet:
+                            cells = sorted(shut, key=lambda c: (c[1], c[0])) + sorted(wet, key=lambda c: (c[1], c[0]))
+                            for i, e in enumerate(line):
+                                plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+                            break
+            runs, ground = _runs(zone["walked"]), zone["walked"]
+            if checks.felled(place, line):  # a road block, FireRed's cut trees standing: of the runs that do it, the nearest to where the scene was anchored
+                felled = {tuple(n["at"]) for n in place.get("npcs", [])} & checks.felled(place, line)
+                ground = ground - set(plan.trees) - {plan.cells["npc:%d" % n["local_id"]] for n in place["npcs"] if tuple(n["at"]) in felled and "npc:%d" % n["local_id"] in plan.cells}
+                mine = [plan.cells[e["id"]] for e in line]
+                runs = sorted(runs, key=lambda r: min(abs(a - x) + abs(b - y) for a, b in r for x, y in mine))
+            for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + runs if not s & short] if cells is None else ():
+                if _parted(ground, zone.get("ledges"), shut, tuple(zone_entrance), {**keeps, **shuts}) == set(shuts) and not any(
+                        _meets(ground - shut, zone.get("ledges"), s, shuts) for s in starts if s not in shut):
+                    cells = sorted(shut, key=lambda c: (c[1], c[0]))
+                    break
+        if cells is None and parted:  # no straight run does it: the fewest cells that part them from every near way in
+            doors = {plan.cells[e["id"]] for e in others if e["kind"] == "warp" and e["id"] in plan.cells}
+            far = {x for c in there.values() for x in (c if isinstance(c, frozenset) else [c])}
+            far = [x for x in zone["walked"] if any(abs(x[0] - a) + abs(x[1] - b) <= 1 for a, b in far)]
+            got = cut.narrowest(zone["walked"], [s for s in starts if s in zone["walked"]], far, doors | set(starts) | short)
+            if got:
+                cells = sorted(got, key=lambda c: (c[1], c[0]))
+                for i, e in enumerate(line):
+                    plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+        if cells is None:
+            cells = sorted({plan.cells[e["id"]] for e in line}, key=lambda c: (c[1], c[0]))
+        else:
+            for i, e in enumerate(line):
+                first = -(-i * len(cells) // len(line)) if len(cells) > len(line) else i * len(cells) // len(line)  # the first cell the game gives it
+                plan.cells[e["id"]] = cells[first]
+        if parted:
+            laid.append((fr_shut, set(cells)))
+        out.append({"events": [e["id"] for e in line], "cells": cells})
+    _apart(out, zone, plan)
+    return out
+
+
+def _apart(out, zone, plan):
+    """A cell carries one line's scene only (BUG-25eb9350): a later line gives up what an earlier one has, and with nothing left takes the
+    free walked cell beside its own."""
+    taken = set()
+    for line in out:
+        cells = [c for c in line["cells"] if c not in taken]
+        if not cells:
+            here = line["cells"][0]
+            cells = sorted(zone["walked"] - taken, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))[:1]
+        if cells != line["cells"]:
+            for i, ident in enumerate(line["events"]):
+                if plan.cells[ident] not in cells:
+                    plan.cells[ident] = cells[min(i, len(cells) - 1)]
+            line["cells"] = cells
+        taken |= set(cells)

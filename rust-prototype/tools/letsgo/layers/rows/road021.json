@@ -1,0 +1,3 @@
+{"zone": "road021", "firered": "route21_north", "also": ["route21_south"], "rows": [
+  {"event": "npc:3", "cell": [24, 25], "place": "route21_north", "why": "Let's Go has no trainer spot left in this part of the shared zone and no anchor near enough"}
+]}

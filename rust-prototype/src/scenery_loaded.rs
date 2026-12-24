@@ -36,6 +36,8 @@ pub(super) struct SceneryLoaded {
     /// One line per scenery.json entry of the map in view, with its state (`entry_line`): worked out only while pictures are being shot, so a picture that
     /// shows less than it should names which state lied.
     pub entries: Vec<String>,
+    /// The made zones' models and pieces of the place that are in the world.
+    pub made_zone: usize,
     /// tour-log: what the mesh nodes shown in the pictured maps lack (worked out only while pictures are being shot; `tour_counts`).
     pub tour: TourCounts,
     /// The scenes whose mesh nodes lost a material, already named in the log: (map, scene, nodes), so each state is said once.
@@ -79,6 +81,11 @@ fn swap_waiting<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Option<Stri
 
 /// One scenery.json entry of a map and what state it stands in, for the log of a shot: the file, whether it loaded with what it needs, whether its scene
 /// entity was made, whether it is shown, and how many of its meshes have not been given their Let's Go material (the sea's FieldMaterial, a hedge's leaves).
+/// Whether a scene root's scene is in the world. Its `SceneInstance` comes with the root, before the file has arrived.
+pub(super) fn made(instance: Option<&SceneInstance>, spawner: &bevy::scene::SceneSpawner) -> bool {
+    instance.is_some_and(|i| spawner.instance_is_ready(**i))
+}
+
 pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Option<bool>, unswapped: Option<usize>) -> String {
     let yn = |b: bool| if b { "yes" } else { "no" };
     format!(
@@ -228,7 +235,7 @@ pub(super) fn lost_line(map: &str, i: usize, file: &str, l: &Lost) -> String {
 }
 
 /// The glTF meshes that carry Let's Go extras and have not been given their field material (no marker yet), with their material.
-type UnswappedMeshes<'w, 's> = Query<
+pub(super) type UnswappedMeshes<'w, 's> = Query<
     'w,
     's,
     (Entity, Option<&'static bevy::gltf::GltfMaterialName>, &'static MeshMaterial3d<StandardMaterial>),
@@ -375,6 +382,7 @@ pub(super) fn node_facts(
     nodes: &TourNodes,
     parents: &Query<&ChildOf>,
     owners: &Query<&presentation::LetsGoScene>,
+    zones: &Query<&super::zone_scene::ZonePiece>,
     drawn: &HashSet<String>,
     camera_layers: &bevy::camera::visibility::RenderLayers,
     mesh_assets: &Assets<Mesh>,
@@ -385,21 +393,25 @@ pub(super) fn node_facts(
     on_no_gpu: &dyn Fn(AssetId<Mesh>) -> bool,
 ) -> Vec<NodeFacts> {
     let mut out = Vec::new();
+    let tags: HashSet<u64> = drawn.iter().map(|m| presentation::map_tag(m)).collect();
     for (entity, mesh, own, inherited, view, layers, plain, lg) in nodes.iter() {
         if *own == Visibility::Hidden {
             continue;
         }
         let mut at = entity;
-        let owner = loop {
+        let ours = loop {
             if let Ok(o) = owners.get(at) {
-                break Some(o.0.as_str());
+                break drawn.contains(o.0.as_str());
+            }
+            if let Ok(piece) = zones.get(at) {
+                break tags.contains(&piece.0);
             }
             match parents.get(at) {
                 Ok(p) => at = p.parent(),
-                Err(_) => break None,
+                Err(_) => break false,
             }
         };
-        if !owner.is_some_and(|m| drawn.contains(m)) {
+        if !ours {
             continue;
         }
         let mut f = NodeFacts { mesh_missing: mesh_assets.get(&mesh.0).is_none(), not_on_gpu: on_no_gpu(mesh.0.id()), ..Default::default() };
@@ -430,7 +442,7 @@ pub(super) fn tour_counts(
     mut out: ResMut<SceneryLoaded>,
     nodes: TourNodes,
     parents: Query<&ChildOf>,
-    owners: Query<&presentation::LetsGoScene>,
+    (owners, zones): (Query<&presentation::LetsGoScene>, Query<&super::zone_scene::ZonePiece>),
     cameras: Query<(&Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
     (mesh_assets, standard, field, images, server): (Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>, Option<Res<Assets<letsgo_material::FieldMaterial>>>, Res<Assets<Image>>, Res<AssetServer>),
     gpu: Option<Res<super::cpu_copies::GpuMissing>>,
@@ -442,7 +454,7 @@ pub(super) fn tour_counts(
     let drawn: HashSet<String> = if s.world.map(&map).indoor { std::iter::once(map).collect() } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
     let layers = cameras.iter().find(|(c, _)| c.is_active).and_then(|(_, l)| l.cloned()).unwrap_or_default();
     let missing: HashSet<AssetId<Mesh>> = gpu.as_ref().map(|g| g.0.lock().map(|s| s.clone()).unwrap_or_default()).unwrap_or_default();
-    let facts = node_facts(&nodes, &parents, &owners, &drawn, &layers, &mesh_assets, &standard, field.as_deref(), &images, &server, &|id| off_gpu(id, &missing, &mesh_assets));
+    let facts = node_facts(&nodes, &parents, &owners, &zones, &drawn, &layers, &mesh_assets, &standard, field.as_deref(), &images, &server, &|id| off_gpu(id, &missing, &mesh_assets));
     out.tour = tally(&facts, format!("{layers:?}"));
 }
 
@@ -460,8 +472,8 @@ pub(super) fn track(
     (uploads, mip): (Option<Res<super::gpu_uploads::GpuUploads>>, Option<Res<letsgo_material::MipWork>>),
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility, Has<Children>)>,
-    roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
-    pieces: Query<&presentation::MapPiece>,
+    roots: Query<(&SceneRoot, Option<&SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>, Has<super::zone_scene::ZonePiece>)>,
+    (pieces, zone_pieces, spawner): (Query<&presentation::MapPiece>, Query<(&super::zone_scene::ZonePiece, Option<&SceneInstance>, Has<super::zone_scene::GivenUp>)>, Res<bevy::scene::SceneSpawner>),
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
     listing: (
         Option<Res<super::world_shots::WorldShots>>,
@@ -562,7 +574,9 @@ pub(super) fn track(
     let drawn: Vec<String> = if here.indoor { vec![map.clone()] } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
     // Only the scenes of the maps counted as drawn hold the verdict (never a person's model or a neighbour's scene outside the set).
     let mut drawn_scenes: HashSet<(String, usize)> = HashSet::new();
-    if preferences.letsgo_scenery && !here.indoor {
+    // A made zone (it has heights of its own) is drawn by zone_scene's model and pieces: the old map's scenes are not drawn on it.
+    let old_scenes = preferences.letsgo_scenery && !here.indoor && here.heights.is_empty();
+    if old_scenes {
         for id in drawn.iter().filter(|id| scenery.scenes.contains_key(id.as_str())) {
             for i in 0..scenery.scenes[id.as_str()].len() {
                 if !(presentation::scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, s.world.map(id).layout_showing())) {
@@ -582,10 +596,21 @@ pub(super) fn track(
             }
         }
     }
-    if let Some(line) = swap_waiting(owned.values().flat_map(|(plain, _)| plain.iter().map(|n| n.as_deref()))) {
+    // A made zone's model and pieces are dressed by the same swap: a mesh of theirs still plain is waited for, one whose material failed is named.
+    let zone_tag = presentation::map_tag(&map);
+    let mut zone_plain: Vec<Option<&str>> = Vec::new();
+    for (_, name, material) in unswapped_q.iter().filter(|(e, ..)| super::zone_scene::in_zone(*e, &parents, &zone_pieces, zone_tag)) {
+        let name = name.map(|n| n.0.as_str());
+        if matches!(server.load_state(&material.0), LoadState::Failed(_)) {
+            failed.push(format!("a made zone's mesh (the material {} failed to load)", name.unwrap_or("a material")));
+        } else {
+            zone_plain.push(name);
+        }
+    }
+    if let Some(line) = swap_waiting(owned.values().flat_map(|(plain, _)| plain.iter().map(|n| n.as_deref())).chain(zone_plain)) {
         waiting.push(line);
     }
-    if preferences.letsgo_scenery && !here.indoor {
+    if old_scenes {
         if residency.for_map != map {
             waiting.push("the scenes are not chosen for this map".to_string());
         }
@@ -639,15 +664,16 @@ pub(super) fn track(
     }
     // Whatever else `rebuild` made for the place: something stands, nothing waits for its scene, every scene is instanced.
     let tag = presentation::map_tag(&map);
-    if !pieces.iter().any(|p| p.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
+    if !pieces.iter().any(|p| p.0 == tag) && !zone_pieces.iter().any(|(z, ..)| z.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
         waiting.push("nothing of the place is drawn yet".to_string());
     }
     if !deferred.is_empty() {
         waiting.push(format!("{} pieces waiting for their scene", deferred.iter().count()));
     }
-    for (root, instanced, piece, scene) in &roots {
+    for (root, instance, piece, scene, zone_piece) in &roots {
+        let instanced = made(instance, &spawner);
         // People's models and the like carry no map's mark: the title and the fade wait for those on their own.
-        if instanced || !(scene.is_some() || piece.is_some_and(|p| p.0 != 0)) {
+        if instanced || !(scene.is_some() || zone_piece || piece.is_some_and(|p| p.0 != 0)) {
             continue;
         }
         let path = root.0.path().map_or("a scene".to_string(), |p| p.path().to_string_lossy().to_string());
@@ -659,6 +685,7 @@ pub(super) fn track(
             waiting.push(format!("{path} (not instanced)"));
         }
     }
+    out.made_zone = zone_pieces.iter().filter(|(z, instance, _)| z.0 == tag && made(*instance, &spawner)).count();
     let loaded = waiting.is_empty() && failed.is_empty();
     if listing && out.entries != entries {
         out.entries = entries;
@@ -680,6 +707,27 @@ pub(super) fn track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-7a1f75ef: a made zone's model that has not arrived is not in the world, whatever its root carries: no picture is asked for yet.
+    #[test]
+    fn a_root_whose_scene_has_not_arrived_is_not_made() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::scene::{ScenePlugin, SceneSpawner};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin));
+        let late = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+        let root = app.world_mut().spawn(SceneRoot(late.clone())).id();
+        let is_made = move |app: &mut App| app.world_mut()
+            .run_system_once(move |roots: Query<Option<&SceneInstance>>, spawner: Res<SceneSpawner>| made(roots.get(root).unwrap(), &spawner))
+            .unwrap();
+        app.update();
+        assert!(app.world().get::<SceneInstance>(root).is_some(), "the root has its SceneInstance already");
+        assert!(!is_made(&mut app), "its scene has not arrived");
+        app.world_mut().resource_mut::<Assets<Scene>>().insert(late.id(), Scene::new(bevy::ecs::world::World::new())).unwrap();
+        app.update();
+        app.update();
+        assert!(is_made(&mut app));
+    }
     use bevy::asset::{io::Reader, AssetLoader, LoadContext};
     use bevy::scene::ScenePlugin;
     use bevy::ecs::system::RunSystemOnce;
@@ -989,6 +1037,131 @@ mod tests {
         assert_eq!(flowers, beds, "a flower on every flower cell");
     }
 
+    /// The game's own drawing systems and the signal on `map` as a made zone, the old map file of the place lying beside the made world
+    /// (a player's folder holds both). Returns what the signal says before anything of the zone can be drawn, and after.
+    fn a_made_zone_s_signal(map: &str) -> (bool, bool, Vec<String>) {
+        a_made_zone_s_signal_with(map, &|_| {})
+    }
+
+    /// The same, with `meanwhile` done to the world once the zone stands.
+    fn a_made_zone_s_signal_with(map: &str, meanwhile: &dyn Fn(&mut App)) -> (bool, bool, Vec<String>) {
+        use crate::zone_scene::ZoneScenes;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-zone-scenery-{map}-{}", firered_native_prototype::test_run_id()));
+        for f in [format!("world/models/{map}.glb"), format!("fx/{map}_0.glb")] {
+            std::fs::create_dir_all(dir.join(&f).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(&f), b"fixture").unwrap();
+        }
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let zone = world.maps.iter_mut().find(|m| m.id == map).unwrap();
+        zone.heights = vec![0.; zone.width() * zone.height()];
+        zone.connections.clear();
+        let mut game = firered_native_prototype::Game::new(&world, map);
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert(map.into(), vec![format!("fx/{map}_0.glb")]);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin, bevy::transform::TransformPlugin))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_asset_loader::<FixtureScenes>()
+            .register_type::<Name>()
+            .register_type::<Mesh3d>()
+            .register_type::<Transform>()
+            .register_type::<GlobalTransform>()
+            .register_type::<bevy::transform::components::TransformTreeChanged>()
+            .register_type::<Visibility>()
+            .register_type::<bevy::camera::visibility::InheritedVisibility>()
+            .register_type::<bevy::camera::visibility::ViewVisibility>()
+            .register_type::<bevy::camera::visibility::VisibilityClass>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world,
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: true,
+            })
+            .insert_resource(session)
+            .insert_resource(prefs)
+            .insert_resource(scenery)
+            .insert_resource(ZoneScenes(None))
+            .insert_resource(models::Kit { ready: true })
+            .insert_resource(field_screen::Field::new(0))
+            .init_resource::<Time<Real>>()
+            .init_resource::<ClearColor>()
+            .init_resource::<models::SceneResidency>()
+            .init_resource::<models::RoomArt>()
+            .init_resource::<presentation::WorldShift>()
+            .init_resource::<presentation::SettledMeshes>()
+            .init_resource::<presentation::BorderTrees>()
+            .init_resource::<presentation::TerrainAhead>()
+            .init_resource::<presentation::SceneAhead>()
+            .init_resource::<presentation::BorderAhead>()
+            .init_resource::<daynight_scene::DayLook>()
+            .init_resource::<fade::Fade>()
+            .init_resource::<SceneryLoaded>()
+            .add_systems(Startup, presentation::setup)
+            .add_systems(Update, (presentation::keep_scenes, presentation::rebuild, presentation::release_pieces, scenery_fit::fit, track).chain());
+        let server = app.world().resource::<AssetServer>().clone();
+        app.insert_resource(models::Catalog::empty(server));
+        app.update();
+        app.world_mut().resource_mut::<field_screen::Field>().take_in(map);
+        app.world_mut().resource_mut::<field_screen::Field>().entering_over();
+        let settle = |app: &mut App| {
+            for _ in 0..100 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
+        };
+        settle(&mut app);
+        let before = app.world().resource::<SceneryLoaded>().is(map);
+        app.world_mut().insert_resource(ZoneScenes(Some((dir.join("world"), "world".into()))));
+        app.world_mut().resource_mut::<Simulation>().dirty = true;
+        settle(&mut app);
+        meanwhile(&mut app);
+        app.update();
+        let loaded = app.world().resource::<SceneryLoaded>();
+        (before, loaded.is(map), loaded.waiting.clone())
+    }
+
+    /// BUG-0b3ad30b: a made zone is drawn by its own model and pieces, none of the old kind: they are the place's scenery, loaded when
+    /// they are and not before; the old map's scenes, which are not drawn on a zone, are not waited for. A room and an outdoor place.
+    #[test]
+    fn a_made_zone_s_model_is_the_place_s_scenery() {
+        for map in ["bedroom", "pallet"] {
+            let (before, after, waiting) = a_made_zone_s_signal(map);
+            assert!(!before || map == "pallet", "{map}: loaded with nothing of the zone drawn");
+            assert!(after, "{map}: the zone is drawn and the signal stays false: {waiting:?}");
+        }
+    }
+
+    /// A made zone whose mesh still wears the file's plain material is not loaded: a picture taken then shows a hedge without its leaves.
+    #[test]
+    fn a_made_zone_s_plain_mesh_is_not_loaded() {
+        let dress = |app: &mut App, seen: bool| {
+            let piece = app.world_mut().query_filtered::<Entity, With<crate::zone_scene::ZonePiece>>().iter(app.world()).next().expect("a piece stands");
+            let mut mesh = app.world_mut().spawn((ChildOf(piece), MeshMaterial3d(Handle::<StandardMaterial>::default()), bevy::gltf::GltfMaterialExtras { value: "{}".into() }, bevy::gltf::GltfMaterialName("hedge".into())));
+            if seen {
+                mesh.insert(letsgo_material::LgSeen);
+            }
+        };
+        let (_, plain, waiting) = a_made_zone_s_signal_with("pallet", &|app| dress(app, false));
+        assert!(!plain && waiting.iter().any(|w| w.contains("hedge")), "loaded with a plain mesh: {waiting:?}");
+        let (_, dressed, waiting) = a_made_zone_s_signal_with("pallet", &|app| dress(app, true));
+        assert!(dressed, "dressed: {waiting:?}");
+    }
+
     #[test]
     fn a_scenes_unloaded_pictures_are_named_in_the_shot_log() {
         assert_eq!(pictures_line("viridian", 2, "viridian_1.glb", 4, 1), "scenery viridian[2] viridian_1.glb: materials with a picture still loading 4, failed 1");
@@ -1125,26 +1298,29 @@ mod tests {
         node(&mut app, hidden_root, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::HIDDEN); // child of a hidden parent
         node(&mut app, shown, &mesh, &m_ok, Visibility::Hidden, InheritedVisibility::HIDDEN); // own flag hidden: not counted here
         node(&mut app, other_map, &mesh, &m_dropped, Visibility::Inherited, InheritedVisibility::VISIBLE); // another map: not counted
+        // A made zone's model and pieces are the place's scenery too: the line counted none of their meshes (BUG-7a1f75ef).
+        let zone = app.world_mut().spawn((super::super::zone_scene::ZonePiece(presentation::map_tag("pallet")), Visibility::Inherited, InheritedVisibility::VISIBLE)).id();
+        node(&mut app, zone, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::VISIBLE);
         let drawn: HashSet<String> = ["pallet".to_string()].into_iter().collect();
         let counts = app
             .world_mut()
-            .run_system_once(move |nodes: TourNodes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>, mesh_assets: Res<Assets<Mesh>>, standard: Res<Assets<StandardMaterial>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
-                tally(&node_facts(&nodes, &p, &o, &drawn, &RenderLayers::default(), &mesh_assets, &standard, None, &images, &server, &|_| false), "Layer0".into())
+            .run_system_once(move |nodes: TourNodes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>, z: Query<&super::super::zone_scene::ZonePiece>, mesh_assets: Res<Assets<Mesh>>, standard: Res<Assets<StandardMaterial>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
+                tally(&node_facts(&nodes, &p, &o, &z, &drawn, &RenderLayers::default(), &mesh_assets, &standard, None, &images, &server, &|_| false), "Layer0".into())
             })
             .unwrap();
         // The hidden root has no Mesh3d; the parent of the sixth node is the hidden_root, whose own flag is Hidden but the NODE's own flag is Inherited.
-        assert_eq!(counts.nodes, 6, "{counts:?}");
+        assert_eq!(counts.nodes, 7, "{counts:?}");
         assert_eq!(counts.meshes_missing, 1, "{counts:?}");
         assert_eq!(counts.materials_missing, 1, "{counts:?}");
         assert_eq!(counts.pictures_missing, 1, "a node with a dropped picture handle counts as missing: {counts:?}");
         assert_eq!(counts.pictures_loading, 1, "{counts:?}");
         assert_eq!(counts.pictures_failed, 0, "{counts:?}");
         assert_eq!(counts.hidden_by_parent, 1, "a child of a hidden parent counts as hidden by parent: {counts:?}");
-        assert_eq!(counts.not_in_view, 5, "the five shown nodes the view does not see: {counts:?}");
+        assert_eq!(counts.not_in_view, 6, "the six shown nodes the view does not see: {counts:?}");
         assert_eq!(counts.other_layers, 0, "{counts:?}");
         assert_eq!(
             tour_line("viridian-02", &counts),
-            "tour-log: viridian-02 meshes missing 1, meshes not on the GPU 0, materials missing 1, pictures missing 1 loading 1 failed 0, hidden by parent 1, not in view 5 (nodes 6, camera layers Layer0, nodes on other layers 0)"
+            "tour-log: viridian-02 meshes missing 1, meshes not on the GPU 0, materials missing 1, pictures missing 1 loading 1 failed 0, hidden by parent 1, not in view 6 (nodes 7, camera layers Layer0, nodes on other layers 0)"
         );
     }
 

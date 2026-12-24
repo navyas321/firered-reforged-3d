@@ -1,0 +1,7 @@
+{
+  "id": "effects-models-own-motions",
+  "areas": "all",
+  "changes": "Effect models keep every motion the moves ask them for",
+  "gains": "a move's model can open, close and break as it was made to",
+  "at": "2.0.0"
+}

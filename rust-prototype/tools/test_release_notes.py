@@ -1,5 +1,5 @@
-"""Run: python -I tools/test_release_notes.py. The 1.0.0 bookkeeping (LAUNCH-v1 LV-7, LV-10): the notes say what the game is, not what changed, and hold the
-known problems exactly as docs/known-faults.json makes them; SUPPORT.md says where to report, what to attach and which versions get fixes; the issue
+"""Run: python -I tools/test_release_notes.py. The 1.0.0 bookkeeping (LAUNCH-v1 LV-7, LV-10): the notes say what the game is, and hold no
+list of known problems; SUPPORT.md says where to report, what to attach and which versions get fixes; the issue
 chooser has blank issues off and the line about game files."""
 import pathlib
 import re
@@ -12,10 +12,10 @@ root = kf.ROOT
 read = lambda p: (root / p).read_text(encoding='utf-8').replace('\r\n', '\n')
 notes = read('.github/release/NOTES.md')
 assert notes.startswith('## FireRed Reforged 3D '), 'the notes name the game in their title'
-for heading in ('### What you need', '### Known problems', '### Report a problem'):
+for heading in ('### What you need', '### Report a problem'):
     assert heading in notes, 'the notes lack %r' % heading
-# The list of known faults is the live one (docs/known-faults.json), held by the notes of the version being made.
-assert kf.notes_section().rstrip('\n') in notes, 'Known problems differs from docs/known-faults.json (python -I tools/known_faults.py notes)'
+# No release page lists known problems: they are kept in docs/known-faults.json and worked on from there.
+assert 'known problem' not in notes.lower(), 'the notes list known problems'
 assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #', notes), 'the notes name an internal id'
 assert 'CHANGELOG' not in notes
 for text in ('F8', 'SUPPORT.md', 'Report a problem'):
@@ -36,8 +36,7 @@ print('release notes and support: ok')
 # the form of the last notes. After the cut the file is gone and this part has nothing to read: the release's own notes are then NOTES.md, checked above.
 # The layout of a release page (design: the nine parts, always in this order): the title, then these headings. A page that puts them in another order drifts back to the
 # old layout unnoticed (the 1.3.1 page was rewritten for it); `layout_problem` names the first heading that is out of place, or None.
-LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', "### What's new in ", '### What you get',
-          '### Known problems')
+LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', "### What's new in ")
 
 
 def layout_problem(text):
@@ -52,10 +51,9 @@ def layout_problem(text):
     return None
 
 
-assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n') is None
-assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n'), 'Update before What you need'
-assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n'), 'a page with no Install'
-assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n'), 'What you get above What\'s new (owner 12-22: it stands under it)'
+assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n') is None
+assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What\'s new in 1\n'), 'Update before What you need'
+assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n'), 'a page with no Install'
 assert layout_problem(read('.github/release/NOTES.md')) is None, 'NOTES.md: ' + str(layout_problem(read('.github/release/NOTES.md')))
 
 
@@ -63,7 +61,6 @@ assert layout_problem(read('.github/release/NOTES.md')) is None, 'NOTES.md: ' + 
 # not a bold lead, and stays short; every "Known problems" entry is one line too. The longest line of the 1.3.1 page is 50 words, so 55 is the limit for a
 # change and 70 for a known problem (the longest there is 66). A group is a bold line on its own ("**Setup**"); nothing else in the section is bold at the start.
 NEW_WORDS = 55
-PROBLEM_WORDS = 70
 
 
 def section(text, heading):
@@ -73,7 +70,7 @@ def section(text, heading):
 
 
 def style_problem(text):
-    for heading, limit in (("### What's new in ", NEW_WORDS), ('### Known problems', PROBLEM_WORDS)):
+    for heading, limit in (("### What's new in ", NEW_WORDS),):
         for line in section(text, heading).split('\n')[1:]:
             if not line.strip():
                 continue
@@ -88,7 +85,7 @@ def style_problem(text):
     return None
 
 
-assert style_problem("x\n### What's new in 1\n\n**Setup**\n\n- One line.\n\n### Known problems\n\n- Maps: one line.\n") is None
+assert style_problem("x\n### What's new in 1\n\n**Setup**\n\n- One line.\n") is None
 assert 'bold lead' in style_problem("x\n### What's new in 1\n\n- **Lead.** Text.\n\n### Known problems\n")
 assert 'over' in style_problem("x\n### What's new in 1\n\n- " + 'word ' * 60 + "\n\n### Known problems\n")
 assert 'not one bullet' in style_problem("x\n### What's new in 1\n\n- A line\n  that wraps.\n\n### Known problems\n")
@@ -100,14 +97,17 @@ for name in ('NOTES.md',):
 for name in ('README.md', '.github/release/NOTES.md', '.github/release/NOTES-NEXT.md'):
     if (root / name).exists():
         assert "what's coming" not in read(name).lower(), name + " has no What's coming part"
+for name in ('.github/release/NOTES.md', '.github/release/NOTES-NEXT.md'):
+    if (root / name).exists():
+        assert '### what you get' not in read(name).lower(), name + ': a release page has no part that lists the whole game again'
 
 if (root / '.github/release/NOTES-NEXT.md').exists():
     nxt = read('.github/release/NOTES-NEXT.md')
     assert nxt.startswith('## FireRed Reforged 3D <version> for Windows'), 'the next notes name <version> in their title'
     assert "### What's new in <version>" in nxt and '{MORE}' not in nxt, 'the next notes have their What\'s new section'
-    for heading in ('### Install', '### What you need', '### Update', '### Report a problem', '### What you get', '### Known problems'):
+    for heading in ('### Install', '### What you need', '### Update', '### Report a problem'):
         assert heading in nxt, 'the next notes lack %r' % heading
     assert layout_problem(nxt) is None, layout_problem(nxt)
     assert style_problem(nxt) is None, style_problem(nxt)
-    assert kf.notes_section().rstrip('\n') in nxt, 'the next notes\' Known problems differs from docs/known-faults.json'
+    assert 'known problem' not in nxt.lower(), 'the next notes list known problems'
     assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #|#\d{4}\b', nxt), 'the next notes name an internal id or a PR number'

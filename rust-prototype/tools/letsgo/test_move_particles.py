@@ -1,0 +1,753 @@
+"""Both games' particle emitters read into one record (moves/FORM.md, "Particle files"), on made-up emitters: nothing here is from
+either game."""
+import struct
+
+from moves import bd_particles, lg_particles
+
+
+def block(floats=(), ints=(), bytes_=()):
+    b = bytearray(lg_particles.BLOCK)
+    for at, v in floats:
+        struct.pack_into('<f', b, at, v)
+    for at, v in ints:
+        struct.pack_into('<i', b, at, v)
+    for at, v in bytes_:
+        b[at] = v
+    return bytes(b)
+
+
+def test_when_how_many_and_how_long_a_lets_go_emitter_fires():
+    e = lg_particles.emitter('made', block(floats=[(0x800, 5.0)], ints=[(0x7f4, 12), (0x7fc, 40), (0x808, 3), (0x8b8, 24), (0x8bc, 50)]))
+    assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 12, 40, 5.0, 4, 24, 0.5)
+
+
+def test_size_speed_and_direction():
+    e = lg_particles.emitter('made', block(floats=[(0x9c0, 120.0), (0x9c4, 100.0), (0x9c8, 80.0), (0x9cc, 20.0), (0x9d0, 20.0), (0x9d4, 0.0),
+                                                   (0x964, 2.5), (0x968, 0.5), (0x970, 1.0), (0x85c, 10.0), (0x860, 0.0), (0x864, 10.0),
+                                                   (0x810, 3.0)], bytes_=[(0x753, 0)]))
+    assert e['size'] == [120.0, 100.0, 80.0] and e['size_random'] == [0.2, 0.2, 0.0]
+    assert (e['speed'], e['push'], e['direction']) == (2.5, 0.5, [0.0, 1.0, 0.0])
+    assert (e['radius'], e['position_random'], e['follows']) == ([10.0, 0.0, 10.0], 3.0, True)
+
+
+def test_the_tables_over_a_life_are_as_long_as_their_counts_say():
+    floats = [(0x3c0 + 4 * i, v) for i, v in enumerate((1.0, 0.5, 0.0, 0.0, 0.2, 0.2, 0.2, 1.0))]
+    floats += [(0x440 + 4 * i, v) for i, v in enumerate((0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.25))]
+    floats += [(0x600 + 4 * i, v) for i, v in enumerate((0.5, 0.5, 0.5, 0.0))]
+    e = lg_particles.emitter('made', block(floats=floats, ints=[(0x60, 2), (0x64, 2), (0x70, 1)]))
+    assert e['colour'] == [[0.0, 1.0, 0.5, 0.0], [1.0, 0.2, 0.2, 0.2]]
+    assert e['alpha'] == [[0.0, 0.0], [0.25, 1.0]]
+    assert e['grow'] == [[0.0, 0.5, 0.5, 0.5]]
+    assert 'colour_2' not in e and 'alpha_2' not in e
+
+
+def constant(v):
+    return {'minMaxState': 0, 'scalar': v, 'minScalar': v}
+
+
+def system(**over):
+    t = {'lengthInSec': 1.0, 'looping': False, 'startDelay': constant(0.5), 'moveWithTransform': True,
+         'InitialModule': {'startLifetime': {'minMaxState': 3, 'scalar': 0.2, 'minScalar': 0.4}, 'startSpeed': constant(0.6),
+                           'startSize': constant(1.2), 'startSizeY': constant(1.0), 'startSizeZ': constant(0.8), 'size3D': True,
+                           'startRotation': constant(0.0), 'gravityModifier': constant(0.0)},
+         'EmissionModule': {'enabled': True, 'rateOverTime': constant(0.0),
+                            'm_Bursts': [{'time': 0.0, 'countCurve': constant(5.0), 'cycleCount': 0, 'repeatInterval': 0.1}]},
+         'SizeModule': {'enabled': False}, 'ColorModule': {'enabled': False}, 'CustomDataModule': {'enabled': False},
+         'ShapeModule': {'enabled': False}}
+    t.update(over)
+    return t
+
+
+def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
+    e = bd_particles.emitter('made', system())
+    assert (e['name'], e['delay'], e['duration'], e['count'], e['every'], e['life'], e['life_random']) == ('made', 15, 30, 5.0, 3, 12, 0.5)
+    assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
+
+
+def test_gravity_and_a_gradient_are_read_where_the_system_has_them():
+    gradient = {'m_NumColorKeys': 2, 'm_NumAlphaKeys': 2, 'key0': {'r': 1.0, 'g': 0.0, 'b': 0.0, 'a': 0.0},
+                'key1': {'r': 0.0, 'g': 0.0, 'b': 1.0, 'a': 1.0}, 'ctime0': 0, 'ctime1': 65535, 'atime0': 0, 'atime1': 65535}
+    t = system(ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': gradient}}, looping=True)
+    t['InitialModule']['gravityModifier'] = constant(1.0)
+    e = bd_particles.emitter('made', t)
+    assert e['colour'] == [[0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0]] and e['alpha'] == [[0.0, 0.0], [1.0, 1.0]]
+    assert e['fall'] == [0.0, -1.09, 0.0] and e['loop'] is True
+
+
+def test_an_emitter_that_fires_as_it_travels_is_kept_and_marked_in_both():
+    assert lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)]))['travels'] is True
+    assert 'travels' not in lg_particles.emitter('made', block())
+    t = system(EmissionModule={'enabled': True, 'rateOverTime': constant(0.0), 'rateOverDistance': constant(5.0), 'm_Bursts': []},
+               RotationModule={'enabled': True, 'curve': constant(0.0)})
+    e = bd_particles.emitter('made', t)
+    assert e['travels'] is True and e['per_unit'] == 0.05 and 'spin' not in e and bd_particles.fires(e)
+    assert not bd_particles.fires(bd_particles.emitter('made', system(EmissionModule={'enabled': False, 'rateOverTime': constant(0.0)})))
+
+
+def test_every_key_an_emitter_can_have_stands_on_the_page():
+    import os
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'moves', 'FORM.md'), encoding='utf-8') as f:
+        page = f.read()
+    full = system(EmissionModule={'enabled': True, 'rateOverTime': constant(3.0), 'rateOverDistance': constant(5.0),
+                                  'm_Bursts': [{'time': 0.0, 'countCurve': constant(1.0), 'cycleCount': 1, 'repeatInterval': 0.1}] * 2},
+                  RotationModule={'enabled': True, 'curve': constant(1.0)}, looping=True,
+                  SizeModule={'enabled': True, 'curve': {'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': 0.0, 'value': 1.0}]}}},
+                  ShapeModule={'enabled': True, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+    full['InitialModule'].update(gravityModifier=constant(1.0), startRotation=constant(1.0))
+    full['ForceModule'] = {'enabled': True, 'x': constant(1.0), 'y': constant(1.0), 'z': constant(1.0)}
+    full['ShapeModule'].update(type=10, arc={'value': 90.0})
+    cone = dict(full, ShapeModule=dict(full['ShapeModule'], type=8, m_Rotation={'x': 90.0, 'y': 0.0, 'z': 0.0}))
+    keys = set(bd_particles.emitter('made', cone)) | set(bd_particles.emitter('made', full, {'_DestColor': 1.0, '_ColorScale': 2.0})) | set(lg_particles.emitter('made', block(floats=[(0x718, 1.0), (0xb4, 1.0), (0xbc, 1.0), (0xc0, 0.5), (0x728, 1.0), (0x72c, 0.5), (0x3b0, 2.0), (0x840, 1.0)], bytes_=[(0x7f2, 1)], ints=[(0x60, 1), (0x64, 1), (0x68, 1), (0x6c, 1), (0x70, 1)])))
+    assert sorted(k for k in keys if '`%s`' % k not in page) == []
+
+
+def test_lets_gos_random_turn_at_birth():
+    assert lg_particles.emitter('made', block(floats=[(0x718, -6.2832)]))['turn_random'] == 6.2832
+    assert 'turn_random' not in lg_particles.emitter('made', block())
+
+
+def test_lets_gos_falling_and_drag():
+    e = lg_particles.emitter('made', block(floats=[(0xb0, 0.0), (0xb4, -1.0), (0xb8, 0.0), (0xbc, 0.05), (0xc0, 0.95)]))
+    assert e['fall'] == [0.0, -0.05, 0.0] and e['drag'] == 0.95
+    still = lg_particles.emitter('made', block(floats=[(0xb4, -1.0), (0xc0, 1.0)]))
+    assert 'fall' not in still and 'drag' not in still
+
+
+def test_lets_gos_turning_over_a_life():
+    e = lg_particles.emitter('made', block(floats=[(0x728, 0.0436), (0x72c, 0.98), (0x738, 0.1745)]))
+    assert (e['spin'], e['spin_random'], e['spin_drag']) == (0.0436, 0.1745, 0.98)
+    assert not {'spin', 'spin_random', 'spin_drag'} & set(lg_particles.emitter('made', block(floats=[(0x72c, 1.0)])))
+
+
+def test_how_the_picture_is_laid_on_and_how_bright():
+    e = lg_particles.emitter('made', block(floats=[(0x3b0, 2.0)], bytes_=[(0x89e, 1)]))
+    assert (e['blend'], e['bright']) == ('add', 2.0)
+    plain = lg_particles.emitter('made', block(floats=[(0x3b0, 1.0)]))
+    assert plain['blend'] == 'over' and 'bright' not in plain
+
+
+def test_the_shape_particles_are_born_in():
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 3)], floats=[(0x840, 6.2832)]))['shape'] == 'disc'
+    part = lg_particles.emitter('made', block(bytes_=[(0x838, 1)], floats=[(0x840, 1.5708)]))
+    assert (part['shape'], part['arc']) == ('circle', 1.5708)
+    assert 'arc' not in lg_particles.emitter('made', block(floats=[(0x840, 6.2832)]))
+    assert lg_particles.emitter('made', block(bytes_=[(0x838, 11)]))['shape'] == 'block'
+
+
+def test_brilliant_diamonds_falling_shape_and_blend():
+    t = system(ForceModule={'enabled': True, 'x': constant(0.0), 'y': constant(9.0), 'z': constant(0.0)},
+               ShapeModule={'enabled': True, 'type': 10, 'arc': {'value': 90.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}})
+    e = bd_particles.emitter('made', t, {'_DestColor': 1.0, '_ColorScale': 1.5})
+    assert e['fall'] == [0.0, 1.0, 0.0] and (e['shape'], e['arc'], e['blend'], e['bright']) == ('circle', 1.5708, 'add', 1.5)
+    assert bd_particles.emitter('made', system(), {'_DestColor': 10.0})['blend'] == 'over'
+
+
+def test_a_brilliant_diamond_cone_gives_its_angle_its_filling_and_how_it_is_turned():
+    shape = {'enabled': True, 'type': 8, 'angle': 90.0, 'radiusThickness': 0.25, 'length': 2.0, 'm_Rotation': {'x': -90.0, 'y': 0.0, 'z': 0.0},
+             'arc': {'value': 360.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}}
+    ring = dict(shape, type=17, donutRadius=0.25)
+    e = bd_particles.emitter('made', system(ShapeModule=ring))
+    assert (e['shape'], e['tube']) == ('donut', 25.0)
+    e = bd_particles.emitter('made', system(ShapeModule=shape))
+    assert (e['shape'], e['angle'], e['hollow'], e['length'], e['tilt']) == ('cone', 1.5708, 0.75, 200.0, [-1.5708, 0.0, 0.0])
+    e = bd_particles.emitter('made', system(ShapeModule=dict(shape, type=4, m_Rotation={'x': 0.0, 'y': 0.0, 'z': 0.0})))
+    assert 'length' not in e and 'tilt' not in e
+
+
+def ramp(first, last):
+    keys = {'m_NumColorKeys': 2, 'm_NumAlphaKeys': 1, 'ctime0': 0, 'ctime1': 65535, 'atime0': 0}
+    for i, (r, g, b) in enumerate((first, last)):
+        keys['key%d' % i] = {'r': r, 'g': g, 'b': b, 'a': 1.0}
+    return {'maxGradient': keys}
+
+
+def test_brilliant_diamonds_material_says_whether_the_second_colour_is_mixed_in_by_the_picture():
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    made_of = lambda n: bd_particles.emitter('made', system(CustomDataModule=colours), {'_ColorTextureExpression': float(n)})
+    assert made_of(2)['mix'] is True and made_of(2)['colour_2']
+    assert all('mix' not in made_of(n) and 'colour_2' not in made_of(n) for n in (0, 1))
+    # 3 adds the second colour to the first times the picture (the design of 12-23): it is kept, and is no mix
+    assert 'mix' not in made_of(3) and made_of(3)['colour_2']
+
+
+def test_brilliant_diamonds_picture_is_the_shaders_first_with_the_alpha_the_material_names():
+    from PIL import Image
+    env = lambda i: {'m_Texture': {'m_FileID': 0, 'm_PathID': i}}
+    assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': [('_Texture1', env(2)), ('_Texture0', env(1))]}})['m_PathID'] == 1
+    image = Image.new('RGBA', (1, 1), (10, 20, 30, 40))
+    assert bd_particles.picture_of(image, {'_AlphaTexture0Channel': 0.0}) == ('', image)
+    suffix, made = bd_particles.picture_of(image, {'_AlphaTexture0Channel': 1.0})
+    assert (suffix, made.getpixel((0, 0))) == ('-r', (10, 20, 30, 10))
+    suffix, made = bd_particles.picture_of(image, {'_ColorTextureExpression': 0.0})
+    assert (suffix, made.getpixel((0, 0))) == ('-w', (255, 255, 255, 40))
+
+
+def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_written_beside_them():
+    floats = [(0x9a0, 1.0), (0x9a4, 0.5), (0x9a8, 0.25), (0x9ac, 0.75)]
+    e = lg_particles.emitter('made', block(floats=floats))
+    assert e['colour'] == [[0.0, 1.0, 0.5, 0.25]] and e['alpha'] == [[0.0, 0.75]]
+    keyed = floats + [(0x3c0 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0, 0.5))] + [(0x440 + 4 * i, v) for i, v in enumerate((0.2, 0.0, 0.0, 0.0))]
+    e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)]))
+    assert e['colour'] == [[0.5, 0.0, 1.0, 0.0]] and e['alpha'] == [[0.0, 0.2]]
+
+
+def test_a_brilliant_diamond_systems_sheet_and_main_picture_are_found():
+    assert bd_particles.emitter('made', system(UVModule={'enabled': True, 'tilesX': 4, 'tilesY': 2}))['sheet'] == [4, 2]
+    assert 'sheet' not in bd_particles.emitter('made', system())
+    none, flame = {'m_FileID': 0, 'm_PathID': 0}, {'m_FileID': 1, 'm_PathID': 7}
+    envs = [['_MaskTex', {'m_Texture': {'m_FileID': 0, 'm_PathID': 3}}], ['_MainTex', {'m_Texture': flame}]]
+    assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': envs}}) == flame
+    assert bd_particles.main_texture({'m_SavedProperties': {'m_TexEnvs': [['_MainTex', {'m_Texture': none}]]}}) is None
+
+
+def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something():
+    e = lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.25)]))
+    assert e['colour_2'] == [[0.0, 1.0, 0.25, 0.0]]
+    assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
+
+
+def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_bursts():
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x800, 3.0), (0x824, 4.0)]))
+    assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e
+    still = lg_particles.emitter('made', block(floats=[(0x800, 3.0), (0x824, 4.0)]))
+    assert still['count'] == 3.0 and 'per_unit' not in still
+
+
+def test_lets_gos_follow_byte_says_all_none_or_the_place():
+    # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
+    assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]
+
+
+def test_a_distorting_material_draws_no_picture_of_its_own():
+    assert bd_particles.emitter('made', system(), {'_Distortion': 1.0})['distorts'] is True
+    assert 'distorts' not in bd_particles.emitter('made', system(), {'_Distortion': 0.0})
+    assert 'distorts' not in bd_particles.emitter('made', system())
+    assert bd_particles.emitter('made', system(), {'_Distortion': 1.0, '_DistortionStrengthX': 0.2, '_DistortionStrengthY': 0.1})['bend'] == [0.2, 0.1]
+
+
+def test_a_mesh_particles_mesh_is_held_in_our_space():
+    mesh = bd_particles.mesh_of([(1.0, 2.0, 3.0), (0.0, 0.0, 0.0), (0.5, 0.0, 0.0)], [(0.0, 0.25), (1.0, 0.0), (0.5, 1.0)], [(0, 1, 2)])
+    assert mesh == {'pos': [[-1.0, 2.0, 3.0], [0.0, 0.0, 0.0], [-0.5, 0.0, 0.0]],          # mirrored across x, as the models are
+                    'uv': [[0.0, 0.75], [1.0, 1.0], [0.5, 0.0]], 'tris': [0, 2, 1]}      # up from the top; wound the other way
+
+
+def test_lets_gos_emitter_that_moves_keeps_its_keys():
+    keys = struct.pack('<III', 1, 2, 0) + struct.pack('<8f', 400.0, 400.0, 0.0, 0.0, 0.0, 0.0, 0.0, 24.0)
+    assert lg_particles.path_of(keys) == [[0.0, 400.0, 400.0, 0.0], [24.0, 0.0, 0.0, 0.0]]
+    assert lg_particles.path_of(keys[:20]) == []
+
+
+def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scaled():
+    from PIL import Image
+    first = Image.new('RGBA', (4, 1), (200, 100, 50, 255))
+    second = Image.new('RGBA', (2, 1), (255, 255, 255, 255))
+    second.putpixel((1, 0), (0, 255, 0, 51))
+    made = bd_particles.combined(first, [(second, (2.0, 1.0))])
+    assert [made.getpixel((x, 0)) for x in range(4)] == [(200, 100, 50, 255), (0, 100, 0, 51)] * 2
+    # which layers count is the material's mode (`_MultiTextureMode`, the shader's own names): a picture left in a material of fewer
+    # pictures is not drawn; how a counted one joins is its blend (`combined`, below).
+    assert bd_particles.multiplied({'_MultiTextureMode': 2.0}) == ['_Texture1']
+    assert bd_particles.multiplied({}) == []
+
+
+def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
+    """A made-up FRES of one model of one mesh, holding only what the reader asks: its vertex list, its mesh, its buffers."""
+    base, rlt = 0x400, 0x300
+    b = bytearray(base)
+    b[:8] = b'FRES    '
+    struct.pack_into('<I', b, 0x18, rlt)
+    struct.pack_into('<Q', b, 0x28, 0x40)                                       # the models
+    b[0x40:0x44] = b'FMDL'
+    struct.pack_into('<Q', b, 0x40 + 0x30, 0x100)                               # its shapes
+    b[0x100:0x104] = b'FSHP'
+    struct.pack_into('<QQ', b, 0x100 + 0x18, 0x140, 0x200)                      # vertex list, mesh
+    b[0x140:0x144] = b'FVTX'
+    struct.pack_into('<Q', b, 0x140 + 0x10, 0x1a0)                              # attributes
+    struct.pack_into('<QQ', b, 0x140 + 0x38, 0x1d0, 0x1e0)                      # buffer sizes, strides
+    struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 2, 1, 0, len(points))        # the buffer's place, past the indices
+    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12))):
+        text = 0x280 + 8 * k
+        struct.pack_into('<H', b, text, len(name))
+        b[text + 2:text + 2 + len(name)] = name
+        struct.pack_into('<Q', b, 0x1a0 + 16 * k, text)
+        struct.pack_into('>H', b, 0x1a0 + 16 * k + 8, form)
+        struct.pack_into('<HH', b, 0x1a0 + 16 * k + 12, at, 0)
+    struct.pack_into('<I', b, 0x1d0, 16 * len(points))
+    struct.pack_into('<I', b, 0x1e0, 16)
+    struct.pack_into('<IIII', b, 0x200 + 0x20, 0, 3, 1, len(indices))           # face buffer, triangles, two bytes, how many
+    struct.pack_into('<QIIII', b, rlt + 0x10 + 24, 0, base, 0, 0, 0)            # the second section: the buffers
+    faces = struct.pack('<%dH' % len(indices), *indices).ljust(8, b'\0')
+    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u in zip(points, uvs))
+    return bytes(b) + faces + verts
+
+
+def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
+    data = primitive_file([(100.0, 0.0, 0.0), (0.0, 100.0, 50.0), (0.0, 0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [0, 1, 2])
+    mesh, = lg_particles.primitives(data)
+    assert mesh == {'pos': [[100.0, 0.0, 0.0], [0.0, 100.0, 50.0], [0.0, 0.0, 0.0]], 'uv': [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                    'tris': [0, 1, 2]}
+    assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
+    assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
+
+
+def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
+    # Tail Whip's, Sand Attack's, String Shot's and Confusion's meshes hold them as shares of a whole number. Not read, every point
+    # took the picture's corner: the whole mesh wore one dot of its picture.
+    points = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    for form, stored, full in ((0x0109, '2B', 255), (0x0209, '2b', 127), (0x0112, '2H', 65535), (0x0212, '2h', 32767)):
+        data = primitive_file(points, [(0, 0), (full, 0), (0, full)], [0, 1, 2], uv=(form, stored))
+        mesh, = lg_particles.primitives(data)
+        assert mesh['uv'] == [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], hex(form)
+
+
+def one_colour(r, g, b, a=1.0):
+    return {'r': r, 'g': g, 'b': b, 'a': a}
+
+
+def white_gradient():
+    return {'m_NumColorKeys': 1, 'm_NumAlphaKeys': 1, 'key0': one_colour(1.0, 1.0, 1.0), 'ctime0': 0, 'atime0': 0}
+
+
+def custom(**over):
+    return dict({'enabled': True, 'color1': {'minMaxState': 0, 'maxColor': one_colour(1.0, 0.42, 0.0), 'maxGradient': white_gradient()}}, **over)
+
+
+def test_a_colour_record_is_read_by_its_state():
+    e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': 2.0})
+    assert e['colour_2'] == [[0.0, 1.0, 0.42, 0.0]] and e['alpha_2'] == [[0.0, 1.0]] and e['mix'] is True
+    two = {'minMaxState': 2, 'maxColor': one_colour(1.0, 0.0, 0.0), 'minColor': one_colour(0.0, 0.0, 1.0, 0.5)}
+    e = bd_particles.emitter('made', system(CustomDataModule=custom(color1=two)), {'_ColorTextureExpression': 2.0})
+    assert e['colour_2_low'] == [[0.0, 0.0, 0.0, 1.0]] and e['alpha_2_low'] == [[0.0, 0.5]]
+    e = bd_particles.emitter('made', system(CustomDataModule=custom(color1={'minMaxState': 9})))
+    assert 'colour_2' not in e and 'colour state' in e['unread']
+
+
+def test_the_start_colour_and_the_colour_over_life_are_the_tint():
+    t = system(CustomDataModule=custom(color0={'minMaxState': 0, 'maxColor': one_colour(0.5, 0.5, 0.5)}),
+               ColorModule={'enabled': True, 'gradient': {'minMaxState': 1, 'maxGradient': white_gradient()}})
+    t['InitialModule']['startColor'] = {'minMaxState': 0, 'maxColor': one_colour(1.0, 1.0, 1.0, 0.639)}
+    e = bd_particles.emitter('made', t)
+    assert e['tint_alpha'] == [[0.0, 0.639]] and e['tint'] == [[0.0, 1.0, 1.0, 1.0]] and e['colour'] == [[0.0, 0.5, 0.5, 0.5]]
+    assert 'tint' not in bd_particles.emitter('made', system(CustomDataModule=custom()))
+
+
+def test_the_renderer_says_how_a_particle_is_drawn():
+    stretched = {'m_RenderMode': 1, 'm_LengthScale': 1.0, 'm_VelocityScale': 0.021, 'm_Pivot': {'x': 0.0, 'y': 0.25, 'z': 0.0}}
+    e = bd_particles.emitter('made', system(), renderer=stretched)
+    assert e['draw'] == 'stretched' and e['stretch'] == [1.0, 0.63] and e['pivot'] == [0.0, 0.25, 0.0]
+    assert bd_particles.emitter('made', system(), renderer={'m_RenderMode': 5})['draw'] == 'none'
+    assert 'render mode' in bd_particles.emitter('made', system(), renderer={'m_RenderMode': 7})['unread']
+    assert 'draw' not in bd_particles.emitter('made', system(), renderer={'m_RenderMode': 0})
+
+
+def test_a_stretched_particles_sheet_is_counted_along_its_length():
+    t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1})
+    assert e['sheet'] == [8, 1] and e['quarter'] is True and e['reversed'] is True      # its cells count from the far end (a reading)
+    e = bd_particles.emitter('made', t)
+    assert e['sheet'] == [1, 8] and 'quarter' not in e
+    assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
+    square = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(128, 1024))
+    assert square['sheet'] == [1, 8] and 'quarter' not in square
+    # square neither way: a stretched particle's grid is not settled; any other's is as said (the next test)
+    assert 'sheet grid' in bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(512, 512))['unread']
+
+
+def test_the_material_says_how_the_two_colours_and_the_picture_combine():
+    for expression, word, second in ((0, 'colour', False), (1, 'picture', False), (2, 'mix', True), (3, 'add', True)):
+        e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': float(expression)})
+        assert (e['combine'], 'colour_2' in e) == (word, second)
+    assert 'combine' in bd_particles.emitter('made', system(), {'_ColorTextureExpression': 4.0})['unread']
+    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 3.0, '_DestColor': 10.0})['unread']  # (1, 1) is read since the design's section 8
+
+
+def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
+    spread = {'minMaxState': 3, 'scalar': 3.1416, 'minScalar': -3.1416}
+    t = system(VelocityModule={'enabled': True, 'x': constant(0.0), 'y': constant(0.6), 'z': constant(0.0), 'orbitalX': constant(5.0)})
+    t['InitialModule'].update(rotation3D=True, startRotationX=spread, startRotationY=constant(0.0), startRotation=constant(1.5708))
+    e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 4})
+    assert e['turn3'] == [[-3.1416, 2.0], [0.0, 0.0], [1.5708, 0.0]]
+    assert e['orbit'] == [0.1667, 0.0, 0.0] and e['velocity'] == [0.0, 2.0, 0.0]
+
+
+def test_a_blend_is_read_from_its_pair_and_its_op():
+    def of(source, destination, op=0):
+        return bd_particles.emitter('made', system(), {'_SrcColor': float(source), '_DestColor': float(destination), '_BlendOpColor': float(op)})
+    for pair, word in (((5, 1), 'add'), ((5, 10), 'over'), ((5, 1, 2), 'subtract'), ((0, 3), 'multiply'), ((4, 1), 'screen')):
+        e = of(*pair)
+        assert (e['blend'], 'unread' in e, 'solid' in e, 'premultiplied' in e) == (word, False, False, False), pair
+    assert (of(1, 0)['blend'], of(1, 0)['solid']) == ('over', True)
+    assert (of(1, 10)['blend'], of(1, 10)['premultiplied']) == ('over', True)
+    assert (of(1, 1)['blend'], of(1, 1)['solid']) == ('add', True)
+    assert 'blend pair' in of(3, 10)['unread'] and 'blend pair' in of(5, 10, 2)['unread']
+
+
+def test_a_grid_that_is_not_stretched_is_as_said_whatever_its_cells_shape():
+    t = system(UVModule={'enabled': True, 'tilesX': 8, 'tilesY': 1})
+    e = bd_particles.emitter('made', t, picture=(512, 256))
+    assert e['sheet'] == [8, 1] and 'unread' not in e and 'quarter' not in e
+
+
+def test_the_frame_over_time_is_read_as_its_curve_and_the_start_frame_as_a_range():
+    def of(**more):
+        return bd_particles.emitter('made', system(UVModule=dict({'enabled': True, 'tilesX': 8, 'tilesY': 1}, **more)))
+    def curve(*keys):
+        return {'minMaxState': 1, 'scalar': 1.0, 'maxCurve': {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}}
+    assert of(frameOverTime=curve((0.0, 1.0), (1.0, 0.0)))['frames_at'] == [[0.0, 1.0], [1.0, 0.0]]
+    assert 'frames_at' not in of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)))
+    e = of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)), startFrame={'minMaxState': 3, 'scalar': 0.5, 'minScalar': 0.0})
+    assert e['first_random'] == [0.0, 0.5]
+    assert of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)), timeMode=2, fps=15.0)['fps'] == 15.0
+    assert 'sheet time' in of(frameOverTime=curve((0.0, 0.0), (1.0, 1.0)), timeMode=1)['unread']
+
+
+def vfxb(parent, child):
+    """A made-up particle file of one set with one emitter that has one child emitter, holding only what the reader asks."""
+    none, head = 0xffffffff, 0x20
+    first, second = 0x100, 0x100 + head + lg_particles.BLOCK
+    whole = second + head + lg_particles.BLOCK
+    b = bytearray(0x40 + whole)
+    b[:4] = b'VFXB'
+
+    def section(at, tag, size, kid):
+        b[at:at + 4] = tag
+        struct.pack_into('<IIIIIIH', b, at + 4, size, kid, none, none, head, 0, 0)
+
+    section(0x40, b'ESET', whole, first)
+    for at, size, kid, name, block_ in ((0x40 + first, whole - first, second - first, b'trailing', parent), (0x40 + second, whole - second, none, b'trail', child)):
+        section(at, b'EMTR', size, kid)
+        b[at + head:at + head + lg_particles.BLOCK] = block_
+        b[at + head + 0x10:at + head + 0x10 + len(name)] = name
+    return bytes(b)
+
+
+def test_a_lets_go_child_emitter_says_whose_it_is_when_it_starts_and_what_it_takes_over():
+    parent, child = block(ints=[(0x8b8, 20)]), block(ints=[(0x7f8, 60), (0x808, 4)], bytes_=[(0x7da, 1), (0x7de, 1)])
+    one, two = lg_particles.read(vfxb(parent, child))
+    assert (one['name'], two['name']) == ('trailing', 'trail') and 'born_of' not in one
+    # it goes on as long as its parent's particle lives
+    assert two['born_of'] == {'emitter': 0, 'at': 0.6, 'inherit': ['rotation', 'colour']} and (two['every'], two['duration']) == (5, 20)
+    plain = lg_particles.read(vfxb(parent, block(ints=[(0x7f8, 100)])))[1]
+    assert plain['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': []}
+
+
+def test_a_sub_emitters_child_says_whose_particles_it_is_born_of():
+    def sub(to, kind=0, flags=0):
+        return {'emitter': {'m_FileID': 0, 'm_PathID': to}, 'type': kind, 'properties': flags, 'emitProbability': 1.0}
+    def read(*subs, extra=()):
+        parent = system(SubModule={'enabled': True, 'subEmitters': list(subs)})
+        all_ = [(1, parent), (2, system()), *extra]
+        return bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in all_])
+    one, two = read(sub(2, 0, 5))
+    assert 'unread' not in one and two['born_of'] == {'emitter': 0, 'at': 0.0, 'inherit': ['colour', 'rotation']}
+    assert read(sub(2, 2, 2))[1]['born_of'] == {'emitter': 0, 'at': 1.0, 'inherit': ['size']}
+    # born at a collision, a child of a child, and one system borne by two are not played: the parent says so
+    for held in (read(sub(2, 1)), read(sub(2), sub(2, 2))):
+        assert held[0]['unread'] == ['sub-emitter'] and 'born_of' not in held[1]
+    grandchild = system(SubModule={'enabled': True, 'subEmitters': [sub(3)]})
+    out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in
+                                 ((1, system(SubModule={'enabled': True, 'subEmitters': [sub(2)]})), (2, grandchild), (3, system()))])
+    assert out[1]['unread'] == ['sub-emitter'] and 'born_of' not in out[2]
+
+
+def test_an_empty_sub_emitter_slot_is_no_child():
+    """A slot left empty names no system (m_PathID 0): nothing is borne of it, and two systems with such a slot share no child."""
+    def holds(*to):
+        return system(SubModule={'enabled': True, 'subEmitters': [{'emitter': {'m_FileID': 0, 'm_PathID': n}, 'type': 0, 'properties': 6, 'emitProbability': 1.0} for n in to]})
+    out = bd_particles.children([(i, t, bd_particles.emitter(str(i), t)) for i, t in ((1, holds(0)), (2, holds(0)), (3, holds(0, 4)), (4, system()))])
+    assert [e.get('unread') for e in out] == [None, None, None, None]
+    assert out[3]['born_of'] == {'emitter': 2, 'at': 0.0, 'inherit': ['size', 'rotation']}
+
+
+def test_a_trail_is_read_with_its_life_width_and_colours():
+    def of(**over):
+        trail = dict({'enabled': True, 'mode': 0, 'ratio': 1.0, 'lifetime': constant(0.5), 'widthOverTrail': constant(2.0), 'worldSpace': True,
+                      'dieWithParticles': False, 'inheritParticleColor': True,
+                      'colorOverTrail': {'minMaxState': 1, 'maxGradient': white_gradient()}}, **over)
+        return bd_particles.emitter('made', system(TrailModule=trail))
+    e = of()
+    assert e['trail'] == {'life': 0.5, 'width': 2.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]], 'world': True, 'dies': False, 'inherit': True}
+    assert 'trail' not in e.get('unread', ())
+    assert 'trail' in of(mode=1)['unread'] and 'trail' in of(lifetime={'minMaxState': 1, 'scalar': 1.0})['unread']
+
+
+def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_not_stretched():
+    said = {}
+    t = system(UVModule={'enabled': True, 'tilesX': 8, 'tilesY': 1})
+    bd_particles.grid_said(said, 'p', t, {'m_RenderMode': 1})
+    assert said == {}                                   # a stretched particle's says nothing of the picture
+    bd_particles.grid_said(said, 'p', t, {'m_RenderMode': 0})
+    assert said == {('p', 8): {(8, 1)}}
+    def settled(grids):
+        e = bd_particles.emitter('made', system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8}), renderer={'m_RenderMode': 1}, picture=(512, 512))
+        assert 'sheet grid' in e['unread'] and e['sheet'] == [1, 8]
+        e.update(picture={'across': 1, 'down': 8}, grid_of=['p', 1, 8])
+        bd_particles.settle({'a.ptcl': [e]}, grids)
+        assert 'grid_of' not in e
+        return e['picture'], 'unread' in e
+    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+    assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
+    for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
+        assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
+    # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
+    # side), so it is turned as any other stretched one is.
+    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+
+def with_part(data, tag, body):
+    """`vfxb`'s file with one plugin part on its first emitter."""
+    none, head, emitter, held = 0xffffffff, 0x20, 0x40 + 0x100, bytearray(data)
+    part = bytearray(head) + body
+    part[:4] = tag
+    struct.pack_into('<IIIIIIH', part, 4, len(part), none, none, none, head, 0, 0)
+    struct.pack_into('<I', held, emitter + 0x10, len(held) - emitter)
+    for at in (0x40, emitter):                          # the set and the emitter hold it
+        struct.pack_into('<I', held, at + 4, struct.unpack_from('<I', held, at + 4)[0] + len(part))
+    return bytes(held) + bytes(part)
+
+
+def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
+    plain = vfxb(block(ints=[(0x8b8, 40)]), block(ints=[(0x7f8, 100)]))
+    assert 'trail' not in lg_particles.read(plain)[0]
+    for tag, size, at, frames, share in ((b'EP02', 44, 0x14, 10, 0.25), (b'EP03', 132, 0x18, 100, 1.0)):
+        body = bytearray(size)
+        # A float: how every trail part of the game's files holds it (it was written here as a whole number, which the reader took).
+        struct.pack_into('<f', body, at, frames)
+        made = lg_particles.read(with_part(plain, tag, body))[0]
+        assert made['trail_part'] == tag.decode()
+        assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
+                                 'world': True, 'dies': True, 'inherit': True}, tag
+
+
+def test_a_layer_is_taken_only_when_the_mode_counts_it():
+    """The shader's `_MultiTextureMode`: Tex1 (0, 1) one picture, Tex2 (2 to 5) two, Tex3 (6 to 13) three."""
+    of = lambda mode: bd_particles.multiplied({'_MultiTextureMode': float(mode), '_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 0.0})
+    assert [of(0), of(1), of(2), of(5), of(6), of(13)] == [[], [], ['_Texture1'], ['_Texture1'], ['_Texture1', '_Texture2'], ['_Texture1', '_Texture2']]
+
+
+def test_a_colour_channel_one_keeps_the_alpha_and_gives_a_white_picture():
+    """`_ColorTexture<k>Channel`: Rgb, One, OneMinusRgb, Alpha, OneMinusAlpha; `_AlphaTexture<k>Channel`: Alpha, R, One, OneMinusAlpha, OneMinusR."""
+    from PIL import Image
+    image = Image.new('RGBA', (1, 1), (10, 20, 30, 40))
+    of = lambda colour, alpha: bd_particles.picture_of(image, {'_ColorTexture0Channel': float(colour), '_AlphaTexture0Channel': float(alpha)})[1].getpixel((0, 0))
+    assert of(1, 0) == (255, 255, 255, 40)
+    assert [of(2, 0), of(3, 0), of(4, 0)] == [(245, 235, 225, 40), (40, 40, 40, 40), (215, 215, 215, 40)]
+    assert [of(0, 2), of(0, 3), of(0, 4)] == [(10, 20, 30, 255), (10, 20, 30, 215), (10, 20, 30, 245)]
+    # each way has a name of its own, so two materials of one picture keep two files
+    names = {bd_particles.picture_of(image, {'_ColorTexture0Channel': float(c), '_AlphaTexture0Channel': float(a)})[0] for c in range(5) for a in range(5)}
+    assert len(names) == 25
+
+
+def test_a_layer_joins_by_its_own_colour_and_alpha_blends():
+    """`_ColorTexture<k>BlendType` and `_AlphaTexture<k>BlendType`: Mul, Plus, Minus (the shader's names), each its own."""
+    from PIL import Image
+    first = Image.new('RGBA', (1, 1), (100, 50, 200, 100))
+    layer = Image.new('RGBA', (1, 1), (60, 60, 60, 60))
+    of = lambda colour, alpha: bd_particles.combined(first, [(layer, (1.0, 1.0), colour, alpha)]).getpixel((0, 0))
+    assert of(1, 0) == (160, 110, 255, 23)
+    assert of(2, 1) == (40, 0, 140, 160)
+    assert of(0, 2) == (23, 11, 47, 40)
+
+
+def test_a_keyword_without_a_row_holds_its_move():
+    """The material carries the names of what its numbers ask as keywords; one the reader has no row for is not guessed."""
+    e = bd_particles.emitter('made', system(), {'_keywords': {'_COMBINER_ICE01', '_ALPHAEXPRESSION_COMBOAMULA0'}})
+    assert e['unread'] == ['combiner ice01']
+    assert bd_particles.emitter('made', system(), {'_keywords': {'_STRIPEENABLED_ON'}})['unread'] == ['keyword stripeenabled_on']
+    known = {'_STRIPEENABLED_OFF', '_SOFTPARTICLESENABLED_ON', '_MULTITEXTUREMODE_TEX2_00', '_COLORTEXTURE1BLENDTYPE_PLUS', '_DISTORTION_OFF',
+             '_SPHEREMAPENABLED_TEX1_OFF', '_COMBINERANIM0', '_ALPHATEST_GREATEREQUAL', '_MULCOLORENABLED_ON'}
+    assert 'unread' not in bd_particles.emitter('made', system(), {'_keywords': known})
+
+
+def test_a_dissolve_keeps_its_first_picture_whole():
+    """A combiner keyword: the further pictures are not multiplied in, the emitter says which combiner it is and holds its move. The
+    dissolve's stand-in: the first picture times the first colour, the second colour left out."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    floats = {'_ColorTextureExpression': 2.0, '_MultiTextureMode': 6.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    assert bd_particles.multiplied(floats) == []
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), floats)
+    assert e['combiner'] == 'dissolve_tex01_col_multi' and 'combiner dissolve_tex01_col_multi' in e['unread']
+    assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
+
+
+def test_the_alpha_expression_says_whether_the_second_alpha_joins():
+    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and the three others."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    of = lambda n, expression=2: bd_particles.emitter('made', system(CustomDataModule=colours),
+                                                      {'_AlphaExpression': float(n), '_ColorTextureExpression': float(expression)})
+    assert 'alpha_gain' not in of(0) and 'unread' not in of(0)
+    assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
+    assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
+    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 were held until the player
+    # learned to wear a picture away (`alpha_erode`): they are read now, and only a number past the shader's five is held)
+    assert all('unread' not in of(n) and of(n)['alpha_erode'] in (1, 4) for n in (3, 4))
+    assert of(5)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression')
+
+
+def test_a_particle_that_lives_for_ever_is_read():
+    """Unity's endless start lifetime: its normalised age stays at the start, so it is a life far past any move."""
+    t = system()
+    t['InitialModule']['startLifetime'] = {'minMaxState': 0, 'scalar': float('inf'), 'minScalar': float('inf')}
+    e = bd_particles.emitter('made', t)
+    assert e['life'] >= 100000 and e['life_random'] == 0
+
+
+def test_a_picture_of_sixteen_bits_a_channel_is_read():
+    """Unity's RGBA64: each channel's high byte, its rows from the bottom; the library's own way to it fails."""
+    class Held:
+        m_TextureFormat, m_Width, m_Height = 74, 1, 2
+
+        def get_image_data(self):
+            return bytes((0, 10, 0, 20, 0, 30, 0, 40)) + bytes((0, 50, 0, 60, 0, 70, 0, 80)) + bytes(2)      # the smaller sizes follow
+
+        @property
+        def image(self):
+            raise ValueError('unknown raw mode for given image mode')
+
+    image = bd_particles.picture_held(Held())
+    assert [image.getpixel((0, y)) for y in (0, 1)] == [(50, 60, 70, 80), (10, 20, 30, 40)]
+
+
+def test_the_cut_alpha_expression_is_said_for_the_player():
+    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of 1 (the names
+    read as the shader's other expressions do: Mul before Minus)."""
+    e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
+    assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e
+
+
+def test_the_eroding_alpha_expressions_are_said_for_the_player():
+    """`_AlphaExpression` 3, ComboAMinusA0MulA1, and 4, ClampComboAMinusA0MulFourMulA1: the first colour's alpha A0 is taken off the
+    pictures' (in the game's emitters it grows from 0 to 1 over a particle's life: they wear away), then A1, the second colour's alpha,
+    multiplies; 4 multiplies what is left by four first. The second colour's alpha stays, which the other expressions drop."""
+    for said, times in ((3.0, 1), (4.0, 4)):
+        colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+        e = bd_particles.emitter('made', system(CustomDataModule=colours), {'_AlphaExpression': said})
+        assert e['alpha_erode'] == times and 'unread' not in e and 'alpha_cut' not in e
+        assert 'alpha_2' in e, e
+
+
+def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
+    """The world's effects (a torch, a mist) stand for good: one burst every `every` frames with no end."""
+    on = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', on), on)
+    assert (e['loop'], e['every'], e['duration']) == (True, 6, 6)
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', once), once)
+    assert 'loop' not in e and e['duration'] == 30
+
+
+def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
+    draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
+    assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
+    assert draw(3) is None                                                                # not known: faces the eye
+
+
+def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
+    # A stream of flames was seen right with square cards standing upright to the eye (no turn of their own, the along-the-flight byte):
+    # turned to lie along the flight they would show their sheet on its side. Only a card longer than wide says its own direction.
+    def draw(size):
+        return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
+    assert draw((5.0, 5.0, 5.0)) is None
+    assert draw((1.0, 8.0, 1.0)) == 'stretched'
+
+
+def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
+    """Unity's sampling: the point uv * scale + offset, up from the bottom, wrapped (0 repeat, 1 clamp, 2 mirror). A quarter of a
+    round glow, twice over and mirrored, is the whole glow: laid as it is, its bright corner and two straight edges show (seen: a red
+    square and a fan of straight edges)."""
+    from PIL import Image
+    quarter = Image.new('RGBA', (2, 2), (0, 0, 0, 0))
+    quarter.putpixel((1, 1), (255, 255, 255, 255))                                  # bright at the bottom right
+    whole = bd_particles.placed(quarter, (2.0, 2.0), (0.0, 1.0), (2, 2))
+    assert whole.size == (4, 4)
+    assert [[whole.getpixel((x, y))[3] for x in range(4)] for y in range(4)] == [[0, 0, 0, 0], [0, 255, 255, 0], [0, 255, 255, 0], [0, 0, 0, 0]]
+    half = Image.new('L', (2, 1))
+    half.putpixel((1, 0), 255)
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (2, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 0]
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (0, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
+    assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (1, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 255]
+    assert bd_particles.placed(quarter, (1.0, 1.0), (0.0, 0.0), (2, 2)) is quarter
+
+
+def test_a_colour_the_file_holds_no_number_for_holds_its_move():
+    """Two of Brilliant Diamond's emitters hold "not a number" for one channel of the second colour: the made file held it too and
+    the game could not read the file (number 440). No number is made up: the move keeps our look, and the maker writes none."""
+    import json
+    broken = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': float('nan'), 'b': 1.0, 'a': 1.0}}
+    e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': broken}))
+    assert 'colour state' in e['unread']
+    json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
+
+
+def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_part_of_the_placed_picture():
+    """(This test first held such a move: how the frame and the scale meet was taken for unread. It is Unity's order: the frame is
+    cut first and the material's scale applied after, so the placed picture cut into the emitter's grid is what each frame shows.)
+    A grid of 2 with a scale of 2 is no flipbook: each frame shows the whole picture."""
+    from PIL import Image
+    one = Image.new('L', (2, 1))
+    one.putpixel((1, 0), 255)
+    sheet = bd_particles.placed(one, (2.0, 1.0), (0.0, 0.0), (0, 0))
+    assert [sheet.getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
+    assert 'picture scale' not in bd_particles.HOLDS
+
+
+def test_a_placed_picture_grows_no_wider_than_a_card_needs():
+    from PIL import Image
+    wide = bd_particles.placed(Image.new('L', (512, 64)), (8.0, 1.0), (0.0, 0.0), (0, 0))
+    assert wide.size == (2048, 64)
+
+
+
+def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
+    """The material says it ("on a fragment", two numbers) and does not say what the numbers are: until a picture bears a reading
+    out, the move keeps our look (numbers 184, 412, 415, 428, 542, 684)."""
+    assert bd_particles.holds('fresnel')
+    assert bd_particles.holds(*bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0})['unread'])
+    assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
+
+
+def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
+    # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
+    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame (a reading).
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x360, -0.005), (0x364, -0.025)]))
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
+    plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
+    assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
+    assert 'slide' not in lg_particles.emitter('made', block())            # a picture that says nothing lies once and stands
+    # only a mesh is drawn sliding: a card's is left out, so that no card is held for it
+    assert 'slide' not in lg_particles.cards_stand({'slide': [[1.0, 1.0, 0.0, 0.1]] * 2})
+    assert 'slide' in lg_particles.cards_stand({'slide': [[1.0, 1.0, 0.0, 0.1]] * 2, 'mesh': {}})
+
+
+def test_an_emitter_without_depth_test_says_so():
+    # Flash's glow (148) and Crunch's teeth (242) are laid over whatever stands before them; the byte at 0x899 is the depth test.
+    assert lg_particles.emitter('made', block())['through'] is True
+    assert 'through' not in lg_particles.emitter('made', block(bytes_=[(0x899, 1)]))
+
+
+def test_a_half_turn_at_birth_turns_the_card_half_way_round():
+    # Changed: this held the move. Crunch (242): the lower jaw's teeth are the upper's picture, born turned half way round about
+    # the line of sight. The hold took Hyper Fang too, which was seen right, so the turn is played: the card's turn at birth.
+    for turn in (3.14159, -3.14159):
+        teeth = lg_particles.emitter('made', block(floats=[(0x708, turn)]))
+        assert teeth['rotation'] == 3.1416 and 'unread' not in teeth
+    for floats in ([], [(0x708, 0.7854)], [(0x700, 1.5708), (0x708, 3.14159)]):
+        e = lg_particles.emitter('made', block(floats=floats))
+        assert 'rotation' not in e and 'unread' not in e
+
+
+def test_a_half_turn_the_player_cannot_give_holds_its_move():
+    # The player turns a mesh about the upright and does not turn a card stretched along its flight at all.
+    for drawn in ({'mesh': {}}, {'draw': 'stretched'}):
+        e = lg_particles.half_turned({'rotation': 3.1416, **drawn})
+        assert e['unread'] == ['starting half turn'] and bd_particles.holds('starting half turn')
+    for drawn in ({}, {'draw': 'flat'}, {'draw': 'upright'}):
+        assert 'unread' not in lg_particles.half_turned({'rotation': 3.1416, **drawn})
+    assert 'unread' not in lg_particles.half_turned({'mesh': {}})
+
+
+def test_brilliant_diamonds_material_with_its_depth_test_off_says_so():
+    # Imprison (286), Block (335) and Psycho Boost (354): _ZTest 0 is Unity's "no depth test"; 4 is the usual "less or equal".
+    of = lambda numbers: bd_particles.emitter('made', system(), numbers).get('through', False)
+    assert of({'_ZTest': 0.0}) is True
+    assert of({'_ZTest': 4.0}) is False
+    assert of({}) is False

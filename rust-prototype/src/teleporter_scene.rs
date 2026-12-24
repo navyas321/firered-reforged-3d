@@ -509,7 +509,10 @@ mod tests {
                     }
                     Host::Sound(n, fanfare) => played.sounds.push((n, fanfare)),
                     Host::Message(a) => played.said.push(a),
-                    Host::PlayerGender => drop(self.state.events.var_set(0x800d, 0).unwrap()),
+                    Host::PlayerGender => {
+                        let answer = self.state.gender_answer();
+                        self.state.events.var_set(0x800d, answer).unwrap();
+                    }
                     Host::Choice(_) => drop(self.state.events.var_set(0x800d, self.answer).unwrap()),
                     _ => {}
                 }

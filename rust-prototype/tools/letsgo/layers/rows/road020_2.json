@@ -1,0 +1,3 @@
+{"zone": "road020_2", "firered": "route20", "cut": true, "rows": [
+  {"event": "npc:2", "cell": [3, 20], "why": "Let's Go's and FireRed's facing both meet a wall where the trainer was laid; no rule moves a trainer off his spot: this cell's sight is walked"}
+]}

@@ -9863,6 +9863,64 @@ pub(crate) mod tests {
         assert!(line < hit, "{:?}", b.log);
     }
 
+    /// A double battle of three a side for the faint tests: the player's two hit, everyone stands on `hp`, the player's first the fastest.
+    fn surfing_double(moves: &str, hp: [u16; 4]) -> (battle::Data, Battle) {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let mut d = d.clone();
+        for m in [moves, "MOVE_SPLASH"] {
+            d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+        }
+        let team = |names: [&str; 3], first: &str| names.iter().enumerate().map(|(i, n)| mon(&d, n, 30, &[if i == 0 { first } else { "MOVE_SPLASH" }], &all)).collect::<Vec<_>>();
+        let mut b = Battle::from_double(&d, team(["Pikachu", "Pidgey", "Rattata"], moves), team(["Rattata", "Spearow", "Pidgey"], "MOVE_SPLASH"), 7).unwrap();
+        for (i, speed) in [90u16, 60, 80, 20].into_iter().enumerate() {
+            (b.mons[i].hp, b.mons[i].stats[3], b.mons[i].ability) = (hp[i], speed, 0);
+        }
+        (d, b)
+    }
+
+    fn splash_turn(b: &mut Battle, d: &battle::Data) -> Result<(), String> {
+        let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some([1, 0, 3, 2][i]) });
+        b.play_double(d, go).map(|_| ())
+    }
+
+    /// One move that hits both foes fells both in one turn: each gets its faint, its experience is owed for each place with both of the
+    /// player's as sharers, and each place is then filled.
+    #[test]
+    fn both_foes_of_a_double_fall_to_one_move_and_both_places_are_filled() {
+        let (d, mut b) = surfing_double("MOVE_SURF", [999, 1, 999, 1]);
+        let _ = splash_turn(&mut b, &d);
+        assert_eq!((b.mons[1].hp, b.mons[3].hp), (0, 0), "{:?}", b.log);
+        let fainted: Vec<u8> = b.show_events().iter().filter_map(|e| if let crate::show::ShowEvent::FaintAnimation { side } = e { Some(*side) } else { None }).collect();
+        assert_eq!(fainted, [1, 3]);
+        let owed: Vec<(usize, u8)> = b.exp_owed.iter().map(|e| (e.battler, e.sent)).collect();
+        assert_eq!(owed, [(1, 0b11), (3, 0b11)], "both of the player's share each");
+        assert!(b.replacement_owed[1] || b.replacement_owed[3], "the one in reserve has a place to come into: {:?}", b.replacement_owed);
+    }
+
+    /// The second fighter's switch-in: battler 2 of the player falls, the third comes into its place, and the party keeps its order.
+    #[test]
+    fn the_second_fighter_s_place_is_filled_and_the_party_keeps_its_order() {
+        let (d, mut b) = surfing_double("MOVE_SURF", [999, 999, 999, 999]);
+        let order: Vec<String> = b.party_order[0].iter().map(|m| m.species.clone()).collect();
+        (b.mons[2].hp, b.replacement_owed[2]) = (0, true);
+        b.replace_double(&d, 2, 2, "Go!".into()).expect("the third comes in");
+        assert_eq!((b.party_active[2], b.mons[2].species.clone(), b.replacement_owed[2]), (2, order[2].clone(), false));
+        assert_eq!(b.party_order[0].iter().map(|m| m.species.clone()).collect::<Vec<_>>(), order, "a party place is its Pokemon's");
+        assert_eq!(b.party_order[0][1].hp, 0, "the one that fell is down in its party place");
+        assert!(b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::SwitchInAnim { side: 2, .. })), "it is shown coming into its own place");
+    }
+
+    /// A trainer blocks a ball in a double battle as in any other: nothing is caught, both foes stand as they did.
+    #[test]
+    fn a_ball_thrown_in_a_double_battle_is_blocked() {
+        let (_, mut b) = surfing_double("MOVE_SURF", [999, 999, 999, 999]);
+        let lines = b.log.len();
+        assert_eq!(b.throw_ball(2, "RED", "ULTRA BALL"), Ok(false));
+        assert!(b.log[lines..].iter().any(|l| l == "The TRAINER blocked the BALL!"), "{:?}", &b.log[lines..]);
+        assert_eq!((b.mons[1].hp, b.mons[3].hp, b.winner), (999, 999, None));
+    }
+
     /// BUG-4153765a: the trainer of a double battle chooses to switch (AI_TrySwitchOrUseItem, battle_ai_switch_items.c). THUNDERBOLT last
     /// landed on its left place; the Pokemon in its party that THUNDERBOLT cannot touch and that has a move super effective at the one that
     /// used it is sent in (FindMonWithFlagsAndSuperEffective, `Random() % 2` for each such move): the choice is `DoubleAction::Switch`, the turn

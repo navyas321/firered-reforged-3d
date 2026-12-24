@@ -1,0 +1,216 @@
+"""The world's reader, its one entry point: make(romfs, out) writes index.json, lights.json and zones/<zone>.json (FORM.md).
+
+    python -m world.read <out folder> [zone ... | --all]      (from tools/letsgo; Let's Go's folder from FIRERED_LETSGO_ROMFS)"""
+import json
+import os
+import re
+import sys
+
+import numpy as np
+
+from . import furniture, gfbcol, grid, made_effects, made_fog, made_sounds, source, spots, zones
+
+WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
+START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
+LISTS = tuple(spots.KINDS) + (made_effects.LIST, made_fog.LIST, made_sounds.LIST)
+
+
+def kind_of(zone, where):
+    """What a zone is, from how Let's Go names it."""
+    for stem, kind in (('town', 'town'), ('forest', 'wood'), ('road', 'route'), ('sea', 'route'), ('safari', 'route'), ('gogo', 'route')):
+        if zone.startswith(stem):
+            return kind
+    letter = re.match(r'[a-z]\d{3}(gym|fs|pc|champ|[a-z])', zone)
+    return {'d': 'cave', 'g': 'gate'}.get(letter.group(1) if letter else None, 'room')
+
+
+def all_zones(romfs):
+    """Every zone of Let's Go's name table that the files hold a zone box for."""
+    out = []
+    for name in sorted(source.zone_names(romfs).values()):
+        if name.startswith('test_'):                    # the game's own test rooms
+            continue
+        try:
+            source.locate(romfs, name)
+        except zones.WorldError:
+            continue
+        out.append(name)
+    return out
+
+
+def light_of(kind):
+    return {'room': 'room', 'gate': 'room', 'cave': 'dungeon'}.get(kind, 'default')
+
+
+def directions(light_set):
+    """Where a light set's lights travel, as the zone's file says them."""
+    return {'directed': [d['toward'] for d in light_set['directed']], 'shadow': light_set['shadow']['toward']}
+
+
+# The share of full daylight a kind of place is drawn at (`light_level`). Let's Go's three light sets are all white and no file of it dims a cave:
+# no ambient, colour or fog. Its own picture does (Mt. Moon's floor 97,83,64 against ours lit whole, 165,143,111: 0.30 of the light in each channel).
+LEVELS = {'cave': 0.3}
+
+
+def light_keys(kind, sets):
+    """What a zone's file says of its light: the set's name, its directions and how much of full daylight the place has."""
+    return {'light': light_of(kind), 'toward': directions(sets[light_of(kind)]), 'light_level': LEVELS.get(kind, 1.0)}
+
+
+def _write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.part', 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(data, f, separators=(',', ':'))
+    os.replace(path + '.part', path)
+
+
+def _reaches(floor, frame):
+    """Whether any of the floor's triangles lies over the frame."""
+    x0, z0 = frame['origin'][0] * zones.CELL, frame['origin'][1] * zones.CELL
+    x1, z1 = x0 + frame['width'] * zones.CELL, z0 + frame['height'] * zones.CELL
+    return any(((t[:, :, 0].max(1) > x0) & (t[:, :, 0].min(1) < x1) & (t[:, :, 2].max(1) > z0) & (t[:, :, 2].min(1) < z1)).any()
+               for _, t in floor)
+
+
+def water_of(floor):
+    """The water of a zone's collision by Let's Go's name (a pool of its own before the sea), or None: the zone's kind then says which arena."""
+    named = {kind for kind, _ in floor}
+    return next((k for k in ('poolhanada', 'poolice', 'sea') if 'col_' + k in named), None)
+
+
+def shut(name, g, walked):
+    """A gym's cells that are free in the collision and are not come to: behind walls its story may open. So are GO Park's: its files give no way
+    in, and the layer that makes it the Safari's first field opens it."""
+    if not re.match(r'[a-z]\d{3}gym|gogo_park', name):
+        return []
+    return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
+
+
+def make(romfs, out, zones_wanted=None, say=print, start=START):
+    """Reads `zones_wanted` (wave 0's six when None) from `romfs` and writes them into `out`. Returns the index. Raises
+    zones.WorldError naming the zone."""
+    wanted = list(zones_wanted or WAVE0)
+    # the whole world is read whatever is asked for: a zone's walked ground, doors and borrowed floor come from its neighbours
+    every = sorted(set(all_zones(romfs)) | set(wanted))
+    frames, where = {}, {}
+    for name in every:
+        folder, where[name] = source.locate(romfs, name)
+        origin, w, h = zones.frame(source.box(romfs, name, folder, where[name]))
+        frames[name] = dict(area=folder, origin=origin, width=w, height=h, joins='pack' in where[name])
+    warps = source.warps(romfs)
+    lists = {}
+    for name, b, record in source.records(romfs):
+        if name in frames:
+            mine = lists.setdefault(name, {})
+            for number in LISTS:
+                mine.setdefault(number, []).extend(source.rows(b, record, number))
+    built = source.buildmodel(romfs)
+    dex = source.species(romfs)
+
+    def patch_of_zone(folder):
+        """The meshes of a patch's collision file: a zone's own, else a shared one."""
+        def patch(file):
+            loose = os.path.join(romfs, 'bin', 'field', 'model', folder, file)
+            data = open(loose, 'rb').read() if os.path.exists(loose) else built(file)
+            return gfbcol.load(data) if data else None
+        return patch
+
+    grids, meshes = {}, {}
+    for name in every:
+        meshes[name] = source.collision(romfs, name, where[name])
+    for name in every:
+        floor, walls = meshes[name]
+        f = frames[name]
+        grass = spots.patches(lists.get(name, {}), f['origin'], patch_of_zone(f['area']))
+        grids[name] = grid.cells(f['origin'], f['width'], f['height'], floor, walls, np.array(grass) if grass else ())
+        if name in wanted:
+            say('%s: collision read' % name)
+
+    for name in every:                                      # ground that lies in the pack beside a zone's own
+        f = frames[name]
+        if not f['joins']:
+            continue
+        for other in every:
+            if other != name and frames[other]['joins'] and frames[other]['area'] == f['area'] and _reaches(meshes[other][0], f):
+                grid.fill(grids[name], grid.cells(f['origin'], f['width'], f['height'], *meshes[other]))
+
+    # one cell, one zone: where boxes lie over one another, each cell stays in one grid
+    origins = {k: f['origin'] for k, f in frames.items()}
+    floor = {n: {(x + origins[n][0], z + origins[n][1]) for z, row in enumerate(g['floor']) for x, k in enumerate(row) if k}
+             for n, g in grids.items()}
+    for name, cells in sorted(zones.own(frames, floor).items()):
+        if cells:
+            grid.blank(grids[name], [(x - origins[name][0], z - origins[name][1]) for x, z in cells])
+            heard_of = name in wanted
+            if heard_of:
+                say('%s: %d cells of its box are a neighbour\'s' % (name, len(cells)))
+    joined = zones.joins(frames)
+    # where Let's Go sets one down: before each door, from the warps that lead there
+    there = [(zones.arrived(w, frames), w['arrive']) for rows_ in warps.values() for w in rows_ if w['to'] in grids]
+    seeds = [(z, at[0] / zones.CELL - frames[z]['origin'][0], at[1] / zones.CELL - frames[z]['origin'][1]) for z, at in there]
+    walked = grid.reach(grids, frames, seeds)
+
+    def can(name, x, z):
+        return (x, z) in walked[name] and (x, z) not in grids[name]['ledges']
+
+    def surfed(name, x, z):
+        g = grids[name]
+        return 0 <= z < len(g['water']) and 0 <= x < len(g['water'][z]) and g['water'][z][x]
+
+    # what concerns no zone asked for is not said
+    heard = lambda m: say(m) if any(n in m for n in wanted) else None  # noqa: E731
+    doors = zones.doors(every, warps, origins, can, frames, heard, surfed)
+    doors = {name: [d for d in ways if d['to'] in wanted] for name, ways in doors.items()}
+    joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
+    lights = source.lights(romfs)
+    for name in wanted:
+        g, f = grids[name], frames[name]
+        cells, kinds, floor_rows = grid.write_rows(g, walked[name])
+
+        def grass_of(row, f=f, on=g['grass'] & walked[name]):
+            placed = spots.patches({5: [row]}, f['origin'], patch_of_zone(f['area']))
+            return sorted(list(c) for c in grid.grass(f['origin'], f['width'], f['height'], np.array(placed)) & on)
+        kind = kind_of(name, where[name])
+        made = spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of, dex)
+        cells = spots.shut_under(cells, made)
+        _write(os.path.join(out, 'zones', name + '.json'), {
+            'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
+            'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
+            'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
+            **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
+            **({'effects': found} if (found := made_effects.placed(lists.get(name, {}).get(made_effects.LIST, []), f['origin'])) else {}),
+            **({'fog': fog} if (fog := made_fog.placed(lists.get(name, {}).get(made_fog.LIST, []), f['origin'])) else {}),
+            **({'sounds': heard} if (heard := made_sounds.placed(lists.get(name, {}).get(made_sounds.LIST, []), f['origin'])) else {}),
+            'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
+            'spots': made,
+            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
+            **light_keys(kind, lights['sets']),
+            'model': 'models/%s.glb' % name, 'source': where[name]})
+    areas = {}
+    for name in wanted:
+        areas.setdefault(frames[name]['area'], []).append(name)
+    index = {'format': 1, 'zones': wanted, 'areas': areas}
+    begin = start if start in grids else wanted[0]
+    ways = doors[begin]
+    beside = ways[0]['cells'][0] if ways else [frames[begin]['width'] // 2, frames[begin]['height'] // 2]
+    at = zones.nearest_walked(beside, lambda x, z: can(begin, x, z) and all([x, z] not in d['cells'] for d in ways), reach=8)
+    if at is None:
+        raise zones.WorldError('%s: no walked cell to begin on' % begin)
+    index['start'] = {'zone': begin, 'cell': at}
+    _write(os.path.join(out, 'lights.json'), lights)
+    _write(os.path.join(out, 'index.json'), index)
+    say('%d zones written' % len(wanted))
+    return index
+
+
+def main(argv):
+    if not argv:
+        print(__doc__)
+        return 2
+    romfs = os.environ['FIRERED_LETSGO_ROMFS']
+    make(romfs, argv[0], all_zones(romfs) if argv[1:] == ['--all'] else argv[1:] or None)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

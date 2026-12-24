@@ -222,6 +222,8 @@ pub(super) enum SaveAsk {
     Unreadable(usize),
     /// V3-14: a save made by a newer version.
     Newer(usize),
+    /// A save of the new world, on the old maps.
+    NeedsNewMaps(usize),
 }
 
 impl SaveAsk {
@@ -232,11 +234,12 @@ impl SaveAsk {
             SaveAsk::Other(n, facts) => format!("SAVE {n} holds another game {facts}. Save over it? It cannot be brought back."),
             SaveAsk::Unreadable(n) => format!("SAVE {n} can't be read. Save over it? It cannot be brought back."),
             SaveAsk::Newer(n) => format!("SAVE {n} was made by a newer version of the game. Save over it? It cannot be brought back."),
+            SaveAsk::NeedsNewMaps(n) => format!("SAVE {n} needs the new maps and Setup. Save over it? It cannot be brought back."),
         }
     }
     pub fn save(&self) -> usize {
         match self {
-            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) | SaveAsk::Newer(n) => *n,
+            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) | SaveAsk::Newer(n) | SaveAsk::NeedsNewMaps(n) => *n,
         }
     }
     /// The answer highlighted when it opens: YES for FireRed's own questions, NO where a game is lost (V3-3).
@@ -266,6 +269,7 @@ pub(super) fn pick(n: usize, card: &super::files::Card, own: bool) -> Pick {
     match card {
         Card::Empty => Pick::SaveNow,
         Card::Newer => Pick::Ask(SaveAsk::Newer(n)),
+        Card::NeedsNewMaps => Pick::Ask(SaveAsk::NeedsNewMaps(n)),
         _ if own => Pick::Ask(SaveAsk::Firered(n)),
         Card::Game(s) | Card::Damaged(s) => Pick::Ask(SaveAsk::Other(n, super::files::facts(s))),
         Card::Unreadable => Pick::Ask(SaveAsk::Unreadable(n)),
@@ -1109,6 +1113,12 @@ pub(super) fn portraits_for_team(
     let mut keys: Vec<String> = session.state.party.iter().map(|m| if m.is_egg { "egg".to_string() } else { models::pokemon_key(&session.data, m) }).collect();
     let extra = welcome.stage_keys(catalog.as_deref(), title.open);
     keys.extend(extra.iter().cloned());
+    // The player's own picture is the save's: drawn again when a girl's game follows a boy's, or his hers.
+    let girl = catalog.as_deref().is_some_and(|c| models::player_key(session.state.girl, |k| c.has(k)) == models::GIRL);
+    if portraits.girl != girl {
+        portraits.girl = girl;
+        portraits.redraw = true;
+    }
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
     if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {
         return;

@@ -86,3 +86,14 @@ class Items(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SixteenBitPictures(unittest.TestCase):
+    def test_a_five_six_five_picture_is_read_red_low(self):
+        # type 0x07 (two moves' pictures): red in the low five bits, as the 0x05 type keeps it
+        import bntx
+        data = bytes((0x1F, 0x00)) + bytes(510)
+        im = bntx.to_image(dict(name='made', fmt=0x0701, w=1, h=1, block_h=1, data=data))
+        self.assertEqual(im.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 255))
+        green = bytes((0xE0, 0x07)) + bytes(510)
+        self.assertEqual(bntx.to_image(dict(name='made', fmt=0x0701, w=1, h=1, block_h=1, data=green)).convert('RGBA').getpixel((0, 0)), (0, 255, 0, 255))

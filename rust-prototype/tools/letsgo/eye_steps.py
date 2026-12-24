@@ -12,6 +12,10 @@ import anim_names
 from gfbmdl import T
 
 CLIP = 'eye01'
+# A person's pack (91 of the 106) holds `zz9999_eye01`: it steps the eye material's first layer (L0UVTranslateU / V) down a sheet of whole faces,
+# 20 frames a cell: open, half shut, shut (the sheets looked at: tr0001, tr0048), so frame 44 is in the shut cell. U may stand still.
+PEOPLE_CLIP = 'zz9999_eye01'
+PEOPLE_CLOSED_FRAME = 44
 # The frame in the middle of the closed cell's ten frames, and the frame of the first (the resting) cell.
 CLOSED_FRAME = 24
 REST_FRAME = 0
@@ -37,13 +41,30 @@ def _track_at(x, frame):
     return None
 
 
-def closed_steps(files, hashes):
+# A person's sheet is laid the same in every pack: the shut face two cells (half the sheet) down. A pack with no eye clip at all (the tuber girl's)
+# holds that sheet too, so its eyes shut by the same step.
+PEOPLE_STEP = {'eye': (0.0, 0.5)}
+
+
+def shut_step(step, closed, scale, rest):
+    """(dU, dV) from where an eye was written to its shut cell. Along an axis its material lays the sheet more than once
+    (`scale`), the game adds the clip's translate before that scale (a reading: only so are the clip's cells one eye's open,
+    half shut and shut), so the shut place is (raw + closed) x scale and the model, written at raw x scale + `rest`, is
+    closed x scale - rest from it. Along an axis laid once, the clip's own difference `step`."""
+    return tuple(round(c * s - r, 4) if s >= 1.5 else d for d, c, s, r in zip(step, closed, scale, rest))
+
+
+def closed_steps(files, hashes, people=False, absolute=False):
     """{material name: (dU, dV)}: how far each eye material's colour translate moves from its resting step to the closed
     one, in the sheet's own units (before the importer's V flip). Only a material the clip steps (translate keyed) is
-    listed; a pack with no eye clip, or eyes painted into the body, gives {}."""
-    index = anim_names.file_indexes(files, hashes).get(CLIP)
+    listed; a pack with no eye clip, or eyes painted into the body, gives {}. `absolute`: the closed step itself, the
+    translate the clip sets, not how far it is from the resting one (`shut_step`)."""
+    indexes = anim_names.file_indexes(files, hashes)
+    index, track, closed_frame, keyed = indexes.get(CLIP), 'ColorUVTranslate', CLOSED_FRAME, ('U', 'V')
     if index is None:
-        return {}
+        index, track, closed_frame, keyed = indexes.get(PEOPLE_CLIP), 'L0UVTranslate', PEOPLE_CLOSED_FRAME, ('V',)
+    if index is None:
+        return dict(PEOPLE_STEP) if people else {}
     d = files[index][1]
     try:
         root = T(d, struct.unpack_from('<I', d, 0)[0])
@@ -54,17 +75,21 @@ def closed_steps(files, hashes):
             name = e.string(0)
             tracks = {x.string(0): x for x in e.tables(2)}
             steps = []
-            for axis in ('ColorUVTranslateU', 'ColorUVTranslateV'):
-                x = tracks.get(axis)
-                if x is None or x.scalar(1, 'B') != 3:
+            for axis in ('U', 'V'):
+                x = tracks.get(track + axis)
+                if x is None and axis not in keyed:
+                    steps.append(0.0)
+                    continue
+                # an axis the clip holds still (type 1) is a step of nothing; with both held, nothing is listed below
+                if x is None or (axis in keyed and x.scalar(1, 'B') not in (1, 3)):
                     steps = None
                     break
-                rest, closed = _track_at(x, REST_FRAME), _track_at(x, CLOSED_FRAME)
+                rest, closed = _track_at(x, REST_FRAME), _track_at(x, closed_frame)
                 if rest is None or closed is None:
                     steps = None
                     break
-                steps.append(round(closed - rest, 4))
-            if name and steps and any(steps):
+                steps.append(round(closed if absolute else closed - rest, 4))
+            if name and steps and (any(steps) or absolute):
                 out[name] = tuple(steps)
         return out
     except MemoryError:

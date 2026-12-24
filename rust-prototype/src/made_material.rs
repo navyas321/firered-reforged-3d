@@ -1,0 +1,303 @@
+//! A particle whose picture is a mask between two colours (made_move.rs, `second`): the first where the picture is light, the
+//! second where it is dark, see-through by its own alpha, laid over the scene or added to it. Brilliant Diamond's materials
+//! name this mix (first times the picture plus second times one less the picture); for Let's Go's it is what their two-channel
+//! masks suggest, not read.
+use bevy::asset::uuid_handle;
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::shader::{Shader, ShaderRef};
+
+const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
+
+pub(super) const WGSL: &str = r#"
+#import bevy_pbr::forward_io::VertexOutput
+
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var worn: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var worn_sampler: sampler;
+
+// A place in a picture by its wrap: 0 as it is (the sampler's), 1 mirrored, 2 repeated, 3 the edge drawn out.
+fn wrapped(x: f32, mode: f32) -> f32 {
+    if (mode > 2.5) {
+        return clamp(x, 0.0, 1.0);
+    }
+    if (mode > 1.5) {
+        return fract(x);
+    }
+    if (mode > 0.5) {
+        return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
+    }
+    return x;
+}
+
+// Where a picture is read: laid `lie.xy` times over what wears it, slid by `lie.zw`.
+fn laid(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>) -> vec2<f32> {
+    let at = uv * lie.xy + lie.zw;
+    return vec2<f32>(wrapped(at.x, wrap.x), wrapped(at.y, wrap.y));
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let first = textureSample(picture, picture_sampler, laid(in.uv, p.lie, p.wrap.xy) * p.cell.zw + p.cell.xy);
+    // With no second picture the texture is plain white and changes nothing.
+    let t = first * textureSample(worn, worn_sampler, laid(in.uv, p.over, p.wrap.zw));
+    // y: how the two colours meet the picture: 0 mixed by it, 1 the first times it, 2 that plus the second.
+    var colour = mix(p.second.rgb, p.first.rgb, t.rgb);
+    if (p.added.y > 1.5) {
+        colour = p.first.rgb * t.rgb + p.second.rgb;
+    } else if (p.added.y > 0.5) {
+        colour = p.first.rgb * t.rgb;
+    }
+    // z: the numbers are screen values: made linear light once put together.
+    if (p.added.z > 0.5) {
+        colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
+    }
+    var alpha = clamp(t.a * p.first.a, 0.0, 1.0);
+    // w: the alpha is cut texel by texel: the particle's less twice what the picture's lacks of one.
+    if (p.added.w > 0.5) {
+        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);
+    }
+    // w 2 and 3: the picture wears away: its alpha less the particle's (four times over at 3), times the alpha in second.w.
+    if (p.added.w > 1.5) {
+        alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;
+    }
+    // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
+    if (p.added.x > 2.5) {
+        return vec4<f32>(colour * p.first.a, alpha);
+    }
+    if (p.added.x > 1.5) {
+        return vec4<f32>(colour, 1.0);
+    }
+    // An added picture is given multiplied by its own alpha, with none to cover what is behind.
+    if (p.added.x > 0.5) {
+        return vec4<f32>(colour * alpha, 0.0);
+    }
+    return vec4<f32>(colour, alpha);
+}
+"#;
+
+#[derive(Clone, Debug, ShaderType)]
+pub(super) struct Particle {
+    pub first: Vec4,
+    pub second: Vec4,
+    /// The cell's corner and size in the picture.
+    pub cell: Vec4,
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha; 2 and 3: the picture wears away (once, four times).
+    pub added: Vec4,
+    /// How the first and the second picture lie: times across and down, slid across and down (one, one, none, none: as they are).
+    pub lie: Vec4,
+    pub over: Vec4,
+    /// The wraps of both (`made_move::Picture::wraps`).
+    pub wrap: Vec4,
+}
+
+/// What a two-colour particle's pipeline depends on: whether it is laid over everything.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TwoKey {
+    through: bool,
+}
+
+impl From<&TwoColour> for TwoKey {
+    fn from(m: &TwoColour) -> Self {
+        TwoKey { through: m.through }
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(TwoKey)]
+pub(super) struct TwoColour {
+    #[uniform(0)]
+    pub particle: Particle,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture: Handle<Image>,
+    /// The picture worn over the first, where there is one.
+    #[texture(3)]
+    #[sampler(4)]
+    pub worn: Option<Handle<Image>>,
+    /// No depth test.
+    pub through: bool,
+}
+
+impl Material for TwoColour {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        match self.particle.added.x as u8 {
+            1 => AlphaMode::Add,
+            2 => AlphaMode::Opaque,
+            3 => AlphaMode::Premultiplied,
+            _ => AlphaMode::Blend,
+        }
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // A mesh particle is seen from both sides.
+        descriptor.primitive.cull_mode = None;
+        if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
+        }
+        Ok(())
+    }
+}
+
+const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");
+
+pub(super) const GLOW_WGSL: &str = r#"
+#import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::mesh_view_bindings::view
+
+struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Glow;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    var colour = p.colour;
+#ifdef VERTEX_UVS_A
+    colour = colour * textureSample(picture, picture_sampler, in.uv);
+#endif
+    if (colour.a < p.mode.x) {
+        discard;
+    }
+    let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+    let edge = pow(clamp(select(1.0 - facing, facing, p.mode.y > 0.5), 0.0, 1.0), p.rim.w);
+    return vec4<f32>(colour.rgb + p.rim.rgb * edge, colour.a);
+}
+"#;
+
+#[derive(Clone, Debug, ShaderType)]
+pub(super) struct Glowing {
+    pub colour: Vec4,
+    /// The colour added at the edge; w: how fast it falls off.
+    pub rim: Vec4,
+    /// x: the alpha under which nothing is drawn; y above a half: the rim lights where the surface faces the eye instead.
+    pub mode: Vec4,
+}
+
+/// An effect model's unshaded material (made_move.rs, `Look`): its own colour and picture, and a light on its edge.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct Glow {
+    #[uniform(0)]
+    pub glowing: Glowing,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture: Option<Handle<Image>>,
+    pub alpha: AlphaMode,
+}
+
+impl Material for Glow {
+    fn fragment_shader() -> ShaderRef {
+        GLOW_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // Both sides are drawn, as the models' flat parts want (made_light.rs).
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+const BEND_SHADER: Handle<Shader> = uuid_handle!("6c1e9b52-04a7-4d3f-8e56-1b9a7f2c4d08");
+
+/// The scene's own colour, taken from a little beside where the particle stands: the offset is the map's red and green about
+/// their middle, fading to nothing at the particle's rim, so no edge of it shows. How far the game's strength reaches is not
+/// known: a share `REACH` of it is taken for the picture's width.
+pub(super) const BEND_WGSL: &str = r#"
+#import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::mesh_view_bindings::{view, view_transmission_texture, view_transmission_sampler}
+
+struct Bend { strength: vec4<f32>, cell: vec4<f32> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Bend;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+
+// A stand-in: no field of the material says how far its strength reaches (the game's shader does, and it is not read).
+const REACH: f32 = 0.25;
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let t = textureSample(picture, picture_sampler, in.uv * p.cell.zw + p.cell.xy);
+    let fade = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
+    let screen = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+    let off = (t.rg - 0.5) * p.strength.xy * p.strength.z * fade * REACH;
+    return vec4<f32>(textureSampleLevel(view_transmission_texture, view_transmission_sampler, screen + off, 0.0).rgb, 1.0);
+}
+"#;
+
+#[derive(Clone, Debug, ShaderType)]
+pub(super) struct Bending {
+    /// x, y: how strongly across and down; z: how much of the particle is left (its alpha).
+    pub strength: Vec4,
+    /// The cell's corner and size in the picture.
+    pub cell: Vec4,
+}
+
+/// A particle that bends what is behind it (made_move.rs, `bend`): drawn after the solid scene, from a copy of it.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct Bend {
+    #[uniform(0)]
+    pub bending: Bending,
+    #[texture(1)]
+    #[sampler(2)]
+    pub map: Handle<Image>,
+}
+
+impl Material for Bend {
+    fn fragment_shader() -> ShaderRef {
+        BEND_SHADER.into()
+    }
+
+    fn reads_view_transmission_texture(&self) -> bool {
+        true
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // It hides nothing behind it, and is seen from both sides.
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = false;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn bend_plugin() -> MaterialPlugin<Bend> {
+    MaterialPlugin::<Bend>::default()
+}
+
+pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
+    let _ = shaders.insert(BEND_SHADER.id(), Shader::from_wgsl(BEND_WGSL, "made_bend.wgsl"));
+    let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "made_two_colour.wgsl"));
+    let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
+}
+
+pub(super) fn glow_plugin() -> MaterialPlugin<Glow> {
+    MaterialPlugin::<Glow>::default()
+}
+
+pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
+    MaterialPlugin::<TwoColour>::default()
+}
+
+#[cfg(test)]
+mod cut_tests {
+    /// ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of one.
+    #[test]
+    fn a_cut_particle_loses_its_faint_texels_first() {
+        assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
+        assert!(super::WGSL.contains("alpha = clamp((t.a - p.first.a) * select(1.0, 4.0, p.added.w > 2.5), 0.0, 1.0) * p.second.a;"));
+    }
+}

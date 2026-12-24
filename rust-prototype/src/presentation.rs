@@ -30,7 +30,7 @@ pub(super) fn map_tag(id: &str) -> u64 {
 pub(super) struct SpawnedAt(pub &'static std::panic::Location<'static>);
 /// Geometry, with the map whose pieces are being made (`TAG`).
 #[track_caller]
-fn geo() -> (Geometry, MapPiece, SpawnedAt) {
+pub(super) fn geo() -> (Geometry, MapPiece, SpawnedAt) {
     (Geometry, MapPiece(TAG.with(|t| t.get())), SpawnedAt(std::panic::Location::caller()))
 }
 /// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
@@ -701,7 +701,8 @@ pub(super) fn setup(
         bevy::render::view::Hdr,
         Transform::default(),
     ));
-    c.spawn((Camera2d, IsDefaultUiCamera));
+    // Order 1: the feedback's composing camera (feedback.rs) stands between the scene's (-1) and this one.
+    c.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     c.spawn((
         ImageNode::new(image),
         GlobalZIndex(-100),
@@ -2370,6 +2371,13 @@ fn pond_water_donor(map: &str) -> &str {
         other => other,
     }
 }
+/// 2.0.0: the water a zone's ponds wear: the map's own (or its donor's) where the install has the sheet, else the sea of Route 20 (the places FireRed has and the old
+/// import made no water for: the Sevii Islands' routes and towns).
+fn zone_water_donor<'a>(map: &'a str, scenes: &HashMap<String, Vec<String>>) -> &'a str {
+    let donor = pond_water_donor(map);
+    let made = scenes.get(donor).into_iter().flatten().any(|f| super::letsgo_material::water_file(f).is_some_and(|(m, _)| m == donor));
+    if made { donor } else { "route20" }
+}
 /// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
 /// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
 /// cells in it and no ripples. A map with ground (`terrain`) or an indoor one has none: its water is drawn by the ponds of its height file, or is a floor.
@@ -3295,7 +3303,7 @@ pub(super) fn build_ahead_border(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead_border");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -4913,7 +4921,7 @@ pub(super) fn build_ahead(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -5225,7 +5233,7 @@ pub(super) fn build_ahead_scenery(
     pace: Res<Pace>,
 ) {
     let _slow = Slow::new("build_ahead_scenery");
-    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+    if !s.world.map(&s.game.map).heights.is_empty() || s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     let cur = s.game.map.clone();
@@ -6103,6 +6111,18 @@ pub(super) struct CameraClose(pub bool);
 /// boom that puts them at five sixths of the frame's half height is 1.05 / 0.577 * 1.2 = 2.2. Under it his feet leave the
 /// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
 pub(super) const MIN_BOOM: f32 = 2.2;
+
+/// Where a made room's camera looks, `goal` held so the picture stops at the side walls: the floor runs from `west` to `east` (cells) and the
+/// picture is `half` cells to each side of where it looks.
+pub(super) fn held_in_room(goal: Vec3, west: i32, east: i32, half: f32) -> Vec3 {
+    // (the wall itself, and a little past it, may show)
+    const PAST: f32 = 1.25;
+    let (low, high) = (west as f32 - PAST + half, east as f32 + PAST - half);
+    let x = if low <= high { goal.x.clamp(low, high) } else { (west + east) as f32 / 2. };
+    Vec3 { x, ..goal }
+}
+/// How high a made room's walls are drawn, as far as the boom cares.
+const ROOM_WALL: f32 = 2.8;
 /// The eye never drops under this above RED's head (a slope behind him, a short boom).
 pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
@@ -6124,6 +6144,11 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     let came_out = scenery.came_out.lock().map(|g| g.clone()).unwrap_or(None);
     // Where the run of points under a building's eaves the boom is passing began (None out of it).
     let mut eaves_from: Option<f32> = None;
+    // A made room's walls stand round its floor: the floor's west, north and east edges (its front is open).
+    let walls = (m.indoor && !m.heights.is_empty()).then(|| {
+        let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
+        floor.fold((i32::MAX, i32::MAX, i32::MIN), |(w, n, e), c| (w.min(c.0), n.min(c.1), e.max(c.0)))
+    });
     let last = (longest * 10.).ceil() as i32;
     for step in 3..last + 1 {
         let t = step as f32 * 0.1;
@@ -6162,7 +6187,11 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             && scenery.heights.get(m.id.as_str()).map_or(0., |g| g.covered(cell.0, cell.1)) < super::world_fill::SHOWN;
         let low = letsgo && !m.indoor && m.in_bounds(cell) && (!lg_drawn || filled) && !tree;
         let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
-        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high && !(cut_back && cell.1 < 2);
+        let solid = match walls {
+            // (past the floor's edge and under the walls' top: the eye would stand outside the room)
+            Some((west, north, east)) => up < ROOM_WALL && (px < west as f32 - 0.5 || px > east as f32 + 0.5 || pz < north as f32 - 0.5),
+            None => m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high && !(cut_back && cell.1 < 2),
+        };
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
@@ -6334,6 +6363,61 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The camera's own angle is one number, riding::CAMERA_PITCH: a new game's camera and the R key take it from there, so a measured
+/// angle is a change of that one line.
+#[cfg(test)]
+#[test]
+fn the_cameras_own_angle_is_written_once() {
+    for (name, source) in [("main.rs", include_str!("main.rs")), ("app-base/src/lib.rs", include_str!("../app-base/src/lib.rs"))] {
+        for line in source.lines().map(str::trim) {
+            assert!(!line.starts_with("pitch: 0.") && !line.starts_with("p.pitch = 0."), "{name}: {line}");
+        }
+    }
+}
+
+/// Let's Go's camera as measured from its pictures (D-1551): a made town and a made room each their three numbers, the player's own turn
+/// kept; the old maps keep ours.
+#[cfg(test)]
+#[test]
+fn a_made_zone_s_camera_is_let_s_go_s() {
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_FOV, CAMERA_PITCH, camera_boom, camera_fov, camera_pitch, view_of};
+    let degrees = std::f32::consts::PI / 180.;
+    for (made, down, boom, lens) in [(Some(false), 32. * degrees, 10.5, 34.5 * degrees), (Some(true), 26. * degrees, 6., 34.5 * degrees), (None, CAMERA_PITCH, CAMERA_BOOM, CAMERA_FOV)] {
+        let made_view = view_of("route1", made);
+        assert_eq!((camera_boom(CAMERA_BOOM, made_view), camera_fov(made_view)), (boom, lens), "{made:?}");
+        for turn in [0., 0.1] {
+            assert!((camera_pitch(CAMERA_PITCH + turn, made_view) - (down + turn)).abs() < 1e-5, "{made:?}");
+        }
+        assert!((camera_boom(CAMERA_BOOM + 2., made_view) - (boom + 2.)).abs() < 1e-5, "a tall mount's longer boom is as much longer");
+    }
+}
+
+/// A made room's walls stand round its floor and end the boom, so the eye stays in the room; its front is open, as Let's Go's rooms are,
+/// and the boom passes it at full length.
+#[cfg(test)]
+#[test]
+fn a_made_room_s_boom_ends_at_a_side_or_back_wall_and_passes_its_open_front() {
+    let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let at = world.maps.iter().position(|m| m.id == "home").unwrap();
+    let m = &mut world.maps[at];
+    m.heights = vec![0.; m.width() * m.height()];
+    let cells: Vec<Cell> = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c)).collect();
+    let (west, east, north, south) = (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap(), cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
+    let scenery = models::Scenery::default();
+    let pitch = 26f32.to_radians();
+    let boom = |cell: Cell, angle: f32| clear_boom_up_to(&world, "home", &scenery, true, Vec3::new(cell.0 as f32, 1.15, cell.1 as f32), boom_direction(angle, pitch), 6.);
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let beside = |x: i32| *cells.iter().find(|c| c.0 == x).unwrap();
+    for (cell, angle, wall) in [(beside(west), -quarter, "west"), (beside(east), quarter, "east")] {
+        let got = boom(cell, angle);
+        assert!(got < 1., "{wall} wall: {got}");
+    }
+    let back = *cells.iter().find(|c| c.1 == north).unwrap();
+    assert!(boom(back, std::f32::consts::PI) < 1.5, "back wall");
+    let front = *cells.iter().find(|c| c.1 == south).unwrap();
+    assert_eq!(boom(front, 0.), 6., "the open front");
+}
+
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -6373,6 +6457,91 @@ pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, sce
         boom = boom.min(longest + (b - longest) * w);
     }
     (lifted, boom.max(MIN_BOOM))
+}
+
+/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
+/// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
+pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
+    const STEPS: usize = 14;
+    (0..=STEPS)
+        .map(|k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
+        .find(|&lifted| {
+            let direction = boom_direction(angle, lifted);
+            [0., 0.5, 1.].iter().all(|back| {
+                let point = target + direction * (boom - back);
+                tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
+            })
+        })
+        // (under something higher than the steepest angle clears: the steepest)
+        .unwrap_or(pitch.max(PITCH_MOST))
+}
+
+/// How steep the one angle of a room may be.
+const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
+
+/// The one angle of a made room, the same wherever he stands in it: its place's own (`view`, Let's Go's camera there), raised only as
+/// far as the line from the camera to RED's middle needs to be clear from every cell he can stand on (`cells`, with each floor's
+/// height; `west` and `east` the floor's ends, as the camera is held between them), at most ROOM_PITCH_MOST. A cell no angle up to
+/// that sees raises nothing, and a measured camera is not raised at all. The distance stays the place's, so he keeps his size. `triangles`: what stands in the room, in the drawn
+/// frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
+pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
+    use firered_native_prototype::riding::CAMERA_TARGET;
+    let boom = view.boom;
+    let half = boom * (view.fov / 2.).tan() * 16. / 9.;
+    // What stands over each square of the floor.
+    let mut over: std::collections::HashMap<Cell, Vec<usize>> = Default::default();
+    for (i, t) in triangles.iter().enumerate() {
+        let span = |k: usize| (t.iter().map(|v| v[k]).fold(f32::MAX, f32::min).round() as i32, t.iter().map(|v| v[k]).fold(f32::MIN, f32::max).round() as i32);
+        let ((x0, x1), (z0, z1)) = (span(0), span(2));
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                over.entry(Cell(x, z)).or_default().push(i);
+            }
+        }
+    }
+    let seen = |(cell, floor): (Cell, f32), pitch: f32| {
+        let feet = Vec3::new(cell.0 as f32, floor, cell.1 as f32);
+        let body = feet + Vec3::Y * 0.6;
+        let eye = held_in_room(feet + Vec3::Y * CAMERA_TARGET, west, east, half) + boom_direction(0., pitch) * boom;
+        let (near, far) = (body.x.min(eye.x).round() as i32, body.x.max(eye.x).round() as i32);
+        let deep = eye.z.ceil() as i32;
+        (near..=far).all(|x| (cell.1..=deep).all(|z| over.get(&Cell(x, z)).is_none_or(|list| list.iter().all(|&i| !crosses(body, eye, triangles[i].map(Vec3::from_array))))))
+    };
+    // (a measured camera stands as measured)
+    let most = if view.measured { view.pitch } else { ROOM_PITCH_MOST.max(view.pitch) };
+    let steps = ((most - view.pitch).to_degrees().ceil()) as usize;
+    let at = |step: usize| (view.pitch + (step as f32).to_radians()).min(most);
+    let mut step = 0;
+    // (raising the angle for one cell may hide another, under something hanging: until none asks for more)
+    loop {
+        let before = step;
+        for &cell in cells {
+            if !seen(cell, at(step)) {
+                step = (step + 1..=steps).find(|&s| seen(cell, at(s))).unwrap_or(step);
+            }
+        }
+        if step == before || step == steps {
+            break;
+        }
+    }
+    (at(step), cells.iter().filter(|&&cell| !seen(cell, at(step))).map(|c| c.0).collect())
+}
+
+/// Whether the line from `body` to `eye` goes through the triangle `t` (not where it only starts on it: what he stands against).
+fn crosses(body: Vec3, eye: Vec3, t: [Vec3; 3]) -> bool {
+    let way = eye - body;
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let p = way.cross(b);
+    let det = a.dot(p);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let from = body - t[0];
+    let u = from.dot(p) / det;
+    let q = from.cross(a);
+    let v = way.dot(q) / det;
+    let along = b.dot(q) / det;
+    u >= 0. && v >= 0. && u + v <= 1. && along > 0.02 && along < 1.
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -6552,7 +6721,7 @@ pub(super) fn keep_scenes(
             held.kept.clone()
         };
         held.keep(&now, &also, &scenery.scenes, &load);
-        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load);
+        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load, &|id| !s.world.map(id).heights.is_empty());
         held.for_map = s.game.map.clone();
         *last_at = None;
     }
@@ -6587,11 +6756,12 @@ pub(super) fn keep_scenes(
 }
 /// berry-pond-flat-2: the made water files (sheet, bed and foam) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
 /// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
-fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, zone: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in maps {
-        let donor = pond_water_donor(id);
-        if donor == id.as_str() {
+        let made_zone = zone(id);
+        let donor = if made_zone { zone_water_donor(id, scenes) } else { pond_water_donor(id) };
+        if donor == id.as_str() && !made_zone {
             continue;
         }
         for file in scenes.get(donor).into_iter().flatten() {
@@ -6605,14 +6775,14 @@ fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &Ha
 }
 #[cfg(test)]
 pub(super) fn donor_water_files_for_test(maps: &[String], scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
-    donor_water_files(maps, scenes)
+    donor_water_files(maps, scenes, &|_| false)
 }
 /// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
 /// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
 /// is held as a hidden scene: `swap` gives its sheet the field material and `record_made_water` notes it (`MadeWater`), which `outer_water_look` gives the
 /// pond. Until it has loaded, and when it never does, the pond keeps the plain colour. A file no longer wanted is let go with its entity.
-fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-    let wanted = donor_water_files(maps, scenes);
+fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, zone: &dyn Fn(&str) -> bool) {
+    let wanted = donor_water_files(maps, scenes, zone);
     held.retain(|file, entity| {
         let keep = wanted.contains(file);
         if !keep {
@@ -6645,8 +6815,8 @@ pub(super) fn rebuild(
     mut s: ResMut<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>)>,
-    mut last_settings: Local<Option<(bool, bool)>>,
+    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
+    mut last_settings: Local<(Option<(bool, bool)>, Option<(String, Cell)>)>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
@@ -6655,10 +6825,16 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
+    (field, session, residency, zones, server, stood): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>, Query<(Entity, &super::zone_scene::Stood)>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
+    // A door between the two grids of a place that stand apart draws the other one (world_layer.rs `about`).
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&s.game.map, s.game.position));
+    if part != last_settings.1 {
+        last_settings.1 = part;
+        s.dirty = true;
+    }
     if !s.dirty {
         return;
     }
@@ -6670,12 +6846,15 @@ pub(super) fn rebuild(
     }
     // The map's scene files are asked for by `keep_scenes` (after the input that sets the map); a rebuild before they are asked for would draw the
     // map without its trees and houses and clear `dirty`, so nothing would draw them later. It stays dirty until they are (not for a map with none).
-    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
+    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && s.world.map(&s.game.map).heights.is_empty() && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
         return;
     }
     s.dirty = false;
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
+    // A made zone (world_zone.rs) is drawn from its own files (zone_scene::spawn): nothing below builds anything from its cells.
+    // Its people and the player stand in it as on any map.
+    let zone = !m.heights.is_empty();
     // Outdoor maps stream in with their connected neighbours so walking between them has no
     // loading zone; only the current map carries NPCs and gameplay. Let's Go scenery replaces
     // the cosmetic blocks; tiles, props and NPCs stay authoritative.
@@ -6684,8 +6863,8 @@ pub(super) fn rebuild(
     // still in view and moves it by the step the origin takes; only maps newly in view are made. Any other
     // rebuild (a door, a setting, a new game) makes everything again, as before.
     let settings = (preferences.letsgo_scenery, preferences.source_art);
-    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && *last_settings == Some(settings);
-    *last_settings = Some(settings);
+    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && last_settings.0 == Some(settings);
+    last_settings.0 = Some(settings);
     if let Some((_, back)) = maps.iter().find(|(id, _)| *id == shift.1) {
         shift.0 = *back;   // where the previous map now sits; camera and models carry over
     } else {
@@ -6693,6 +6872,8 @@ pub(super) fn rebuild(
     }
     shift.1 = m.id.clone();
     let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
+    // The maps whose ground and scenery are built here.
+    let built: &[(String, Vec3)] = if zone { &[] } else { &maps };
     let mut drawn: Vec<u64> = Vec::new();
     // The terrain `build_ahead` made for maps now coming into view stays (and is not made again below); what it made for a map that
     // did not come into view, or did not finish, goes, with the rest that is not kept.
@@ -6767,7 +6948,7 @@ pub(super) fn rebuild(
     // (held-map-set: `keep_scenes` let go of its files the same frame, so its meshes and pictures go with its last entity).
     let mut kept = Vec::new();
     for (e, scene, mut transform, mut visibility, unsettled) in &mut scenes {
-        let place = maps.iter().find(|(id, _)| *id == scene.0);
+        let place = built.iter().find(|(id, _)| *id == scene.0);
         match place {
             // SV-10: and a scene made for another layout than the one the map shows (the Dunsparce Tunnel's dug-out tunnel) goes.
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1)
@@ -6787,7 +6968,7 @@ pub(super) fn rebuild(
     let mut sp = super::stutter_smoke::RebuildSpans { map: m.id.clone(), crossing, ..default() };
     DEFER.with(|d| d.set(crossing));
     let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
-    for (id, o) in &maps {
+    for (id, o) in built {
         let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
@@ -6851,6 +7032,7 @@ pub(super) fn rebuild(
     let mut specs = Vec::new();
     match fill_ahead {
         Some((_, made)) => specs = made,
+        None if zone => {}
         None if !inside => spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs),
         // an indoor harbour (the S.S. Anne's dock) has no border fill; its sea is the one sheet's too
         None => {
@@ -6871,7 +7053,7 @@ pub(super) fn rebuild(
     sp.scenery += t_border;
     sp.scenes_queued = made_scenes;
     sp.scenery += sp.scene_queue;
-    timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
+    if !zone { timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat; a cell an
@@ -6911,7 +7093,53 @@ pub(super) fn rebuild(
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
-    });
+    }); }
+    if zone {
+        for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
+            ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
+            let mut ponds = super::zone_scene::water(s.world.map(&id));
+            // FORM.md's `water`: a zone whose model holds its water gets no sheet and no shore ring from the game.
+            let folder = zones.as_ref().and_then(|zones| zones.0.as_ref()).map(|(folder, _)| folder);
+            let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
+            let holding: Vec<&String> = drawn.iter().map(|(zone, _)| zone).filter(|zone| folder.is_some_and(|f| firered_native_prototype::world_zone::holds_water(f, zone, s.world.map(&id).layout_showing()))).collect();
+            if !holding.is_empty() {
+                let zone_of = |x: i32, z: i32| s.world.laid.as_deref().map_or(id.as_str(), |laid| laid.file_at(&id, Cell(x, z)).0);
+                ponds.iter_mut().for_each(|(_, cells)| cells.retain(|&(x, z)| !holding.iter().any(|held| held.as_str() == zone_of(x, z))));
+                ponds.retain(|(_, cells)| !cells.is_empty());
+            }
+            let donor = zone_water_donor(&id, &scenery.scenes);
+            spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
+            // FORM.md's `sea`: the sides that end in water with nothing past them.
+            if let Some(folder) = folder {
+                let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
+                if let Some((level, strip)) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                    // A neighbour's sea is not carried over another drawn zone's ground.
+                    let lie: Vec<_> = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned())
+                        .map(|(zone, at)| { let zone = s.world.map(&zone); (at, zone.width() as i32, zone.height() as i32) }).collect();
+                    let out = (level, super::zone_scene::outside_zones(strip, offset, &lie));
+                    // The sea carried past a zone's side wears that zone's own water, where its model holds it.
+                    let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
+                    spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
+                }
+            }
+            for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
+                c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
+                         OuterFoam { map: donor.to_string() }, Transform::from_translation(origin())));
+            }
+        }
+        ORIGIN.with(|v| v.set(Vec3::ZERO));
+    }
+    // What stands of the made world is kept where it is still drawn; the rest of it goes.
+    let mut standing: std::collections::HashMap<String, Vec<Entity>> = Default::default();
+    for (e, thing) in &stood {
+        standing.entry(thing.0.clone()).or_default().push(e);
+    }
+    if let (true, Some(zones)) = (zone, &zones) {
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
+    }
+    for e in standing.into_values().flatten() {
+        c.entity(e).despawn();
+    }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
@@ -6962,8 +7190,10 @@ pub(super) fn rebuild(
     let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
     let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
     let people = firered_native_prototype::people_models::table();
+    // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
+    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id), s.game.position)).unwrap_or_default();
     for n in &m.npcs {
-        if n.invisible {
+        if n.invisible || stood.contains(&n.local_id) && !people.is_person(&n.graphics) {
             continue;
         }
         if !people.is_person(&n.graphics) {
@@ -6978,19 +7208,38 @@ pub(super) fn rebuild(
             let seat = under.filter(|(piece, _)| piece.stand && !n.is_doll() && people.row(&n.graphics).is_some_and(|r| r.kind == firered_native_prototype::people_models::Kind::Pokemon));
             let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
-            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
-            let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            let mut ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
+            let mut shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+            // D-1539: on a made zone a thing whose cell holds furniture stands on the model's top there; a layer's `shown` point says
+            // where that rule cannot place it.
+            let mut rest = rest;
+            if zone {
+                let laid = s.world.laid.as_deref();
+                if let Some([x, y, z]) = laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                    // The point's own height: measured from the ground under the point, which every later frame adds again there.
+                    ground = scenery.ground(preferences.letsgo_scenery, &m.id, x - 0.5, z - 0.5);
+                    (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
+                } else if !m.terrain_walkable(n.at) {
+                    let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
+                    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell));
+                    rest = top.map_or(rest, |t| t - ground);
+                }
+            }
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
-        let spot = cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
+        // Where her layer says she stands off her cell's middle (a keeper behind a counter).
+        let [x, z] = s.world.laid.as_deref().map_or([0.; 2], |laid| laid.off(&m.id, n.local_id));
+        let stands = cell_position(n.at) + Vec3::new(x, 0., z);
+        let spot = stands + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
         // (a model that stood as a neighbour's person until now, or was made ahead: it is this person now)
         let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
         if let Some(entity) = standing {
             claimed.push(entity);
             carry_person(&mut c, &mut roles, entity, n.local_id, spot);
-            character(&mut c, &a, cell_position(n.at), false, n.local_id, Some(entity));
+            character(&mut c, &a, stands, false, n.local_id, Some(entity));
             continue;
         }
         sp.people_made += 1;
@@ -6999,7 +7248,7 @@ pub(super) fn rebuild(
             c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
-        character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
+        character(&mut c, &a, stands, false, n.local_id, model);
     }
     // The models carried over that nobody stands for any more (a person who is gone, or hidden by its flag) go.
     for (_, e) in &kept_people {
@@ -7045,7 +7294,7 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
-    catalog: Res<models::Catalog>,
+    (catalog, solid): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>),
 ) {
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
@@ -7058,7 +7307,14 @@ pub(super) fn animate(
     // further down (flight.rs, FL-7).
     let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
-    let pitch = p.pitch + sky_pitch;
+    // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
+    let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
+    // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
+    let row = firered_native_prototype::riding::view_of(&s.game.map, made);
+    // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
+    let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);
+    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -7148,7 +7404,9 @@ pub(super) fn animate(
         // once, as the sighting starts; a trainer already in the picture changes nothing.
         let focus = field.sighting_focus();
         match focus {
-            Some((id, _)) if look.0 != Some(id) => {
+            // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
+            // decided yet. The first frame frames the player, and the look is taken from the next.
+            Some((id, _)) if look.0 != Some(id) && rig.0.is_some() => {
                 let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
                 *look = (Some(id), out);
             }
@@ -7177,10 +7435,20 @@ pub(super) fn animate(
         // FireRed's flat one); a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
+        let goal = match made {
+            Some(true) => {
+                let m = s.world.map(&s.game.map);
+                let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
+                let (west, east) = floor.fold((i32::MAX, i32::MIN), |(w, e), c| (w.min(c.0), e.max(c.0)));
+                let half = frame_boom * (firered_native_prototype::riding::camera_fov(row) / 2.).tan() * 16. / 9.;
+                if west <= east { held_in_room(goal, west, east, half) } else { goal }
+            }
+            _ => goal,
+        };
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
-        let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
+        let target = rig.0.filter(|_| !reset).map_or(goal, |t| t.lerp(goal, 1. - (-rate * dt).exp()));
         rig.0 = Some(target);
         // D-1146: arriving at a warp's cell in or touching a building's box, the building he has come out of is no wall for the boom; any other
         // arrival (or the next warp) ends it.
@@ -7193,7 +7461,12 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom);
+        // D-1561: in a made zone's open air the camera keeps its distance whatever stands behind RED; on any made zone it rises out of what
+        // it would stand inside.
+        let open_air = made == Some(false);
+        // (a room with its one angle is looked at from that angle from every cell, at the same distance: nothing lifts or nears it)
+        let (lifted, distance) = if open_air || room.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
+        let lifted = solid.as_deref().filter(|_| made.is_some() && room.is_none()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -7205,7 +7478,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
+        let distance = if open_air { distance } else { distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM)) };
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -7222,7 +7495,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: 60_f32.to_radians(),
+            fov: firered_native_prototype::riding::camera_fov(row),
             near: 0.05,
             ..default()
         });
@@ -7230,7 +7503,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            60_f32.to_radians(),
+            firered_native_prototype::riding::camera_fov(row),
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));
@@ -7366,6 +7639,16 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_room_s_camera_stops_at_the_side_walls() {
+        // Route 11's east gate, entered by its west door: RED stands on the floor's edge and half the picture was the dark past the wall.
+        let at = |x: f32, west, east| super::held_in_room(Vec3::new(x, 1.15, 7.), west, east, 3.31);
+        assert!((at(2., 2, 11).x - 4.06).abs() < 1e-3, "the west wall stays at the edge of the picture");
+        assert!((at(11., 2, 11).x - 8.94).abs() < 1e-3, "and the east wall");
+        assert_eq!(at(7., 2, 11), Vec3::new(7., 1.15, 7.), "clear of the walls he stays in the middle");
+        assert_eq!(at(3., 3, 6).x, 4.5, "a room narrower than the picture stands in the middle of it");
+    }
+
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
@@ -7458,13 +7741,28 @@ mod tests {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // The foam file is held too since a pond without made ground has a foam ring that wears the donor's foam material: without the file the ring never gets its look.
         let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()];
-        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
-        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
-        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
-        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
-        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes, &|_| false), want);
+        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes, &|_| false), want, "none twice");
+        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes, &|_| false).is_empty(), "a map with made water of its own asks for none");
+        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes, &|_| false).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
+        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new(), &|_| false).is_empty());
         let no_foam = HashMap::from([("route22".to_string(), ids(&["letsgo/route22_water.glb", "letsgo/route22_bed.glb"]))]);
-        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam, &|_| false), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
+    }
+
+    /// 2.0.0 BUG-14d435ba: a zone's scene spawns none of its map's old files, so a pond of it must hold its OWN made water too, or it keeps the plain tint for good.
+    #[test]
+    fn a_zone_s_pond_holds_its_own_made_water_since_its_scene_spawns_none() {
+        let own = |f: &str| format!("letsgo/pallet_{f}.glb");
+        let scenes = HashMap::from([("pallet".to_string(), vec![own("0"), own("water"), own("bed"), own("foam")])]);
+        let ids = ["pallet".to_string()];
+        assert_eq!(donor_water_files(&ids, &scenes, &|m| m == "pallet"), [own("bed"), own("foam"), own("water")]);
+        assert!(donor_water_files(&ids, &scenes, &|_| false).is_empty(), "a map drawn by its own scenery asks for none of its own");
+        // Water the old import made no sheet for (Four Island): the sea of Route 20, or the zone's pond keeps the plain tint.
+        let sea = HashMap::from([("route20".to_string(), vec!["letsgo/route20_water.glb".to_string(), "letsgo/route20_bed.glb".to_string()])]);
+        let island = ["four_island".to_string()];
+        assert_eq!(donor_water_files(&island, &sea, &|_| true), ["letsgo/route20_bed.glb", "letsgo/route20_water.glb"]);
+        assert!(donor_water_files(&island, &sea, &|_| false).is_empty());
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
@@ -11322,5 +11620,113 @@ mod sway_seen_tests {
         let mut want = vec![seen, loading];
         want.sort();
         assert_eq!(swayed, want);
+    }
+}
+
+#[cfg(test)]
+mod solid_camera_tests {
+    use super::*;
+
+    #[test]
+    fn a_place_measured_otherwise_than_its_kind_has_its_own_view() {
+        use firered_native_prototype::riding::view_of;
+        let deck = view_of("ssanne_deck", Some(true)).unwrap();
+        assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
+        assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
+        assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
+
+    /// An upright wall across x `from`..`to` at depth `z`, `height` high, as the two triangles of its face.
+    fn wall(from: f32, to: f32, z: f32, height: f32) -> [[[f32; 3]; 3]; 2] {
+        [[[from, 0., z], [to, 0., z], [to, height, z]], [[from, 0., z], [to, height, z], [from, height, z]]]
+    }
+    const LET_S_GO_S: f32 = firered_native_prototype::riding::CAMERA_PITCH_ROOM;
+    fn seen_as(place: &str) -> firered_native_prototype::riding::View {
+        firered_native_prototype::riding::view_of(place, Some(true)).unwrap()
+    }
+
+    /// The four cells where the player was not seen at all, the walls behind him where the room's model has them: (cells south of
+    /// him, height) of each face. A measured camera stands as measured; the unmeasured condo is raised until it sees him.
+    #[test]
+    fn a_room_s_one_angle_sees_the_player_from_each_of_the_four_cells() {
+        let rooms: [(&str, &[(f32, f32)]); 4] = [
+            ("rocket_hideout_b1f", &[(1., 1.65), (2., 1.8)]),
+            ("silph_co_11f", &[(1., 1.8), (4., 0.2)]),
+            ("celadon_condo_1f", &[(1.1, 1.8), (5., 0.2)]),
+            ("rocket_hideout_b4f", &[(2., 1.8), (2.2, 1.9), (2.4, 2.05)]),
+        ];
+        for (room, walls) in rooms {
+            let faces: Vec<_> = walls.iter().flat_map(|&(south, top)| wall(0., 20., 10. + south, top)).collect();
+            let view = seen_as(room);
+            let (pitch, hidden) = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view);
+            assert!(hidden.is_empty(), "{room}: still hidden at {}", pitch.to_degrees());
+            if view.measured {
+                assert_eq!(pitch, view.pitch, "{room}");
+            } else {
+                assert!(pitch > view.pitch && pitch.to_degrees() <= 55.01, "{room}: {}", pitch.to_degrees());
+            }
+        }
+    }
+
+    /// Let's Go's measured camera is not raised for a cell it hides: the cell is listed, to be judged beside Let's Go's picture.
+    #[test]
+    fn a_measured_camera_is_not_raised_and_lists_what_it_hides() {
+        let view = seen_as("silph_co_11f");
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 1.8), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, view);
+        assert_eq!((pitch, hidden), (view.pitch, vec![Cell(10, 10)]));
+    }
+
+    /// A house with low furniture keeps Let's Go's angle.
+    #[test]
+    fn a_house_keeps_let_s_go_s_angle() {
+        let cells: Vec<_> = (2..8).map(|x| (Cell(x, 3), 0.)).collect();
+        assert_eq!(room_pitch(&wall(0., 10., 5.5, 0.4), &cells, 0, 10, seen_as("a_house")), (LET_S_GO_S, Vec::new()));
+    }
+
+    /// One angle for the whole room: the cell that needs the most sets it, so it does not change as he walks.
+    #[test]
+    fn a_room_s_angle_is_the_whole_room_s() {
+        let faces = wall(9.4, 10.6, 11., 1.8);
+        let view = seen_as("celadon_condo_1f");
+        let one = room_pitch(&faces, &[(Cell(10, 10), 0.)], 0, 20, view).0;
+        let all: Vec<_> = (4..16).map(|x| (Cell(x, 10), 0.)).collect();
+        assert!(one > LET_S_GO_S);
+        assert_eq!(room_pitch(&faces, &all, 0, 20, view).0, one, "the open cells beside it change nothing");
+    }
+
+    /// The steepest is 55 degrees: what no angle up to it sees is listed (the room's own, or its maker's), and it raises nothing.
+    #[test]
+    fn a_cell_no_angle_under_the_cap_sees_is_listed() {
+        let (pitch, hidden) = room_pitch(&wall(0., 20., 10.5, 3.), &[(Cell(10, 10), 0.), (Cell(10, 4), 0.)], 0, 20, seen_as("celadon_condo_1f"));
+        assert_eq!((pitch, hidden), (LET_S_GO_S, vec![Cell(10, 10)]));
+    }
+
+    /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
+    #[test]
+    fn the_camera_rises_out_of_a_solid_thing_and_is_not_moved_by_one_that_only_hides_him() {
+        let target = Vec3::new(5., 1.15, 5.);
+        let (pitch, boom) = (0.55, 10.5);
+        let eye = |pitch: f32| target + boom_direction(0., pitch) * boom;
+        let under = Cell(eye(pitch).x.round() as i32, eye(pitch).z.round() as i32);
+        let crown: std::collections::HashMap<Cell, f32> = (-1..=1).map(|d| (Cell(under.0, under.1 + d), eye(pitch).y + 0.5)).collect();
+        let raised = out_of_solid(&crown, target, 0., pitch, boom);
+        assert!(raised > pitch, "the angle is raised: {raised}");
+        let at = eye(raised);
+        assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
+        let cliff = [(Cell(5, 8), 4.)].into();
+        assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
+    }
+}
+
+#[cfg(test)]
+mod room_pitch_tests {
+    /// The maker builds a room's walls for the angles its dress file names; the camera holds the same two.
+    #[test]
+    fn the_room_camera_s_angles_are_the_dress_file_s() {
+        let dress: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/dress.json")).unwrap();
+        let degrees = |key: &str| (dress[key].as_f64().unwrap() as f32).to_radians();
+        let unmeasured = firered_native_prototype::riding::view_of("no such place", Some(true)).unwrap();
+        assert!((super::ROOM_PITCH_MOST - degrees("room_pitch_most")).abs() < 1e-4, "the steepest a room is raised to");
+        assert!((unmeasured.pitch - degrees("room_pitch")).abs() < 1e-4, "a room with no measured camera: {}", unmeasured.pitch.to_degrees());
     }
 }

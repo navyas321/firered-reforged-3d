@@ -1,0 +1,127 @@
+"""Brilliant Diamond's move sequence read into the move form, on made-up commands: nothing here is from either game."""
+from moves import bd, form
+
+
+def command(start, name, group=0, end=None, active=1, **values):
+    return {'StartFrame': start, 'EndFrame': start if end is None else end, 'group': group, 'IsActive': active,
+            'Macro': {'Name': name, 'Values': [{'Name': k, 'Values': v.split(',')} for k, v in values.items()]}}
+
+
+def test_an_attack_motion_is_the_same_step_as_lets_gos():
+    move = bd.convert([command(17, 'PokemonAttackMotion', motion='41', trg='0')], 7)
+    assert (move['move'], move['game'], move['rate']) == (7, 'bdsp', 30)
+    assert move['steps'] == [{'at': 17, 'to': 17, 'do': 'attack_motion', 'who': 0, 'motion': 41}]
+    assert move['end'] == 17
+
+
+def test_steps_come_in_time_order_and_a_particle_owns_its_groups_place():
+    move = bd.convert([command(42, 'ParticleCreate', group=12, end=118, file='made_hit.ptcl'),
+                       command(7, 'ParticleCreate', group=10, end=47, file='made_start.ptcl'),
+                       command(42, 'ParticleMoveRelativePoke', group=12, trg='1', node='5', pos='0,10,0', rate='100', move='0')], 7)
+    assert [(s['at'], s['do'], s.get('handle')) for s in move['steps']] == [(7, 'particle', 10), (42, 'particle', 12), (42, 'particle_place', 12)]
+    assert move['steps'][2] == {'at': 42, 'to': 42, 'do': 'particle_place', 'handle': 12, 'who': 1, 'node': 5, 'pos': [0.0, 10.0, 0.0],
+                                'rate': 100, 'ease': 0}
+    assert move['end'] == 118
+
+
+def test_a_command_of_no_kind_is_named_and_counted_and_an_inactive_one_is_nothing():
+    move = bd.convert([command(2, 'MadeUpCommand', weight='0.5'), command(9, 'MadeUpCommand', weight='0'),
+                       command(3, 'PokemonMotion', active=0, trg='1', motion='16'), command(0, 'DummyLabel'),
+                       command(0, 'SoundLoadBank', event='made')], 7)
+    assert move['steps'] == []
+    assert move['unread'] == [{'code': 'MadeUpCommand', 'count': 2, 'frames': [2, 9]}]
+    assert move['counts'] == {'read': 0, 'likely': 0, 'unread': 2}
+
+
+def test_a_sequence_of_a_label_alone_is_empty():
+    assert bd.empty([command(0, 'DummyLabel', end=25)]) is True
+    assert bd.empty([command(0, 'DummyLabel'), command(3, 'HitBack', trg='1')]) is False
+
+
+def test_a_tint_gives_both_its_colours():
+    move = bd.convert([command(53, 'PokemonShaderCol', end=59, trg='1', start_col='1,1,1', start_pow='0', end_col='1,0.5,0', end_pow='0.8')], 7)
+    assert move['steps'] == [{'at': 53, 'to': 59, 'do': 'tint', 'who': 1, 'colour_from': [1.0, 1.0, 1.0], 'power_from': 0.0,
+                              'colour_to': [1.0, 0.5, 0.0], 'power_to': 0.8}]
+
+
+def test_the_two_commands_that_say_their_meaning_are_read():
+    move = bd.convert([command(9, 'CameraResetFieldAll', move='0'), command(1, 'DprPokemonVisibleOther', trg='1', visible='0')], 7)
+    assert move['steps'] == [{'at': 1, 'to': 1, 'do': 'visible_others', 'who': 1, 'visible': 0},
+                             {'at': 9, 'to': 9, 'do': 'camera_reset', 'ease': 0, 'all': 1}]
+    assert move['unread'] == []
+
+
+def test_one_trainers_place_hidden_hides_the_trainers():
+    command = {'Macro': {'Name': 'TrainerDisp', 'Values': [{'Name': 'trg', 'Values': ['2']}, {'Name': 'isDisp', 'Values': ['0']}]},
+               'IsActive': True, 'StartFrame': 3, 'EndFrame': 3, 'group': 0}
+    made = bd.convert([command], 1)
+    assert made['steps'] == [{'at': 3, 'to': 3, 'do': 'trainers', 'visible': 0, 'who': 2}] and not made['unread']
+
+
+def test_a_chain_attacks_windows_are_each_hits_own_part():
+    define = command(0, 'SpecialChainAttakDefine', start1='0', end1='39', start2='40', end2='69', start3='0', end3='0')
+    move = bd.convert([define, command(5, 'HitBack', trg='1'), command(43, 'HitBack', trg='1', end=90)], 7)
+    assert move['hits'] == [[0, 39], [40, 69]] and move['unread'] == []
+    assert 'hits' not in bd.convert([command(5, 'HitBack', trg='1')], 7)
+
+
+def test_a_special_turns_values_are_who_and_the_spot():
+    command = {'Macro': {'Name': 'PokemonRotateSpecialPos', 'Values': [{'Name': 'pos', 'Values': ['1']}, {'Name': 'trgPoke', 'Values': ['0']}]},
+               'IsActive': True, 'StartFrame': 5, 'EndFrame': 16, 'group': 1}
+    assert bd.convert([command], 178)['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_special', 'who': 0, 'spot': 1}]
+
+
+def test_the_screen_feedbacks_two_commands_are_read_at_their_frames():
+    """The kept picture: on and off, and how much of it shows, its size, turn and colour."""
+    values = dict(weight='0.500000', Scale='0.950000', Rotation='-2.000000', Brightness='1.100000', Contrast='1.050000',
+                  Saturation='0.900000', Hue='1.000000', move='6', subCamera='0')
+    move = bd.convert([command(2, 'EffFeedbackEffectFlg', enable='1', subCamera='0'),
+                       command(5, 'EffFeedbackEffectSet', end=8, **values),
+                       command(75, 'EffFeedbackEffectFlg', enable='0')], 172)
+    assert move['unread'] == []
+    assert move['steps'] == [
+        {'at': 2, 'to': 2, 'do': 'feedback_on', 'visible': 1},
+        {'at': 5, 'to': 8, 'do': 'feedback', 'weight': 0.5, 'zoom': 0.95, 'turn': -2.0, 'bright': 1.1, 'contrast': 1.05,
+         'saturation': 0.9, 'hue': 1.0, 'way': 6},
+        {'at': 75, 'to': 75, 'do': 'feedback_on', 'visible': 0}]
+    assert form.check(move) == []
+
+
+def test_a_sound_command_that_names_no_event_is_no_sound():
+    move = bd.convert([command(3, 'Sound3DPostEvent', event=''), command(4, 'SoundPostEvent', event='Play_made')], 7)
+    assert [s['cue'] for s in move['steps']] == ['Play_made'] and move['end'] == 4
+
+
+def test_the_voice_command_is_the_pokemons_cry_and_a_species_own_voice_event_is_the_same_voice():
+    move = bd.convert([command(16, 'Sound3DPlayVoice', trg='0', voiceType='00'), command(16, 'Sound3DPostEvent', event='Play_PV_Btl_999_00_00'),
+                       command(19, 'SoundPostEvent', event='Play_made')], 7)
+    assert [(s['do'], s.get('who'), s.get('cue')) for s in move['steps']] == [('cry', 0, None), ('sound', None, 'Play_made')]
+
+
+def test_the_radial_blurs_two_commands_are_read_at_their_frames():
+    move = bd.convert([command(27, 'PostEffectRadialBlurFlg', isEnable='1'),
+                       command(28, 'PostEffectRadialBlurSet', end=34, center='0.500000,0.250000,0.000000', intensity='0.080000', numSamples='3', move='0'),
+                       command(62, 'PostEffectRadialBlurFlg', isEnable='0')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'] == [
+        {'at': 27, 'to': 27, 'do': 'blur_on', 'visible': 1},
+        {'at': 28, 'to': 34, 'do': 'blur', 'pos': [0.5, 0.25, 0.0], 'weight': 0.08, 'samples': 3},
+        {'at': 62, 'to': 62, 'do': 'blur_on', 'visible': 0}]
+
+
+def test_the_colour_all_particles_are_multiplied_by_is_read():
+    move = bd.convert([command(3, 'DprParticleMultiplyColorSet', end=9, col='1.000000,0.500000,0.000000', alpha='0.500000', move='0', reset='0')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'] == [{'at': 3, 'to': 9, 'do': 'tint_particles', 'colour': [1.0, 0.5, 0.0], 'alpha': 0.5, 'reset': 0}]
+
+
+def test_a_models_animation_settings_file_is_read():
+    move = bd.convert([command(2, 'ModelCreate', group=3, file='x/made_hand'), command(2, 'ModelSetAnimationConfig', group=3, file='anm/made_hand.gfbanmcfg')], 9)
+    assert move['unread'] == [] and form.check(move) == []
+    assert move['steps'][1] == {'at': 2, 'to': 2, 'do': 'model_config', 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+
+
+def test_the_screens_glow_keeps_its_strength_and_threshold():
+    move = bd.convert([command(12, 'EffGlareControl', end=21, move='0', reset='0', luminance='20.000000', threshold='0.800000')], 7)
+    assert move['steps'] == [{'at': 12, 'to': 21, 'do': 'glare', 'luminance': 20.0, 'threshold': 0.8, 'reset': 0}]
+    assert not move.get('unread')

@@ -36,6 +36,8 @@ pub(super) struct Fade {
     /// The extract number (`GpuUploads::extracts`) of the first frame every drawn map's Let's Go scene was placed in the world
     /// (`SceneInstance`); None while one is not (held-map-set-door-lift).
     placed_at: Option<u64>,
+    /// The "Loading" word on the darkness, while a made zone's model is slow to come.
+    word: Option<Entity>,
 }
 
 impl Fade {
@@ -55,7 +57,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), (rooms, materials): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), zone_pieces: Query<(&super::zone_scene::ZonePiece, Option<&bevy::scene::SceneInstance>, Has<super::zone_scene::GivenUp>)>, (rooms, materials, fonts): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>, Option<Res<super::ui_tokens::Fonts>>), (plain, parents): (super::scenery_loaded::UnswappedMeshes, Query<&ChildOf>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -68,7 +70,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         if fade.root.is_none() {
             let root = c
                 .spawn((
-                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(if fade.white { Color::WHITE } else { Color::BLACK }),
                     // Over the scene and the field's HUD, under the menus and the text box's question.
                     GlobalZIndex(super::ui_tokens::MENU_Z - 1),
@@ -84,20 +86,33 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             fade.dark += dt;
             fade.calm = if dt < SLOW_FRAME { fade.calm + 1 } else { 0 };
             // The arriving map's Let's Go scenes count like a person's model: waited for, no longer than the same hold.
-            let scenes = if p.letsgo_scenery && !s.world.map(&s.game.map).indoor { residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) } else { 0 };
+            // A made zone is drawn by its own model and pieces, whatever the setting; the old map's scenes are not drawn on it.
+            let zone = !s.world.map(&s.game.map).heights.is_empty();
+            let scenes = if p.letsgo_scenery && !zone && !s.world.map(&s.game.map).indoor { residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) } else { 0 };
             // ... and so do their meshes, handed to the render world all at once in the dark (`models::give_meshes`, with no upload limit
             // while it is dark: `upload_limit`), until they are on the GPU: a map file that landed as the darkness lifted made a 514 ms frame
             // in the light (hms-stutter4, Route 2's door, 12-09).
             let meshes = usize::from(p.letsgo_scenery && hand.on_the_way(&uploads));
             // ... and so do their scenes, placed in the world and what they use on the GPU: placed after the lift, the Viridian Center's
             // exit made a 109 ms frame in the light (hms-stutter7f, 12-09; held-map-set-door-lift).
-            let not_placed = if scenes == 0 { scenes_not_placed(&roots, &spawner, &residency.now) } else { 1 };
-            let placing = usize::from(p.letsgo_scenery && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
+            let zone_left = if zone { super::zone_scene::not_placed(&zone_pieces, &plain, &parents, &spawner, super::presentation::map_tag(&s.game.map)) } else { 0 };
+            let not_placed = zone_left + if scenes == 0 { scenes_not_placed(&roots, &spawner, &residency.now) } else { 1 };
+            let placing = usize::from((p.letsgo_scenery || zone) && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
             // A room come to from afar (Fly, a script, Escape Rope, a lift) was not asked for beforehand: its files are waited for.
             let room = usize::from(p.letsgo_scenery && rooms.as_ref().zip(materials.as_ref()).is_some_and(|(r, m)| r.waiting(&s.world.map(&s.game.map).source, &server, m)));
             let waiting = people_left + scenes + meshes + placing + room;
-            if lifts(fade.calm, fade.dark, waiting) {
+            let (hold, says_loading) = zone_holds(fade.dark, zone_left);
+            if says_loading && fade.word.is_none() {
+                let font = TextFont { font: fonts.as_ref().map(|f| f.bold.clone()).unwrap_or_default(), font_size: 28., ..default() };
+                let ink = if fade.white { super::ui_tokens::INK } else { super::ui_tokens::ON_ACCENT };
+                let word = c.spawn((ChildOf(root), Text::new("Loading"), font, TextColor(ink))).id();
+                fade.word = Some(word);
+            }
+            if !hold && lifts(fade.calm, fade.dark, waiting) {
+                if let Some(word) = fade.word.take() {
+                    c.entity(word).try_despawn();
+                }
                 if waiting > 0 {
                     eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}, scenes being placed: {}",
                         fade.dark, meshes > 0, placing > 0);
@@ -208,9 +223,27 @@ pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
     (calm >= CALM_FRAMES || dark >= HOLD_MAX) && (waiting == 0 || dark >= MODELS_HOLD_MAX)
 }
 
+/// The longest the darkness holds for a made zone's own model (s).
+pub const ZONE_HOLD_MAX: f32 = 30.0;
+/// Whether the darkness, `dark` seconds old, holds for `zone_left` models and pieces of a made zone still on their way, and whether it says
+/// "Loading" while it does.
+pub(super) fn zone_holds(dark: f32, zone_left: usize) -> (bool, bool) {
+    let hold = zone_left > 0 && dark < ZONE_HOLD_MAX;
+    (hold, hold && dark >= MODELS_HOLD_MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A made zone without its model is black: the darkness holds for it past the people's two seconds, and says it is loading.
+    #[test]
+    fn the_darkness_holds_for_a_made_zone_s_model_and_says_loading() {
+        assert_eq!(zone_holds(1., 1), (true, false), "a short wait says nothing");
+        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 1), (true, true));
+        assert_eq!(zone_holds(MODELS_HOLD_MAX + 1., 0), (false, false), "nothing on its way");
+        assert_eq!(zone_holds(ZONE_HOLD_MAX + 1., 1), (false, false), "and a player is never held for good");
+    }
 
     /// held-map-set-door-lift: a scene counts as placed only once Bevy's own scene spawner has made it, not when its root is queued: on a
     /// real app with the scene spawner, a root whose scene file has not arrived is not placed (it has its `SceneInstance` already), one whose

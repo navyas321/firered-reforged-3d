@@ -47,7 +47,7 @@ fn removed(object: &Object, state: &mut State) {
         state.events.flag_set(object.flag);
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Coord {
     pub at: Cell,
     pub elevation: u8,
@@ -55,7 +55,7 @@ pub struct Coord {
     pub value: u16,
     pub script: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Map {
     pub number: [u8; 2],
     pub script: String,
@@ -82,6 +82,21 @@ impl Map {
         }
         Ok(None)
     }
+    /// The first step into a trigger line (`--scene`'s own): where to stand and which way to walk.
+    pub fn line_step(&self, from: Cell, facing: Cell, elevation: u8, state: &State, walked: &dyn Fn(Cell) -> bool) -> Result<Option<(Cell, Cell)>, String> {
+        let ahead = from.offset(facing);
+        let mut line = Vec::new();
+        for c in &self.coords {
+            if self.coord_at(c.at, elevation, state)?.is_some() {
+                line.push(c.at);
+            }
+        }
+        if line.contains(&ahead) && walked(from) {
+            return Ok(Some((from, facing)));
+        }
+        line.sort_by_key(|c| ((c.0 - ahead.0).abs() + (c.1 - ahead.1).abs(), c.1, c.0));
+        Ok(line.iter().find_map(|at| [facing, NORTH, SOUTH, WEST, EAST].into_iter().map(|d| (Cell(at.0 - d.0, at.1 - d.1), d)).find(|(stand, _)| walked(*stand) && !line.contains(stand) && !self.objects.iter().any(|o| o.at == *stand && o.here(state)))))
+    }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
     pub fn object_of(&self, n: &Npc) -> Option<&Object> {
         self.objects.iter().find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script })
@@ -91,6 +106,21 @@ impl Map {
         self.entry_objects.contains(&o.local_id) || (o.flag != 0 && self.entry_flags.contains(&o.flag))
     }
 }
+/// The object of `map` that stands on `cell` of the drawn place, `map` lying `off` from it: its local id, whether it is shown, and
+/// how far it has been moved from that cell. `live` is the map's people as they stand, where it is the player's own; else its hide
+/// flag says. None where no object of this map stands there.
+pub fn thing_on(map: &Map, off: Cell, live: Option<&Actors>, cell: Cell, state: &State) -> Option<(u16, bool, [f32; 2])> {
+    let object = map.objects.iter().find(|o| o.at.offset(off) == cell)?;
+    let id = object.local_id;
+    Some(match live {
+        Some(actors) => match actors.displayed(id) {
+            Some((at, _)) => (id, true, [at[0] - object.at.0 as f32, at[1] - object.at.1 as f32]),
+            None => (id, false, [0.; 2]),
+        },
+        None => (id, object.here(state), [0.; 2]),
+    })
+}
+
 #[derive(Deserialize)]
 pub struct Data {
     pub revision: String,
@@ -466,6 +496,15 @@ pub struct Template {
     pub at: Cell,
     pub movement: u8,
 }
+/// Where a person stood and faced when the game was saved (FireRed saves its object events whole: load_save.c SaveObjectEvents).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Standing {
+    pub local_id: u16,
+    pub at: Cell,
+    pub facing: Cell,
+    /// Where the movement type's range is counted from (FireRed's initialCoords).
+    pub home: Cell,
+}
 #[derive(Clone)]
 pub struct Actor {
     pub object: Object,
@@ -558,6 +597,8 @@ struct Task {
     /// A walk the game itself makes, not a script's movement: this many more steps the way the person faces, at
     /// walking pace (a trainer walking up to the player, trainer_see.c). None for a script's movement.
     native: Option<u8>,
+    /// The game's own walk that turns (a laid zone's scripted walk, world_layer.rs): one step each of these, before `native`'s.
+    way: std::collections::VecDeque<Cell>,
     /// MOVEMENT_ACTION_CUT_TREE is playing: the tree's cut (24 frames of its animation, then 32 of blinking, event_object_movement.c 7163-7189).
     cut: bool,
     /// The step is a jump (MOVEMENT_ACTION_JUMP_2_*): the person is lifted over it (`crate::jump_rise`).
@@ -751,6 +792,22 @@ impl Actors {
             })
             .collect()
     }
+    /// The people on the map as they stand now, for a save.
+    pub fn where_they_stand(&self) -> Vec<Standing> {
+        self.actors
+            .iter()
+            .filter(|a| a.present && a.object.local_id != crate::teleporter_scene::LOCALID_CAMERA)
+            .map(|a| Standing { local_id: a.object.local_id, at: a.at, facing: a.facing, home: a.home })
+            .collect()
+    }
+    /// Lays a save's people over the map's, where the cell is still one to stand on (`walked`): else they stay at their places.
+    pub fn stand(&mut self, saved: &[Standing], walked: impl Fn(Cell) -> bool) {
+        for a in &mut self.actors {
+            if let Some(s) = saved.iter().find(|s| s.local_id == a.object.local_id).filter(|s| walked(s.at)) {
+                (a.at, a.facing, a.home) = (s.at, s.facing, s.home);
+            }
+        }
+    }
     /// How many bows a script's movement has made this person take (0 for nobody).
     pub fn bows_of(&self, id: u16) -> u32 {
         self.actors.iter().find(|a| a.object.local_id == id).map_or(0, |a| a.bows)
@@ -797,6 +854,7 @@ impl Actors {
                 jump: false,
                 hop: false,
                 locked: false,
+                way: Default::default(),
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -809,11 +867,31 @@ impl Actors {
             }
         }
     }
+    /// The person `id` (255: the player) walks `way`, a step each, at walking pace: what stands in for a script's movement on a laid zone.
+    pub fn apply_way(&mut self, id: u16, way: Vec<Cell>, game: &Game) {
+        let id = id as u8 as u16;
+        self.last_moving = id;
+        let task = |from: Cell| Task { pc: 0, remaining: 0, duration: 0, from, to: from, native: Some(0), way: way.into(), cut: false, jump: false, hop: false, locked: false };
+        if id == 0xff {
+            if self.player.is_none() {
+                self.player = Some(task(game.position));
+            }
+        } else if let Some(a) = self.actors.iter_mut().find(|a| a.object.local_id == id && a.present && a.task.is_none()) {
+            a.task = Some(task(a.at));
+        }
+    }
+    /// Where the person `id` (255: the player) stands, for a walk that begins there.
+    pub fn stands(&self, id: u16, game: &Game) -> Option<Cell> {
+        match id as u8 {
+            0xff => Some(game.position),
+            id => self.actors.iter().find(|a| a.object.local_id == u16::from(id) && a.present).map(|a| a.at),
+        }
+    }
     /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false, hop: false, locked: false });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), way: Default::default(), cut: false, jump: false, hop: false, locked: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -933,6 +1011,11 @@ impl Actors {
             a.task = None;
             a.walk = Default::default();
             removed(&a.object, state);
+        }
+        // A tree the layer stood beside another shares its hide flag (world_layer.rs `more_trees`): CUT on one takes them all.
+        let Some(flag) = self.actors.iter().find(|a| a.object.local_id == id && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE").map(|a| a.object.flag).filter(|f| *f != 0) else { return };
+        for a in self.actors.iter_mut().filter(|a| a.object.flag == flag && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
+            (a.present, a.task, a.walk) = (false, None, Default::default());
         }
     }
     /// The object commands of a script on this map's people (scrcmd.c), as FireRed does each. `removeobject` takes the
@@ -1112,7 +1195,10 @@ impl Actors {
     /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
     pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
         let (at, facing) = self.displayed(id)?;
-        let standing = |a: &Actor| a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none();
+        // Only people are bodies a cell wide: a thing (a ball, a tree) stands where it is put and pushes nobody (BUG-f3d4a4ba).
+        let table = crate::people_models::table();
+        let standing = |a: &Actor| table.is_person(&a.object.graphics) && a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0)
+            && a.walk.step.is_none();
         if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
             return Some((at, facing));
         }
@@ -1309,10 +1395,13 @@ fn step(
     // The game's own walk (a trainer walking up): a step at walking pace (MOVEMENT_ACTION_WALK_NORMAL's 16 frames)
     // while steps are left, then done.
     if let Some(n) = t.native {
-        if n == 0 {
+        if let Some(d) = t.way.pop_front() {
+            *face = d;
+        } else if n == 0 {
             return Ok(true);
+        } else {
+            t.native = Some(n - 1);
         }
-        t.native = Some(n - 1);
         t.jump = false;
         t.hop = false;
         t.from = *at;
@@ -1503,6 +1592,85 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// A world that changed under a save: a person saved on a cell no longer walked is left at his own place, the others are laid.
+    #[test]
+    fn a_saved_cell_no_longer_walked_leaves_the_person_at_home() {
+        use super::{Actor, Actors, Object, Standing};
+        use crate::Cell;
+        let object = |local_id: u16, x: i32| serde_json::from_value::<Object>(serde_json::json!({
+            "local_id": local_id, "at": [x, 1], "movement": 8, "graphics": "0", "script": "0", "flag": 0, "trainer_type": 0, "trainer_sight": 0, "range": [0, 0], "elevation": 3
+        })).unwrap();
+        let mut actors = Actors::default();
+        actors.actors = vec![Actor::new(object(1, 1), true, true), Actor::new(object(2, 3), true, true)];
+        let kept = |local_id, x| Standing { local_id, at: Cell(x, 2), facing: Cell(1, 0), home: Cell(x, 2) };
+        actors.stand(&[kept(1, 1), kept(2, 3)], |c| c == Cell(1, 2));
+        assert_eq!((actors.actors[0].at, actors.actors[0].facing), (Cell(1, 2), Cell(1, 0)), "laid where the cell is walked");
+        assert_eq!(actors.actors[1].at, Cell(3, 1), "left at home");
+    }
+    /// A made-up scene with a trigger line one step ahead: the step is straight on; off the line, to the nearest cell of it from a walked
+    /// neighbour; a line whose variable is not at its value is none.
+    /// A thing of the made world is there as long as FireRed's object on its cell is, and goes where that object is pushed.
+    #[test]
+    fn a_thing_s_object_says_whether_it_is_there_and_where() {
+        use crate::Cell;
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "r", "inanimate": [], "maps": {"m": {"number": [0, 0], "script": "s", "coords": [],
+            "objects": [{"local_id": 7, "at": [4, 2], "elevation": 3, "flag": 48, "movement": 0, "graphics": "OBJ_EVENT_GFX_CUT_TREE", "script": "s", "trainer_type": 0, "trainer_sight": 0}]}}})).unwrap();
+        let map = &data.maps["m"];
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let on = |live: Option<&super::Actors>, off: Cell, cell: Cell, state: &crate::core::State| super::thing_on(map, off, live, cell, state);
+        assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state), Some((7, true, [0., 0.])));
+        assert_eq!(on(None, Cell(10, 0), Cell(14, 2), &state), Some((7, true, [0., 0.])), "a map that lies beside the drawn one");
+        assert_eq!(on(None, Cell(0, 0), Cell(5, 2), &state), None);
+        let mut actors = super::Actors::default();
+        actors.load(&data, "m", &state, &[]).unwrap();
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state), Some((7, true, [0., 0.])));
+        actors.actors[0].at = Cell(5, 2);
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state), Some((7, true, [1., 0.])), "pushed one cell east");
+        actors.remove(7, &mut state);
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "taken: gone");
+        assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "and gone when seen from the next map: its flag is set");
+    }
+
+    #[test]
+    fn a_scene_s_first_step_goes_into_its_trigger_line() {
+        use crate::{Cell, NORTH, SOUTH, EAST};
+        let map: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "objects": [],
+            "coords": [{"at": [3, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}, {"at": [4, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}]})).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let all = |_: Cell| true;
+        let step = |from, facing, walked: &dyn Fn(Cell) -> bool| map.line_step(from, facing, 3, &state, walked).unwrap();
+        assert_eq!(step(Cell(3, 3), NORTH, &all), Some((Cell(3, 3), NORTH)), "one step ahead");
+        assert_eq!(step(Cell(6, 3), NORTH, &all), Some((Cell(4, 3), NORTH)), "the nearest cell of the line");
+        assert_eq!(step(Cell(3, 3), NORTH, &|c| c.1 != 3), Some((Cell(3, 1), SOUTH)), "from the side that is walked");
+        assert_eq!(step(Cell(2, 2), EAST, &all), Some((Cell(2, 2), EAST)));
+        // The cell a step would be taken from is a person's (Pewter's aide beside his line): he is not stood on.
+        let held: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s",
+            "objects": [{"local_id": 1, "at": [4, 3], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}],
+            "coords": [{"at": [4, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}]})).unwrap();
+        assert_eq!(held.line_step(Cell(6, 3), NORTH, 3, &state, &all).unwrap(), Some((Cell(4, 1), SOUTH)));
+        let off: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "objects": [],
+            "coords": [{"at": [3, 2], "elevation": 0, "variable": 16464, "value": 7, "script": "Line"}]})).unwrap();
+        assert_eq!(off.line_step(Cell(3, 3), NORTH, 3, &state, &all).unwrap(), None);
+    }
+
+    /// BUG-f3d4a4ba: the lab's three balls stand on three pedestals a little over half a cell apart. A thing is no body a cell wide:
+    /// drawn from its own cell (the layer's point is laid on top of that), it is never eased apart and it eases nobody.
+    #[test]
+    fn a_thing_is_never_eased_apart_and_eases_nobody() {
+        let object = |id: u16, x: i32, graphics: &str| serde_json::json!({"local_id": id, "at": [x, 11], "elevation": 3, "flag": 0,
+            "movement": 8, "graphics": graphics, "script": "", "trainer_type": 0, "trainer_sight": 0});
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "", "inanimate": [], "maps": {"lab": {"number": [0, 0], "script": "",
+            "objects": [object(5, 15, "OBJ_EVENT_GFX_ITEM_BALL"), object(6, 16, "OBJ_EVENT_GFX_ITEM_BALL"), object(7, 17, "OBJ_EVENT_GFX_ITEM_BALL"),
+                object(1, 14, "OBJ_EVENT_GFX_BOY")], "coords": [], "hidden": []}}})).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let mut actors = super::Actors::default();
+        actors.load(&data, "lab", &state, &[]).unwrap();
+        for (id, x) in [(5, 15.), (6, 16.), (7, 17.), (1, 14.)] {
+            assert_eq!(actors.displayed_apart(id).expect("drawn").0, [x, 11.], "object {id}");
+        }
+    }
+
     /// A shot run's people are a new game's: both sleeping SNORLAX are there, the free play load has neither, and a person the
     /// new game hides (OAK in PALLET TOWN) is in neither.
     #[test]
@@ -2044,7 +2212,7 @@ mod tests {
         // MOVEMENT_ACTION_JUMP_SPECIAL_DOWN (0x46, include/constants/event_object_movement.h 158): no script of the game uses it and
         // the runner does not build it. The step reads it from the archive's own bytes.
         let pc = scripts.bytes.iter().position(|&b| b == 0x46).expect("a 0x46 byte in the script archive") as u32;
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let error = step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap_err();
         assert_eq!(error, "Unported original movement action 0x46");
@@ -2057,7 +2225,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
@@ -2084,7 +2252,7 @@ mod tests {
         let scripts = Scripts::source();
         for (label, face) in [("Movement_JumpInPlaceDown", SOUTH), ("Movement_JumpInPlaceUp", NORTH), ("Movement_JumpInPlaceLeft", WEST), ("Movement_JumpInPlaceRight", EAST)] {
             let pc = scripts.labels[label];
-            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, way: Default::default(), cut: false, jump: false, hop: false, locked: false };
             let (mut at, mut turned) = (Cell(5, 5), if face == SOUTH { NORTH } else { SOUTH });
             let (mut frames, mut lifts) = (0, Vec::new());
             while !step(&mut t, &scripts, &mut at, &mut turned, SOUTH, Cell(0, 0)).unwrap() {
@@ -2546,12 +2714,24 @@ mod tests {
     /// with the badge but no Pokemon that knows CUT, the script ends at FireRed's one refusal.
     #[test]
     fn cut_on_a_tree_runs_the_script_removes_the_tree_for_the_visit_and_the_map_brings_it_back() {
+        cut_on(World::load(&crate::game_data("world.json")).unwrap(), Data::source(), Cell(0, 0));
+    }
+
+    #[test]
+    fn cut_on_a_made_zone_takes_the_tree_for_the_visit_and_entering_again_brings_it_back() {
+        let by = Cell(1, 1);
+        let world = crate::made_grids::laid(&World::load(&crate::game_data("world.json")).unwrap(), &["vermilion"], by);
+        let mut data = Data::source();
+        world.laid.as_deref().expect("laid").lay_actors(&mut data);
+        cut_on(world, data, by);
+    }
+
+    /// Vermilion's tree, `by` cells further than FireRed's on a made zone.
+    fn cut_on(world: World, data: Data, by: Cell) {
         use crate::field::{Host, Step};
-        let world = World::load(&crate::game_data("world.json")).unwrap();
-        let data = Data::source();
         let scripts = Scripts::source();
         let core = crate::core::Data::source();
-        let tree_cell = Cell(19, 24);
+        let tree_cell = Cell(19, 24).offset(by);
         // One visit: A on the tree; the party and the badge as given; yes to the question. Returns what the script did.
         struct Visit {
             asked: bool,
@@ -2614,7 +2794,7 @@ mod tests {
             mon.nickname = Some("SKY".into());
             state.party = vec![mon];
             let mut game = Game::new(&world, "vermilion");
-            game.position = Cell(19, 25);
+            game.position = Cell(19, 25).offset(by);
             game.facing = NORTH;
             game.field_scripts = true;
             let mut actors = Actors::default();
