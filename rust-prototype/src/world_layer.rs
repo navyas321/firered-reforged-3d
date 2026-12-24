@@ -544,6 +544,7 @@ impl Laid {
         let beside = him.zip(walk.beside).map(|(him, [x, z])| Cell(him.0 + x, him.1 + z));
         if walk.kind == "short" && beside.is_none() {
             let mut at = from;
+            let player = him.filter(|_| actor != 0xff);
             let free = walk.steps.iter().all(|s| {
                 let step = match s.as_str() {
                     "up" => NORTH,
@@ -554,7 +555,7 @@ impl Laid {
                 };
                 at = at.offset(step);
                 // Nor through one who stands there now: on a made room the list's cells are not FireRed's.
-                map.terrain_walkable(at) && !others.contains(&at)
+                map.terrain_walkable(at) && !others.contains(&at) && player != Some(at)
             });
             if free {
                 return None;
@@ -574,7 +575,7 @@ impl Laid {
             }
             route::route_round(world, &at, place, Some(to), &people).or_else(|| match him {
                 Some(him) => route::route_past(world, &at, place, Some(to), him),
-                None => route::route(world, &at, place, Some(to)),
+                None => route::route_round(world, &at, place, Some(to), &[]),
             })
         };
         // No way ends on a door's or a pad's cell (the step onto it leaves the map) nor on one somebody stands on: to a free cell
@@ -2325,6 +2326,31 @@ mod tests {
         assert!(!round.contains(&Cell(1, 1)) && round.last() == Some(&Cell(2, 1)), "{round:?}");
         let beside = cells(&[Cell(2, 1)]).expect("a way beside");
         assert!(!beside.contains(&Cell(2, 1)), "{beside:?}");
+        // Cinnabar Gym's quiz: the player stands on a cell the list crosses, which is not free either.
+        let past = laid.walk_to(&world, "town", 1, 80, Cell(0, 1), 3, Cell(1, 1), &[]).expect("round the player");
+        assert!(!past.iter().scan(Cell(0, 1), |at, d| { *at = at.offset(*d); Some(*at) }).any(|c| c == Cell(1, 1)), "{past:?}");
+    }
+
+    /// The story proof of 12-24 (the lab, Silph Co., the Sapphire room): the way went into a door and back out, and the walker,
+    /// who takes no door, replayed its steps onto people and off the floor.
+    #[test]
+    fn a_scripted_walker_s_way_takes_no_door() {
+        let mut world = laid_world();
+        // the house's way back sets one down far from its door: in by the town's door and out again is the short way for a player
+        world.maps.iter_mut().find(|m| m.id == "house").unwrap().warps[0].to = Cell(4, 3);
+        let floor: Vec<Cell> = (0..4).flat_map(|z| (0..5).map(move |x| Cell(x, z))).filter(|c| world.map("town").terrain_walkable(*c)).collect();
+        for &from in &floor {
+            for &to in &floor {
+                let at = route::At { map: "town".into(), cell: from, elevation: 3 };
+                let Some(way) = route::route_round(&world, &at, "town", Some(to), &[]) else { continue };
+                let mut on = from;
+                for d in &way {
+                    on = on.offset(*d);
+                    assert!(world.map("town").terrain_walkable(on), "from {from:?} to {to:?} by {way:?} leaves the floor at {on:?}");
+                }
+                assert_eq!(on, to, "from {from:?} by {way:?}");
+            }
+        }
     }
 
     /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside
