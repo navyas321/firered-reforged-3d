@@ -2349,6 +2349,30 @@ def test_a_paving_s_stones_lie_under_the_ground_its_own_mask_lays(tmp_path):
     assert first(mask[1]) == 'soil' and mask[1]['extras']['lg']['mix'] == 1
 
 
+def test_a_paving_s_mask_coordinates_below_zero_still_lay_its_stones(tmp_path):
+    """Lavender's side path past the west house: its stone mask repeats, so its third coordinates are all below zero; read as "no band" the path
+    was bare ground. Only u at -0.05 on every corner says a face has none."""
+    slots = ('Rock_tex', 'GroundTex01', 'GroundTex02', 'BlendTex', 'BorderTex')
+    pictures = ('flags01', 'soil', 'soil2', 'blots', 'flagsmask01')
+
+    def layers(us, at):
+        data = b''
+        for p, u, v in zip(((100, 0, 100), (200, 0, 100), (100, 0, 200)), us, (0.8, 0.8, 0.75)):
+            data += struct.pack('<3f3f2f2f2f', *p, 0, 1, 0, 0.5, 0.5, 0.25, 0.25, u, v)
+        attrs = [dict(type=t, fmt=0, count=c) for t, c in ((0, 3), (1, 3), (3, 2), (4, 2), (5, 2))]
+        model = dict(textures=list(pictures), materials=[dict(name='flags', shader='FieldRockShader', maps=list(zip(slots, range(5))), switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='flags', shader='FieldRockShader', switches={}, values={}, colors={}, render={},
+                         maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(slots, pictures)])]
+        (tmp_path / at).mkdir()
+        tex = folder(tmp_path / at / 'tex', **{p: (90, 140, 40 * i, 255) for i, p in enumerate(pictures)})
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / at / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        return len(j['meshes'][0]['primitives'])
+
+    assert layers((-3.5, -3.0, -3.5), 'below') == 2, 'the stones and the ground over them'
+    assert layers((-0.05, -0.05, -0.05), 'none') == 1, 'no band: the ground alone'
+
+
 def test_an_emission_material_of_let_s_go_s_glows_by_its_picture_and_colour(tmp_path, monkeypatch):
     """The Center's screen: a blue picture, an orange EmissionColor on an EmissionMap. Both were dropped and the screen stayed blue."""
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]

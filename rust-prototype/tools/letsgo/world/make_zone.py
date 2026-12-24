@@ -220,6 +220,7 @@ def shade_picture(path):
 
 
 NO_FRINGE = -0.04      # a face with no edge band has the third coordinate u at -0.05 on every corner
+NO_BAND = -0.05
 
 
 def tint_sheet(path):
@@ -887,12 +888,16 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     first = shape[0]      # (a soft card is its own soil all over: its mask is its corners' alpha, below)
                 joint = leaf_bone(cols, tri) if jointed else None
                 # BUG-69834ce4: paving's stones lie on the flat where the third coordinates lay their mask; the ground is the layer over them
-                paved = up > 0.65 and 5 in cols and paving(poly['material']) and max(cols[5][v][0] for v in tri) > NO_FRINGE
+                # A paving's mask repeats, so its coordinates may all lie below zero (Lavender's side path was bare ground): a face has no band
+                # only where u is NO_BAND on every corner. A cliff's edge band keeps its own reading (NO_FRINGE).
+                banded = 5 in cols and (max(cols[5][v][0] for v in tri) > NO_FRINGE
+                                        or paving(poly['material']) and any(abs(cols[5][v][0] - NO_BAND) > 0.005 for v in tri))
+                paved = up > 0.65 and banded and paving(poly['material'])
                 if paved:
                     first = 'Rock_tex'
                 whole_ = not paved and ground and whole(poly['material'])
                 prims.setdefault((poly['material'], first, 'paved' if paved else 'whole' if whole_ else False, joint), []).extend(tri)
-                if not loose and fringed(poly['material']) and 5 in cols and max(cols[5][v][0] for v in tri) > NO_FRINGE:
+                if not loose and fringed(poly['material']) and banded:
                     prims.setdefault((poly['material'], 'GroundTex01', 'edge', joint), []).extend(tri)
                 if ground and not whole_ and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
                     prims.setdefault((poly['material'], gf2glb.choose(shader, source, model, up, 1.0)[0], True, joint), []).extend(tri)
