@@ -253,10 +253,6 @@ pub fn read_what_holds(folder: &Path) -> Result<(Vec<Layer>, Vec<String>), Strin
     files.retain(|p| p.extension().is_some_and(|x| x == "json"));
     files.sort();
     let (mut layers, mut left) = (Vec::new(), Vec::new());
-    // A folder with no layer in it would lay nobody: said, and the old places stand (world_zone::places).
-    if files.is_empty() {
-        left.push(format!("{}: no layer in it, the old places stand", dir.display()));
-    }
     for p in &files {
         match crate::read_place_file(p).map_err(|e| e.to_string()).and_then(|text| serde_json::from_str::<Layer>(&text).map_err(|e| e.to_string())) {
             Ok(layer) => layers.push(layer),
@@ -2950,14 +2946,5 @@ mod tests {
         assert_eq!(walked(&map), [true, false]);
         assert!(map.set_layout(366), "by FireRed's number too");
         assert_eq!(walked(&map), [false, false]);
-    }
-
-    #[test]
-    fn a_layers_folder_with_nothing_in_it_is_said() {
-        let folder = std::env::temp_dir().join(format!("fr3d-empty-layers-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("layers")).unwrap();
-        let (layers, left) = super::read_what_holds(&folder).unwrap();
-        std::fs::remove_dir_all(&folder).unwrap();
-        assert!(layers.is_empty() && left.len() == 1 && left[0].contains("no layer in it"), "{left:?}");
     }
 }
