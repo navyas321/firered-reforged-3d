@@ -188,24 +188,52 @@ pub fn sparkles(frame: u32) -> Vec<(f32, f32, f32)> {
 }
 
 /// The white over the picture: the grass comes out of it, cuts to it at its 30th frame, and the two wide come out of it.
-pub fn white(_frame: u32) -> f32 {
-    0.
+pub fn white(frame: u32) -> f32 {
+    let (grass, wide) = (start_of(6), start_of(7));
+    let out = |from: u32| (1. - (frame - from) as f32 / 9.).max(0.);
+    if frame < grass {
+        0.
+    } else if frame < grass + 30 {
+        out(grass)
+    } else if frame < wide {
+        1.
+    } else {
+        out(wide)
+    }
 }
 /// The black the film ends in.
-pub fn black(_frame: u32) -> f32 {
-    0.
+pub fn black(frame: u32) -> f32 {
+    (frame.saturating_sub(cue_frame(Cue::Black)) as f32 / 5.).min(1.)
 }
 /// How white the sky behind the two has turned, while NIDORINO leaps.
-pub fn behind_white(_frame: u32) -> f32 {
-    0.
+pub fn behind_white(frame: u32) -> f32 {
+    (frame.saturating_sub(cue_frame(Cue::Leap) + 30) as f32 / 24.).min(1.)
 }
 /// How far NIDORINO stands from its place, FireRed px: (toward GENGAR, up).
-pub fn nidorino_off(_frame: u32) -> (f32, f32) {
-    (0., 0.)
+pub fn nidorino_off(frame: u32) -> (f32, f32) {
+    let (hops, jump) = (cue_frame(Cue::HopBack), cue_frame(Cue::Leap));
+    if frame < hops {
+        return (0., 0.);
+    }
+    // Two hops back of 12 px, 8 frames in the air each, one after the other.
+    let (mut toward, mut up) = (0., 0.);
+    for k in 0..2 {
+        let t = ((frame - hops).saturating_sub(8 * k)).min(8) as f32 / 8.;
+        toward -= 12. * t;
+        up += 32. * t * (1. - t);
+    }
+    if frame >= jump {
+        let (x, y) = leap(frame - jump);
+        (toward, up) = (toward + x, up + y);
+    }
+    (toward, up)
 }
 /// How far to the right of their places the two stand while they come in: (GENGAR, NIDORINO), FireRed px.
-pub fn slid(_frame: u32) -> (f32, f32) {
-    (0., 0.)
+pub fn slid(frame: u32) -> (f32, f32) {
+    match frame.checked_sub(start_of(9)) {
+        Some(t) if frame < start_of(10) => (239. - gengar_enters(t), nidorino_enters(t) - 180.),
+        _ => (0., 0.),
+    }
 }
 
 pub fn replay_due(idle_frames: u32) -> bool {

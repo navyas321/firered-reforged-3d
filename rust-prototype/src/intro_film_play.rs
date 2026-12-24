@@ -1,7 +1,7 @@
 //! FireRed's intro film as it plays (D-1662; its numbers: intro_film.rs): once ahead of the launcher on an install's first start, and again
 //! when the launcher is left alone; any key or button skips it. Its clock is real time, never the game speed's.
 
-use super::{launcher::Launcher, ui_tokens as t};
+use super::{battle_screen::Screen, launcher::Launcher, ui_tokens as t};
 use bevy::prelude::*;
 use firered_native_prototype::intro_film as numbers;
 
@@ -81,6 +81,8 @@ pub(super) enum Part {
     Star,
     Light(usize),
     Bar(bool),
+    White,
+    Black,
 }
 
 /// The flat cards of shots 1 to 5, over the hidden launcher and under the loading screen; the bars stay to the end.
@@ -120,6 +122,8 @@ pub(super) fn cards(
             p.spawn(centre).with_children(|p| {
                 p.spawn((Part::Notice, Node { max_width: percent(60.), ..default() }, Text::new(NOTICE), TextLayout::new_with_justify(bevy::text::Justify::Center), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
             });
+            p.spawn((Part::White, full.clone(), BackgroundColor(Color::NONE)));
+            p.spawn((Part::Black, full.clone(), BackgroundColor(Color::NONE)));
             for top in [true, false] {
                 let mut bar = Node { position_type: PositionType::Absolute, width: percent(100.), ..default() };
                 if top {
@@ -171,7 +175,83 @@ pub(super) fn cards(
                 }
             }
             Part::Bar(_) => node.height = percent(numbers::bar(frame) * 100.),
+            Part::White => {
+                if let Some(mut colour) = ground {
+                    colour.0 = Color::WHITE.with_alpha(numbers::white(frame));
+                }
+            }
+            Part::Black => {
+                if let Some(mut colour) = ground {
+                    colour.0 = Color::BLACK.with_alpha(numbers::black(frame));
+                }
+            }
             Part::Root | Part::NameBox => {}
         }
     }
+}
+
+/// Shot 6 on: a real battle of GENGAR and NIDORINO on the stage, made with an RNG of its own; the session is only read.
+fn start_fight(screen: &mut Screen, session: &super::persistence::Session) -> Result<(), String> {
+    screen.follow_rules(session.state.rules().split);
+    let mut rng = firered_native_prototype::core::Rng { state: 0x0005_EED5, calls: 0 };
+    let mut mon = |name: &str| {
+        let id = session.data.id(&format!("SPECIES_{name}"))?;
+        let mon = firered_native_prototype::core::Pokemon::create(&session.data, &mut rng, id, 30, 32, None, firered_native_prototype::core::OtId::Player, 0)?;
+        firered_native_prototype::battle::Mon::from_pokemon(&screen.data, &session.data, &mon)
+    };
+    let (gengar, nidorino) = (mon("GENGAR")?, mon("NIDORINO")?);
+    screen.battle = firered_native_prototype::battle::Battle::wild(&screen.data, gengar, nidorino, 255, 1);
+    screen.battle.begin()?;
+    screen.opening = Vec::new();
+    screen.trainer_graphics = None;
+    screen.trainer_pic = None;
+    screen.integrated = true;
+    screen.team = None;
+    screen.switch_to = None;
+    screen.bag = None;
+    screen.demo = None;
+    screen.lesson = None;
+    screen.learn.clear();
+    screen.evolve_after.clear();
+    screen.active = true;
+    Ok(())
+}
+
+/// The fight of shots 6 to 14: started, moved on FireRed's own paths, and taken away with the film.
+pub(super) fn fight(
+    film: Res<Film>,
+    mut screen: ResMut<Screen>,
+    mut director: ResMut<super::battle_director::Director>,
+    session: Res<super::persistence::Session>,
+    p: Res<super::Preferences>,
+    stages: Res<super::battle_stage::Stages>,
+    catalog: Option<Res<super::models::Catalog>>,
+) {
+    let Some(frame) = film.frame().filter(|&f| f >= numbers::start_of(6)) else {
+        if screen.film.is_some() {
+            (screen.film, screen.active) = (None, false);
+        }
+        return;
+    };
+    if screen.film.is_none() {
+        if screen.active || !super::battle_stage::enabled(&p, &stages) {
+            return;
+        }
+        if let Err(e) = start_fight(&mut screen, &session) {
+            eprintln!("[intro-film] no fight: {e}");
+            return;
+        }
+    }
+    screen.film = Some(frame);
+    let Some(catalog) = catalog else { return };
+    // FireRed's offsets are pixels of a 64 px sprite: n px is n/64 of the Pokemon's own height.
+    let px = |b: usize| {
+        let key = director.player.kind_on(b, director.directing(), &screen.battle);
+        if catalog.has(&key) { catalog.height(&key) / 64. } else { 1. / 64. }
+    };
+    let (own, foe) = (px(0), px(1));
+    let (slid, (toward, up)) = (numbers::slid(frame), numbers::nidorino_off(frame));
+    director.player.slide[0] = Vec3::new(slid.0 * own, 0., 0.);
+    director.player.slide[1] = Vec3::new(slid.1 * foe, 0., 0.);
+    director.player.body[1] = Vec3::new(0., up * foe, toward * foe);
 }
