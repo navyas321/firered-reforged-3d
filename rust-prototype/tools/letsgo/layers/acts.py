@@ -188,6 +188,31 @@ def ashore(place, cells, rows, walked):
             cells[ident] = min(free, key=lambda c: (abs(c[0] - x) + abs(c[1] - z), c[1], c[0]))
 
 
+def afloat(place, cells, rows, walked):
+    """A swimmer FireRed has on water stands on made water (BUG-ed2623fb: a layer stood him on a wall it opened): the nearest water cell nothing
+    holds, first those with made floor where FireRed's has floor ahead of him. -> the ids moved; changes `cells`."""
+    width = len(place["tiles"][0])
+    terrains = place.get("terrains") or []
+    moved = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        to, (x, y) = cells.get(ident), n.get("at", (0, 0))
+        if "_SWIMMER" not in "_" + str(n.get("graphics", "")) or not to or not terrains or terrains[y * width + x] != 2:
+            continue
+        if 0 <= to[1] < len(rows) and 0 <= to[0] < len(rows[to[1]]) and rows[to[1]][to[0]] == "~":
+            continue
+        water = {(a, b) for b, row in enumerate(rows) for a, c in enumerate(row) if c == "~"} - {tuple(c) for c in cells.values()}
+        if not water:
+            continue
+        step = {"LEFT": (-1, 0), "RIGHT": (1, 0), "UP": (0, -1), "DOWN": (0, 1)}.get(str(n.get("movement", "")).rsplit("_", 1)[-1])
+        ahead = step and (x + step[0], y + step[1])
+        ashore_ahead = ahead and 0 <= ahead[0] < width and 0 <= ahead[1] * width + ahead[0] < len(terrains) and terrains[ahead[1] * width + ahead[0]] != 2
+        cells[ident] = min(water, key=lambda c: (bool(ashore_ahead) and (c[0] + step[0], c[1] + step[1]) not in walked,
+                                                 abs(c[0] - to[0]) + abs(c[1] - to[1]), c[1], c[0]))
+        moved.append(ident)
+    return moved
+
+
 def _beside(cell, floor, sides):
     return any((cell[0] + dx, cell[1] + dy) in floor for dx, dy in sides)
 

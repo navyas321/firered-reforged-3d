@@ -41,6 +41,7 @@ This release clears up small faults in caves and gyms: the thin square around ro
 **Maps and story**
 
 - Rock walls in the Sevii Islands' caves meet cleanly where they turn inward.
+- The S.S. Anne sits down in the water at Vermilion instead of resting on top of it.
 - Round holes in cave floors, as in Seafoam Islands, no longer have a thin square line around them.
 - On Mt. Ember and in Icefall Cave, the tops of the rock are the same stone as the edges of its walls, not a darker one.
 - Cerulean City's fountain and the splashes under cave waterfalls break up as they fall instead of standing as a white lump.

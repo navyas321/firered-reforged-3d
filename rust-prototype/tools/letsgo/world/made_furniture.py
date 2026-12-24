@@ -9,18 +9,19 @@ from . import furniture
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'layers'))
 import acts  # noqa: E402  (the layers' own rule of which piece is of a kind)
 
-# FireRed's behaviour -> (the Let's Go zone, a word of its part's name)
-FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 0x83: 'pc',       # the computer the layers' `pc` stands, by make_zone.computer(): three parts of one room
+# FireRed's behaviour -> (the Let's Go zone, a word of its part's name). The piece is of FireRed's kind and stands at its own size: none over 1.25 cells
+# wide (a wider one was shrunk to a quarter, the owner's sunk PC). Let's Go holds no map or whiteboard so narrow: those two await the pick.
+FROM = {0x81: ('t008r0101', 'shelf06'), 0x82: ('t008r0201', 'showcase_01'), 0x83: 'pc',       # the computer the layers' `pc` stands, by make_zone.computer(): three parts of one room
         0x85: ('r003pc01', 'com_pc_map_01'),
-        0x93: ('t001r0301', 'whiteboard'), 0x94: ('t001r0201', 'bm_picture01'), 0x95: ('r005r0101', 'machine05_01'), 0x97: ('s001r0101', 'wall_moniter4'),
-        0x98: ('t001r0301', 'poster'), 0x99: ('r012r0101', 'teaset01_01'), 0x9A: ('r002g0101', 'dustbox01'), 0x9B: ('r002r0101', 'cup01_01'),
+        0x93: ('t001r0301', 'whiteboard'), 0x94: ('t001r0201', 'bm_picture01'), 0x95: ('r005r0101', 'machine05_01'), 0x97: ('t003r0101', 'display_screen'),
+        0x98: ('t007r0401', 'poster02'), 0x99: ('r012r0101', 'teaset01_01'), 0x9A: ('r002g0101', 'dustbox01'), 0x9B: ('r002r0101', 'cup01_01'),
         0x9E: ('r005r0101', 'machine05_01'), 0x9F: ('r025r0101', 'toolbox_bottom'), 0x90: ('r012r0101', 'cutting_board'),
         # the kinds FireRed only reads out, where the place's own model has none: its set, shelf, screen, board or machine
-        0x86: ('r002r0101', 'bm_tv01'), 0xA1: ('r002r0101', 'bm_tv01'), 0x89: ('t001r0301', 'woodshelf'), 0x8B: ('t001r0301', 'woodshelf'),
-        0xA2: ('t001r0301', 'woodshelf'), 0x8A: ('r012r0101', 'kitchenset'), 0x8C: ('r012r0101', 'teaset01_01'), 0x8D: ('s001r0101', 'wall_moniter4'),
-        0xA3: ('s001r0101', 'wall_moniter4'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t001r0301', 'poster'), 0xA0: ('r005r0101', 'machine05_01'),
-        # signs (Center, Mart, Indigo Plateau's two): Pallet's signboard
-        **{behavior: ('town001', 'signboard') for behavior in (0x87, 0x88, 0x91, 0x92)}}
+        0x86: ('t009gym01', 'tv01'), 0xA1: ('t009gym01', 'tv01'), 0x89: ('t008r0101', 'shelf06'), 0x8B: ('t008r0101', 'shelf06'),
+        0xA2: ('t008r0101', 'shelf06'), 0x8A: ('r012r0101', 'kitchenset'), 0x8C: ('r012r0101', 'teaset01_01'), 0x8D: ('t003r0101', 'display_screen'),
+        0xA3: ('t003r0101', 'display_screen'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t007r0401', 'poster02'), 0xA0: ('r005r0101', 'machine05_01'),
+        # signs (Center, Mart, Indigo Plateau's two): the notice board of Mt. Moon's mouth
+        **{behavior: ('r004d0101', 'signboard_keiziban') for behavior in (0x87, 0x88, 0x91, 0x92)}}
 MADE_BY_RULE = {0x96: 'wall_phone',      # no Let's Go part is named a telephone
                 0x20: 'floor_switch', 0x66: 'floor_hole'}      # Victory Road's switches and a boulder's holes: walked floor, no furniture
 IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way

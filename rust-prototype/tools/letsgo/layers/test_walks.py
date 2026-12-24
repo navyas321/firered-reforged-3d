@@ -258,3 +258,14 @@ def test_a_walk_that_ends_where_it_starts_stays_on_his_shut_cell():
     walk = {"actor": 1, "movement": 0, "label": "M", "kind": "straight", "steps": ["up", "down"], "ends": [((4, 2), (4, 2))]}
     laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
     assert laid.faults == [] and laid.walks[0]["ends"] == [{"from": [2, 2], "to": [2, 2]}]
+
+
+def test_one_who_comes_to_the_player_ends_on_floor_beside_him_in_the_made_room():
+    """Silph 11F: Giovanni ends north of the player in FireRed; the made room's line lies under its wall there."""
+    parts = {"Made_EventScript_Trigger": [move(1, "Made_Movement_Come"), ("end",)], "Made_Movement_Come": [DOWN, DOWN, DOWN, 0xFE]}
+    fr = wide(npcs=[{"local_id": 1, "at": [4, 2], "script": "0x0"}], coords=[{"at": [4, 6], "var": "OAK", "script": "Made_EventScript_Trigger"}])
+    made = anchors.Anchored({"npc:1": (9, 9), "trigger:4,6": (9, 5)}, {}, [])
+    walked = {(x, y) for x in range(17) for y in range(5, 13)}      # nothing north of the line's row
+    laid = walks.lay(walks.read(fr, build(parts)), fr, {"walked": walked, "spots": []}, made)
+    side = laid.walks[0]["beside"]
+    assert (9 + side[0], 5 + side[1]) in walked and side == [0, 1], "the side he comes from"
