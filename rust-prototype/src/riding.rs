@@ -430,6 +430,14 @@ mod room_view_tests {
     }
 
     #[test]
+    fn the_mansion_is_seen_from_let_s_go_s_own_camera_there() {
+        let seen = |place: &str| view_of(place, Some(true)).map(|v| (v.pitch.to_degrees().round(), v.boom, v.measured));
+        for place in ["pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"] {
+            assert_eq!(seen(place), Some((50., 10., true)), "{place}");
+        }
+    }
+
+    #[test]
     fn the_hideout_and_silph_are_seen_from_let_s_go_s_steep_far_camera() {
         let seen = |place: &str| view_of(place, Some(true)).map(|v| (v.pitch.to_degrees().round(), v.boom, v.measured));
         for place in ["rocket_hideout_b1f", "rocket_hideout_b4f", "rocket_hideout_elevator", "silph_co_1f", "silph_co_11f"] {
@@ -439,8 +447,8 @@ mod room_view_tests {
             assert_eq!(seen(place), Some((26., 6., true)), "{place}");
         }
         assert_eq!((seen("viridian_center"), seen("lab")), (Some((15., 5.5, true)), Some((30., 6.3, true))));
-        // Not measured: the stand-in, which a hidden cell may raise.
-        for place in ["celadon_condo_1f", "viridian_center_2f", "rocket_warehouse", "pokemon_mansion_1f"] {
+        // Not measured: the stand-in, which a hidden cell may raise. (The Mansion left this list when its picture was read.)
+        for place in ["celadon_condo_1f", "viridian_center_2f", "rocket_warehouse"] {
             assert_eq!(seen(place), Some((26., 6., false)), "{place}");
         }
         assert_eq!(view_of("viridian_center", Some(false)), view_of("route1", Some(false)), "a room's row is for rooms");
