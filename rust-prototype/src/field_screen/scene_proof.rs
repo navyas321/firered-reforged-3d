@@ -420,7 +420,9 @@ fn play(spec: &str, about: &str, facts: &[Fact], on: &Ground) -> End {
         let press = asked.is_none() && n % 4 == 0 && (screen || waits_for_a_message(&app) || app.world().resource::<Simulation>().game.dialogue.is_some());
         run_frame(&mut app, press);
         if let Some((tag, ..)) = app.world().resource::<Simulation>().game.dialogue.as_ref().filter(|(tag, ..)| !tag.is_empty()) {
-            speakers.insert(tag.clone());
+            if speakers.insert(tag.clone()) {
+                println!("PROOF SPEAKER {tag} | {}", said(&app).unwrap_or_default().replace('\n', " "));
+            }
         }
         // (a walk the script gave the player is moved by the game's own ticks)
         if app.world().resource::<Simulation>().game.motion.is_some() {
@@ -504,7 +506,8 @@ fn steps_are_judged(world: &World) -> bool {
 fn go_to_the_sign(app: &mut App, name: &str) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let map = sim.world.map(&sim.game.map);
-    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)) else { return };
+    // (a machine two cells wide has a sign for each half: CinnabarIsland_Gym_EventScript_Quiz2Left)
+    let Some(sign) = map.signs.iter().find(|s| s.script.ends_with(name)).or_else(|| map.signs.iter().find(|s| s.script.ends_with(&format!("{name}Left")))) else { return };
     let asked = match sign.facing.as_deref() {
         Some("north") => vec![Cell(0, -1)],
         Some("south") => vec![Cell(0, 1)],
@@ -512,7 +515,9 @@ fn go_to_the_sign(app: &mut App, name: &str) {
         Some("east") => vec![Cell(1, 0)],
         _ => vec![Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)],
     };
-    let found = asked.into_iter().map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
+    // (where a made room has no floor on the side FireRed asks, the player stands on another: the game presses a sign from any side)
+    let any = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
+    let found = asked.into_iter().chain(any).map(|d| (Cell(sign.at.0 - d.0, sign.at.1 - d.1), d)).find(|(c, _)| map.terrain_walkable(*c));
     if let Some((near, d)) = found {
         let elevation = map.elevation(near);
         (sim.game.position, sim.game.facing, sim.game.elevation) = (near, d, elevation);
@@ -1334,6 +1339,7 @@ fn the_nine_legendary_starts_begin_fire_red_s_own_battle() {
 #[test]
 fn a_talk_with_a_sign_stands_before_it() {
     assert_eq!(played("statue", "pokemon_mansion_2f: Statue (press A)", r#""place": {"map": "pokemon_mansion_2f", "cell": [28, 3], "facing": [1, 0]}"#), "ran");
+    assert_eq!(played("quiz", "cinnabar_gym: Quiz2 (press A)", r#""place": {"map": "cinnabar_gym", "cell": [15, 4], "facing": [0, 1]}"#), "ran");
 }
 
 /// An arrival scene that only walks (leaving the S.S. ANNE: no line is said) has started: the script moves the player while the map is entered.
