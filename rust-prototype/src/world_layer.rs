@@ -915,6 +915,12 @@ fn append(first: &mut Map, second: Map, at1: Cell, at2: Cell) {
     }
     (first.tiles, first.cells, first.behaviors, first.encounter_types, first.heights) = (tiles, cells, behaviors, encounters, heights);
     first.arenas = arenas;
+    // Each half's camera boxes go with its cells.
+    let shifted = |c: crate::riding::PlaceCamera, by: Cell| {
+        let [x0, z0, x1, z1] = c.area;
+        crate::riding::PlaceCamera { area: [x0 + by.0 as f32, z0 + by.1 as f32, x1 + by.0 as f32, z1 + by.1 as f32], ..c }
+    };
+    first.cameras = first.cameras.iter().map(|c| shifted(*c, at1)).chain(second.cameras.iter().map(|c| shifted(*c, at2))).collect();
     let (one, two) = (first.id.clone(), second.id);
     moved(&mut first.spawn, at1);
     first.warps.iter_mut().for_each(|w| moved(&mut w.at, at1));
@@ -1334,6 +1340,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
         new.arenas = std::mem::take(&mut map.arenas);
+        // (and Let's Go's own cameras of its parts: their boxes are of the zone's cells)
+        new.cameras = std::mem::take(&mut map.cameras);
         (new.terrains, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
         // The zone's forms are the place's other layouts, under FireRed's numbers (a script sets one by number or by name).
         new.alt_layouts = std::mem::take(&mut map.alt_layouts);
@@ -1521,6 +1529,32 @@ mod tests {
             "respawns": [{"map": "house", "x": 3, "y": 0}, {"map": "town", "x": 1, "y": 0}, {"map": "far", "x": 1, "y": 1}]
         })).unwrap();
         (zones, layers, present)
+    }
+
+    /// Let's Go's own camera boxes (a zone's `cameras`) go with its grid into the place that is played.
+    #[test]
+    fn a_laid_place_keeps_its_zone_s_cameras() {
+        let (_, layers, present) = made();
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        let held = crate::riding::PlaceCamera { area: [1., 1., 3., 3.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. };
+        town.cameras = vec![held];
+        let zones = ZonePlaces(vec![town, zone("mh", &["....", "....", "...."])]).world(&|_, _| true).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.map("town").cameras, vec![held]);
+    }
+
+    /// A place cut in two zones: each half's boxes move with its cells.
+    #[test]
+    fn two_zones_laid_as_one_move_their_cameras_with_their_cells() {
+        let half = |x: f32| {
+            let mut map = Map::empty("half", vec![".".into()], Cell(0, 0));
+            map.heights = vec![0.];
+            map.cameras = vec![crate::riding::PlaceCamera { area: [x, 0., x + 1., 1.], eye: [0., 3., 4.], look: [1., 0.], fov: 35. }];
+            map
+        };
+        let mut whole = half(0.);
+        append(&mut whole, half(5.), Cell(2, 0), Cell(0, 3));
+        assert_eq!(whole.cameras.iter().map(|c| c.area).collect::<Vec<_>>(), [[2., 0., 3., 1.], [5., 3., 6., 4.]]);
     }
 
     fn laid_world() -> World {
