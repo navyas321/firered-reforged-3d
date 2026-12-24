@@ -106,15 +106,9 @@ def test_an_older_import_is_named_in_one_line():
 
 
 def map_names():
-    """Every map a row's `areas` may name: the maps of the Let's Go table (letsgo_roots.json), the field importer's own (MAPS,
-    HARBOURS) and FireRed's (data/world.json, when the data steps have run here). D-1108: a letsgo_rooms row names the rooms it
-    changes by their room names, the `map` of rust-prototype/rooms.json (SSAnne_2F_Corridor), the names Setup rebuilds rooms by."""
+    """Every map a row's `areas` may name: the maps of the Let's Go table (letsgo_roots.json) and FireRed's (data/world.json, when the data
+    steps have run here)."""
     names = {r['map'] for r in json.load(open(os.path.join(HERE, 'letsgo_roots.json'), encoding='utf-8'))['models']}
-    names.update(r['map'] for r in json.load(open(os.path.join(HERE, '..', '..', 'rooms.json'), encoding='utf-8'))['rooms'])
-    text = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
-    for start in ('MAPS = {', 'HARBOURS = {'):
-        body = text[text.index(start):text.index('}\n', text.index(start))]
-        names.update(re.findall(r"'(\w+)': dict\(", body))
     world = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
     if os.path.exists(world):
         names.update(m['id'] for m in json.load(open(world, encoding='utf-8'))['maps'])
@@ -126,7 +120,7 @@ def test_the_rows_are_setups():
     What holds instead: every row id is in the table once, and every `areas` entry names a map that exists (or kit, battle,
     spawns, "all")."""
     maps = map_names()
-    assert {'pallet', 'route1', 'vermilion', 'ssanne_exterior', 'SSAnne_2F_Corridor', 'SilphCo_4F'} <= maps
+    assert {'pallet', 'route1', 'vermilion', 'ssanne_exterior'} <= maps
     # The check itself, on a table that is sound and on three that are not.
     good = {'recipes': [{'group': 'a', 'rows': [{'id': 'a-1', 'was': 1, 'areas': 'all'}, {'id': 'look-route-1', 'areas': ['route1', 'kit']}]},
                         {'group': 'b', 'rows': [{'id': 'b-1', 'was': 1, 'areas': ['battle', 'spawns']}]}]}
@@ -157,22 +151,6 @@ def test_the_rows_are_setups():
     assert rows and rows[0]['id'] == 'letsgo_scenery-1' and all('id' in r and 'areas' in r for r in rows)
 
 
-def test_no_material_of_the_ten_areas_is_unclassified():
-    if not ROMFS or not os.path.isdir(ROMFS):
-        if skip("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files"):
-            return
-    import register_areas
-    rows = json.load(open(register_areas.TABLE, encoding='utf-8'))['models']
-    loose = {}
-    for r in rows:
-        m = register_areas.load_model(ROMFS, r['area'], r['model'])
-        bad = scenery_kinds.unclassified(register_areas.materials(m))
-        if bad:
-            loose[r['model']] = bad
-    print('unclassified materials:', sum(len(v) for v in loose.values()), 'in', len(rows), 'models')
-    assert not loose, loose
-
-
 if __name__ == '__main__':
     test_the_design_rows()
     test_the_maps_batch_1_and_kanto_rest_materials_take_the_kind_of_what_they_copy()
@@ -194,16 +172,3 @@ def test_fill_things_blend_a_shadow_decal_outdoors_and_a_light_card_in_a_cave():
     # the fills (trees, signs) were written without the test, so their shadow01 stayed a cut-out at one half: black squares round a tree's foot
     assert scenery_kinds.soft_of(False)('shadow01_01_2') and not scenery_kinds.soft_of(False)('bm_comlight01')
     assert scenery_kinds.soft_of(True)('bm_comlight01') and not scenery_kinds.soft_of(True)('shadow01_01_2')
-
-
-def test_a_fence_nodes_house_material_is_a_fence():
-    """pewter-own-fence: Pewter's fence wears a house material (t01_house015) under the node fence_all, so it was taken for one long building with no door."""
-    import area_rules
-    post = lambda x: [('t01_house015', ((x, 0.0, 0.5), (x + 1.0, 0.0, 0.5), (x + 1.0, 0.6, 0.5))), ('t01_house015', ((x, 0.0, 0.5), (x + 1.0, 0.6, 0.5), (x, 0.6, 0.5)))]
-    p = dict(path='town003_00_obj/fence_all/fence_a', tris=post(0.0))
-    assert area_rules.part_kind(p, False) == 'fence'
-    assert area_rules.part_kind(dict(p, path='town003_00_obj/house_a/wall'), False) == 'building', 'the material elsewhere is still a house'
-    fm = dict(id='m', tiles=['X', '.'], cells=[0, 0], behaviors=[0, 0], warps=[], connections=[], props=[])
-    part = dict(p, kind=area_rules.part_kind(p, False), key=(0, 0), group=0, first=0, bbox=(0.0, 1.0, 0.45, 0.55), centre=(0.5, 0.5), low=0.0, high=0.6)
-    gone, kept, n = area_rules.cull([part], fm, lambda x, z: 0.0)
-    assert not gone and [t['kind'] for t in kept] == ['fence']

@@ -38,10 +38,6 @@ def shadowed(path):
     return out
 
 
-def test_import_letsgo_rooms_assigns_no_name_of_a_function_it_calls():
-    assert shadowed(os.path.join(HERE, 'import_letsgo_rooms.py')) == []
-
-
 def test_the_check_sees_the_turned_case():
     src = "def turned(a):\n    return a\n\ndef make(x):\n    y = turned(x)\n    if y:\n        turned = sorted(x)\n    return turned\n"
     p = os.path.join(os.environ.get('TEMP', HERE), 'shadow_probe_34.py')

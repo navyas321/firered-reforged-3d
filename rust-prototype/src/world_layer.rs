@@ -85,6 +85,37 @@ pub struct Gate {
     pub at: [f32; 3],
     #[serde(default)]
     pub turn: f32,
+    /// When it is open, where the layer says it (true of any one opens it).
+    #[serde(default)]
+    pub opens: Vec<Opens>,
+}
+
+/// One condition of a gate's `opens`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Opens {
+    Flag { flag: u16, set: bool },
+    Var { var: u16, op: String, value: u16 },
+    Trainers { trainers: Vec<u16> },
+}
+
+impl Opens {
+    pub(crate) fn holds(&self, events: &crate::core::Events) -> bool {
+        match self {
+            Opens::Flag { flag, set } => events.flag_get(*flag) == *set,
+            Opens::Var { var, op, value } => events.var_get(*var).is_ok_and(|v| match op.as_str() {
+                "==" => v == *value,
+                "!=" => v != *value,
+                "<" => v < *value,
+                "<=" => v <= *value,
+                ">" => v > *value,
+                ">=" => v >= *value,
+                _ => false,
+            }),
+            // (a trainer's flag: TRAINER_FLAGS_START + its number)
+            Opens::Trainers { trainers } => trainers.iter().all(|t| events.flag_get(0x500 + t)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -644,7 +675,7 @@ fn more_trees(map: &mut actors::Map, trees: &[Cell]) {
 }
 
 /// A cell's collision bit (bits 10 and 11 of its word).
-const BLOCKED: u16 = 0x0400;
+pub(crate) const BLOCKED: u16 = 0x0400;
 /// A cell no zone holds (world_zone.rs writes a blank the same).
 const BLANK: u16 = ((crate::surf::LAND as u16) << 12) | BLOCKED;
 
@@ -737,6 +768,21 @@ fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
     let named = |c: Cell| layer.named.iter().find(|n| (n[2], n[3]) == (c.0, c.1)).map(|n| Cell(n[0], n[1]));
     let first = |g: &Gate| g.cells.iter().copied().find(|&c| named(c).is_some());
     for gate in &layer.gates {
+        // A gate none of whose cells a script sets (a holder's own) is the save's to open: `Map::open_held`.
+        if !gate.opens.is_empty() && first(gate).is_none() {
+            for &cell in &gate.cells {
+                if !map.in_bounds(cell) {
+                    continue;
+                }
+                let i = cell.1 as usize * width + cell.0 as usize;
+                map.held.push((i, gate.opens.clone()));
+                map.cells[i] |= BLOCKED;
+                for alt in &mut map.alt_layouts {
+                    alt.cells[i] |= BLOCKED;
+                }
+            }
+            continue;
+        }
         let lead = first(gate).or_else(|| layer.gates.iter().find_map(first));
         for &cell in &gate.cells {
             if !map.in_bounds(cell) {
@@ -1938,6 +1984,32 @@ mod tests {
         assert_eq!(row.gates.len(), 1);
     }
 
+    /// D-1670: a gate laid for a person's flag has no script of FireRed's to open it; the save's flags and variables do.
+    #[test]
+    fn a_gate_cell_laid_for_a_holder_opens_with_his_flag() {
+        let (_, mut layers, present) = made();
+        let zones = ZonePlaces(vec![zone("mt", &["..", ".."])]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "gates": [
+            {"cells": [[1, 1]], "model": null, "make": "barrier", "opens": [{"flag": 17, "set": true}]},
+            {"cells": [[0, 1]], "model": null, "make": "barrier", "opens": [{"var": 16433, "op": ">=", "value": 2}]},
+            {"cells": [[1, 0]], "model": null, "make": "barrier", "opens": [{"trainers": [5]}]}]})).unwrap();
+        let mut world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.maps.iter_mut().find(|m| m.id == "town").unwrap();
+        let mut events = crate::core::Events::default();
+        let walked = |m: &Map| [Cell(1, 1), Cell(0, 1), Cell(1, 0)].map(|c| m.terrain_walkable(c));
+        town.open_held(&events);
+        assert_eq!(walked(town), [false; 3], "shut while he stands");
+        events.flag_set(17);
+        events.var_set(16433, 2).unwrap();
+        events.flag_set(0x500 + 5);
+        town.open_held(&events);
+        assert_eq!(walked(town), [true; 3], "open with the flag, the variable and the beaten trainer");
+        events.flag_clear(17);
+        town.open_held(&events);
+        assert_eq!(walked(town), [false, true, true], "and shut again where the flag is cleared");
+    }
+
     /// A zone shut all over until its layer opens it (the Safari's meadow): its start is a cell the layer opened.
     #[test]
     fn a_zone_its_layer_opens_starts_on_an_opened_cell() {
@@ -2448,6 +2520,24 @@ mod tests {
         assert_eq!(cells, [(1, "Left"), (2, "Left"), (3, "Right")], "cell k is event k * events / cells");
     }
 
+    /// A place of our own (OWN_PLACES: the Safari Zone's meadow) has no script of FireRed's: the entry asks find none, instead of an
+    /// error every frame that held the player on arrival for good.
+    #[test]
+    fn a_place_of_our_own_has_no_entry_script_to_miss() {
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(serde_json::Value::Array(OWN_PLACES.iter().map(|p| json!({"zone": "mm", "firered": p.0})).collect())).unwrap();
+        let mut data = actors::Data::source();
+        laid.lay_actors(&mut data);
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let scripts = crate::field::Data::source();
+        for (own, _) in OWN_PLACES {
+            for tag in 1..=5 {
+                assert_eq!(data.table(&scripts, own, tag, &state), Ok(None), "{own}: table {tag}");
+            }
+            assert_eq!(data.frame_scenes(&scripts, own), Ok(Vec::new()), "{own}: its frame table");
+        }
+    }
+
     #[test]
     fn the_actor_data_moves_by_the_same_table() {
         let object = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 0, "graphics": "", "script": "", "trainer_type": 0, "trainer_sight": 0});
@@ -2538,6 +2628,20 @@ mod tests {
     /// The laid places, in order.
     fn laid_places(world: &World) -> std::collections::BTreeSet<&str> {
         world.laid.as_deref().map(|l| l.layers.iter().map(|l| l.firered.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// The arrival hold ends only when the entry asks answer (field_screen.rs): an error there held the player where he came in,
+    /// for good. So every place the world lays answers them, one that has no script of FireRed's with none.
+    #[test]
+    fn every_made_place_answers_its_entry_asks() {
+        let world = crate::world_zone::places(Some(&made_folder()), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let mut data = actors::Data::source();
+        world.laid.as_deref().expect("the folder holds layers").lay_actors(&mut data);
+        let (state, scripts) = (crate::core::State::new(&crate::core::Data::source(), 1, 2), crate::field::Data::source());
+        let held: Vec<String> = laid_places(&world).into_iter()
+            .flat_map(|place| (1..=5).filter_map(|tag| data.table(&scripts, place, tag, &state).err().map(|e| format!("{place}, table {tag}: {e}"))).collect::<Vec<_>>())
+            .collect();
+        assert!(held.is_empty(), "{}", held.join("\n"));
     }
 
     /// Every place loads: each zone alone, then each layer alone on the whole world (so one run names every place that fails, where the

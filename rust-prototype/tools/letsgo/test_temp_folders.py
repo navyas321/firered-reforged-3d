@@ -65,16 +65,6 @@ def test_6_the_folder_of_a_killed_session_goes_at_the_next_start_and_no_other():
     assert sorted(os.listdir(base)) == sorted(kept)
 
 
-def test_7_the_games_walk_and_stair_files_leave_no_folder_of_pictures():
-    import harbour_rules
-    here = tempfile.gettempdir()
-    before = set(os.listdir(here))
-    out = tempfile.mkdtemp()
-    harbour_rules.write_walk(os.path.join(out, 'w.glb'), [((0, 0), 'm')], {}, [], [[0.0] * 8], 1)
-    harbour_rules.write_stairs(os.path.join(out, 's.glb'), [((0, 0, 1, 1, 0.0), 'm')], [], {})
-    assert set(os.listdir(here)) - before == {os.path.basename(out)}
-
-
 def test_8_pytest_keeps_the_tmp_path_of_one_failed_run(request):
     assert str(request.config.getini('tmp_path_retention_count')) == '1'
     assert request.config.getini('tmp_path_retention_policy') == 'failed'

@@ -22,7 +22,7 @@ def test_the_claims_folder_is_gone_after_the_run(monkeypatch, tmp_path, fails):
     script = 'import_letsgo_battle.py'
     if fails:
         with pytest.raises(RuntimeError):
-            import_all.run_together([script], {script: []}, runner=runner, mark=str(tmp_path / 'mark'))
+            import_all.run_together([script], {script: []}, runner=runner)
     else:
-        import_all.run_together([script], {script: []}, runner=runner, mark=str(tmp_path / 'mark'))
+        import_all.run_together([script], {script: []}, runner=runner)
     assert seen and not os.path.exists(seen[0])

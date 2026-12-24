@@ -61,7 +61,7 @@ PICTURES = 'pictures'
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 56
 ROOMS = 1      # the walls and things made by rule for a room Let's Go lacks (made_rooms.py): raised, only those rooms are made again
-ADDED = 21      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
+ADDED = 23      # the made ground and dress of a place Let's Go lacks (made_ground.py, dressed()): raised, only those places are made again
 
 
 def record_of(zone, asked):
@@ -1970,7 +1970,7 @@ def foot_sink(side, cut, wet):
 
 OPEN = ('town', 'route')      # the zone kinds whose made sides are Let's Go's courses (made_ground.banded)
 WALL_OUT, WALL_TALL = made_ground.WALL_OUT, 1.0      # cells: how far out from its cell's line a side in water stands, and how high the wall's cut is
-STAIR_X = {'left': 0.4, 'middle': 0.5, 'right': 0.6, 'narrow_left': 0.15, 'narrow_right': 0.85}      # where each cut's middle lies over its cell
+STAIR_X = {'left': 0.5, 'middle': 0.5, 'right': 0.5, 'narrow_left': 0.25, 'narrow_right': 0.75}      # where each cut's middle lies over its cell
 
 
 def cliff_cuts(romfs, world, work, asked):
@@ -1991,10 +1991,10 @@ def cliff_cuts(romfs, world, work, asked):
             x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
             level, mz = min(p[1] for p in points), (min(p[2] for p in points) + max(p[2] for p in points)) / 2
             middle = (x0 + x1) / 2
-            # the source is two cells wide with a cheek past each side: its halves, and the run between the cheeks' insides for a middle cell
+            # the source is two cells wide with a cheek past each side, which is left out: a stair is as wide as its flight
             over = (x1 - x0 - 2) / 2
-            for part, (a, b) in (('left', (x0, middle)), ('right', (middle, x1)), ('middle', (middle - 0.5, middle + 0.5)),
-                                 ('narrow_left', (x0, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1))):
+            for part, (a, b) in (('left', (x0 + over, middle)), ('right', (middle, x1 - over)), ('middle', (middle - 0.5, middle + 0.5)),
+                                 ('narrow_left', (x0 + over, x0 + over + 0.5)), ('narrow_right', (x1 - over - 0.5, x1 - over))):
                 piece = made_edges.clipped(model, faces, (0, 2), ((0, a, True), (0, b, False)))
                 stairs[part] = kept((piece, ((a + b) / 2, level, mz)))
         let_go(from_)
@@ -2503,11 +2503,11 @@ def repeat_of(triangles_, material):
 
 
 TREE_REACH = 1.3      # cells: the crown of a tree lies this near its trunk
+TRUNK_TALL = 3.0      # cells: in a forest of one material, a cluster this high and twice as high as it is wide is a trunk
 
 
-def commonest_cluster(faces):
-    """The faces of one cluster (triangles that share a corner) of `faces` (as one_tree() lists them), of the shape most often found among those low and at least a cell wide (a bush: not a stray leaf,
-    not a column of them)."""
+def clusters_of(faces):
+    """[the faces of each cluster (triangles that share a corner)] of `faces` (as one_tree() lists them)."""
     at, root = {}, list(range(len(faces)))
 
     def find(n):
@@ -2525,10 +2525,40 @@ def commonest_cluster(faces):
     clusters = {}
     for n, f in enumerate(faces):
         clusters.setdefault(find(n), []).append(f)
-    size = lambda c: tuple(round(max(p[i] for f in c for p in f[4]) - min(p[i] for f in c for p in f[4]), 1) for i in range(3))
+    return list(clusters.values())
+
+
+def cluster_size(cluster):
+    return tuple(round(max(p[i] for f in cluster for p in f[4]) - min(p[i] for f in cluster for p in f[4]), 1) for i in range(3))
+
+
+def whole_tree(faces):
+    """The faces of one tree of a forest merged into one material (Viridian Forest's tree08_01: trunks and leaf clusters, none joined):
+    a trunk of the commonest shape with every cluster of leaves round it that stands over its middle height; None where no trunk wears one."""
+    clusters = clusters_of(faces)
+    trunks, shapes = [], {}
+    for n, c in enumerate(clusters):
+        w, h, d = cluster_size(c)
+        if h >= TRUNK_TALL and h >= 2 * max(w, d):
+            trunks.append(n)
+            shapes[w, h, d] = shapes.get((w, h, d), 0) + 1
+    for n in sorted(trunks, key=lambda n: -shapes[cluster_size(clusters[n])]):
+        points = [p for f in clusters[n] for p in f[4]]
+        mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
+        half = (min(p[1] for p in points) + max(p[1] for p in points)) / 2
+        leaves = [f for m, c in enumerate(clusters) if m not in trunks
+                  and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH and p[1] >= half for f in c for p in f[4]) for f in c]
+        if leaves:
+            return clusters[n] + leaves, mx, mz
+    return None
+
+
+def commonest_cluster(faces):
+    """The faces of one cluster of `faces`, of the shape most often found among those low and at least a cell wide (a bush: not a stray leaf,
+    not a column of them)."""
     shapes = {}
-    for cluster in clusters.values():
-        shapes.setdefault(size(cluster), []).append(cluster)
+    for cluster in clusters_of(faces):
+        shapes.setdefault(cluster_size(cluster), []).append(cluster)
     bushes = [v for k, v in shapes.items() if k[1] <= 1.5 and max(k[0], k[2]) >= 1] or list(shapes.values())      # low and a cell wide
     return max(bushes, key=len)[0]
 
@@ -2584,7 +2614,10 @@ def one_tree(model, trunk, crown):
     if not first:
         return None
     one, mx, mz = first
-    if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
+    found = whole_tree(trunks) if trunk == crown else None
+    if found:
+        one, mx, mz = found
+    elif trunk == crown:      # one material with no trunk among its clusters: one cluster, of the commonest shape
         one = commonest_cluster(trunks)
         points = [p for f in one for p in f[4]]      # stood by its own middle, not the first cluster's
         mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
