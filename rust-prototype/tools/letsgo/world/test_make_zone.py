@@ -1162,6 +1162,42 @@ def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordi
     assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
 
 
+def one_layer_lawn(tmp_path, reds, alpha=1.0):
+    data = b''
+    for (x, z, u, v), red in zip(((100, 100, 0.1, 0.2), (200, 100, 0.3, 0.2), (100, 200, 0.1, 0.9)), reds):
+        data += struct.pack('<3f2f2f2f4f', x, 0, z, 0.25, 0.75, 9.0, 9.0, u, v, red * 255.0, 255.0, 255.0, alpha * 255.0)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2), dict(type=5, fmt=0, count=2), dict(type=7, fmt=0, count=4)]
+    slots = ('GrassTex01', 'GrassTex02', 'GroundTex01', 'GroundTex02', 'GrassBlendTex', 'BlendTex')
+    names = ('grass', 'grass2', 'soil', 'soil2', 'cloud', 'holes')
+    colors = {'Alpha_light': [0.25, 0.5, 0.75, 1.0]}
+    model = dict(textures=list(names), materials=[dict(name='lawn', shader='FieldGroundShader01', maps=list(zip(slots, range(6))), switches={}, values={'UV_tex02': 2}, colors=colors)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='lawn', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors=colors, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(slots, names)])]
+    tex = folder(tmp_path / 'tex', **{n: (40 * i + 20, 140, 40, 128 if n == 'holes' else 255) for i, n in enumerate(names)})
+    return read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+
+
+def test_a_ground_opened_by_its_blend_picture_is_one_layer(tmp_path):
+    """BUG-352e0dbe: the vertex colour is a painted tint, never a soil weight; the mask picture alone says where soil lies (Let's Go's own program)."""
+    j, rows = one_layer_lawn(tmp_path, (0.18, 0.51, 1.0), alpha=0.5)
+    assert len(j['meshes'][0]['primitives']) == 1
+    prim = j['meshes'][0]['primitives'][0]
+    assert not any(m['name'].endswith('_soil') for m in j['materials'])
+    lg = j['materials'][prim['material']]['extras']['lg']
+    assert lg['mix'] == 6
+    assert rows(prim['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))
+    colours = rows(prim['attributes']['COLOR_0'])
+    assert [c[0] for c in colours] == pytest.approx([0.18, 0.51, 1.0], abs=0.01)
+    assert colours[0][3] == pytest.approx(0.5, abs=0.01)
+
+
+def test_a_ground_s_alpha_light_is_carried(tmp_path):
+    j, _ = one_layer_lawn(tmp_path, (1.0, 1.0, 1.0))
+    lg = j['materials'][j['meshes'][0]['primitives'][0]['material']]['extras']['lg']
+    assert lg['deep_color'] == pytest.approx([0.25, 0.5, 0.75])
+
+
 def test_a_sheet_of_ground_over_a_floor_shows_that_floor_in_its_openings(tmp_path):
     """BUG-1d1559bc, Mt. Moon's grey outlines: a path sheet lies just over the cave's floor, its soil cut along its edges; drawn with a pale grass
     of its own under the cut, it showed a square grey outline on the floor. Under the cut is the floor's soil, as round the sheet."""

@@ -5566,3 +5566,61 @@ mod mip_bias_tests {
         assert!(shader.contains("textureSampleBias(pbr_bindings::base_color_texture") && shader.contains("view.mip_bias + lg.mip_bias"), "the first picture");
     }
 }
+
+#[cfg(test)]
+mod lawn_tests {
+    use super::*;
+
+    const WHITE: [f32; 4] = [1.; 4];
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    fn shader_of_the_lawn() -> String {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        shader.split("fn ground_whole(").nth(1).expect("one rule for a whole ground").split("\n}").next().unwrap().to_owned()
+    }
+
+    /// BUG-352e0dbe: Let's Go's ground program: the vertex colour is a painted tint and the mask picture alone says where soil lies. Ours read
+    /// its red as a soil weight and laid half a path over bright grass (a pale stripe along every path).
+    #[test]
+    fn the_mask_alone_says_where_soil_lies() {
+        let (grass, soil) = ([[0.2, 0.6, 0.1]; 2], [[0.5, 0.4, 0.3]; 2]);
+        let tint = [0.51, 0.76, 1.0, 1.0];
+        let shaded = |of: [f32; 3]| [of[0] * tint[0], of[1] * tint[1], of[2] * tint[2]];
+        assert!(close(lg_ground(grass, soil, 0.5, [1., 1., 1., 0.], tint, [0.; 3]), shaded(soil[0])));
+        assert!(close(lg_ground(grass, soil, 0.5, [1., 1., 1., 1.], tint, [0.; 3]), shaded(grass[0])));
+    }
+
+    #[test]
+    fn both_pictures_of_a_pair_take_the_tint_and_the_mask_s_colour() {
+        let got = lg_ground([[1., 0., 0.], [0., 1., 0.]], [[0.; 3]; 2], 0.25, [0.5, 0.5, 0.5, 1.], [0.8, 0.8, 0.8, 1.], [0.; 3]);
+        assert!(close(got, [0.75 * 0.4, 0.25 * 0.4, 0.]), "{got:?}");
+        let rule = shader_of_the_lawn();
+        assert!(rule.contains("mask.rgb * in.color.rgb * mix(soil.rgb, grass.rgb, mask.a)"), "{rule}");
+    }
+
+    #[test]
+    fn alpha_light_shows_as_far_as_the_vertex_is_clear() {
+        let dark = [[0.; 3]; 2];
+        assert!(close(lg_ground(dark, dark, 0., WHITE, [1., 1., 1., 0.5], [0.2, 0.4, 0.6]), [0.1, 0.2, 0.3]));
+        assert!(close(lg_ground(dark, dark, 0., WHITE, WHITE, [0.2, 0.4, 0.6]), [0.; 3]));
+        assert!(shader_of_the_lawn().contains("lg.deep.rgb * (1.0 - in.color.a)"));
+    }
+
+    /// The blend picture is read at the ground's first coordinates x 0.3, not by the place in the world.
+    #[test]
+    fn a_ground_reads_its_blend_picture_by_its_own_coordinates() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("const GROUND_BLEND_REPEAT: f32 = 0.3;"));
+        assert!(shader_of_the_lawn().contains("ground_blend_at(in.uv)") && !shader_of_the_lawn().contains("world_position"));
+        let old = shader.split("var second: vec3<f32>;").next().unwrap().rsplit("lg.white.w > 0.5").next().unwrap().to_owned();
+        assert!(old.contains("if (lg.kind == 1u) {\n            at = ground_blend_at(in.uv);"), "{old}");
+    }
+
+    #[test]
+    fn a_whole_ground_s_mark_is_its_own() {
+        assert_eq!(ground_mix(&serde_json::json!({"mix": 6})), 5.);
+    }
+}
