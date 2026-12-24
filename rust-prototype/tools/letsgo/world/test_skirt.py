@@ -48,3 +48,26 @@ def test_a_neighbour_narrower_than_the_side_leaves_the_rest_of_it_carried():
     assert sorted(x for x, _, _ in cells) == [1, 2, 3]
     assert skirt.open_sides(zone, set(), dict(b=dict(width=4, height=3))) == ['south', 'west', 'east']
     assert skirt.open_sides(zone, set()) == ['south', 'west', 'east']
+
+
+def test_a_step_of_the_carried_ground_hides_the_sky_under_it(monkeypatch, tmp_path):
+    """The carried ground is one-cell pieces, each lower than the one before: flat sheets showed the sky between them from the side."""
+    import make_zone
+    from test_made_land import faces, source
+    made = []
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda model, *rest: (made.append(model), (b'piece', None))[1])
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    (tmp_path / 'pieces').mkdir()
+    make_zone.ground_tile(source(), {}, None, str(tmp_path))
+    middle = (1.5, 1.5)
+    walls = {}
+    for _, corners, _ in faces(made[0]):
+        low = min(c[1] for c in corners)
+        if low < -1e-6:      # a face that hangs below the sheet: which side of the cell, and that it looks out of it
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = corners
+            n = ((by - ay) * (cz - az) - (bz - az) * (cy - ay), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+            out = (round((ax + bx + cx) / 3 - middle[0], 1), round((az + bz + cz) / 3 - middle[1], 1))
+            assert n[0] * out[0] + n[1] * out[1] > 0
+            side = 'x' if abs(out[0]) > abs(out[1]) else 'z'
+            walls[side, out[0 if side == 'x' else 1] > 0] = low
+    assert len(walls) == 4 and all(low <= -1.0 for low in walls.values())

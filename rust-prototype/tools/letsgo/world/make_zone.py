@@ -1884,10 +1884,13 @@ def carried(zone, under, tile, zones=None):
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
 
+STEP_FACE = 1.2      # cells a piece of carried ground hangs down its sides: more than one level of the ground, so no step shows the sky
+
+
 def ground_tile(own, materials, pictures, world):
     """(the piece's path, its files) of one cell of the zone's own ground, about its middle; (None, set()) where it has none."""
     flat = dict(cells=['...'] * 3, heights=[[0] * 3] * 3)
-    model = made_land.islet(own, [(1, 1)], flat)
+    model = made_land.islet(own, [(1, 1)], flat, deep=STEP_FACE)
     if not model:
         return None, set()
     data, _ = zone_glb(model, materials, pictures, 'piece', {'piece': (1.5, 1.5, 1, 1)})
